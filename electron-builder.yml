@@ -1,0 +1,36 @@
+# Packaging: `npm run dist:win` -> NSIS installer + portable exe (x64).
+appId: com.s3x.desk
+productName: S3X REVERSE
+copyright: S.3.X.
+directories:
+  output: release/${version}
+  buildResources: resources
+files:
+  - out/**
+  - resources/**
+  - package.json
+  - '!**/node_modules/better-sqlite3/{deps,src}/**'
+  - '!**/node_modules/better-sqlite3/binding.gyp'
+  - '!**/node_modules/better-sqlite3/prebuilds/{darwin,linux,linuxmusl}-*'
+asarUnpack:
+  - resources/**
+  - '**/*.node'
+# better-sqlite3 ships Node-API prebuilds that load in Electron as-is: never rebuild from source.
+npmRebuild: false
+# No auto-update, no telemetry, nothing is published anywhere.
+publish: null
+win:
+  icon: resources/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: s3x-reverse-${version}-setup.${ext}
+  shortcutName: S3X REVERSE
+portable:
+  artifactName: s3x-reverse-${version}-portable.${ext}

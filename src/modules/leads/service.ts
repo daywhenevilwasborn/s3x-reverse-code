@@ -1,0 +1,757 @@
+import { toDayKey, type DayKey } from '@shared/dates';
+import type { Language, LeadChannel, LeadStatus } from '@shared/domain';
+import { DeskError } from '@shared/ipc';
+import { nowIso } from '@main/core/clock';
+import type { AppContext } from '@main/core/context';
+import { readOnlyView, type ReadOnlyDb } from '@main/db/readonly';
+import { defined, hasTable, likePattern, placeholders, searchText } from '@main/db/util';
+import { TemplatesService } from '@modules/templates/service';
+import { chooseTemplate, pickVariant, renderTemplate } from '@modules/templates/render';
+import { extractEmail, parseBounce, type BounceReason, type EmailState } from '@shared/email';
+import { checkEmail } from './email-check';
+import { checkSite } from './site-check';
+import type { BounceResult, SiteAnalysis, ComposeResult, ImportPreview, ImportReport, Lead, LeadCreate, LeadPatch, LeadQuery, NextLeadResult, OutreachLogEntry, OutreachSnapshot, SendKindValue, VerifyQueueResult } from './contract';
+import { leadIdentity, type LeadImportRow, type ParsedLeads } from './csv';
+import { afterSend, afterStatusChange, evaluate, isFollowUpDue, nextFollowUpNumber, type FollowUpPolicy, type OutreachState } from './followup';
+import { canSend, contactableToday, outreachMeters, pickNextLead, type ChannelCounts, type ChannelLimits, type LeadCandidate } from './limits';
+
+export interface LeadRow {
+  id: number;
+  name: string;
+  channel: LeadChannel;
+  url: string;
+  contact: string;
+  niche: string;
+  city: string;
+  language: Language;
+  status: LeadStatus;
+  notes: string;
+  last_contact_at: string | null;
+  last_contact_on: string | null;
+  next_followup_on: string | null;
+  followups_sent: number;
+  cooldown_until: string | null;
+  email_state: EmailState;
+  email_checked_at: string | null;
+  email_detail: string;
+  do_not_contact: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export const toLead = (r: LeadRow): Lead => ({
+  id: r.id,
+  name: r.name,
+  channel: r.channel,
+  url: r.url,
+  contact: r.contact,
+  niche: r.niche,
+  city: r.city,
+  language: r.language,
+  status: r.status,
+  notes: r.notes,
+  lastContactAt: r.last_contact_at,
+  lastContactOn: r.last_contact_on,
+  nextFollowUpOn: r.next_followup_on,
+  followUpsSent: r.followups_sent,
+  cooldownUntil: r.cooldown_until,
+  emailState: r.email_state,
+  emailCheckedAt: r.email_checked_at,
+  emailDetail: r.email_detail,
+  doNotContact: r.do_not_contact === 1,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+/** Re-import only moves a lead forward; paused/lost are decisions made by hand and are never overwritten. */
+const STATUS_RANK: Record<LeadStatus, number> = { new: 0, queued: 1, sent: 2, replied: 3, call: 4, won: 5, paused: 9, lost: 9 };
+
+const stateOf = (l: Lead): OutreachState => ({
+  status: l.status,
+  followUpsSent: l.followUpsSent,
+  lastContactOn: l.lastContactOn,
+  nextFollowUpOn: l.nextFollowUpOn,
+  cooldownUntil: l.cooldownUntil,
+});
+
+/** The line of the lead's notes that says what was found on its site ("finding: …"); fills the {finding} placeholder. */
+export const findingOf = (notes: string): string => notes.match(/^\s*(?:finding|hook)\s*:\s*(.+)$/im)?.[1]?.trim() ?? '';
+
+const BOUNCE_NOTE: Record<BounceReason, string> = {
+  no_user: 'письмо вернулось: такого ящика нет, адрес больше не используем',
+  spam_filter: 'письмо вернулось: спам-фильтр их почты отклонил письмо (ящик есть); писать другим каналом',
+  mailbox_full: 'письмо вернулось: ящик переполнен, попробовать позже',
+  other: 'письмо вернулось (причина не определена)',
+};
+
+/* ---------- read helpers shared with the assistant tools (they only get a ReadOnlyDb) ---------- */
+
+export function policyFrom(settings: AppContext['settings']): FollowUpPolicy {
+  const o = settings.section('outreach');
+  return { offsets: o.followUpOffsets, replyWindowDays: o.replyWindowDays, cooldownDays: o.cooldownDays };
+}
+
+export function readCandidates(db: ReadOnlyDb): LeadCandidate[] {
+  return db
+    .all<{ id: number; channel: LeadChannel; status: LeadStatus; followups_sent: number; last_contact_on: string | null; next_followup_on: string | null; cooldown_until: string | null }>(
+      "SELECT id, channel, status, followups_sent, last_contact_on, next_followup_on, cooldown_until FROM leads WHERE status IN ('queued', 'sent') AND do_not_contact = 0 AND email_state != 'bad'",
+    )
+    .map((r) => ({
+      id: r.id,
+      channel: r.channel,
+      status: r.status,
+      followUpsSent: r.followups_sent,
+      lastContactOn: r.last_contact_on,
+      nextFollowUpOn: r.next_followup_on,
+      cooldownUntil: r.cooldown_until,
+    }));
+}
+
+export function readSentOn(db: ReadOnlyDb, day: DayKey): ChannelCounts {
+  const rows = db.all<{ channel: LeadChannel; n: number }>('SELECT channel, COUNT(*) AS n FROM outreach_log WHERE day = ? GROUP BY channel', [day]);
+  return Object.fromEntries(rows.map((r) => [r.channel, r.n]));
+}
+
+export function snapshotOf(candidates: LeadCandidate[], sent: ChannelCounts, today: DayKey, limits: ChannelLimits, policy: FollowUpPolicy): OutreachSnapshot {
+  return {
+    meters: outreachMeters(limits, sent),
+    followUpsDue: candidates.filter((c) => isFollowUpDue(c, today, policy)).length,
+    queued: candidates.filter((c) => c.status === 'queued').length,
+    contactable: contactableToday(candidates, { today, limits, sentToday: sent, policy }),
+  };
+}
+
+type Deps = Pick<AppContext, 'db' | 'clock' | 'settings' | 'activity'>;
+
+interface LeadFields {
+  name: string;
+  channel: LeadChannel;
+  url: string;
+  contact: string;
+  niche: string;
+  city: string;
+  language: Language;
+  notes: string;
+}
+
+export class LeadsService {
+  private readonly reader: ReadOnlyDb;
+  private readonly templates: TemplatesService;
+
+  constructor(
+    private readonly deps: Deps,
+    private readonly checker: typeof checkEmail = checkEmail,
+    private readonly siteChecker: typeof checkSite = checkSite,
+  ) {
+    this.reader = readOnlyView(deps.db);
+    this.templates = new TemplatesService(deps.db, deps.clock);
+  }
+
+  private get db() {
+    return this.deps.db;
+  }
+
+  today(): DayKey {
+    return toDayKey(this.deps.clock.now());
+  }
+
+  policy(): FollowUpPolicy {
+    return policyFrom(this.deps.settings);
+  }
+
+  limits(): ChannelLimits {
+    return this.deps.settings.section('outreach').limits;
+  }
+
+  list(query: LeadQuery): { items: Lead[]; total: number } {
+    const where: string[] = [];
+    const params: unknown[] = [];
+    if (query.q) {
+      where.push("search_text LIKE ? ESCAPE '\\'");
+      params.push(likePattern(query.q));
+    }
+    if (query.statuses?.length) {
+      where.push(`status IN (${placeholders(query.statuses.length)})`);
+      params.push(...query.statuses);
+    }
+    if (query.channels?.length) {
+      where.push(`channel IN (${placeholders(query.channels.length)})`);
+      params.push(...query.channels);
+    }
+    if (query.dueOnly) {
+      where.push("status = 'sent' AND next_followup_on IS NOT NULL AND next_followup_on <= ? AND followups_sent < ?");
+      params.push(this.today(), this.policy().offsets.length);
+    }
+    const order = {
+      updated: 'updated_at DESC, id DESC',
+      created: 'id DESC',
+      name: 'name COLLATE NOCASE ASC, id ASC',
+      nextFollowUp: 'next_followup_on IS NULL, next_followup_on ASC, id ASC',
+    }[query.sort];
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const total = (this.db.prepare(`SELECT COUNT(*) AS n FROM leads ${whereSql}`).get(...params) as { n: number }).n;
+    const rows = this.db.prepare(`SELECT * FROM leads ${whereSql} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, query.limit, query.offset) as LeadRow[];
+    return { items: rows.map(toLead), total };
+  }
+
+  find(id: number): Lead | null {
+    const row = this.db.prepare('SELECT * FROM leads WHERE id = ?').get(id) as LeadRow | undefined;
+    return row ? toLead(row) : null;
+  }
+
+  get(id: number): Lead {
+    const lead = this.find(id);
+    if (!lead) throw new DeskError('NOT_FOUND', `lead #${id} not found`);
+    return lead;
+  }
+
+  history(id: number): OutreachLogEntry[] {
+    const rows = this.db.prepare('SELECT * FROM outreach_log WHERE lead_id = ? ORDER BY id DESC').all(id) as {
+      id: number;
+      lead_id: number | null;
+      channel: LeadChannel;
+      kind: 'initial' | 'followup';
+      followup_number: number | null;
+      template_id: number | null;
+      variant_id: number | null;
+      sent_at: string;
+      day: string;
+    }[];
+    return rows.map((r) => ({
+      id: r.id,
+      leadId: r.lead_id,
+      channel: r.channel,
+      kind: r.kind,
+      followUpNumber: r.followup_number,
+      templateId: r.template_id,
+      variantId: r.variant_id,
+      sentAt: r.sent_at,
+      day: r.day,
+    }));
+  }
+
+  private insert(fields: LeadFields, state: OutreachState, lastContactAt: string | null): number {
+    const now = nowIso(this.deps.clock);
+    const info = this.db
+      .prepare(
+        `INSERT INTO leads (name, channel, url, contact, niche, city, language, status, notes, last_contact_at, last_contact_on,
+                            next_followup_on, followups_sent, cooldown_until, search_text, created_at, updated_at)
+         VALUES (@name, @channel, @url, @contact, @niche, @city, @language, @status, @notes, @lastContactAt, @lastContactOn,
+                 @nextFollowUpOn, @followUpsSent, @cooldownUntil, @searchText, @now, @now)`,
+      )
+      .run({
+        ...fields,
+        status: state.status,
+        lastContactAt,
+        lastContactOn: state.lastContactOn,
+        nextFollowUpOn: state.nextFollowUpOn,
+        followUpsSent: state.followUpsSent,
+        cooldownUntil: state.cooldownUntil,
+        searchText: searchText(fields.name, fields.url, fields.contact, fields.niche, fields.city, fields.notes),
+        now,
+      });
+    return Number(info.lastInsertRowid);
+  }
+
+  create(input: LeadCreate): Lead {
+    const fields: LeadFields = {
+      name: input.name,
+      channel: input.channel,
+      url: input.url ?? '',
+      contact: input.contact ?? '',
+      niche: input.niche ?? '',
+      city: input.city ?? '',
+      language: input.language ?? 'pl',
+      notes: input.notes ?? '',
+    };
+    const initial: OutreachState = { status: 'new', followUpsSent: 0, lastContactOn: null, nextFollowUpOn: null, cooldownUntil: null };
+    let state = afterStatusChange(initial, input.status ?? 'new', this.today(), this.policy());
+    if (input.nextFollowUpOn !== undefined) state = { ...state, nextFollowUpOn: input.nextFollowUpOn };
+    const id = this.insert(fields, state, state.lastContactOn ? nowIso(this.deps.clock) : null);
+    this.deps.activity.add('leads', 'lead.created', { name: fields.name }, id);
+    return this.get(id);
+  }
+
+  update(id: number, rawPatch: LeadPatch): Lead {
+    const current = this.get(id);
+    const patch = defined(rawPatch);
+    const next = { ...current, ...patch };
+    let state = stateOf(current);
+    if (patch.status && patch.status !== current.status) state = afterStatusChange(state, patch.status, this.today(), this.policy());
+    if ('nextFollowUpOn' in patch) state = { ...state, nextFollowUpOn: patch.nextFollowUpOn ?? null };
+    // another address means the old check says nothing
+    if (patch.contact !== undefined && extractEmail(patch.contact) !== extractEmail(current.contact)) {
+      this.db.prepare("UPDATE leads SET email_state = 'unknown', email_checked_at = NULL, email_detail = '' WHERE id = ?").run(id);
+    }
+    this.db
+      .prepare(
+        `UPDATE leads SET name = @name, channel = @channel, url = @url, contact = @contact, niche = @niche, city = @city,
+           language = @language, notes = @notes, status = @status, last_contact_on = @lastContactOn,
+           next_followup_on = @nextFollowUpOn, followups_sent = @followUpsSent, cooldown_until = @cooldownUntil,
+           search_text = @searchText, updated_at = @now
+         WHERE id = @id`,
+      )
+      .run({
+        id,
+        name: next.name,
+        channel: next.channel,
+        url: next.url,
+        contact: next.contact,
+        niche: next.niche,
+        city: next.city,
+        language: next.language,
+        notes: next.notes,
+        status: state.status,
+        lastContactOn: state.lastContactOn,
+        nextFollowUpOn: state.nextFollowUpOn,
+        followUpsSent: state.followUpsSent,
+        cooldownUntil: state.cooldownUntil,
+        searchText: searchText(next.name, next.url, next.contact, next.niche, next.city, next.notes),
+        now: nowIso(this.deps.clock),
+      });
+    if (state.status !== current.status) this.deps.activity.add('leads', 'lead.status', { name: next.name, status: state.status }, id);
+    return this.get(id);
+  }
+
+  remove(id: number): void {
+    const lead = this.get(id);
+    this.db.prepare('DELETE FROM leads WHERE id = ?').run(id);
+    this.deps.activity.add('leads', 'lead.deleted', { name: lead.name }, id);
+  }
+
+  /** Puts leads into the queue; leads in an active sequence or already won are left alone. */
+  enqueue(ids: readonly number[]): number {
+    let changed = 0;
+    this.db.transaction(() => {
+      for (const id of ids) {
+        const lead = this.find(id);
+        if (!lead || lead.doNotContact || lead.emailState === 'bad' || !['new', 'paused', 'lost'].includes(lead.status)) continue;
+        this.update(id, { status: 'queued' });
+        changed += 1;
+      }
+    })();
+    return changed;
+  }
+
+  sentOn(day: DayKey): ChannelCounts {
+    return readSentOn(this.reader, day);
+  }
+
+  /** Applies time-based transitions (cool-down after the last follow-up). Idempotent. */
+  maintain(today: DayKey = this.today()): number {
+    const policy = this.policy();
+    const rows = this.db.prepare("SELECT * FROM leads WHERE status = 'sent' AND followups_sent >= ?").all(policy.offsets.length) as LeadRow[];
+    let changed = 0;
+    for (const row of rows) {
+      const lead = toLead(row);
+      const state = evaluate(stateOf(lead), today, policy);
+      if (state.status === lead.status) continue;
+      this.db
+        .prepare('UPDATE leads SET status = ?, next_followup_on = ?, cooldown_until = ?, updated_at = ? WHERE id = ?')
+        .run(state.status, state.nextFollowUpOn, state.cooldownUntil, nowIso(this.deps.clock), lead.id);
+      this.deps.activity.add('leads', 'lead.cooled', { name: lead.name }, lead.id);
+      changed += 1;
+    }
+    return changed;
+  }
+
+  snapshot(today: DayKey = this.today()): OutreachSnapshot {
+    this.maintain(today);
+    return snapshotOf(readCandidates(this.reader), this.sentOn(today), today, this.limits(), this.policy());
+  }
+
+  next(skip: readonly number[]): NextLeadResult {
+    const today = this.today();
+    this.maintain(today);
+    const candidates = readCandidates(this.reader);
+    const sent = this.sentOn(today);
+    const policy = this.policy();
+    const snap = snapshotOf(candidates, sent, today, this.limits(), policy);
+    const pick = pickNextLead(candidates, { today, limits: this.limits(), sentToday: sent, policy, skip });
+    if (!pick.ok) return { ...snap, status: pick.reason, lead: null, compose: null, blockedChannels: pick.blockedChannels };
+    return { ...snap, status: 'ok', lead: this.get(pick.leadId), compose: this.compose(pick.leadId, pick.kind), blockedChannels: [] };
+  }
+
+  compose(leadId: number, kind: SendKindValue, templateId?: number, variantId?: number): ComposeResult {
+    const lead = this.get(leadId);
+    const followUpNumber = kind === 'followup' ? nextFollowUpNumber(stateOf(lead), this.policy()) : null;
+    const empty: ComposeResult = {
+      leadId,
+      kind,
+      followUpNumber,
+      templates: [],
+      templateId: null,
+      languageFallback: false,
+      variants: [],
+      variantId: null,
+      subject: '',
+      text: '',
+      missing: [],
+      unknown: [],
+    };
+    if (!hasTable(this.db, 'templates')) return empty; // the templates module is disabled
+    const applicable = this.templates.candidates(kind).filter((t) => t.channel === null || t.channel === lead.channel);
+    const templates = applicable.map(({ id, name, language, purpose, channel }) => ({ id, name, language, purpose, channel }));
+    let chosen = templateId ? applicable.find((t) => t.id === templateId && t.variantCount > 0) : undefined;
+    let languageFallback = chosen ? chosen.language !== lead.language : false;
+    if (!chosen) {
+      const choice = chooseTemplate(applicable, { purpose: kind, language: lead.language, channel: lead.channel });
+      chosen = choice ? applicable.find((t) => t.id === choice.templateId) : undefined;
+      languageFallback = choice?.languageFallback ?? false;
+    }
+    if (!chosen) return { ...empty, templates };
+
+    const variants = this.templates.variants(chosen.id);
+    const usage = new Map(
+      (
+        this.db.prepare('SELECT variant_id AS id, MAX(sent_at) AS last FROM outreach_log WHERE template_id = ? GROUP BY variant_id').all(chosen.id) as {
+          id: number;
+          last: string;
+        }[]
+      ).map((r) => [r.id, r.last]),
+    );
+    const previous = (this.db.prepare('SELECT variant_id AS id FROM outreach_log WHERE template_id = ? ORDER BY id DESC LIMIT 1').get(chosen.id) as
+      | { id: number | null }
+      | undefined)?.id ?? null;
+    const chosenVariantId =
+      variantId && variants.some((v) => v.id === variantId)
+        ? variantId
+        : pickVariant(
+            variants.map((v) => ({ id: v.id, sort: v.sort, lastUsedAt: usage.get(v.id) ?? null })),
+            previous,
+          );
+    const variant = variants.find((v) => v.id === chosenVariantId);
+    const outreach = this.deps.settings.section('outreach');
+    const rendered = renderTemplate(variant?.body ?? '', {
+      name: lead.name,
+      niche: lead.niche,
+      city: lead.city,
+      portfolio_url: outreach.portfolioUrl,
+      finding: findingOf(lead.notes),
+      footer: outreach.footer,
+    });
+    // an e-mail template starts with "Subject: …"; the subject goes to its own field
+    const split = rendered.text.match(/^Subject:[ \t]*([^\r\n]+)\r?\n+/i);
+    return {
+      ...empty,
+      templates,
+      templateId: chosen.id,
+      languageFallback,
+      variants: variants.map((v) => ({ id: v.id, label: v.label })),
+      variantId: variant?.id ?? null,
+      subject: split ? split[1]!.trim() : '',
+      text: split ? rendered.text.slice(split[0].length) : rendered.text,
+      missing: rendered.missing,
+      unknown: rendered.unknown,
+    };
+  }
+
+  /** Records a message the user sent by hand; enforces the daily limit and schedules follow-ups. */
+  markSent(leadId: number, kind: SendKindValue, templateId: number | null, variantId: number | null): Lead {
+    const lead = this.get(leadId);
+    if (lead.doNotContact) throw new DeskError('CONFLICT', 'this lead asked not to be contacted (or its address bounced)');
+    const policy = this.policy();
+    const state = stateOf(lead);
+    const followUpNumber = kind === 'followup' ? nextFollowUpNumber(state, policy) : null;
+    if (kind === 'followup' && followUpNumber === null) throw new DeskError('CONFLICT', 'no follow-up is scheduled for this lead');
+    if (kind === 'initial' && !['new', 'queued', 'paused', 'lost'].includes(lead.status)) {
+      throw new DeskError('CONFLICT', `lead is already ${lead.status}`);
+    }
+    const today = this.today();
+    if (!canSend(lead.channel, this.limits(), this.sentOn(today))) {
+      throw new DeskError('LIMIT', `daily limit for ${lead.channel} reached`);
+    }
+    const next = afterSend(state, kind, today, policy);
+    const now = nowIso(this.deps.clock);
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          'INSERT INTO outreach_log (lead_id, channel, kind, followup_number, template_id, variant_id, sent_at, day) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(lead.id, lead.channel, kind, followUpNumber, templateId, variantId, now, today);
+      this.db
+        .prepare(
+          `UPDATE leads SET status = ?, followups_sent = ?, last_contact_at = ?, last_contact_on = ?, next_followup_on = ?,
+             cooldown_until = ?, updated_at = ? WHERE id = ?`,
+        )
+        .run(next.status, next.followUpsSent, now, next.lastContactOn, next.nextFollowUpOn, next.cooldownUntil, now, lead.id);
+    })();
+    if (kind === 'initial') this.deps.activity.add('leads', 'lead.sent', { name: lead.name, channel: lead.channel }, lead.id);
+    else this.deps.activity.add('leads', 'lead.followup', { name: lead.name, channel: lead.channel, n: followUpNumber }, lead.id);
+    return this.get(lead.id);
+  }
+
+  /* ---------- address checks, bounces, opt-outs ---------- */
+
+  private setEmailState(id: number, state: EmailState, detail: string): void {
+    const now = nowIso(this.deps.clock);
+    this.db.prepare('UPDATE leads SET email_state = ?, email_checked_at = ?, email_detail = ?, updated_at = ? WHERE id = ?').run(state, now, detail.slice(0, 200), now, id);
+  }
+
+  private appendNote(lead: Lead, line: string): string {
+    return `${lead.notes ? `${lead.notes}\n` : ''}[${this.today()}] ${line}`.slice(0, 5000);
+  }
+
+  suppress(email: string, reason: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO suppressions (email, reason, added_on) VALUES (?, ?, ?)').run(email.toLowerCase(), reason, this.today());
+  }
+
+  isSuppressed(contact: string): boolean {
+    const email = extractEmail(contact);
+    return email !== null && this.db.prepare('SELECT 1 FROM suppressions WHERE email = ?').get(email) !== undefined;
+  }
+
+  /** The lead whose contact holds this address (several leads can share a domain, the full address must match). */
+  findByAddress(address: string): Lead | null {
+    const wanted = address.toLowerCase();
+    const rows = this.db.prepare("SELECT id FROM leads WHERE search_text LIKE ? ESCAPE '\\' ORDER BY updated_at DESC").all(likePattern(wanted)) as { id: number }[];
+    for (const { id } of rows) {
+      const lead = this.get(id);
+      if (extractEmail(lead.contact) === wanted) return lead;
+    }
+    return null;
+  }
+
+  async verifyEmail(id: number): Promise<Lead> {
+    const lead = this.get(id);
+    const address = extractEmail(lead.contact);
+    if (!address) throw new DeskError('VALIDATION', 'this lead has no e-mail address in its contact');
+    const o = this.deps.settings.section('outreach');
+    const helo = o.heloHost || o.senderEmail.split('@')[1] || 'localhost';
+    const result = await this.checker(address, o.senderEmail || `postmaster@${helo}`, helo);
+    this.setEmailState(id, result.state, result.detail);
+    this.deps.activity.add('leads', 'lead.email_checked', { name: lead.name, state: result.state }, id);
+    return this.get(id);
+  }
+
+  /** Checks the queued e-mail leads whose address has not been looked at yet (a few at a time; each check is a network round trip). */
+  async verifyQueue(limit = 15): Promise<VerifyQueueResult> {
+    const rows = this.db
+      .prepare("SELECT id FROM leads WHERE channel = 'email' AND status = 'queued' AND email_state = 'unknown' AND do_not_contact = 0 ORDER BY id LIMIT ?")
+      .all(limit) as { id: number }[];
+    const results: VerifyQueueResult['results'] = [];
+    for (let i = 0; i < rows.length; i += 3) {
+      const done = await Promise.all(
+        rows.slice(i, i + 3).map(async ({ id }) => {
+          try {
+            const lead = await this.verifyEmail(id);
+            return { id, name: lead.name, state: lead.emailState };
+          } catch {
+            return null;
+          }
+        }),
+      );
+      for (const r of done) if (r) results.push(r);
+    }
+    return { checked: results.length, results };
+  }
+
+  /**
+   * A message came back. A dead mailbox pauses the lead for good and puts the address on the do-not-contact list;
+   * a spam filter or a full mailbox only pauses it (the address is fine, the way in is not).
+   */
+  bounce(input: { text?: string | undefined; leadId?: number | undefined; reason?: BounceReason | undefined }): BounceResult {
+    const parsed = input.text ? parseBounce(input.text) : { reason: 'other' as BounceReason, address: null };
+    const reason = input.reason ?? parsed.reason;
+    const lead = input.leadId ? this.find(input.leadId) : parsed.address ? this.findByAddress(parsed.address) : null;
+    if (!lead) throw new DeskError('NOT_FOUND', parsed.address ? `no lead has the address ${parsed.address}` : 'lead not found');
+    const address = parsed.address ?? extractEmail(lead.contact);
+    this.update(lead.id, { status: 'paused', nextFollowUpOn: null, notes: this.appendNote(lead, BOUNCE_NOTE[reason]) });
+    const state: EmailState = reason === 'no_user' ? 'bad' : reason === 'mailbox_full' ? 'risky' : 'blocked';
+    this.setEmailState(lead.id, state, address ? `${reason}: ${address}` : reason);
+    if (reason === 'no_user') {
+      this.db.prepare('UPDATE leads SET do_not_contact = 1 WHERE id = ?').run(lead.id);
+      if (address) this.suppress(address, 'bounce: no such mailbox');
+    }
+    this.deps.activity.add('leads', 'lead.bounced', { name: lead.name, reason }, lead.id);
+    return { lead: this.get(lead.id), reason, address };
+  }
+
+  /** The lead said "no": closed, never offered again, the address stays blocked even if the sheet is imported once more. */
+  optOut(id: number): Lead {
+    const lead = this.get(id);
+    this.update(id, { status: 'lost', nextFollowUpOn: null, notes: this.appendNote(lead, 'ответил «no»: больше не писать') });
+    this.db.prepare('UPDATE leads SET do_not_contact = 1 WHERE id = ?').run(id);
+    const address = extractEmail(lead.contact);
+    if (address) this.suppress(address, 'asked not to be contacted');
+    this.deps.activity.add('leads', 'lead.opted_out', { name: lead.name }, id);
+    return this.get(id);
+  }
+
+  /* ---------- the lead's own website ---------- */
+
+  private static readonly SOCIAL = /\b(?:instagram|facebook|tiktok|linktr|linktree|yelp)\./i;
+
+  hasOwnSite(lead: Lead): boolean {
+    return lead.url.trim() !== '' && !LeadsService.SOCIAL.test(lead.url);
+  }
+
+  async analyzeSite(id: number, force = false): Promise<SiteAnalysis> {
+    const lead = this.get(id);
+    if (!this.hasOwnSite(lead)) throw new DeskError('VALIDATION', 'this lead has no website of its own to look at');
+    const report = await this.siteChecker(lead.url);
+    const lines = lead.notes.split('\n');
+    const auto = lines.some((l) => /^site-check\b/i.test(l));
+    const manualFinding = !auto && lines.some((l) => /^\s*finding\s*:/i.test(l));
+    const kept = lines.filter((l) => !/^site-check\b/i.test(l) && !(auto && /^\s*finding\s*:/i.test(l)) && !(force && /^\s*finding\s*:/i.test(l)));
+    const add = [`site-check [${this.today()}]: ${report.problems.length ? report.problems.join(', ') : 'no problems found'}`];
+    if (report.finding && (!manualFinding || force)) add.push(`finding: ${report.finding}`);
+    const notes = [...kept.filter((l) => l.trim() !== ''), ...add].join('\n').slice(0, 5000);
+    const updated = this.update(id, { notes });
+    this.deps.activity.add('leads', 'lead.site_checked', { name: lead.name, problems: report.problems.length }, id);
+    return { lead: updated, problems: report.problems, finding: report.finding, builder: report.builder, year: report.year };
+  }
+
+  /** New / queued leads with a site of their own that nobody has looked at yet, a few at a time. */
+  async analyzeBatch(limit = 30): Promise<{ checked: number; withFinding: number }> {
+    const rows = this.db
+      .prepare(
+        `SELECT id FROM leads
+         WHERE status IN ('new', 'queued') AND do_not_contact = 0 AND url != '' AND notes NOT LIKE '%site-check%'
+           AND url NOT LIKE '%instagram.%' AND url NOT LIKE '%facebook.%' AND url NOT LIKE '%tiktok.%' AND url NOT LIKE '%linktr%' AND url NOT LIKE '%yelp.%'
+         ORDER BY (notes LIKE '%★%') DESC, (channel = 'email') DESC, id LIMIT ?`,
+      )
+      .all(limit) as { id: number }[];
+    const ids = rows.map((r) => r.id);
+    let checked = 0;
+    let withFinding = 0;
+    for (let i = 0; i < ids.length; i += 3) {
+      const done = await Promise.all(
+        ids.slice(i, i + 3).map(async (id) => {
+          try {
+            return await this.analyzeSite(id);
+          } catch {
+            return null;
+          }
+        }),
+      );
+      for (const r of done) {
+        if (!r) continue;
+        checked += 1;
+        if (r.finding) withFinding += 1;
+      }
+    }
+    return { checked, withFinding };
+  }
+
+  /** Dry run: what an import would do, without writing anything. */
+  previewParsed(parsed: ParsedLeads): ImportPreview {
+    const existing = this.existingByIdentity();
+    const seen = new Set<string>();
+    let fresh = 0;
+    let duplicates = 0;
+    let updates = 0;
+    const sample: ImportPreview['sample'] = [];
+    for (const { lead } of parsed.rows) {
+      const identity = leadIdentity(lead);
+      const current = existing.get(identity);
+      const duplicate = current !== undefined || seen.has(identity);
+      seen.add(identity);
+      if (!duplicate) fresh += 1;
+      else {
+        duplicates += 1;
+        if (current && this.mergePlan(current, lead)) updates += 1;
+      }
+      if (sample.length < 6) sample.push({ name: lead.name, channel: lead.channel, city: lead.city, url: lead.url, duplicate });
+    }
+    return { total: parsed.rows.length + parsed.errors.length, fresh, duplicates, updates, errors: parsed.errors.slice(0, 50), errorCount: parsed.errors.length, sample };
+  }
+
+  private existingByIdentity(): Map<string, Lead> {
+    const rows = this.db.prepare('SELECT id FROM leads').all() as { id: number }[];
+    const map = new Map<string, Lead>();
+    for (const { id } of rows) {
+      const lead = this.get(id);
+      map.set(leadIdentity(lead), lead);
+    }
+    return map;
+  }
+
+  /**
+   * What a re-imported row adds to a lead that already exists: empty fields get filled, the status only moves
+   * forward (never back from "replied" to "sent"), a newer last contact wins, unseen note lines are appended.
+   * Returns null when the row brings nothing new.
+   */
+  private mergePlan(current: Lead, row: LeadImportRow): { patch: LeadPatch; lastContactOn: DayKey | null } | null {
+    const patch: LeadPatch = {};
+    if (!current.url && row.url) patch.url = row.url;
+    if (!current.contact && row.contact) patch.contact = row.contact;
+    if (!current.niche && row.niche) patch.niche = row.niche;
+    if (!current.city && row.city) patch.city = row.city;
+    const lines = (text: string): string[] => text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const have = new Set(lines(current.notes));
+    const extra = lines(row.notes).filter((l) => !have.has(l));
+    if (extra.length > 0) patch.notes = [...lines(current.notes), ...extra].join('\n');
+    if (STATUS_RANK[row.status] > STATUS_RANK[current.status]) patch.status = row.status;
+    const newerContact = row.lastContactOn !== null && (current.lastContactOn === null || row.lastContactOn > current.lastContactOn);
+    if (Object.keys(patch).length === 0 && !newerContact) return null;
+    return { patch, lastContactOn: newerContact ? row.lastContactOn : null };
+  }
+
+  importParsed(parsed: ParsedLeads, file: string): ImportReport {
+    const existing = this.existingByIdentity();
+    const policy = this.policy();
+    const today = this.today();
+    let imported = 0;
+    let duplicates = 0;
+    let updated = 0;
+    this.db.transaction(() => {
+      for (const { lead } of parsed.rows) {
+        const identity = leadIdentity(lead);
+        const current = existing.get(identity);
+        if (current) {
+          duplicates += 1;
+          const plan = this.mergePlan(current, lead);
+          if (plan && this.applyMerge(current, plan, policy, today)) updated += 1;
+          continue;
+        }
+        const base: OutreachState = { status: 'new', followUpsSent: 0, lastContactOn: lead.lastContactOn, nextFollowUpOn: null, cooldownUntil: null };
+        let state =
+          lead.status === 'sent' ? afterSend(base, 'initial', lead.lastContactOn ?? today, policy) : afterStatusChange(base, lead.status, today, policy);
+        if (lead.nextFollowUpOn) state = { ...state, nextFollowUpOn: lead.nextFollowUpOn };
+        const id = this.insert(lead, state, null);
+        if (this.isSuppressed(lead.contact)) {
+          this.db.prepare("UPDATE leads SET do_not_contact = 1, status = 'paused', next_followup_on = NULL WHERE id = ?").run(id);
+        }
+        existing.set(identity, this.get(id));
+        imported += 1;
+      }
+    })();
+    if (imported > 0) this.deps.activity.add('leads', 'lead.imported', { count: imported });
+    if (updated > 0) this.deps.activity.add('leads', 'lead.import_updated', { count: updated });
+    return { file, imported, duplicates, updated, errors: parsed.errors, unknownColumns: parsed.unknownColumns };
+  }
+
+  private applyMerge(current: Lead, plan: { patch: LeadPatch; lastContactOn: DayKey | null }, policy: FollowUpPolicy, today: DayKey): boolean {
+    let state = stateOf(current);
+    if (plan.lastContactOn) state = { ...state, lastContactOn: plan.lastContactOn };
+    if (plan.patch.status) state = afterStatusChange(state, plan.patch.status, today, policy);
+    // a newer contact on a lead already in a sequence moves its next follow-up too
+    else if (plan.lastContactOn && state.status === 'sent') state = afterSend({ ...state, followUpsSent: 0 }, 'initial', plan.lastContactOn, policy);
+    const next = { ...current, ...plan.patch };
+    this.db
+      .prepare(
+        `UPDATE leads SET url = @url, contact = @contact, niche = @niche, city = @city, notes = @notes, status = @status,
+           last_contact_on = @lastContactOn, next_followup_on = @nextFollowUpOn, followups_sent = @followUpsSent,
+           cooldown_until = @cooldownUntil, search_text = @searchText, updated_at = @now
+         WHERE id = @id`,
+      )
+      .run({
+        id: current.id,
+        url: next.url,
+        contact: next.contact,
+        niche: next.niche,
+        city: next.city,
+        notes: next.notes,
+        status: state.status,
+        lastContactOn: state.lastContactOn,
+        nextFollowUpOn: state.nextFollowUpOn,
+        followUpsSent: state.followUpsSent,
+        cooldownUntil: state.cooldownUntil,
+        searchText: searchText(next.name, next.url, next.contact, next.niche, next.city, next.notes),
+        now: nowIso(this.deps.clock),
+      });
+    if (state.status !== current.status) this.deps.activity.add('leads', 'lead.status', { name: current.name, status: state.status }, current.id);
+    return true;
+  }
+}

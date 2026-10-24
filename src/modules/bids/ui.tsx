@@ -1,0 +1,192 @@
+import { useEffect, useState } from 'react';
+import { shellContract } from '@shared/contracts/core';
+import { usemePayout } from '@shared/payout';
+import { Badge, Button, Chip, Empty, Field, Input, Modal, NumberInput, ScreenHeader, Select, Textarea } from '@renderer/components/ui';
+import { ru } from '@renderer/i18n/ru';
+import { api } from '@renderer/lib/api';
+import { errorText } from '@renderer/lib/errors';
+import { relativeDay, todayKey } from '@renderer/lib/format';
+import { useQuery } from '@renderer/lib/use-query';
+import { defineUi, type ScreenProps } from '@renderer/module-types';
+import { notify } from '@renderer/store/ui';
+import { BID_CURRENCIES, BID_PLATFORMS, BID_STATUSES, SILENT_AFTER_DAYS, bidsContract, type Bid, type BidCurrency, type BidPlatform, type BidStatus } from './contract';
+
+const bids = api(bidsContract);
+const shell = api(shellContract);
+
+interface Form {
+  title: string;
+  platform: BidPlatform;
+  client: string;
+  url: string;
+  price: number;
+  currency: BidCurrency;
+  days: number | null;
+  sentOn: string;
+  notes: string;
+}
+
+const blank = (): Form => ({ title: '', platform: 'useme', client: '', url: '', price: 0, currency: 'PLN', days: null, sentOn: todayKey(), notes: '' });
+
+const money = (n: number, cur: string) => `${Math.round(n).toLocaleString('ru-RU')} ${cur}`;
+
+const tone = (s: BidStatus): 'ok' | 'warn' | 'accent' | 'default' => (s === 'won' ? 'ok' : s === 'chosen' ? 'accent' : s === 'lost' ? 'warn' : 'default');
+
+function BidModal({ open, bid, onClose }: { open: boolean; bid: Bid | null; onClose: () => void }) {
+  const [f, setF] = useState<Form>(blank());
+  useEffect(() => {
+    if (!open) return;
+    setF(bid ? { title: bid.title, platform: bid.platform, client: bid.client, url: bid.url, price: bid.price, currency: bid.currency, days: bid.days, sentOn: bid.sentOn, notes: bid.notes } : blank());
+  }, [open, bid]);
+  if (!open) return null;
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((p) => ({ ...p, [k]: v }));
+  const payout = f.platform === 'useme' && f.currency === 'PLN' && f.price > 0 ? usemePayout(f.price) : null;
+
+  const save = async () => {
+    try {
+      if (bid) await bids.update({ id: bid.id, patch: f });
+      else await bids.create(f);
+      notify(ru.common.saved, 'ok');
+      onClose();
+    } catch (error) {
+      notify(errorText(error), 'warn');
+    }
+  };
+
+  return (
+    <Modal open title={bid ? ru.bids.edit : ru.bids.add} onClose={onClose} footer={<Button variant="primary" disabled={!f.title.trim()} onClick={() => void save()}>{ru.common.save}</Button>}>
+      <div className="stack">
+        <Field label={ru.bids.fields.title}>
+          <Input value={f.title} autoFocus onChange={(e) => set('title', e.target.value)} />
+        </Field>
+        <div className="grid-2">
+          <Field label={ru.bids.fields.platform}>
+            <Select value={f.platform} options={BID_PLATFORMS.map((p) => ({ value: p, label: ru.bids.platforms[p] ?? p }))} onChange={(v) => set('platform', v)} />
+          </Field>
+          <Field label={ru.bids.fields.client}>
+            <Input value={f.client} onChange={(e) => set('client', e.target.value)} />
+          </Field>
+        </div>
+        <Field label={ru.bids.fields.url}>
+          <Input mono placeholder="https://" value={f.url} onChange={(e) => set('url', e.target.value)} />
+        </Field>
+        <div className="grid-3">
+          <Field label={ru.bids.fields.price}>
+            <NumberInput value={f.price} onChange={(n) => set('price', n ?? 0)} />
+          </Field>
+          <Field label={ru.bids.fields.currency}>
+            <Select value={f.currency} options={BID_CURRENCIES.map((c) => ({ value: c, label: c }))} onChange={(v) => set('currency', v)} />
+          </Field>
+          <Field label={ru.bids.fields.days}>
+            <NumberInput value={f.days ?? 0} onChange={(n) => set('days', n && n > 0 ? n : null)} />
+          </Field>
+        </div>
+        {payout && (
+          <div className="mono dim">
+            {ru.bids.payout(money(payout.commission, 'PLN'), money(payout.tax, 'PLN'), money(payout.net, 'PLN'))}
+          </div>
+        )}
+        <Field label={ru.bids.fields.sentOn}>
+          <Input type="date" value={f.sentOn} onChange={(e) => set('sentOn', e.target.value)} />
+        </Field>
+        <Field label={ru.bids.fields.notes}>
+          <Textarea rows={3} value={f.notes} onChange={(e) => set('notes', e.target.value)} />
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
+function BidsScreen({ params }: ScreenProps) {
+  const [filter, setFilter] = useState<BidStatus[]>([]);
+  const [editing, setEditing] = useState<Bid | null>(null);
+  const [adding, setAdding] = useState(false);
+  const list = useQuery(() => bids.list(filter.length ? { statuses: filter } : {}), [filter.join()], ['bids']);
+  const summary = useQuery(() => bids.summary(), [], ['bids']);
+  const items = list.data ?? [];
+
+  useEffect(() => {
+    if (params.action === 'create') setAdding(true);
+    if (params.id !== undefined && list.data) setEditing(list.data.find((b) => b.id === params.id) ?? null);
+  }, [params.nonce, params.action, params.id, list.data?.length]);
+
+  const setStatus = (bid: Bid, status: BidStatus) => void bids.update({ id: bid.id, patch: { status } }).catch((e: unknown) => notify(errorText(e), 'warn'));
+  const remove = (bid: Bid) => void bids.remove({ id: bid.id }).then(() => notify(ru.common.deleted)).catch((e: unknown) => notify(errorText(e), 'warn'));
+
+  return (
+    <div className="screen">
+      <ScreenHeader
+        title={ru.bids.title}
+        meta={summary.data ? ru.bids.meta(summary.data.waiting, summary.data.silent, Math.round(summary.data.waitingNet), Math.round(summary.data.wonNet)) : undefined}
+        actions={<Button variant="primary" onClick={() => setAdding(true)}>+ {ru.bids.add}</Button>}
+      />
+      <div className="screen__toolbar">
+        <div className="chips">
+          {BID_STATUSES.map((s) => (
+            <Chip key={s} active={filter.includes(s)} onClick={() => setFilter((v) => (v.includes(s) ? v.filter((x) => x !== s) : [...v, s]))}>
+              {ru.bids.statuses[s]}
+            </Chip>
+          ))}
+        </div>
+      </div>
+      <div className="screen__body screen__body--flush">
+        {list.data && items.length === 0 ? (
+          <div style={{ padding: 'var(--space-4) var(--space-5)' }}>
+            <Empty>{ru.bids.empty}</Empty>
+          </div>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{ru.bids.columns.title}</th>
+                <th>{ru.bids.columns.platform}</th>
+                <th>{ru.bids.columns.price}</th>
+                <th>{ru.bids.columns.net}</th>
+                <th>{ru.bids.columns.sent}</th>
+                <th>{ru.bids.columns.status}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((b) => {
+                const silent = b.status === 'sent' && (b.waitingDays ?? 0) >= SILENT_AFTER_DAYS;
+                return (
+                  <tr key={b.id} onClick={() => setEditing(b)}>
+                    <td>
+                      <b>{b.title}</b>
+                      {b.client && <span className="dim"> · {b.client}</span>}
+                    </td>
+                    <td className="muted">{ru.bids.platforms[b.platform]}</td>
+                    <td className="mono">{money(b.price, b.currency)}</td>
+                    <td className="mono dim">{b.netEstimate !== null ? `≈ ${money(b.netEstimate, 'PLN')}` : '—'}</td>
+                    <td className={silent ? 'mono warn' : 'mono dim'}>
+                      {relativeDay(b.sentOn)}
+                      {silent ? ` · ${ru.bids.silent}` : ''}
+                    </td>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <div className="row row--wrap" style={{ gap: 6 }}>
+                        <Badge tone={tone(b.status)}>{ru.bids.statuses[b.status]}</Badge>
+                        {b.status === 'sent' && <Button small variant="ghost" onClick={() => setStatus(b, 'chosen')}>{ru.bids.statuses.chosen}</Button>}
+                        {(b.status === 'sent' || b.status === 'chosen') && <Button small variant="ghost" onClick={() => setStatus(b, 'lost')}>{ru.bids.statuses.lost}</Button>}
+                        {b.status === 'chosen' && <Button small variant="ghost" onClick={() => setStatus(b, 'won')}>{ru.bids.statuses.won}</Button>}
+                      </div>
+                    </td>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <div className="row" style={{ gap: 6 }}>
+                        {b.url && <Button small onClick={() => void shell.openExternal({ url: b.url }).catch((e: unknown) => notify(errorText(e), 'warn'))}>↗</Button>}
+                        <Button small variant="ghost" onClick={() => remove(b)}>×</Button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+      <BidModal open={adding || editing !== null} bid={editing} onClose={() => { setAdding(false); setEditing(null); }} />
+    </div>
+  );
+}
+
+export default defineUi({ id: 'bids', title: ru.nav.bids, sigil: 'diamond', Screen: BidsScreen });

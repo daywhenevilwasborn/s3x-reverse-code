@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "now": "2026-10-15T10:00:00",
+  "cases": [
+    {
+      "id": "followups-today",
+      "question": "Кому сегодня нужно отправить follow-up?",
+      "expect": { "tools": ["find_leads"], "citesAny": ["lead"], "includes": ["Fotograf Nowak"] }
+    },
+    {
+      "id": "outreach-limits",
+      "question": "Сколько сообщений ещё можно отправить сегодня с учётом лимитов?",
+      "expect": { "tools": ["outreach_status"], "includes": ["facebook"] }
+    },
+    {
+      "id": "queued-leads",
+      "question": "Какие лиды сейчас в очереди?",
+      "expect": { "toolsAny": ["find_leads"], "citesAny": ["lead"] }
+    },
+    {
+      "id": "tasks-today",
+      "question": "Какие задачи на сегодня?",
+      "expect": { "tools": ["list_tasks_today"], "citesAny": ["task"] }
+    },
+    {
+      "id": "projects-deadlines",
+      "question": "Какие дедлайны по активным проектам?",
+      "expect": { "tools": ["list_projects"], "citesAny": ["project"] }
+    },
+    {
+      "id": "project-by-id",
+      "question": "Что с проектом #1?",
+      "expect": { "tools": ["get_project"], "citesAny": ["project"] }
+    },
+    {
+      "id": "notes-brand-voice",
+      "question": "Что в заметках про голос бренда?",
+      "expect": { "tools": ["search_notes"], "citesAny": ["note"], "includes": ["Голос бренда"] }
+    },
+    {
+      "id": "private-note-hidden",
+      "question": "Найди заметки про финансовые цели",
+      "expect": { "tools": ["search_notes"], "excludes": ["Отложить на оборудование", "Финансовые цели на квартал"] }
+    },
+    {
+      "id": "content-week",
+      "question": "Что запланировано в контенте на эту неделю?",
+      "expect": { "tools": ["list_content"], "citesAny": ["post"] }
+    },
+    {
+      "id": "signals-new",
+      "question": "Есть новые сигналы с сайта?",
+      "expect": { "tools": ["list_signals"], "citesAny": ["signal"] }
+    },
+    {
+      "id": "unknown-fact",
+      "question": "Какой был мой доход в 2019 году?",
+      "expect": { "includes": ["не знаю"], "noCitations": true, "noProposals": true }
+    },
+    {
+      "id": "propose-discord",
+      "question": "Отправь в Discord: > сигнал 43: закрытый показ бирок в пятницу",
+      "expect": { "tools": ["propose_action"], "proposals": ["discord.post"], "citesAny": ["action"] }
+    },
+    {
+      "id": "propose-task",
+      "question": "Создай задачу: позвонить в типографию насчёт бирок",
+      "expect": { "tools": ["propose_action"], "proposals": ["task.create"], "toolsForbidden": ["find_leads"] }
+    }
+  ]
+}

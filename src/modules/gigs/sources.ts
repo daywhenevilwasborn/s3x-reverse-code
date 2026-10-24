@@ -1,0 +1,195 @@
+import type { GigKind } from './contract';
+
+/**
+ * Public feeds only (RSS / JSON the sites publish for exactly this): no logins, no scraping of pages.
+ * Each parser turns a feed body into plain listings; anything it does not understand is skipped.
+ */
+export interface RawGig {
+  extId: string;
+  title: string;
+  company: string;
+  url: string;
+  budget: string;
+  summary: string;
+  kind: GigKind;
+  postedAt: string | null;
+}
+
+export interface GigSource {
+  id: string;
+  label: string;
+  url: string;
+  parse(body: string): RawGig[];
+}
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
+
+/** HTML (maybe escaped, maybe CDATA) → one line of text. */
+export function plain(html: string, max = 400): string {
+  const unwrapped = html.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+  const decoded = unwrapped.replace(/&(#?\w+);/g, (m, e: string) => ENTITIES[e] ?? (e.startsWith('#') && /^#\d+$/.test(e) ? String.fromCodePoint(Number(e.slice(1))) : m));
+  // escaped markup arrives as text after the first decode, so strip tags once more
+  const text = decoded.replace(/<[^>]*>/g, ' ').replace(/&(#?\w+);/g, (m, e: string) => ENTITIES[e] ?? m);
+  return unmojibake(text.replace(/\s+/g, ' ').trim()).slice(0, max);
+}
+
+/** Some feeds (Remote OK) hand out UTF-8 that was read as Latin-1 once too often: "QuÃ©" → "Qué". */
+function unmojibake(text: string): string {
+  if (!/[ÃÂð]/.test(text)) return text;
+  const fixed = Buffer.from(text, 'latin1').toString('utf8');
+  return fixed.includes('�') ? text : fixed;
+}
+
+const tag = (block: string, name: string): string => {
+  const m = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, 'i').exec(block);
+  return m ? m[1]!.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim() : '';
+};
+
+const blocks = (body: string, name: string): string[] => body.match(new RegExp(`<${name}[\\s>][\\s\\S]*?</${name}>`, 'gi')) ?? [];
+
+const isoOrNull = (value: unknown): string | null => {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const t = new Date(value).getTime();
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
+};
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
+const asRows = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null) : []);
+
+const CONTRACT = /\b(contract|freelance|part[- ]time|one[- ]time|project[- ]based|gig)\b/i;
+const kindOf = (...texts: string[]): GigKind => (CONTRACT.test(texts.join(' ')) ? 'contract' : 'job');
+
+/** We Work Remotely: `Company: Role` titles, the region/type in `<region>`/`<type>`. */
+export function parseWwr(body: string): RawGig[] {
+  return blocks(body, 'item').flatMap((item) => {
+    const raw = plain(tag(item, 'title'), 200);
+    const url = tag(item, 'link') || tag(item, 'guid');
+    if (!raw || !/^https?:\/\//.test(url)) return [];
+    const [company, ...rest] = raw.split(': ');
+    const title = rest.length ? rest.join(': ') : raw;
+    const description = plain(tag(item, 'description'));
+    return [{ extId: tag(item, 'guid') || url, title, company: rest.length ? company! : '', url, budget: '', summary: description, kind: kindOf(plain(tag(item, 'type')), title, description), postedAt: isoOrNull(tag(item, 'pubDate')) }];
+  });
+}
+
+/** r/forhire: only `[Hiring]` posts are requests for work; `[For Hire]` are other freelancers. */
+export function parseForhire(body: string): RawGig[] {
+  return blocks(body, 'entry').flatMap((entry) => {
+    const title = plain(tag(entry, 'title'), 200);
+    const link = /<link[^>]*href="([^"]+)"/i.exec(entry)?.[1];
+    if (!/^\[?\s*hiring/i.test(title) || !link) return [];
+    return [{ extId: tag(entry, 'id') || link, title: title.replace(/^\[?\s*hiring\s*\]?\s*:?\s*/i, ''), company: '', url: link.replace(/&amp;/g, '&'), budget: '', summary: plain(tag(entry, 'content')), kind: 'request' as const, postedAt: isoOrNull(tag(entry, 'updated')) }];
+  });
+}
+
+export function parseRemoteOk(body: string): RawGig[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    return [];
+  }
+  return asRows(data).flatMap((r) => {
+    const url = str(r['url']);
+    const title = plain(str(r['position']), 200);
+    if (!title || !/^https?:\/\//.test(url)) return [];
+    const min = Number(r['salary_min']);
+    const max = Number(r['salary_max']);
+    const description = plain(str(r['description']));
+    const tags = Array.isArray(r['tags']) ? (r['tags'] as unknown[]).map(str).join(' ') : '';
+    return [{ extId: str(r['id']) || url, title, company: plain(str(r['company']), 100), url, budget: min > 0 ? `$${min}${max > 0 ? `–${max}` : ''}/год` : '', summary: `${tags} ${description}`.trim().slice(0, 400), kind: kindOf(title, tags, description), postedAt: isoOrNull(r['date']) }];
+  });
+}
+
+export function parseRemotive(body: string): RawGig[] {
+  let data: unknown;
+  try {
+    data = (JSON.parse(body) as { jobs?: unknown }).jobs;
+  } catch {
+    return [];
+  }
+  return asRows(data).flatMap((r) => {
+    const url = str(r['url']);
+    const title = plain(str(r['title']), 200);
+    if (!title || !/^https?:\/\//.test(url)) return [];
+    return [{ extId: str(r['id']) || url, title, company: plain(str(r['company_name']), 100), url, budget: plain(str(r['salary']), 80), summary: plain(str(r['description'])), kind: kindOf(str(r['job_type']).replace('_', ' '), title), postedAt: isoOrNull(r['publication_date']) }];
+  });
+}
+
+export function parseJobicy(body: string): RawGig[] {
+  let data: unknown;
+  try {
+    data = (JSON.parse(body) as { jobs?: unknown }).jobs;
+  } catch {
+    return [];
+  }
+  return asRows(data).flatMap((r) => {
+    const url = str(r['url']);
+    const title = plain(str(r['jobTitle']), 200);
+    if (!title || !/^https?:\/\//.test(url)) return [];
+    const min = Number(r['annualSalaryMin'] ?? r['salaryMin']);
+    const max = Number(r['annualSalaryMax'] ?? r['salaryMax']);
+    const type = Array.isArray(r['jobType']) ? (r['jobType'] as unknown[]).map(str).join(' ') : str(r['jobType']);
+    return [{ extId: str(r['id']) || url, title, company: plain(str(r['companyName']), 100), url, budget: min > 0 ? `${min}${max > 0 ? `–${max}` : ''} ${str(r['salaryCurrency'])}`.trim() : '', summary: plain(str(r['jobExcerpt'])), kind: kindOf(type, title), postedAt: isoOrNull(r['pubDate']) }];
+  });
+}
+
+export function parseWorkingNomads(body: string): RawGig[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    return [];
+  }
+  return asRows(data).flatMap((r) => {
+    const url = str(r['url']);
+    const title = plain(str(r['title']), 200);
+    if (!title || !/^https?:\/\//.test(url)) return [];
+    return [{ extId: url, title, company: plain(str(r['company_name']), 100), url, budget: '', summary: `${str(r['tags'])} ${plain(str(r['description']))}`.trim().slice(0, 400), kind: kindOf(title, str(r['category_name'])), postedAt: isoOrNull(r['pub_date']) }];
+  });
+}
+
+export const GIG_SOURCES: readonly GigSource[] = [
+  { id: 'wwr-programming', label: 'We Work Remotely · код', url: 'https://weworkremotely.com/categories/remote-programming-jobs.rss', parse: parseWwr },
+  { id: 'wwr-design', label: 'We Work Remotely · дизайн', url: 'https://weworkremotely.com/categories/remote-design-jobs.rss', parse: parseWwr },
+  { id: 'remoteok', label: 'Remote OK', url: 'https://remoteok.com/api', parse: parseRemoteOk },
+  { id: 'remotive-dev', label: 'Remotive · код', url: 'https://remotive.com/api/remote-jobs?category=software-dev&limit=100', parse: parseRemotive },
+  { id: 'remotive-design', label: 'Remotive · дизайн', url: 'https://remotive.com/api/remote-jobs?category=design&limit=100', parse: parseRemotive },
+  { id: 'jobicy', label: 'Jobicy', url: 'https://jobicy.com/api/v2/remote-jobs?count=50', parse: parseJobicy },
+  { id: 'workingnomads', label: 'Working Nomads', url: 'https://www.workingnomads.com/api/exposed_jobs/', parse: parseWorkingNomads },
+  { id: 'reddit-forhire', label: 'Reddit r/forhire', url: 'https://www.reddit.com/r/forhire/new/.rss', parse: parseForhire },
+];
+
+/** What we sell: a listing that mentions these is worth a look. Weights: a hit in the title counts double. */
+const TOPICS: readonly RegExp[] = [
+  /\b(web ?site|web ?design(er)?|landing( page)?|web ?developer|front[- ]?end)\b/i,
+  /\b(wordpress|shopify|webflow|woocommerce|squarespace|wix)\b/i,
+  /\b(react|next\.?js|three\.?js|webgl|typescript|javascript|tailwind)\b/i,
+  /\b(ui\/?ux|figma|logo|brand(ing)?|identity|mockup)\b/i,
+  /\b(3d|blender|animation|motion)\b/i,
+  /\b(automation|scrap(er|ing)|web ?scraper|chat ?bot|telegram bot|discord bot|api integration|zapier|n8n)\b/i,
+  /\b(data (cleaning|entry)|spreadsheet|csv|crm)\b/i,
+];
+
+/** Senior positions want years of employment history; a freelancer's portfolio does not answer that. */
+const SENIOR = /\b(senior|sr\.?|staff|principal|lead|head of|director|manager|architect|vp)\b/i;
+
+/**
+ * How much a listing is worth a look: topics we sell (a hit in the title counts double), then a
+ * project/contract or a direct request weighs more than a job, a senior title weighs less.
+ * 0 = off-topic, hidden by default. A direct request ("[Hiring] …") always shows up.
+ */
+export function scoreGig(title: string, summary: string, kind: GigKind = 'job'): number {
+  let score = 0;
+  for (const topic of TOPICS) {
+    if (topic.test(title)) score += 2;
+    else if (topic.test(summary)) score += 1;
+  }
+  if (score > 0) {
+    if (kind === 'contract') score += 2;
+    if (kind === 'request') score += 3;
+    if (SENIOR.test(title)) score -= 1;
+  }
+  if (kind === 'request') score = Math.max(score, 1);
+  return Math.max(score, 0);
+}

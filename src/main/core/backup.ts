@@ -1,0 +1,157 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { z } from 'zod';
+import { BRAND, LEGACY_BACKUP_APPS } from '@shared/brand';
+import { DeskError } from '@shared/ipc';
+import type { Db } from '../db/connection';
+import { schemaVersions } from '../db/migrate';
+import type { AppPaths } from './context';
+import type { Logger } from './logger';
+
+/**
+ * Full backup = zip of a consistent DB snapshot (VACUUM INTO) + theme.json + persona.md + manifest.
+ * secrets.json is deliberately NOT included: it is encrypted for this Windows user only.
+ *
+ * Restore is two-phase because Windows cannot replace an open database file: the import stages
+ * `*.restore` files plus a marker; `applyPendingRestore()` swaps them in at the next start,
+ * before the database is opened. The previous database is kept as `desk.db.bak-<timestamp>`.
+ */
+export const BACKUP_APP = BRAND.name;
+
+const ManifestSchema = z.object({
+  app: z.enum([BACKUP_APP, ...LEGACY_BACKUP_APPS]),
+  format: z.literal(1),
+  version: z.string(),
+  createdAt: z.string(),
+  schema: z.record(z.string(), z.number().int()),
+});
+export type BackupManifest = z.infer<typeof ManifestSchema>;
+
+const SQLITE_HEADER = 'SQLite format 3\u0000';
+const RESTORE_MARKER = 'restore.json';
+const OPTIONAL_FILES = [
+  ['theme.json', 'themeFile'],
+  ['persona.md', 'personaFile'],
+] as const;
+
+export function createBackup(db: Db, paths: AppPaths, appVersion: string, now: Date): { bytes: Uint8Array; manifest: BackupManifest } {
+  const snapshot = join(paths.dataDir, `.backup-${now.getTime()}.db`);
+  try {
+    db.prepare('VACUUM INTO ?').run(snapshot);
+    const manifest: BackupManifest = { app: BACKUP_APP, format: 1, version: appVersion, createdAt: now.toISOString(), schema: schemaVersions(db) };
+    const files: Record<string, Uint8Array> = {
+      'manifest.json': strToU8(JSON.stringify(manifest, null, 2)),
+      'desk.db': new Uint8Array(readFileSync(snapshot)),
+    };
+    for (const [name, key] of OPTIONAL_FILES) {
+      if (existsSync(paths[key])) files[name] = new Uint8Array(readFileSync(paths[key]));
+    }
+    return { bytes: zipSync(files, { level: 6 }), manifest };
+  } finally {
+    rmSync(snapshot, { force: true });
+  }
+}
+
+const AUTO_KEEP = 7;
+const AUTO_NAME = /^auto-\d{4}-\d{2}-\d{2}\.zip$/;
+
+/**
+ * One backup per calendar day in `<data>/backups`, the last 7 kept. Cheap enough to run at every start
+ * and every few hours; returns the file written, or null when today's copy already exists.
+ */
+export function autoBackup(db: Db, paths: AppPaths, appVersion: string, now: Date, log: Logger): string | null {
+  const dir = join(paths.dataDir, 'backups');
+  const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const file = join(dir, `auto-${day}.zip`);
+  if (existsSync(file)) return null;
+  try {
+    mkdirSync(dir, { recursive: true });
+    const { bytes } = createBackup(db, paths, appVersion, now);
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, bytes);
+    renameSync(tmp, file);
+    const old = readdirSync(dir).filter((n) => AUTO_NAME.test(n)).sort().slice(0, -AUTO_KEEP);
+    for (const name of old) rmSync(join(dir, name), { force: true });
+    log.info(`auto backup written: ${file}`);
+    return file;
+  } catch (error) {
+    log.warn('auto backup failed', error);
+    return null;
+  }
+}
+
+export interface InspectedBackup {
+  manifest: BackupManifest;
+  schema: Record<string, number>;
+  files: Record<string, Uint8Array>;
+}
+
+/** Validates an archive: manifest, SQLite header, integrity check, schema not newer than this build. */
+export function inspectBackup(bytes: Uint8Array, knownSchema: Record<string, number>): InspectedBackup {
+  let files: Record<string, Uint8Array>;
+  try {
+    files = unzipSync(bytes);
+  } catch {
+    throw new DeskError('VALIDATION', 'not a zip archive');
+  }
+  const manifestRaw = files['manifest.json'];
+  const dbBytes = files['desk.db'];
+  if (!manifestRaw || !dbBytes) throw new DeskError('VALIDATION', 'archive is not an S3X backup');
+  let manifest: BackupManifest;
+  try {
+    manifest = ManifestSchema.parse(JSON.parse(strFromU8(manifestRaw)));
+  } catch {
+    throw new DeskError('VALIDATION', 'backup manifest is invalid');
+  }
+  if (strFromU8(dbBytes.subarray(0, 16)) !== SQLITE_HEADER) throw new DeskError('VALIDATION', 'backup does not contain an SQLite database');
+
+  const probe = new Database(Buffer.from(dbBytes));
+  try {
+    const integrity = probe.pragma('integrity_check', { simple: true });
+    if (integrity !== 'ok') throw new DeskError('VALIDATION', `database integrity check failed: ${String(integrity)}`);
+    const schema = schemaVersions(probe);
+    for (const [module, version] of Object.entries(schema)) {
+      const known = knownSchema[module];
+      if (known !== undefined && version > known) {
+        throw new DeskError('CONFLICT', `backup was made by a newer app version (${module} v${version} > v${known})`);
+      }
+    }
+    return { manifest, schema, files };
+  } finally {
+    probe.close();
+  }
+}
+
+export function stageRestore(paths: AppPaths, backup: InspectedBackup): void {
+  mkdirSync(paths.dataDir, { recursive: true });
+  writeFileSync(`${paths.dbFile}.restore`, backup.files['desk.db']!);
+  const staged: string[] = [];
+  for (const [name, key] of OPTIONAL_FILES) {
+    const content = backup.files[name];
+    if (!content) continue;
+    writeFileSync(`${paths[key]}.restore`, content);
+    staged.push(key);
+  }
+  writeFileSync(join(paths.dataDir, RESTORE_MARKER), JSON.stringify({ createdAt: backup.manifest.createdAt, staged }), 'utf8');
+}
+
+/** Called at startup before the database is opened. Returns true if a backup was restored. */
+export function applyPendingRestore(paths: AppPaths, log: Logger, now: Date = new Date()): boolean {
+  const marker = join(paths.dataDir, RESTORE_MARKER);
+  if (!existsSync(marker) || !existsSync(`${paths.dbFile}.restore`)) {
+    rmSync(marker, { force: true });
+    return false;
+  }
+  const stamp = now.toISOString().replace(/[:.]/g, '-');
+  if (existsSync(paths.dbFile)) renameSync(paths.dbFile, `${paths.dbFile}.bak-${stamp}`);
+  for (const suffix of ['-wal', '-shm']) rmSync(`${paths.dbFile}${suffix}`, { force: true });
+  renameSync(`${paths.dbFile}.restore`, paths.dbFile);
+  for (const [, key] of OPTIONAL_FILES) {
+    if (existsSync(`${paths[key]}.restore`)) renameSync(`${paths[key]}.restore`, paths[key]);
+  }
+  rmSync(marker, { force: true });
+  log.info(`backup restored; previous database kept as desk.db.bak-${stamp}`);
+  return true;
+}

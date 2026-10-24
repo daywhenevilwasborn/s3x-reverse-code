@@ -1,0 +1,118 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import Database from 'better-sqlite3';
+import { applyPendingRestore, autoBackup, inspectBackup } from '@main/core/backup';
+import { schemaVersions } from '@main/db/migrate';
+import { silentLogger } from '@main/core/logger';
+import { readDataDirOverride } from '@main/paths';
+import { createTestApp, type TestApp } from '@main/testing/harness';
+import { dashboardContract } from '@modules/dashboard/contract';
+import { leadsContract } from '@modules/leads/contract';
+import { settingsContract } from './contract';
+
+const ALL_BUT_SYSTEM = ['dashboard', 'leads', 'templates', 'projects', 'tasks', 'content', 'notes', 'signals', 'settings'];
+
+let app: TestApp;
+afterEach(() => app?.close());
+
+describe('settings module', () => {
+  it('updates sections with validation and never returns secret values', async () => {
+    app = createTestApp({ modules: ['settings'] });
+    const api = app.client(settingsContract);
+    const updated = await api.update({ section: 'outreach', patch: { limits: { email: 8 }, portfolioUrl: 'https://s3x.example/work' } });
+    expect(updated.outreach.limits).toMatchObject({ email: 8, facebook: 3 });
+    await expect(api.update({ section: 'feeds', patch: { webhookPort: 80 } })).rejects.toMatchObject({ code: 'VALIDATION' });
+    const status = await api.setSecret({ key: 'assistant.apiKey', value: 'sk-live-abcdef123456' });
+    expect(status['assistant.apiKey']).toBe(true);
+    expect(JSON.stringify(await api.secrets())).not.toContain('sk-live');
+    expect(readFileSync(app.paths.secretsFile, 'utf8')).not.toContain('sk-live-abcdef123456');
+  });
+
+  it('applies autostart through the platform when the switch changes', async () => {
+    app = createTestApp({ modules: ['settings'] });
+    await app.client(settingsContract).update({ section: 'app', patch: { autostart: true } });
+    expect(app.platform.autostart).toBe(true);
+  });
+
+  it('stores only known theme tokens with safe values', async () => {
+    app = createTestApp({ modules: ['settings'] });
+    const api = app.client(settingsContract);
+    const saved = await api.saveTheme({ tokens: { '--bg': '#0A0A0A', '--accent': 'red; background:url(x)', '--radius': '3px', '--evil': '#ffffff', '--font-size': '99px' } });
+    expect(saved).toEqual({ '--bg': '#0a0a0a', '--radius': '3px' });
+    expect(await api.theme()).toEqual(saved);
+    expect(await api.resetTheme()).toEqual({});
+  });
+
+  it('loads demo data for every module in one go and removes exactly it', async () => {
+    app = createTestApp({ modules: ALL_BUT_SYSTEM });
+    const api = app.client(settingsContract);
+    const own = await app.client(leadsContract).create({ name: 'Моя запись', channel: 'email' });
+    const { inserted } = await api.loadDemo();
+    expect(inserted).toBeGreaterThan(40);
+    await expect(api.loadDemo()).rejects.toMatchObject({ code: 'CONFLICT' });
+
+    const summary = await app.client(dashboardContract).summary();
+    expect(summary.counters.map((c) => c.id)).toEqual(expect.arrayContaining(['actions.pending', 'leads.toContact', 'leads.followUpsDue', 'tasks.open', 'signals.unread']));
+    expect(summary.counters.find((c) => c.id === 'leads.followUpsDue')?.value).toBeGreaterThan(0);
+    expect(summary.meters.find((m) => m.id === 'leads.facebook')).toMatchObject({ value: 1, max: 3 });
+    expect(summary.deadlines.length).toBeGreaterThan(5);
+    expect(summary.activity.length).toBeGreaterThan(10);
+
+    await api.removeDemo();
+    expect((await app.client(leadsContract).list()).items.map((l) => l.id)).toEqual([own.id]);
+    expect(await api.demoStatus()).toEqual({ loaded: false, records: 0 });
+  });
+
+  it('exports a zip backup that validates and restores at the next start', async () => {
+    app = createTestApp({ modules: ALL_BUT_SYSTEM });
+    const api = app.client(settingsContract);
+    await api.loadDemo();
+    await api.saveTheme({ tokens: { '--bg': '#010203' } });
+    const zip = join(app.paths.dataDir, 'backup.zip');
+    app.platform.nextSaveFile = zip;
+    const exported = await api.exportBackup();
+    expect(exported?.bytes).toBeGreaterThan(1000);
+
+    const known = Object.fromEntries(app.ctx.modules.map((m) => [m.id, m.migrations.length]));
+    const inspected = inspectBackup(new Uint8Array(readFileSync(zip)), known);
+    expect(inspected.manifest.schema).toMatchObject({ core: 2, leads: 3 });
+    expect(() => inspectBackup(new Uint8Array(readFileSync(zip)), { ...known, leads: 0 })).toThrow(/newer app version/);
+    expect(() => inspectBackup(new Uint8Array([1, 2, 3]), known)).toThrow(/zip/);
+
+    app.platform.nextOpenFiles = [zip];
+    expect(await api.importBackup()).toMatchObject({ staged: true });
+    // the in-memory test DB is not a file: emulate the next start on the data folder
+    expect(applyPendingRestore(app.paths, silentLogger)).toBe(true);
+    const restored = new Database(app.paths.dbFile, { readonly: true });
+    expect((restored.prepare('SELECT COUNT(*) AS n FROM leads').get() as { n: number }).n).toBe(14);
+    restored.close();
+    expect(readFileSync(app.paths.themeFile, 'utf8')).toContain('#010203');
+    expect(applyPendingRestore(app.paths, silentLogger)).toBe(false);
+  });
+
+  it('moves the data folder by copying a snapshot and recording location.json', async () => {
+    app = createTestApp({ modules: ['settings', 'leads'] });
+    await app.client(leadsContract).create({ name: 'Перенос', channel: 'email' });
+    const target = join(app.paths.dataDir, 'moved');
+    app.platform.nextFolder = target;
+    expect(await app.client(settingsContract).changeDataFolder()).toEqual({ path: target, copied: true });
+    expect(existsSync(join(target, 'desk.db'))).toBe(true);
+    expect(readDataDirOverride(app.paths.userData)).toBe(target);
+  });
+});
+
+describe('auto backup', () => {
+  it('writes one validated copy per day and keeps the last seven', () => {
+    app = createTestApp({ modules: ['settings'] });
+    const dir = join(app.paths.dataDir, 'backups');
+    const days = Array.from({ length: 9 }, (_, i) => new Date(2026, 9, 1 + i, 12));
+    for (const day of days) expect(autoBackup(app.ctx.db, app.paths, '0.1.0', day, silentLogger)).not.toBeNull();
+    expect(autoBackup(app.ctx.db, app.paths, '0.1.0', days[8]!, silentLogger)).toBeNull();
+    const names = readdirSync(dir).sort();
+    expect(names).toHaveLength(7);
+    expect(names[0]).toBe('auto-2026-10-03.zip');
+    const known = schemaVersions(app.ctx.db);
+    expect(inspectBackup(new Uint8Array(readFileSync(join(dir, names[6]!))), known).manifest.app).toBeTruthy();
+  });
+});

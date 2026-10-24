@@ -1,0 +1,150 @@
+/*
+ * S3X REVERSE design tokens.
+ * Every colour, font, size, spacing, radius and duration used by the UI is defined here and nowhere
+ * else. Settings → Тема overrides the hex colour and px size tokens at runtime (theme.json).
+ * Black and silver, 1px hairlines, light tracked uppercase titles, mono for data and logs.
+ */
+:root {
+  /* ---- base ---- */
+  --bg: #000000;
+  --bg-2: #020203;
+  --panel: #07080a;
+  --panel-2: #0c0d10;
+  --text: #e8ecf1;
+  --muted: #99a2ad;
+  --dim: #5c6572;
+  /* hairlines are the hair colour at two strengths: rgba(153,162,173,.2) / .45 by default */
+  --hair-color: #99a2ad;
+  --hair: color-mix(in srgb, var(--hair-color) 20%, transparent);
+  --hair2: color-mix(in srgb, var(--hair-color) 45%, transparent);
+  --hair-faint: color-mix(in srgb, var(--hair-color) 10%, transparent);
+
+  /* ---- the four simple fragments (archetypes) ---- */
+  --hush: #8c929c; /* quiet / waiting */
+  --pulse: #c2585f; /* muted metallic red: activity */
+  --frame: #5f8fc2; /* structure / scheduled */
+  --glitch: #9060cc; /* unknown / anomaly */
+  --glitch-text: #b79be6; /* anomaly text on black */
+
+  /* ---- status dots (notification palette) ---- */
+  --dot-new: #b0424a;
+  --dot-info: #9060cc;
+  --dot-neutral: #99a2ad;
+  --dot-ok: #5f9e88;
+
+  /* ---- module accents: tint only the active nav marker, the header rule and the focus ring ---- */
+  --accent-spade: #d9d4f2; /* ♠ silver / violet-white */
+  --accent-fleur: #c9a77c; /* ⚜ warm */
+  --accent-diamond: #6fb3ad; /* ⟡ cold blue-green */
+  --accent-ring: #8fa3b8; /* ○ steel */
+  --module-accent: var(--accent-spade);
+
+  /* ---- chrome (active nav item, primary button) ---- */
+  --chrome-1: #f4f7fa;
+  --chrome-2: #b8c2ce;
+  --chrome-3: #6c7784;
+  --on-chrome: #050607;
+
+  /* ---- semantic aliases (built only from the tokens above) ---- */
+  --line: var(--hair);
+  --line-strong: var(--hair2);
+  --accent: #c9d3df;
+  --warn: var(--glitch-text); /* attention / anomaly: violet, never a red HUD */
+  --error: var(--dot-new); /* real errors: the muted red dot */
+  --ok: var(--dot-ok);
+  --chrome-gradient: linear-gradient(180deg, var(--chrome-1) 0%, var(--chrome-2) 46%, var(--chrome-3) 54%, var(--chrome-2) 100%);
+  --chrome-rail: linear-gradient(180deg, var(--chrome-1), var(--chrome-3) 50%, var(--chrome-1));
+  --chrome-edge: linear-gradient(90deg, transparent, var(--chrome-2), transparent);
+  --hover: color-mix(in srgb, var(--text) 4%, transparent);
+  --active: color-mix(in srgb, var(--text) 8%, transparent);
+  --selection: color-mix(in srgb, var(--accent) 22%, transparent);
+  --warn-soft: color-mix(in srgb, var(--glitch) 14%, transparent);
+  --ok-soft: color-mix(in srgb, var(--ok) 14%, transparent);
+  --overlay: color-mix(in srgb, var(--bg) 82%, transparent);
+  --focus-ring: 0 0 0 1px var(--module-accent);
+  --rail: linear-gradient(180deg, transparent, var(--module-accent), transparent);
+
+  /* ---- typography ---- */
+  --font-ui: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  /* Helvetica Neue where installed; bundled Inter 200 keeps titles thin on Windows (Arial has no light weight) */
+  --font-title: 'Helvetica Neue', 'Inter', Helvetica, Arial, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --font-size: 13px;
+  --font-size-mono: 11.5px;
+  --font-size-sm: calc(var(--font-size) - 2px);
+  --font-size-xs: calc(var(--font-size) - 3px);
+  --font-size-lg: calc(var(--font-size) + 2px);
+  --font-size-xl: calc(var(--font-size) + 7px);
+  --font-size-xxl: calc(var(--font-size) + 17px);
+  --font-size-title: 21px;
+  --weight-title: 200;
+  --tracking-title: 0.3em;
+  --tracking-readout: 0.26em;
+  --line-height: 1.5;
+  --tracking-caps: 0.14em;
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-strong: 600;
+
+  /* ---- spacing (multiples of --space) ---- */
+  --space: 8px;
+  --space-1: calc(var(--space) * 0.5);
+  --space-2: var(--space);
+  --space-3: calc(var(--space) * 1.5);
+  --space-4: calc(var(--space) * 2);
+  --space-5: calc(var(--space) * 3);
+  --space-6: calc(var(--space) * 4);
+
+  /* ---- shape ---- */
+  --radius: 2px;
+  --radius-sm: 1px;
+  --border-width: 1px;
+  --bracket: 14px;
+
+  /* ---- layout ---- */
+  --titlebar-h: 46px;
+  --nav-w: 220px;
+  --statusbar-h: 28px;
+  --drawer-w: 480px;
+  --dock-w: 340px;
+  --control-h: 28px;
+  --row-h: 32px;
+
+  /* ---- motion ---- */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.16, 0.8, 0.32, 1);
+  --dur-fast: 90ms;
+  --dur: 160ms;
+  --dur-page: 380ms;
+  --dur-type: 420ms;
+}
+
+/* module accents (set on the shell for the active module) */
+[data-accent='spade'] {
+  --module-accent: var(--accent-spade);
+}
+[data-accent='fleur'] {
+  --module-accent: var(--accent-fleur);
+}
+[data-accent='diamond'] {
+  --module-accent: var(--accent-diamond);
+}
+[data-accent='ring'] {
+  --module-accent: var(--accent-ring);
+}
+
+:root[data-motion='reduced'] {
+  --dur-fast: 0ms;
+  --dur: 0ms;
+  --dur-page: 160ms;
+  --dur-type: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+    --dur-page: 160ms;
+    --dur-type: 0ms;
+  }
+}

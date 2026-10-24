@@ -1,0 +1,1 @@
+-- the finder keeps its tasks in memory and writes leads into the leads table; nothing of its own to store

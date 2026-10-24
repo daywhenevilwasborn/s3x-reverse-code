@@ -1,0 +1,15 @@
+import type { NavTarget } from './types';
+
+/** Events pushed from the main process to the renderer over the single `desk:event` channel. */
+export type DeskEvent =
+  | { type: 'data:changed'; namespace: string }
+  | { type: 'actions:changed'; pending: number }
+  | { type: 'signals:received'; count: number }
+  /** A real thing happened (a signal, a reply, a due follow-up, an executed action): the Summary sends a pulse. */
+  | { type: 'activity:added'; module: string; kind: string; refId: number | null; params: Record<string, string | number | boolean | null> }
+  | { type: 'nav:goto'; target: NavTarget }
+  | { type: 'window:state'; maximized: boolean }
+  | { type: 'theme:changed' }
+  | { type: 'app:notice'; tone: 'default' | 'ok' | 'warn'; text: string };
+
+export { DESK_EVENT_CHANNEL, DESK_INVOKE_CHANNEL } from './wire';

@@ -1,0 +1,82 @@
+import { toDayKey, type DayKey } from '@shared/dates';
+import type { LeadChannel, LeadStatus } from '@shared/domain';
+import type { AppContext } from '@main/core/context';
+import { hasTable } from '@main/db/util';
+import { implement } from '@main/ipc/router';
+import { defineModule } from '@main/module-types';
+import { bidsService } from '@modules/bids/main';
+import { gigsService } from '@modules/gigs/main';
+import { leadsService } from '@modules/leads/main';
+import { todayContract, type TodayData } from './contract';
+
+const daysBetween = (from: DayKey, to: DayKey): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
+/** Everything that wants an answer today, read from the other modules' tables. Each part is skipped if its module is off. */
+export function buildToday(ctx: AppContext): TodayData {
+  const today = toDayKey(ctx.clock.now());
+  const db = ctx.db;
+  const data: TodayData = {
+    date: today,
+    meters: [],
+    contactable: 0,
+    queued: 0,
+    followUps: [],
+    replies: [],
+    silentBids: [],
+    gigs: { fresh: 0, top: [] },
+    tasks: [],
+    pending: 0,
+  };
+
+  if (hasTable(db, 'leads')) {
+    const snap = leadsService(ctx).snapshot(today);
+    data.meters = snap.meters;
+    data.contactable = snap.contactable;
+    data.queued = snap.queued;
+    const due = db
+      .prepare(
+        "SELECT id, name, channel, next_followup_on AS due FROM leads WHERE status = 'sent' AND do_not_contact = 0 AND next_followup_on IS NOT NULL AND next_followup_on <= ? AND followups_sent < ? ORDER BY next_followup_on, id LIMIT 30",
+      )
+      .all(today, ctx.settings.section('outreach').followUpOffsets.length) as { id: number; name: string; channel: LeadChannel; due: DayKey }[];
+    data.followUps = due.map((r) => ({ id: r.id, name: r.name, channel: r.channel, dueOn: r.due, overdueDays: Math.max(0, daysBetween(r.due, today)) }));
+    const replies = db
+      .prepare("SELECT id, name, status, last_contact_on FROM leads WHERE status IN ('replied', 'call') ORDER BY updated_at DESC LIMIT 20")
+      .all() as { id: number; name: string; status: LeadStatus; last_contact_on: DayKey | null }[];
+    data.replies = replies.map((r) => ({ id: r.id, name: r.name, status: r.status, lastContactOn: r.last_contact_on }));
+  }
+
+  if (hasTable(db, 'bids')) {
+    data.silentBids = bidsService(ctx)
+      .silent(today)
+      .map((b) => ({ id: b.id, title: b.title, platform: b.platform, price: b.price, currency: b.currency, waitingDays: b.waitingDays ?? 0 }));
+  }
+
+  if (hasTable(db, 'gigs')) {
+    const gigs = gigsService(ctx);
+    data.gigs.fresh = gigs.freshCount();
+    data.gigs.top = gigs
+      .list({ status: 'new', everything: false, maxAgeDays: 3, sort: 'match', limit: 5 })
+      .map((g) => ({ id: g.id, title: g.title, source: g.source, budget: g.budget, score: g.score, url: g.url }));
+  }
+
+  if (hasTable(db, 'tasks')) {
+    data.tasks = (
+      db.prepare("SELECT id, title, due_on FROM tasks WHERE status = 'open' AND due_on IS NOT NULL AND due_on <= ? ORDER BY due_on, priority, id LIMIT 20").all(today) as {
+        id: number;
+        title: string;
+        due_on: DayKey | null;
+      }[]
+    ).map((t) => ({ id: t.id, title: t.title, dueOn: t.due_on }));
+  }
+
+  if (hasTable(db, 'pending_actions')) {
+    data.pending = (db.prepare("SELECT COUNT(*) AS n FROM pending_actions WHERE status = 'pending'").get() as { n: number }).n;
+  }
+  return data;
+}
+
+export default defineModule({
+  id: 'today',
+  migrations: [],
+  ipc: (ctx) => [implement(todayContract, { get: () => buildToday(ctx) })],
+});

@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "templates": [
+    {
+      "name": "Первый контакт · PL",
+      "purpose": "initial",
+      "language": "pl",
+      "channel": null,
+      "notes": "Нейтральное первое сообщение для локального бизнеса. Без обещаний результата.",
+      "variants": [
+        {
+          "label": "A",
+          "body": "Dzień dobry, {name}!\nProjektuję strony internetowe dla firm z branży {niche} w mieście {city}. Jeśli temat nowej lub odświeżonej strony jest u Was aktualny, mogę przesłać kilka przykładów i krótko opisać, jak wygląda współpraca.\nPortfolio: {portfolio_url}"
+        },
+        {
+          "label": "B",
+          "body": "Cześć, {name}!\nZajmuję się projektowaniem stron dla firm z branży {niche}. Czy zmiany na stronie są dla Was tematem na najbliższe miesiące? Jeśli tak, chętnie podeślę przykłady realizacji: {portfolio_url}"
+        },
+        {
+          "label": "C",
+          "body": "Dzień dobry!\nPiszę do {name}, bo pracuję z firmami z {city} przy stronach internetowych. Jeśli to w ogóle temat dla Was, prześlę krótką propozycję — bez zobowiązań.\nPrzykłady: {portfolio_url}"
+        }
+      ]
+    },
+    {
+      "name": "First contact · EN",
+      "purpose": "initial",
+      "language": "en",
+      "channel": null,
+      "notes": "Neutral first message in English.",
+      "variants": [
+        {
+          "label": "A",
+          "body": "Hi {name},\nI design websites for {niche} businesses in {city}. If a new or refreshed website is on your list, I'd be glad to share a few examples and explain how I work: {portfolio_url}"
+        },
+        {
+          "label": "B",
+          "body": "Hello {name}!\nI'm a web designer working with {niche} businesses. Would an update to your website be useful for you this season? A few examples of my work: {portfolio_url}"
+        }
+      ]
+    },
+    {
+      "name": "Follow-up · PL",
+      "purpose": "followup",
+      "language": "pl",
+      "channel": null,
+      "notes": "Короткое напоминание. После второго follow-up лид уходит на паузу.",
+      "variants": [
+        {
+          "label": "A",
+          "body": "Dzień dobry, {name}, wracam krótko do mojej wcześniejszej wiadomości o stronie internetowej. Jeśli temat jest nieaktualny, wystarczy krótka odpowiedź — nie będę więcej pisać."
+        },
+        {
+          "label": "B",
+          "body": "Cześć, {name}, przypominam się w sprawie strony. Gdyby pojawiła się potrzeba, przykłady są tutaj: {portfolio_url}. Miłego dnia!"
+        }
+      ]
+    }
+  ]
+}

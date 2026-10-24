@@ -1,0 +1,515 @@
+import { DeskError } from '@shared/ipc';
+import { nowIso } from '@main/core/clock';
+import type { AppContext } from '@main/core/context';
+import type { LeadCreate } from '../leads/contract';
+import { cityBox, findCity, NICHES, STATES, type FinderNiche } from './catalog';
+import type { FinderJob, FinderStart } from './contract';
+
+type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'events'>;
+
+const OVERPASS = 'https://overpass-api.de/api/interpreter';
+const UA_BOT = 'S3X-REVERSE research (public data; contact on request)';
+const UA_BROWSER = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125 Safari/537.36';
+const PAGE_LIMIT = 600_000;
+/** most homepages checked per (city, niche) */
+const SITE_CAP = 30;
+const PARALLEL = 6;
+const PAUSE_MS = 2_000;
+/** most web-search look-ups per (city, niche) and the pause after each */
+const SEARCH_CAP = 25;
+const SEARCH_PAUSE_MS = process.env['VITEST'] ? 0 : 2_500;
+const SEARCH_OFF_MS = 30 * 60_000;
+const NO_SITE = 'нет сайта в данных карты, по домену почты и в поиске (проверить вручную)';
+const NO_SITE_MAIL = 'нет сайта в данных карты и по домену почты (проверить вручную)';
+
+const CHAINS =
+  /\b(starbucks|dunkin|supercuts|great clips|sport clips|aspen dental|pearle|jiffy|midas|monro|firestone|petco|petsmart|panera|tim hortons|peet|caribou|jersey mike|subway|mcdonald|chick-fil|crumbl|nothing bundt|club pilates|orangetheory|planet fitness|anytime|lifetime|ymca|pure barre|yoga ?works|y7|corepower|f45|barry|solidcore|massage envy|european wax|drybar|regis|fantastic sams|smile direct|western union|coldwell|re\/max|remax|keller williams|century 21|compass|redfin|exp realty|berkshire hathaway|howard hanna|allstate|state farm|farmers insurance)\b/i;
+
+const BUILDERS: [string, RegExp][] = [
+  ['wix', /wixstatic|wix\.com|X-Wix/i],
+  ['squarespace', /squarespace/i],
+  ['weebly', /weebly/i],
+  ['godaddy', /godaddy|wsimg\.com|secureserver/i],
+  ['webflow', /webflow/i],
+  ['shopify', /cdn\.shopify|shopify/i],
+  ['wordpress', /wp-content|wp-includes/i],
+  ['duda', /dudaone|multiscreensite/i],
+  ['carrd', /carrd\.co/i],
+];
+const BOOKING =
+  /booksy|squareup\.com|square\.site|getporter|vagaro|acuity|calendly|fresha|mindbody|glossgenius|opentable|resy\.com|toasttab|tock|zenoti|schedulicity|simplybook|setmore|appointy|jane\.app|zocdoc|mangomint|boulevard|clover\.com|order\.online/i;
+const JUNK_MAIL = /(mystore|company\.com|yourdomain|domain\.com|youremail|sentry|wixpress|example|domain|email@|your@|name@|user@|@2x|\.png|\.jpg|\.webp|\.svg|godaddy|squarespace|wix\.com|schema\.org|cloudflare)/i;
+const FREE_MAIL = ['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'aol.com', 'proton.me', 'protonmail.com', 'me.com', 'comcast.net', 'live.com', 'msn.com', 'att.net', 'sbcglobal.net', 'verizon.net'];
+/** pages that mean "there is no real site here": parked, expired, hosting placeholder, builder error */
+const DEAD_PAGE =
+  /website expired|account has expired|connectyourdomain|lander_system|["'/]lander["']|domain (?:is )?for sale|buy this domain|this domain (?:may be|is) (?:for sale|parked)|defaultwebpage\.cgi|default web site page|account suspended|domain has expired|site not found/i;
+/** hand-made pages from the 90s */
+const LEGACY_GENERATOR = /<meta[^>]+name=["']generator["'][^>]+content=["'][^"']*(homestead|frontpage|netscape|dreamweaver|iweb)/i;
+
+/** The address of a business site guessed from an own-domain e-mail (map data often has the e-mail but not the website). */
+const PLACEHOLDER_HOST = /^(example|yourdomain|domain|email|test)\.|godaddy|squarespace|wix(press)?\.com|cloudflare|sentry/i;
+
+function siteFromMail(email: string): string {
+  const dom = (email.split('@')[1] ?? '').toLowerCase().replace(/^www\./, '');
+  if (!dom || FREE_MAIL.includes(dom) || PLACEHOLDER_HOST.test(dom) || !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(dom)) return '';
+  return `https://www.${dom}`;
+}
+
+
+/** directories, maps, socials and booking platforms: a search hit on these is never the business's own site */
+const NOT_OWN_SITE =
+  /(yelp|facebook|instagram|tripadvisor|mapquest|yellowpages|restaurantji|restaurantguru|chamberofcommerce|doordash|ubereats|grubhub|google|bing|yahoo|foursquare|linkedin|twitter|x\.com|tiktok|pinterest|youtube|opentable|wheree|placejoys|bbb\.org|manta|nextdoor|alignable|zomato|menupix|allmenus|seamless|postmates|toasttab|squareup|square\.site|linktr\.ee|wikipedia|reddit|patch\.com|eater|thumbtack|weddingwire|theknot|zola|etsy|groupon|clutch|zoominfo|birdeye|cylex|hotfrog|brownbook|citysearch|superpages|whitepages|apple\.com|booksy|vagaro|fresha|mindbody|classpass|expatexchange|snoflo|yelp\.|sites\.google|foodeist|waze|uber\.com|tock|resy|slicelife|beyondmenu|clover|toasttab|ezcater|cakeresume|indeed|glassdoor|ziprecruiter)/i;
+const NAME_STOPWORDS = new Set(['the', 'and', 'cafe', 'coffee', 'bakery', 'shop', 'studio', 'gallery', 'florist', 'flowers', 'yoga', 'pilates', 'house', 'company', 'inc', 'llc', 'co']);
+const normName = (s: string): string => s.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+
+/** Does the web address look like the business's own domain (its name in the host)? */
+function looksLikeOwnSite(url: string, name: string): boolean {
+  let host = '';
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return false;
+  }
+  if (NOT_OWN_SITE.test(host)) return false;
+  const label = normName(host.split('.').slice(0, -1).join(''));
+  const full = normName(name);
+  if (label.length < 4 || full.length < 3) return false;
+  if (label.includes(full) || (full.includes(label) && label.length >= 6)) return true;
+  const tokens = name.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 4 && !NAME_STOPWORDS.has(t));
+  return tokens.length > 0 && tokens.every((t) => label.includes(t)) ;
+}
+
+/** Looks for the business's own website with a plain web search (public results page, one polite request). */
+async function searchSite(http: Deps['http'], name: string, city: string): Promise<string> {
+  const q = new URLSearchParams({ q: `${name} ${city}` }).toString();
+  const response = await http(`https://html.duckduckgo.com/html/?${q}`, { headers: { 'user-agent': UA_BROWSER, 'accept-language': 'en-US,en;q=0.9' }, signal: AbortSignal.timeout(8_000) });
+  if (!response.ok) throw new Error(`search HTTP ${response.status}`);
+  const html = await response.text();
+  if (!html.includes('result__a')) throw new Error('search gave no results page');
+  for (const m of html.matchAll(/class="result__a"[^>]*href="([^"]+)"/g)) {
+    const raw = decode(m[1]!);
+    let target = raw;
+    try {
+      const u = new URL(raw, 'https://duckduckgo.com');
+      target = u.searchParams.get('uddg') ?? raw;
+    } catch {
+      continue;
+    }
+    if (/^https?:\/\//.test(target) && looksLikeOwnSite(target, name)) return target;
+  }
+  return '';
+}
+
+function isCertError(error: unknown): boolean {
+  const e = error as { code?: string; message?: string; cause?: { code?: string; message?: string } };
+  const text = `${e?.code ?? ''} ${e?.cause?.code ?? ''} ${e?.message ?? ''} ${e?.cause?.message ?? ''}`;
+  return /CERT|UNABLE_TO_VERIFY|SELF_SIGNED|certificate/i.test(text);
+}
+
+interface Place {
+  name: string;
+  website: string;
+  phone: string;
+  email: string;
+  instagram: string;
+  address: string;
+  /** the website was not in the map data: it is a guess from the e-mail domain */
+  guessed?: boolean;
+  /** a web search was made and found no own site */
+  searched?: boolean;
+}
+
+interface Signals {
+  https: boolean;
+  viewport: boolean;
+  builder: string;
+  copyrightYear: number | null;
+  booking: boolean;
+  emails: string[];
+  instagram: string;
+  bytes: number;
+  /** the page is a parked / expired / placeholder page, not a real site */
+  dead: boolean;
+  /** the secure address fails its certificate check */
+  certBroken: boolean;
+  /** neither the secure nor the plain address could be read */
+  unreadable: boolean;
+  legacy: boolean;
+}
+
+interface Scored extends Place {
+  score: number;
+  why: string[];
+}
+
+const tag = (tags: Record<string, string>, ...keys: string[]): string => {
+  for (const k of keys) {
+    const v = tags[k];
+    if (v) return v.trim();
+  }
+  return '';
+};
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const decode = (s: string): string =>
+  s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x?([0-9a-f]+);/gi, (m, n: string) => {
+    const code = m.startsWith('&#x') ? parseInt(n, 16) : parseInt(n, 10);
+    return Number.isFinite(code) ? String.fromCharCode(code) : m;
+  });
+
+function ownMail(addr: string, siteUrl: string): boolean {
+  const dom = addr.split('@')[1] ?? '';
+  const host = siteUrl.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]!.toLowerCase();
+  const base = host.split('.').slice(-2).join('.');
+  return FREE_MAIL.includes(dom) || dom.endsWith(base) || base.endsWith(dom);
+}
+
+async function readPage(http: Deps['http'], url: string): Promise<{ html: string; final: string }> {
+  const response = await http(url, { headers: { 'user-agent': UA_BROWSER, 'accept-language': 'en-US,en;q=0.9' }, signal: AbortSignal.timeout(12_000) });
+  const reader = response.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (reader && size < PAGE_LIMIT) {
+    const { done, value } = await reader.read();
+    if (done || !value) break;
+    chunks.push(value);
+    size += value.length;
+  }
+  void reader?.cancel().catch(() => undefined);
+  return { html: Buffer.concat(chunks).toString('utf8'), final: response.url || url };
+}
+
+/** Reads a public homepage (first ~600 KB) and notes what a web designer would care about. */
+async function analyze(http: Deps['http'], url: string): Promise<Signals> {
+  let certBroken = false;
+  let page: { html: string; final: string } | null;
+  try {
+    page = await readPage(http, url);
+  } catch (error) {
+    // a broken certificate is a finding, not a reason to drop the place: read the plain address instead
+    if (!isCertError(error) || !url.startsWith('https://')) throw error;
+    certBroken = true;
+    page = await readPage(http, url.replace(/^https:/, 'http:')).catch(() => null);
+  }
+  if (!page) {
+    return { https: false, viewport: true, builder: 'custom/unknown', copyrightYear: null, booking: false, emails: [], instagram: '', bytes: 0, dead: false, certBroken: true, unreadable: true, legacy: false };
+  }
+  const { html, final } = page;
+  // the plain address redirected to a working secure one: the problem is only the other spelling, not worth a pitch
+  if (certBroken && final.startsWith('https://')) certBroken = false;
+  const low = html.toLowerCase();
+  const builder = BUILDERS.find(([, re]) => re.test(html))?.[0] ?? 'custom/unknown';
+  const years = [...html.matchAll(/(?:©|&copy;|copyright)[^0-9<]{0,30}((?:19|20)\d{2})/gi)].map((m) => Number(m[1]));
+  const text = decode(html.replace(/<[^>]+>/g, ' '));
+  const candidates = [...[...html.matchAll(/mailto:([^"'?>\s]+)/gi)].map((m) => m[1]!), ...(text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) ?? [])];
+  const emails: string[] = [];
+  for (const raw of candidates) {
+    const m = raw.trim().toLowerCase().replace(/[.,;]+$/, '');
+    if (/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(m) && !/\d+\.\d+\.\d+@|@\d/.test(m) && !JUNK_MAIL.test(m) && !emails.includes(m)) emails.push(m);
+  }
+  const ig = [...html.matchAll(/instagram\.com\/([A-Za-z0-9_.]{2,30})/g)].map((m) => m[1]!).filter((h) => !['p', 'explore', 'reel', 'accounts', 'about', 'tv', 'stories'].includes(h.toLowerCase()));
+  const viewport = low.includes('name="viewport"') || low.includes("name='viewport'");
+  return {
+    https: final.startsWith('https://'),
+    viewport,
+    builder,
+    copyrightYear: years.length ? Math.max(...years) : null,
+    booking: BOOKING.test(html),
+    emails: emails.filter((m) => ownMail(m, final)).slice(0, 3),
+    instagram: ig[0] ?? '',
+    bytes: html.length,
+    // parked, expired and placeholder pages are small; a big page that merely mentions "domain for sale" (a widget, an artwork) is a real site
+    dead: html.length < 60_000 && DEAD_PAGE.test(html),
+    certBroken,
+    unreadable: false,
+    legacy: LEGACY_GENERATOR.test(html) || (!viewport && /<font[\s>]|<center>/i.test(html)),
+  };
+}
+
+/** How much a place needs a better site: the reasons are written for the lead's note. */
+function pitchScore(sig: Signals, niche: FinderNiche): { score: number; why: string[] } {
+  let score = 0;
+  const why: string[] = [];
+  if (sig.unreadable) return { score: 4, why: ['сайт не открывается (ошибка сертификата), проверить вручную'] };
+  if (sig.dead) (score += 6), why.push('сайт-заглушка: домен припаркован, просрочен или пустая страница хостинга');
+  if (sig.certBroken) (score += 3), why.push('сертификат HTTPS не работает');
+  if (!sig.viewport) (score += 3), why.push('нет мобильной версии');
+  if (!sig.https && !sig.certBroken) (score += 2), why.push('нет HTTPS');
+  if (sig.legacy) (score += 2), why.push('вёрстка 90-х (старый конструктор или таблицы)');
+  if (sig.copyrightYear && sig.copyrightYear <= 2022) (score += 2), why.push(`© ${sig.copyrightYear}`);
+  if (['wix', 'weebly', 'godaddy', 'duda'].includes(sig.builder)) (score += 2), why.push(`шаблонный конструктор (${sig.builder})`);
+  else if (sig.builder === 'squarespace') (score += 1), why.push('Squarespace-шаблон');
+  if (!sig.booking && niche.booking) (score += 1), why.push('нет онлайн-записи');
+  if (sig.bytes < 6000) (score += 1), why.push('почти пустая страница');
+  return { score, why };
+}
+
+async function inPool<T, R>(items: T[], size: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(size, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await work(items[i]!);
+      }
+    }),
+  );
+  return out;
+}
+
+interface JobState extends FinderJob {
+  request: FinderStart;
+  cancelled: boolean;
+  failedCells: number;
+}
+
+export class FinderService {
+  private jobs: JobState[] = [];
+  private seq = 0;
+  private working = false;
+  private searchFails = 0;
+  private searchOffUntil = 0;
+
+  constructor(
+    private readonly deps: Deps,
+    private readonly addLead: (input: LeadCreate) => void,
+  ) {}
+
+  list(): FinderJob[] {
+    return this.jobs.map(({ request: _request, cancelled: _cancelled, failedCells: _failed, ...job }) => job).reverse();
+  }
+
+  start(request: FinderStart): FinderJob {
+    const cities = request.cities.filter((key) => findCity(key));
+    const niches = request.niches.filter((id) => NICHES.some((n) => n.id === id));
+    if (cities.length === 0 || niches.length === 0) throw new DeskError('VALIDATION', 'finder.nothingToSearch');
+    const where = cities.length === 1 ? cities[0]! : `${cities.length} гор.`;
+    const what = niches.length === 1 ? NICHES.find((n) => n.id === niches[0])!.ru : `${niches.length} ниш`;
+    const job: JobState = {
+      id: ++this.seq,
+      label: `${where} · ${what}`,
+      status: 'queued',
+      cellsDone: 0,
+      cellsTotal: cities.length * niches.length,
+      current: '',
+      found: 0,
+      added: 0,
+      error: null,
+      startedAt: nowIso(this.deps.clock),
+      finishedAt: null,
+      request: { ...request, cities, niches },
+      cancelled: false,
+      failedCells: 0,
+    };
+    this.jobs.push(job);
+    this.changed();
+    void this.pump();
+    return this.list().find((j) => j.id === job.id)!;
+  }
+
+  cancel(id: number): void {
+    const job = this.jobs.find((j) => j.id === id);
+    if (!job || job.status === 'done' || job.status === 'cancelled' || job.status === 'error') return;
+    job.cancelled = true;
+    if (job.status === 'queued') this.finish(job, 'cancelled');
+  }
+
+  clear(): void {
+    this.jobs = this.jobs.filter((j) => j.status === 'queued' || j.status === 'running');
+    this.changed();
+  }
+
+  /** Leads per state, by the ", TX" suffix of the lead's city. */
+  coverage(): Record<string, number> {
+    const rows = this.deps.db.prepare(`SELECT city FROM leads WHERE city LIKE '%, __'`).all() as { city: string }[];
+    const out: Record<string, number> = {};
+    for (const { city } of rows) {
+      const code = city.slice(-2);
+      if (STATES.some((s) => s.code === code)) out[code] = (out[code] ?? 0) + 1;
+    }
+    return out;
+  }
+
+  private changed(): void {
+    this.deps.events.emit({ type: 'data:changed', namespace: 'finder' });
+  }
+
+  private finish(job: JobState, status: 'done' | 'cancelled' | 'error', error: string | null = null): void {
+    job.status = status;
+    job.error = error;
+    job.current = '';
+    job.finishedAt = nowIso(this.deps.clock);
+    this.changed();
+  }
+
+  /** Jobs run one after another, so the free map service is not hammered. */
+  private async pump(): Promise<void> {
+    if (this.working) return;
+    this.working = true;
+    try {
+      for (let job = this.jobs.find((j) => j.status === 'queued'); job; job = this.jobs.find((j) => j.status === 'queued')) {
+        await this.run(job);
+      }
+    } finally {
+      this.working = false;
+    }
+  }
+
+  private async run(job: JobState): Promise<void> {
+    job.status = 'running';
+    this.changed();
+    try {
+      for (const nicheId of job.request.niches) {
+        const niche = NICHES.find((n) => n.id === nicheId)!;
+        for (const key of job.request.cities) {
+          if (job.cancelled) return this.finish(job, 'cancelled');
+          job.current = `${key} · ${niche.ru}`;
+          this.changed();
+          try {
+            const top = await this.cell(key, niche, job.request.perCell);
+            job.found += top.length;
+            job.added += this.save(top, key, niche);
+          } catch (error) {
+            // one cell failing (network, busy map server) must not end the whole task
+            this.deps.log.warn(`lead finder: ${key} / ${niche.id} failed`, error);
+            job.failedCells += 1;
+            job.error = error instanceof Error ? error.message : String(error);
+          }
+          job.cellsDone += 1;
+          this.changed();
+          this.deps.events.emit({ type: 'data:changed', namespace: 'leads' });
+          if (job.cellsDone < job.cellsTotal) await sleep(PAUSE_MS);
+        }
+      }
+      if (job.failedCells >= job.cellsTotal) return this.finish(job, 'error', job.error);
+      this.finish(job, job.cancelled ? 'cancelled' : 'done', job.failedCells ? `ячеек не удалось: ${job.failedCells}` : null);
+    } catch (error) {
+      this.deps.log.warn('lead finder failed', error);
+      this.finish(job, 'error', error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private async overpass(key: string, niche: FinderNiche): Promise<Record<string, unknown>[]> {
+    const [s, w, n, e] = cityBox(findCity(key)!.city);
+    const body = niche.osm.map((f) => `node${f}(${s},${w},${n},${e});way${f}(${s},${w},${n},${e});`).join('');
+    const query = `[out:json][timeout:90];(${body});out center tags 400;`;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const response = await this.deps.http(OVERPASS, {
+          method: 'POST',
+          headers: { 'user-agent': UA_BOT, 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ data: query }).toString(),
+          signal: AbortSignal.timeout(120_000),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return ((await response.json()) as { elements?: Record<string, unknown>[] }).elements ?? [];
+      } catch (error) {
+        if (attempt === 3) throw error;
+        await sleep(8_000 * attempt);
+      }
+    }
+    return [];
+  }
+
+  /** The best places for one city and niche: public map data, then a polite look at each public homepage. */
+  private async cell(key: string, niche: FinderNiche, perCell: number): Promise<Scored[]> {
+    const elements = await this.overpass(key, niche);
+    const places = new Map<string, Place>();
+    for (const el of elements) {
+      const t = (el['tags'] ?? {}) as Record<string, string>;
+      const name = tag(t, 'name');
+      if (!name || CHAINS.test(name) || t['brand'] || t['brand:wikidata']) continue;
+      let website = tag(t, 'website', 'contact:website', 'url');
+      if (website && !/^https?:\/\//.test(website)) website = `http://${website}`;
+      const place: Place = {
+        name,
+        website,
+        phone: tag(t, 'phone', 'contact:phone'),
+        email: tag(t, 'email', 'contact:email'),
+        instagram: tag(t, 'contact:instagram', 'instagram').replace('https://www.instagram.com/', '').replace(/^\/+|\/+$/g, '').replace(/^@/, ''),
+        address: [tag(t, 'addr:housenumber'), tag(t, 'addr:street')].filter(Boolean).join(' '),
+      };
+      const have = places.get(name.toLowerCase());
+      if (!have || (!have.website && place.website)) places.set(name.toLowerCase(), place);
+    }
+    const all = [...places.values()];
+    // map data often lists an own-domain e-mail but no website: look at that domain before calling the place "without a site"
+    for (const p of all) {
+      const guess = !p.website && p.email ? siteFromMail(p.email) : '';
+      if (guess) (p.website = guess), (p.guessed = true);
+    }
+    // places with no site and no own-domain mail: ask a web search (a few at a time, politely)
+    const lookups = all.filter((p) => !p.website && (p.email || p.instagram)).slice(0, SEARCH_CAP);
+    await inPool(lookups, 2, async (p) => {
+      // after a few failures the search engine is blocking us: stop asking for a while instead of waiting on every place
+      if (Date.now() < this.searchOffUntil) return;
+      try {
+        const found = await searchSite(this.deps.http, p.name, findCity(key)!.city.name);
+        if (found) (p.website = found), (p.guessed = true);
+        p.searched = true;
+        this.searchFails = 0;
+      } catch (error) {
+        this.searchFails += 1;
+        if (this.searchFails >= 3) {
+          this.searchOffUntil = Date.now() + SEARCH_OFF_MS;
+          this.deps.log.warn('lead finder: web search blocked, pausing look-ups', error);
+        }
+        // the place stays "no site, not verified"
+      }
+      await sleep(SEARCH_PAUSE_MS);
+    });
+    const withSite = all.filter((p) => p.website).slice(0, SITE_CAP);
+    const scored = await inPool(withSite, PARALLEL, async (p): Promise<Scored | null> => {
+      const tries = p.guessed ? [p.website, p.website.replace('://www.', '://')] : [p.website];
+      for (const url of tries) {
+        try {
+          const sig = await analyze(this.deps.http, url);
+          const { score, why } = pitchScore(sig, niche);
+          return { ...p, website: url, email: p.email || sig.emails[0] || '', instagram: p.instagram || sig.instagram, score, why };
+        } catch {
+          // try the next spelling
+        }
+      }
+      return p.guessed ? { ...p, website: '', score: 5, why: [p.searched ? NO_SITE : NO_SITE_MAIL] } : null;
+    });
+    const noSite: Scored[] = all.filter((p) => !p.website && (p.instagram || p.email)).map((p) => ({ ...p, score: 5, why: [p.searched ? NO_SITE : 'нет сайта в данных карты (поиск недоступен, проверить вручную)'] }));
+    return [...scored.filter((r): r is Scored => r !== null), ...noSite]
+      .filter((r) => r.score >= 1 && (r.email || r.instagram))
+      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+      .slice(0, perCell);
+  }
+
+  /** Adds the new places as leads; ones we already know (same name and city, or the same site) are skipped. */
+  private save(places: Scored[], city: string, niche: FinderNiche): number {
+    const known = this.deps.db.prepare(`SELECT name, city, url FROM leads`).all() as { name: string; city: string; url: string }[];
+    const names = new Set(known.map((l) => `${l.name}|${l.city}`.toLowerCase()));
+    // the same site written with or without protocol, www or a trailing slash is one site
+    const siteKey = (u: string) => u.toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/\/+$/, '');
+    const urls = new Set(known.map((l) => siteKey(l.url)).filter(Boolean));
+    const today = nowIso(this.deps.clock).slice(0, 10);
+    let added = 0;
+    for (const p of places) {
+      const url = p.website || (p.instagram ? `https://instagram.com/${p.instagram}` : '');
+      const nameKey = `${p.name}|${city}`.toLowerCase();
+      if (names.has(nameKey) || (url && urls.has(siteKey(url)))) continue;
+      // remember what this batch has just added: OpenStreetMap often lists one business twice under slightly different names
+      names.add(nameKey);
+      if (url) urls.add(siteKey(url));
+      this.addLead({
+        name: p.name.slice(0, 200),
+        channel: p.email ? 'email' : 'instagram',
+        url,
+        contact: [p.email, p.instagram ? `instagram.com/${p.instagram}` : '', p.phone].filter(Boolean).join('  '),
+        niche: niche.lead,
+        city,
+        language: 'en',
+        status: 'new',
+        notes: `[finder ${today}] score ${p.score}: ${p.why.join('; ') || '—'}${p.address ? `\n${p.address}` : ''}`,
+      });
+      added += 1;
+    }
+    return added;
+  }
+}

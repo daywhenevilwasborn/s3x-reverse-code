@@ -1,0 +1,56 @@
+import { z } from 'zod';
+import { command, defineContract, mutation, NoInput, query } from '../ipc';
+import { zHttpUrl, zId } from '../schemas';
+import { ACTION_STATUSES, type ActivityEntry, type AppInfo, type JournalEntryDto, type PendingActionDto, type SearchHit } from '../types';
+
+/** Contracts served by the core (always on, not part of the module registry). */
+export const appContract = defineContract('app', {
+  info: query(NoInput).returns<AppInfo>(),
+  /** Ids of the modules active in the main process (registry order). */
+  modules: query(NoInput).returns<string[]>(),
+  search: query(z.object({ q: z.string().trim().min(1).max(200), limit: z.number().int().min(1).max(50).prefault(20) })).returns<SearchHit[]>(),
+});
+
+export const windowContract = defineContract('window', {
+  minimize: command(NoInput).returns<void>(),
+  toggleMaximize: command(NoInput).returns<boolean>(),
+  close: command(NoInput).returns<void>(),
+  state: query(NoInput).returns<{ maximized: boolean }>(),
+});
+
+export const shellContract = defineContract('shell', {
+  /** Opens an http(s) link in the default browser (checked again in main). */
+  openExternal: command(z.object({ url: zHttpUrl })).returns<void>(),
+  copyText: command(z.object({ text: z.string().max(50_000) })).returns<void>(),
+});
+
+export const actionsContract = defineContract('actions', {
+  list: query(
+    z
+      .object({
+        statuses: z.array(z.enum(ACTION_STATUSES)).max(5).optional(),
+        limit: z.number().int().min(1).max(500).prefault(100),
+      })
+      .prefault({}),
+  ).returns<PendingActionDto[]>(),
+  pendingCount: query(NoInput).returns<number>(),
+  /** The only way to execute a queued action: an explicit click in the UI. */
+  confirm: mutation(z.object({ id: zId })).returns<PendingActionDto>(),
+  reject: mutation(z.object({ id: zId })).returns<PendingActionDto>(),
+  clearFinished: mutation(NoInput).returns<number>(),
+  /** What the Eye did on its own (reversible internal changes), newest first. */
+  journal: query(z.object({ limit: z.number().int().min(1).max(500).prefault(100) }).prefault({})).returns<JournalEntryDto[]>(),
+  /** Reverses one journal entry; reachable only from the Undo button. */
+  undo: mutation(z.object({ id: zId })).returns<JournalEntryDto>(),
+});
+
+export const activityContract = defineContract('activity', {
+  list: query(
+    z
+      .object({
+        limit: z.number().int().min(1).max(200).prefault(50),
+        beforeId: zId.optional(),
+      })
+      .prefault({}),
+  ).returns<ActivityEntry[]>(),
+});

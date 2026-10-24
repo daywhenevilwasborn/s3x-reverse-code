@@ -1,0 +1,118 @@
+import { useEffect, useState } from 'react';
+import { windowContract } from '@shared/contracts/core';
+import { AUTONOMY_MAX } from '@shared/settings';
+import { ru } from '../i18n/ru';
+import { api } from '../lib/api';
+import { cx } from '../lib/cx';
+import { useApp } from '../store/app';
+import { useEye } from '../store/eye';
+import { useUi } from '../store/ui';
+import { Eye } from './Eye/Eye';
+import { Button } from './ui';
+
+const win = api(windowContract);
+const SIGNAL_FRESH_MS = 90_000;
+
+const pad2 = (n: number): string => String(n).padStart(2, '0');
+
+/** autonomy / provider / confirm — the instrument's spec lines (top-right). */
+function SpecLines() {
+  const autonomy = useApp((s) => s.settings?.reverse.autonomy ?? null);
+  const provider = useApp((s) => s.provider);
+  return (
+    <div className="spec" aria-label="spec">
+      <div>
+        {ru.reverse.spec.autonomy}
+        <em>{autonomy === null ? '—' : `${pad2(autonomy)} / ${pad2(AUTONOMY_MAX)}`}</em>
+      </div>
+      <div>
+        {ru.reverse.spec.provider}
+        <em className="truncate">{provider || '—'}</em>
+      </div>
+      <div>
+        {ru.reverse.spec.confirm}
+        <em>{ru.reverse.spec.outgoing}</em>
+      </div>
+    </div>
+  );
+}
+
+/** Frameless title bar: the Eye and the readout, the status line, spec lines, window controls. */
+export function Titlebar() {
+  const pending = useApp((s) => s.pending);
+  const contactable = useApp((s) => s.contactable);
+  const lastSignalAt = useApp((s) => s.lastSignalAt);
+  const maximized = useApp((s) => s.maximized);
+  const eyeState = useEye((s) => s.state);
+  const setPending = useUi((s) => s.setPending);
+  const setPalette = useUi((s) => s.setPalette);
+  const [, tick] = useState(0);
+
+  const fresh = Date.now() - lastSignalAt < SIGNAL_FRESH_MS;
+  useEffect(() => {
+    if (!fresh) return;
+    const t = setTimeout(() => tick((n) => n + 1), SIGNAL_FRESH_MS);
+    return () => clearTimeout(t);
+  }, [fresh, lastSignalAt]);
+
+  useEffect(() => {
+    void win.state().then((s) => useApp.getState().setMaximized(s.maximized)).catch(() => undefined);
+  }, []);
+
+  const status = fresh
+    ? ru.shell.statusSignal
+    : pending > 0
+      ? ru.shell.statusPending(pending)
+      : contactable > 0
+        ? ru.shell.statusLeads(contactable)
+        : ru.shell.statusNothing;
+
+  return (
+    <header className="titlebar" onDoubleClick={() => void win.toggleMaximize()}>
+      <div className="titlebar__brand">
+        <Eye size="header" title={ru.reverse.eye[eyeState]} />
+        <div className="readout">
+          <b>{ru.app.readout}</b>
+          <em>{ru.reverse.layer}</em>
+        </div>
+      </div>
+      <div className={cx('titlebar__status', fresh && 'titlebar__status--signal')}>
+        <span className="truncate">{status}</span>
+      </div>
+      <SpecLines />
+      <div className="titlebar__tools" onDoubleClick={(e) => e.stopPropagation()}>
+        {pending > 0 && (
+          <Button small variant="primary" onClick={() => setPending(true)}>
+            {ru.shell.pendingButton(pending)}
+          </Button>
+        )}
+        <Button small variant="ghost" onClick={() => setPalette(true)} title={ru.shell.shortcuts}>
+          {ru.shell.paletteButton}
+        </Button>
+      </div>
+      <div className="titlebar__window" onDoubleClick={(e) => e.stopPropagation()}>
+        <button type="button" className="winbtn" title={ru.shell.minimize} aria-label={ru.shell.minimize} onClick={() => void win.minimize()}>
+          <svg viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M1 5.5h8" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="winbtn"
+          title={maximized ? ru.shell.restore : ru.shell.maximize}
+          aria-label={maximized ? ru.shell.restore : ru.shell.maximize}
+          onClick={() => void win.toggleMaximize().then((m) => useApp.getState().setMaximized(m))}
+        >
+          <svg viewBox="0 0 10 10" aria-hidden="true">
+            {maximized ? <path d="M1.5 3.5h5v5h-5zM3.5 3.5v-2h5v5h-2" /> : <path d="M1.5 1.5h7v7h-7z" />}
+          </svg>
+        </button>
+        <button type="button" className="winbtn winbtn--close" title={ru.shell.closeWindow} aria-label={ru.shell.closeWindow} onClick={() => void win.close()}>
+          <svg viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" />
+          </svg>
+        </button>
+      </div>
+    </header>
+  );
+}

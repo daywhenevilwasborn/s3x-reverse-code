@@ -1,0 +1,74 @@
+import { z } from 'zod';
+import { toDayKey } from '@shared/dates';
+import { ru } from '@renderer/i18n/ru';
+import type { AppContext } from '@main/core/context';
+import { perContext } from '@main/core/per-context';
+import { migrationsFromFiles } from '@main/db/migrate';
+import { likePattern } from '@main/db/util';
+import { implement } from '@main/ipc/router';
+import { defineModule } from '@main/module-types';
+import { defineTool } from '@main/system/tool-types';
+import { BID_STATUSES, bidsContract } from './contract';
+import { BidsService } from './service';
+
+const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
+
+export const bidsService = perContext((ctx: AppContext) => new BidsService(ctx));
+
+export default defineModule({
+  id: 'bids',
+  migrations,
+
+  ipc: (ctx) => {
+    const svc = bidsService(ctx);
+    return [
+      implement(bidsContract, {
+        list: ({ statuses }) => svc.list(statuses),
+        summary: () => svc.summary(),
+        create: (input) => svc.create(input),
+        update: ({ id, patch }) => svc.update(id, patch),
+        remove: ({ id }) => svc.remove(id),
+      }),
+    ];
+  },
+
+  counters: (ctx) => {
+    const n = bidsService(ctx).silent().length;
+    return [{ id: 'bids.silent', module: 'bids', value: n, tone: n > 0 ? 'warn' : 'default', target: { screen: 'bids' } }];
+  },
+
+  deadlines: (ctx, from, to) =>
+    bidsService(ctx)
+      .list(['sent'])
+      .filter((b) => b.followUpOn !== null && b.followUpOn >= from && b.followUpOn <= to)
+      .map((b) => ({ module: 'bids', kind: 'followup' as const, id: b.id, title: b.title, due: b.followUpOn!, time: null, target: { screen: 'bids', id: b.id } })),
+
+  reminders: (ctx, now) => {
+    if (now.getHours() < ctx.settings.section('notifications').digestHour) return [];
+    const today = toDayKey(now);
+    const silent = bidsService(ctx).silent(today);
+    if (silent.length === 0) return [];
+    return [{ key: `bids:silent:${today}`, category: 'followUps' as const, ...ru.toasts.bidsSilent(silent.length), target: { screen: 'bids' } }];
+  },
+
+  search: (ctx, query, limit) => {
+    const rows = ctx.db
+      .prepare("SELECT id, title, platform, status FROM bids WHERE lower(title) LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT ?")
+      .all(likePattern(query), limit) as { id: number; title: string; platform: string; status: string }[];
+    return rows.map((r) => ({ module: 'bids', kind: 'bid', id: r.id, title: r.title, subtitle: `${r.platform} · ${ru.bids.statuses[r.status] ?? r.status}`, target: { screen: 'bids', id: r.id } }));
+  },
+
+  tools: () => [
+    defineTool({
+      name: 'list_bids',
+      recordType: 'bid',
+      description: 'Offers sent on freelance platforms (Useme, Fiverr…): title, price, days, status (sent/chosen/won/lost/withdrawn), when sent. Optional status filter.',
+      args: z.object({ status: z.enum([...BID_STATUSES, 'all']).default('all'), limit: z.number().int().min(1).max(30).default(15) }),
+      run: (args, t) =>
+        t.db.all(
+          `SELECT id, platform, title, client, price, currency, days, sent_on, status, followup_on FROM bids ${args.status === 'all' ? '' : 'WHERE status = ?'} ORDER BY sent_on DESC LIMIT ?`,
+          [...(args.status === 'all' ? [] : [args.status]), args.limit],
+        ),
+    }),
+  ],
+});

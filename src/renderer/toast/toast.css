@@ -1,0 +1,125 @@
+/* S3X Notify skin: card gradient #0c0c0e → #000, 1px hairline, 7px status dot with glow. */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: transparent;
+  font-family: 'Geist Mono', ui-monospace, Consolas, monospace;
+  overflow: hidden;
+  user-select: none;
+}
+
+.card {
+  box-sizing: border-box;
+  height: calc(100% - 8px);
+  margin: 4px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: linear-gradient(160deg, #0c0c0e 0%, #000000 100%);
+  border: 1px solid rgba(232, 236, 241, 0.14);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.02);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  transform: translateX(24px);
+  opacity: 0;
+  animation: slide-in 320ms cubic-bezier(0.16, 0.8, 0.32, 1) forwards;
+  cursor: pointer;
+}
+
+.card.leaving {
+  animation: slide-out 180ms ease-in forwards;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #99a2ad;
+  box-shadow: 0 0 8px 1px rgba(153, 162, 173, 0.7);
+  flex: none;
+}
+
+.dot[data-tone='new'] {
+  background: #b0424a;
+  box-shadow: 0 0 8px 1px rgba(176, 66, 74, 0.7);
+}
+
+.dot[data-tone='info'] {
+  background: #9060cc;
+  box-shadow: 0 0 8px 1px rgba(144, 96, 204, 0.7);
+}
+
+.dot[data-tone='neutral'] {
+  background: #99a2ad;
+  box-shadow: 0 0 8px 1px rgba(153, 162, 173, 0.7);
+}
+
+.dot[data-tone='ok'] {
+  background: #5f9e88;
+  box-shadow: 0 0 8px 1px rgba(95, 158, 136, 0.7);
+}
+
+.label {
+  color: #99a2ad;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.title {
+  color: #e8ecf1;
+  font-family: 'Geist Mono', 'Inter', system-ui, sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meta {
+  color: #99a2ad;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meta:empty {
+  display: none;
+}
+
+@keyframes slide-in {
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes slide-out {
+  from {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    animation-duration: 1ms;
+    transform: none;
+  }
+}

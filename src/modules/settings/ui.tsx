@@ -1,0 +1,787 @@
+import { useEffect, useState, type ComponentType } from 'react';
+import { shellContract } from '@shared/contracts/core';
+import { LEAD_CHANNELS } from '@shared/domain';
+import { DeskError } from '@shared/ipc';
+import { SECRET_KEYS, type SecretKey } from '@shared/secrets';
+import { ASSISTANT_PROVIDERS, type Settings, type SettingsSection } from '@shared/settings';
+import { THEME_COLOR_TOKENS, THEME_SIZE_TOKENS, type ThemeOverrides } from '@shared/theme';
+import { Badge, Button, ConfirmButton, Empty, Field, Input, NumberInput, Panel, ScreenHeader, Select, Textarea, Toggle } from '@renderer/components/ui';
+import { ru } from '@renderer/i18n/ru';
+import { api } from '@renderer/lib/api';
+import { cx } from '@renderer/lib/cx';
+import { errorText, issueText } from '@renderer/lib/errors';
+import { applyTheme, tokenValue } from '@renderer/lib/theme';
+import { useQuery } from '@renderer/lib/use-query';
+import { defineUi, type ScreenProps } from '@renderer/module-types';
+import { useApp } from '@renderer/store/app';
+import { useNav } from '@renderer/store/nav';
+import { notify } from '@renderer/store/ui';
+import { notesContract } from '@modules/notes/contract';
+import { systemContract } from '@modules/system/contract';
+import { settingsContract } from './contract';
+import { ZonePicker } from './ZonePicker';
+
+const settingsApi = api(settingsContract);
+const systemApi = api(systemContract);
+const notesApi = api(notesContract);
+const shell = api(shellContract);
+
+const SECTIONS = ['reverse', 'outreach', 'notifications', 'app', 'feeds', 'secrets', 'assistant', 'persona', 'theme', 'data', 'about'] as const;
+type Section = (typeof SECTIONS)[number];
+
+const attempt = (fn: () => Promise<unknown>) => void fn().catch((e: unknown) => notify(errorText(e), 'warn'));
+
+/** Local editable copy of one settings section with save + per-field errors. */
+function useSection<K extends SettingsSection>(section: K) {
+  const settings = useApp((s) => s.settings);
+  const [values, setValues] = useState<Settings[K] | null>(settings ? settings[section] : null);
+  const [dirty, setDirty] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!dirty && settings) setValues(settings[section]);
+  }, [settings, section, dirty]);
+
+  const set = <F extends keyof Settings[K]>(key: F, value: Settings[K][F]) => {
+    setValues((v) => (v ? { ...v, [key]: value } : v));
+    setDirty(true);
+  };
+
+  const save = async (override?: Partial<Settings[K]>) => {
+    if (!values) return;
+    try {
+      const next = await settingsApi.update({ section, patch: { ...values, ...override } as Record<string, unknown> });
+      useApp.getState().setSettings(next);
+      setDirty(false);
+      setErrors({});
+      notify(ru.common.saved, 'ok');
+    } catch (error) {
+      if (error instanceof DeskError && error.issues) {
+        const out: Record<string, string> = {};
+        for (const issue of error.issues) out[issue.path.replace(`${section}.`, '')] = issueText(issue);
+        setErrors(out);
+      }
+      notify(errorText(error), 'warn');
+    }
+  };
+
+  return { values, set, save, dirty, errors };
+}
+
+function SaveBar({ dirty, onSave }: { dirty: boolean; onSave: () => void }) {
+  return (
+    <div className="row">
+      <Button variant="primary" disabled={!dirty} onClick={onSave}>
+        {ru.common.save}
+      </Button>
+      {dirty && <span className="dim mono">&gt; {ru.common.unsaved}</span>}
+    </div>
+  );
+}
+
+function ReverseSection() {
+  const s = useSection('reverse');
+  if (!s.values) return null;
+  const v = s.values;
+  return (
+    <>
+      <Panel title={ru.settings.reverse.autonomy}>
+        <div className="stack stack--tight">
+          {ru.dock.autonomyLevels.map((text, level) => (
+            <label key={level} className="radiorow">
+              <input type="radio" name="autonomy" checked={v.autonomy === level} onChange={() => s.set('autonomy', level)} />
+              <span className="mono">{text}</span>
+            </label>
+          ))}
+          <div className="dim mono">&gt; {ru.dock.autonomyNote}</div>
+        </div>
+      </Panel>
+      <Field label={ru.settings.reverse.direction} hint={ru.universe.directionHint} error={s.errors['direction']}>
+        <Input mono value={v.direction} maxLength={120} onChange={(e) => s.set('direction', e.target.value)} />
+      </Field>
+      <Toggle checked={v.listView} onChange={(x) => s.set('listView', x)} label={ru.settings.reverse.listView} />
+      <Field label={ru.settings.reverse.vault} hint={ru.settings.reverse.vaultHint} error={s.errors['vaultPath']}>
+        <div className="row">
+          <Input mono value={v.vaultPath} placeholder="D:\\Obsidian\\vault" onChange={(e) => s.set('vaultPath', e.target.value)} />
+          <Button
+            small
+            onClick={() =>
+              attempt(async () => {
+                const picked = await notesApi.vaultChoose();
+                if (picked) await useApp.getState().reloadSettings();
+              })
+            }
+          >
+            {ru.vault.choose}
+          </Button>
+        </div>
+      </Field>
+      <ZonePicker
+        shared={v.vaultShared}
+        closed={v.vaultClosed}
+        system={v.vaultSystem}
+        onChange={(z) => {
+          s.set('vaultShared', z.shared);
+          s.set('vaultClosed', z.closed);
+          s.set('vaultSystem', z.system);
+        }}
+      />
+      <Panel title={ru.settings.reverse.siteTitle}>
+        <div className="stack">
+          <div className="dim mono">&gt; {ru.settings.reverse.siteIntro}</div>
+          <Field label={ru.settings.reverse.siteUrl} error={s.errors['siteUrl']}>
+            <Input mono value={v.siteUrl} placeholder="http://localhost:3000" onChange={(e) => s.set('siteUrl', e.target.value)} />
+          </Field>
+          <Field label={ru.settings.reverse.siteDir} hint={ru.settings.reverse.siteDirHint} error={s.errors['siteDir']}>
+            <Input mono value={v.siteDir} placeholder="D:\\s3x-website" onChange={(e) => s.set('siteDir', e.target.value)} />
+          </Field>
+        </div>
+      </Panel>
+      <SaveBar dirty={s.dirty} onSave={() => void s.save()} />
+    </>
+  );
+}
+
+function OutreachSection() {
+  const s = useSection('outreach');
+  const [offsets, setOffsets] = useState('');
+  useEffect(() => {
+    if (s.values && !s.dirty) setOffsets(s.values.followUpOffsets.join(', '));
+  }, [s.values, s.dirty]);
+  if (!s.values) return null;
+  const v = s.values;
+  return (
+    <>
+      <Panel title={ru.settings.outreach.limits}>
+        <div className="grid-3">
+          {LEAD_CHANNELS.map((ch) => (
+            <Field key={ch} label={ru.enums.leadChannel[ch]} error={s.errors[`limits.${ch}`]}>
+              <NumberInput value={v.limits[ch]} onChange={(n) => s.set('limits', { ...v.limits, [ch]: n ?? 0 })} />
+            </Field>
+          ))}
+        </div>
+        <div className="dim" style={{ marginTop: 'var(--space-2)' }}>
+          {ru.settings.outreach.limitsHint}
+        </div>
+      </Panel>
+      <div className="grid-3">
+        <Field label={ru.settings.outreach.offsets} hint={ru.settings.outreach.offsetsHint} error={s.errors['followUpOffsets']}>
+          <Input
+            mono
+            value={offsets}
+            onChange={(e) => {
+              setOffsets(e.target.value);
+              s.set(
+                'followUpOffsets',
+                e.target.value
+                  .split(/[,\s]+/)
+                  .filter(Boolean)
+                  .map(Number),
+              );
+            }}
+          />
+        </Field>
+        <Field label={ru.settings.outreach.replyWindow} error={s.errors['replyWindowDays']}>
+          <NumberInput value={v.replyWindowDays} onChange={(n) => s.set('replyWindowDays', n ?? 0)} />
+        </Field>
+        <Field label={ru.settings.outreach.cooldown} error={s.errors['cooldownDays']}>
+          <NumberInput value={v.cooldownDays} onChange={(n) => s.set('cooldownDays', n ?? 0)} />
+        </Field>
+      </div>
+      <Field label={ru.settings.outreach.portfolio} error={s.errors['portfolioUrl']}>
+        <Input mono placeholder="https://" value={v.portfolioUrl} onChange={(e) => s.set('portfolioUrl', e.target.value)} />
+      </Field>
+      <Field label={ru.settings.outreach.footer} error={s.errors['footer']}>
+        <Textarea rows={5} value={v.footer} onChange={(e) => s.set('footer', e.target.value)} />
+      </Field>
+      <div className="grid-2">
+        <Field label={ru.settings.outreach.senderEmail} error={s.errors['senderEmail']}>
+          <Input mono value={v.senderEmail} onChange={(e) => s.set('senderEmail', e.target.value)} />
+        </Field>
+        <Field label={ru.settings.outreach.heloHost} error={s.errors['heloHost']}>
+          <Input mono value={v.heloHost} onChange={(e) => s.set('heloHost', e.target.value)} />
+        </Field>
+      </div>
+      <SaveBar dirty={s.dirty} onSave={() => void s.save()} />
+    </>
+  );
+}
+
+function NotificationsSection() {
+  const s = useSection('notifications');
+  if (!s.values) return null;
+  const v = s.values;
+  return (
+    <>
+      <div className="stack">
+        <Toggle checked={v.enabled} onChange={(x) => s.set('enabled', x)} label={ru.settings.notifications.enabled} />
+        <Toggle checked={v.followUps} disabled={!v.enabled} onChange={(x) => s.set('followUps', x)} label={ru.settings.notifications.followUps} />
+        <Toggle checked={v.deadlines} disabled={!v.enabled} onChange={(x) => s.set('deadlines', x)} label={ru.settings.notifications.deadlines} />
+        <Toggle checked={v.tasks} disabled={!v.enabled} onChange={(x) => s.set('tasks', x)} label={ru.settings.notifications.tasks} />
+        <Toggle checked={v.signals} disabled={!v.enabled} onChange={(x) => s.set('signals', x)} label={ru.settings.notifications.signals} />
+      </div>
+      <div className="grid-2">
+        <Field label={ru.settings.notifications.digestHour} error={s.errors['digestHour']}>
+          <NumberInput value={v.digestHour} onChange={(n) => s.set('digestHour', n ?? 0)} />
+        </Field>
+        <Field label={ru.settings.notifications.deadlineDaysAhead} error={s.errors['deadlineDaysAhead']}>
+          <NumberInput value={v.deadlineDaysAhead} onChange={(n) => s.set('deadlineDaysAhead', n ?? 0)} />
+        </Field>
+      </div>
+      <SaveBar dirty={s.dirty} onSave={() => void s.save()} />
+    </>
+  );
+}
+
+function AppSection() {
+  const s = useSection('app');
+  const about = useQuery(() => settingsApi.about(), [], []);
+  if (!s.values) return null;
+  const v = s.values;
+  return (
+    <>
+      <div className="stack">
+        <Toggle checked={v.closeToTray} onChange={(x) => s.set('closeToTray', x)} label={ru.settings.app.closeToTray} />
+        <Toggle checked={v.startHidden} onChange={(x) => s.set('startHidden', x)} label={ru.settings.app.startHidden} />
+        <Toggle checked={v.autostart} onChange={(x) => s.set('autostart', x)} label={ru.settings.app.autostart} />
+        {about.data && !about.data.autostartSupported && <span className="dim mono">&gt; {ru.settings.app.autostartNote}</span>}
+        <Toggle checked={v.reducedMotion} onChange={(x) => s.set('reducedMotion', x)} label={ru.settings.app.reducedMotion} />
+        <Toggle
+          checked={v.llivelLink}
+          label={ru.settings.app.llivelLink}
+          onChange={(x) => {
+            // applied at once: the setting is saved and the app restarts with (or without) the port
+            void settingsApi
+              .update({ section: 'app', patch: { llivelLink: x } })
+              .then(() => settingsApi.relaunch())
+              .catch((e: unknown) => notify(errorText(e), 'warn'));
+          }}
+        />
+        <span className="dim mono">&gt; {ru.settings.app.llivelLinkNote}</span>
+      </div>
+      <SaveBar dirty={s.dirty} onSave={() => void s.save()} />
+    </>
+  );
+}
+
+function FeedsSection() {
+  const s = useSection('feeds');
+  const go = useNav((n) => n.go);
+  if (!s.values) return null;
+  const v = s.values;
+  return (
+    <>
+      <Panel title={ru.signals.feed}>
+        <div className="stack">
+          <Toggle checked={v.pollEnabled} onChange={(x) => s.set('pollEnabled', x)} label={ru.settings.feeds.pollEnabled} />
+          <Field label={ru.settings.feeds.pollInterval} error={s.errors['pollIntervalMin']}>
+            <NumberInput value={v.pollIntervalMin} onChange={(n) => s.set('pollIntervalMin', n ?? 0)} />
+          </Field>
+          <div className="dim mono">
+            &gt; {ru.settings.feeds.pollUrlNote} {v.pollOrigin && `· ${v.pollOrigin}`}
+          </div>
+        </div>
+      </Panel>
+      <Panel title={ru.signals.webhook}>
+        <div className="stack">
+          <Toggle checked={v.webhookEnabled} onChange={(x) => s.set('webhookEnabled', x)} label={ru.settings.feeds.webhookEnabled} />
+          <Field label={ru.settings.feeds.webhookPort} error={s.errors['webhookPort']}>
+            <NumberInput value={v.webhookPort} onChange={(n) => s.set('webhookPort', n ?? 0)} />
+          </Field>
+          <div className="dim mono">&gt; {ru.settings.feeds.webhookNote}</div>
+        </div>
+      </Panel>
+      <div className="row">
+        <SaveBar dirty={s.dirty} onSave={() => void s.save()} />
+        <Button onClick={() => go('settings', { tab: 'secrets' })}>{ru.settings.sections['secrets']}</Button>
+      </div>
+    </>
+  );
+}
+
+function randomSecret(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function SecretRow({ name, set }: { name: SecretKey; set: boolean }) {
+  const [value, setValue] = useState('');
+  const [generated, setGenerated] = useState(false);
+  const save = () =>
+    attempt(async () => {
+      await settingsApi.setSecret({ key: name, value });
+      setValue('');
+      setGenerated(false);
+      notify(ru.common.saved, 'ok');
+    });
+  return (
+    <div className="stack stack--tight">
+      <div className="row">
+        <span>{ru.settings.secrets.labels[name] ?? name}</span>
+        <Badge tone={set ? 'ok' : 'default'}>{set ? ru.common.isSet : ru.common.notSet}</Badge>
+        <span className="dim mono">{name}</span>
+      </div>
+      <div className="row">
+        <Input
+          mono
+          type={generated ? 'text' : 'password'}
+          autoComplete="off"
+          placeholder={ru.settings.secrets.placeholder}
+          value={value}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setGenerated(false);
+          }}
+          onKeyDown={(e) => e.key === 'Enter' && value && save()}
+        />
+        {name === 'webhook.secret' && (
+          <Button
+            small
+            onClick={() => {
+              setValue(randomSecret());
+              setGenerated(true);
+            }}
+          >
+            {ru.settings.secrets.generate}
+          </Button>
+        )}
+        {generated && (
+          <Button small onClick={() => attempt(() => shell.copyText({ text: value }).then(() => notify(ru.common.copied)))}>
+            {ru.common.copy}
+          </Button>
+        )}
+        <Button small variant="primary" disabled={!value} onClick={save}>
+          {ru.common.save}
+        </Button>
+        {set && (
+          <ConfirmButton onConfirm={() => attempt(() => settingsApi.clearSecret({ key: name }))}>
+            {ru.common.delete}
+          </ConfirmButton>
+        )}
+      </div>
+      {generated && <span className="warn mono">&gt; {ru.settings.secrets.generated}</span>}
+    </div>
+  );
+}
+
+function SecretsSection() {
+  const secrets = useQuery(() => settingsApi.secrets(), [], ['settings']);
+  if (!secrets.data) return null;
+  return (
+    <>
+      <div className="dim mono">&gt; {ru.settings.secrets.intro}</div>
+      {!secrets.data.available && <div className="warn mono">{ru.settings.secrets.unavailable}</div>}
+      {SECRET_KEYS.map((key) => (
+        <SecretRow key={key} name={key} set={secrets.data!.status[key]} />
+      ))}
+    </>
+  );
+}
+
+function AssistantSection() {
+  const s = useSection('assistant');
+  const tools = useQuery(() => systemApi.tools(), [], []);
+  const [test, setTest] = useState<string | null>(null);
+  if (!s.values) return null;
+  const v = s.values;
+  const runTest = async () => {
+    setTest(ru.common.loading);
+    const result = await systemApi.testProvider();
+    setTest(result.ok ? ru.settings.assistant.testOk(result.ms, result.model) : ru.settings.assistant.testFail(result.error ?? ''));
+  };
+  return (
+    <>
+      <Field label={ru.settings.assistant.provider}>
+        <Select value={v.provider} options={ASSISTANT_PROVIDERS.map((p) => ({ value: p, label: ru.settings.assistant.providers[p] ?? p }))} onChange={(p) => s.set('provider', p)} />
+      </Field>
+      {v.provider === 'openai-compatible' && (
+        <>
+          <div className="grid-2">
+            <Field label={ru.settings.assistant.baseUrl} hint={ru.settings.assistant.baseUrlHint} error={s.errors['baseUrl']}>
+              <Input mono value={v.baseUrl} onChange={(e) => s.set('baseUrl', e.target.value)} />
+            </Field>
+            <Field label={ru.settings.assistant.model} error={s.errors['model']}>
+              <Input mono value={v.model} onChange={(e) => s.set('model', e.target.value)} />
+            </Field>
+          </div>
+          <div className="dim mono">&gt; {ru.settings.assistant.keyNote}</div>
+          <div className="warn mono">&gt; {ru.settings.assistant.privacy}</div>
+        </>
+      )}
+      <div className="grid-3">
+        <Field label={ru.settings.assistant.temperature} error={s.errors['temperature']}>
+          <NumberInput value={v.temperature} onChange={(n) => s.set('temperature', n ?? 0)} />
+        </Field>
+        <Field label={ru.settings.assistant.maxSteps} error={s.errors['maxSteps']}>
+          <NumberInput value={v.maxSteps} onChange={(n) => s.set('maxSteps', n ?? 1)} />
+        </Field>
+        <Field label={ru.settings.assistant.toolBudget} error={s.errors['toolResultBudget']}>
+          <NumberInput value={v.toolResultBudget} onChange={(n) => s.set('toolResultBudget', n ?? 0)} />
+        </Field>
+        <Field label={ru.settings.assistant.history} error={s.errors['historyMessages']}>
+          <NumberInput value={v.historyMessages} onChange={(n) => s.set('historyMessages', n ?? 2)} />
+        </Field>
+        <Field label={ru.settings.assistant.timeout} error={s.errors['requestTimeoutSec']}>
+          <NumberInput value={v.requestTimeoutSec} onChange={(n) => s.set('requestTimeoutSec', n ?? 5)} />
+        </Field>
+      </div>
+      <div className="row">
+        <SaveBar dirty={s.dirty} onSave={() => void s.save()} />
+        <Button onClick={() => void runTest()} disabled={s.dirty}>
+          {ru.settings.assistant.test}
+        </Button>
+        {test && <span className="mono">{test}</span>}
+      </div>
+      <Panel title={ru.system.tabs['tools']}>
+        <div className="dim mono" style={{ marginBottom: 'var(--space-2)' }}>
+          &gt; {ru.system.toolsIntro}
+        </div>
+        {(tools.data ?? []).map((t) => (
+          <div key={t.name} className="mono" style={{ fontSize: 'var(--font-size-sm)' }}>
+            {t.name} <span className="dim">· {t.recordType}</span>
+          </div>
+        ))}
+      </Panel>
+    </>
+  );
+}
+
+function PersonaSection() {
+  const persona = useQuery(() => systemApi.persona(), [], ['system']);
+  const [text, setText] = useState('');
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => {
+    if (persona.data && !dirty) setText(persona.data.text);
+  }, [persona.data, dirty]);
+  if (!persona.data) return null;
+  return (
+    <>
+      <div className="row">
+        <span className="dim mono">&gt; {ru.settings.persona.intro}</span>
+        <Badge tone={persona.data.isDefault ? 'default' : 'accent'}>{persona.data.isDefault ? ru.settings.persona.isDefault : ru.settings.persona.modified}</Badge>
+      </div>
+      <div className="dim mono selectable">{persona.data.path}</div>
+      <Textarea
+        className="persona-editor"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          setDirty(true);
+        }}
+      />
+      <div className="row">
+        <Button
+          variant="primary"
+          disabled={!dirty}
+          onClick={() =>
+            attempt(async () => {
+              await systemApi.savePersona({ text });
+              setDirty(false);
+              notify(ru.common.saved, 'ok');
+            })
+          }
+        >
+          {ru.common.save}
+        </Button>
+        <ConfirmButton
+          small={false}
+          onConfirm={() =>
+            attempt(async () => {
+              await systemApi.resetPersona();
+              setDirty(false);
+            })
+          }
+        >
+          {ru.settings.persona.reset}
+        </ConfirmButton>
+        <span className="dim mono">{ru.system.evalHint}</span>
+      </div>
+    </>
+  );
+}
+
+const ALL_TOKENS = [...THEME_COLOR_TOKENS, ...(Object.keys(THEME_SIZE_TOKENS) as (keyof typeof THEME_SIZE_TOKENS)[])];
+
+function ThemeSection() {
+  const saved = useQuery(() => settingsApi.theme(), [], ['settings']);
+  const [draft, setDraft] = useState<ThemeOverrides>({});
+  const [values, setValues] = useState<Record<string, string>>({});
+
+  const readValues = () => setValues(Object.fromEntries(ALL_TOKENS.map((t) => [t, tokenValue(t)])));
+
+  useEffect(() => {
+    if (!saved.data) return;
+    setDraft(saved.data);
+    applyTheme(saved.data);
+    readValues();
+  }, [saved.data]);
+
+  const update = (name: string, value: string) => {
+    const next = { ...draft, [name]: value };
+    setDraft(next);
+    applyTheme(next);
+    setValues((v) => ({ ...v, [name]: value }));
+  };
+
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved.data ?? {});
+  return (
+    <>
+      <div className="dim mono">&gt; {ru.settings.theme.intro}</div>
+      <Panel title={ru.settings.theme.colors}>
+        <div className="token-grid">
+          {THEME_COLOR_TOKENS.map((t) => (
+            <label key={t} className="token">
+              <input type="color" value={/^#[0-9a-f]{6}$/i.test(values[t] ?? '') ? values[t] : '#000000'} onChange={(e) => update(t, e.target.value)} />
+              <span className="stack stack--tight" style={{ gap: 0 }}>
+                <span className="token__name">{ru.settings.theme.tokens[t] ?? t}</span>
+                <span className="token__var">{t}</span>
+              </span>
+              <Input mono value={values[t] ?? ''} onChange={(e) => setValues((v) => ({ ...v, [t]: e.target.value }))} onBlur={(e) => /^#[0-9a-f]{6}$/i.test(e.target.value) && update(t, e.target.value.toLowerCase())} />
+            </label>
+          ))}
+        </div>
+      </Panel>
+      <Panel title={ru.settings.theme.sizes}>
+        <div className="token-grid">
+          {(Object.keys(THEME_SIZE_TOKENS) as (keyof typeof THEME_SIZE_TOKENS)[]).map((t) => (
+            <label key={t} className="token">
+              <span className="token__var">{ru.settings.theme.px}</span>
+              <span className="stack stack--tight" style={{ gap: 0 }}>
+                <span className="token__name">{ru.settings.theme.tokens[t] ?? t}</span>
+                <span className="token__var">
+                  {t} · {THEME_SIZE_TOKENS[t].min}–{THEME_SIZE_TOKENS[t].max}
+                </span>
+              </span>
+              <NumberInput
+                value={Number.parseFloat(values[t] ?? '') || null}
+                onChange={(n) => {
+                  const range = THEME_SIZE_TOKENS[t];
+                  if (n !== null && n >= range.min && n <= range.max) update(t, `${n}px`);
+                }}
+              />
+            </label>
+          ))}
+        </div>
+      </Panel>
+      <div className="row">
+        <Button variant="primary" disabled={!dirty} onClick={() => attempt(() => settingsApi.saveTheme({ tokens: draft as Record<string, string> }).then(() => notify(ru.common.saved, 'ok')))}>
+          {ru.settings.theme.save}
+        </Button>
+        <Button
+          disabled={!dirty}
+          onClick={() => {
+            const base = saved.data ?? {};
+            setDraft(base);
+            applyTheme(base);
+            readValues();
+          }}
+        >
+          {ru.settings.theme.revert}
+        </Button>
+        <ConfirmButton small={false} onConfirm={() => attempt(() => settingsApi.resetTheme().then(() => readValues()))}>
+          {ru.settings.theme.reset}
+        </ConfirmButton>
+      </div>
+    </>
+  );
+}
+
+function DataSection() {
+  const folder = useQuery(() => settingsApi.dataFolder(), [], ['settings']);
+  const demo = useQuery(() => settingsApi.demoStatus(), [], ['*']);
+  const restartRequired = useApp((s) => s.restartRequired);
+  const requireRestart = () => useApp.getState().requireRestart();
+  return (
+    <>
+      <Panel title={ru.settings.data.folder}>
+        {folder.data && (
+          <div className="stack">
+            <div className="row">
+              <span className="mono selectable">{folder.data.path}</span>
+              <Badge>{folder.data.custom ? ru.settings.data.custom : ru.settings.data.byDefault}</Badge>
+            </div>
+            <div className="row">
+              <Button onClick={() => attempt(() => settingsApi.openDataFolder())}>{ru.settings.data.open}</Button>
+              <Button
+                onClick={() =>
+                  attempt(async () => {
+                    const moved = await settingsApi.changeDataFolder();
+                    if (!moved) return;
+                    notify(ru.settings.data.moved(moved.path, moved.copied), 'ok');
+                    requireRestart();
+                  })
+                }
+              >
+                {ru.settings.data.move}
+              </Button>
+              {folder.data.custom && (
+                <Button
+                  onClick={() =>
+                    attempt(async () => {
+                      await settingsApi.resetDataFolder();
+                      requireRestart();
+                    })
+                  }
+                >
+                  {ru.settings.data.resetFolder}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </Panel>
+      <Panel title={ru.settings.data.backup}>
+        <div className="stack">
+          <div className="dim mono">&gt; {ru.settings.data.backupNote}</div>
+          <div className="row">
+            <Button
+              onClick={() =>
+                attempt(async () => {
+                  const result = await settingsApi.exportBackup();
+                  if (result) notify(ru.settings.data.exported(result.path), 'ok');
+                })
+              }
+            >
+              {ru.settings.data.exportBackup}
+            </Button>
+            <Button
+              onClick={() =>
+                attempt(async () => {
+                  const result = await settingsApi.importBackup();
+                  if (!result) return;
+                  notify(ru.settings.data.restoreStaged, 'ok');
+                  requireRestart();
+                })
+              }
+            >
+              {ru.settings.data.importBackup}
+            </Button>
+          </div>
+        </div>
+      </Panel>
+      <Panel title={ru.settings.data.demo}>
+        {demo.data && (
+          <div className="row">
+            <span className="mono">{ru.settings.data.demoState(demo.data.loaded, demo.data.records)}</span>
+            {!demo.data.loaded ? (
+              <Button variant="primary" onClick={() => attempt(async () => notify(ru.settings.data.demoLoaded((await settingsApi.loadDemo()).inserted), 'ok'))}>
+                {ru.settings.data.loadDemo}
+              </Button>
+            ) : (
+              <ConfirmButton small={false} onConfirm={() => attempt(async () => notify(ru.settings.data.demoRemoved((await settingsApi.removeDemo()).removed)))}>
+                {ru.settings.data.removeDemo}
+              </ConfirmButton>
+            )}
+          </div>
+        )}
+      </Panel>
+      {restartRequired && (
+        <div className="row">
+          <span className="warn mono">{ru.settings.data.restartNeeded}</span>
+          <Button variant="primary" onClick={() => attempt(() => settingsApi.relaunch())}>
+            {ru.shell.restart}
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function AboutSection() {
+  const about = useQuery(() => settingsApi.about(), [], []);
+  const a = about.data;
+  if (!a) return <Empty>{ru.common.loading}</Empty>;
+  return (
+    <>
+      <div className="kv">
+        <span>{ru.settings.about.version}</span>
+        <span>
+          {a.name} {a.version}
+        </span>
+        <span>{ru.settings.about.electron}</span>
+        <span>{a.electron}</span>
+        <span>{ru.settings.about.chrome}</span>
+        <span>{a.chrome}</span>
+        <span>{ru.settings.about.node}</span>
+        <span>{a.node}</span>
+        <span>{ru.settings.about.platform}</span>
+        <span>
+          {a.platform} · {a.arch}
+        </span>
+        <span>{ru.settings.about.dataDir}</span>
+        <span>{a.dataDir}</span>
+        <span>{ru.settings.about.dbFile}</span>
+        <span>{a.dbFile}</span>
+        <span>{ru.settings.about.logFile}</span>
+        <span>{a.logFile}</span>
+        <span>{ru.settings.about.modules}</span>
+        <span>{a.modules.map((m) => `${m}${a.schema[m] ? `@${a.schema[m]}` : ''}`).join(' · ')}</span>
+      </div>
+      <Panel>
+        {ru.settings.about.principles.map((p) => (
+          <div key={p} className="logline">
+            <span className="logline__text">&gt; {p}</span>
+          </div>
+        ))}
+      </Panel>
+    </>
+  );
+}
+
+const RENDER: Record<Section, ComponentType> = {
+  reverse: ReverseSection,
+  outreach: OutreachSection,
+  notifications: NotificationsSection,
+  app: AppSection,
+  feeds: FeedsSection,
+  secrets: SecretsSection,
+  assistant: AssistantSection,
+  persona: PersonaSection,
+  theme: ThemeSection,
+  data: DataSection,
+  about: AboutSection,
+};
+
+function SettingsScreen({ params }: ScreenProps) {
+  const [section, setSection] = useState<Section>('reverse');
+  const modules = useApp((s) => s.modules);
+  useEffect(() => {
+    if (params.tab && (SECTIONS as readonly string[]).includes(params.tab)) setSection(params.tab as Section);
+  }, [params.nonce, params.tab]);
+  const visible = SECTIONS.filter((s) => (s === 'persona' || s === 'assistant' ? modules.includes('system') : true));
+  const Body = RENDER[section];
+  return (
+    <div className="screen">
+      <ScreenHeader title={ru.settings.title} />
+      <div className="screen__body screen__body--flush">
+        <div className="settings">
+          <nav className="settings__nav">
+            {visible.map((s) => (
+              <button key={s} type="button" className={cx('settings__item', s === section && 'settings__item--active')} onClick={() => setSection(s)}>
+                {ru.settings.sections[s]}
+              </button>
+            ))}
+          </nav>
+          <div className="settings__main">
+            <div className="settings__section">
+              <h2 style={{ fontSize: 'var(--font-size-lg)' }}>{ru.settings.sections[section]}</h2>
+              <Body />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default defineUi({
+  id: 'settings',
+  title: ru.nav.settings,
+  sigil: 'spade',
+  Screen: SettingsScreen,
+  commands: () => [
+    { id: 'settings:theme', title: ru.palette.theme, keywords: 'theme цвет', run: () => useNav.getState().go('settings', { tab: 'theme' }) },
+    { id: 'settings:demo', title: ru.palette.demo, keywords: 'demo данные', run: () => useNav.getState().go('settings', { tab: 'data' }) },
+  ],
+});

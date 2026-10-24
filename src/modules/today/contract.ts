@@ -1,0 +1,25 @@
+import type { DayKey } from '@shared/dates';
+import type { LeadChannel, LeadStatus } from '@shared/domain';
+import { defineContract, NoInput, query } from '@shared/ipc';
+import type { OutreachMeter } from '@shared/types';
+
+export interface TodayData {
+  date: DayKey;
+  /** what may still go out today within the limits, per channel */
+  meters: OutreachMeter[];
+  contactable: number;
+  queued: number;
+  followUps: { id: number; name: string; channel: LeadChannel; dueOn: DayKey; overdueDays: number }[];
+  /** leads that answered: the ball is on our side */
+  replies: { id: number; name: string; status: LeadStatus; lastContactOn: DayKey | null }[];
+  /** offers on freelance platforms that have been waiting too long */
+  silentBids: { id: number; title: string; platform: string; price: number; currency: string; waitingDays: number }[];
+  gigs: { fresh: number; top: { id: number; title: string; source: string; budget: string; score: number; url: string }[] };
+  tasks: { id: number; title: string; dueOn: DayKey | null }[];
+  /** actions of the Eye waiting for a yes */
+  pending: number;
+}
+
+export const todayContract = defineContract('today', {
+  get: query(NoInput).returns<TodayData>(),
+});

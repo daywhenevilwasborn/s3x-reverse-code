@@ -1,0 +1,379 @@
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { z } from 'zod';
+import { toDayKey } from '@shared/dates';
+import { LANGUAGES, LEAD_CHANNELS, LEAD_STATUSES } from '@shared/domain';
+import { DeskError } from '@shared/ipc';
+import { zDayKey, zId, zTitle, zUrlOrEmpty } from '@shared/schemas';
+import { truncate } from '@shared/text';
+import { ru } from '@renderer/i18n/ru';
+import { defineAction } from '@main/core/actions';
+import type { AppContext } from '@main/core/context';
+import { perContext } from '@main/core/per-context';
+import { migrationsFromFiles } from '@main/db/migrate';
+import { likePattern } from '@main/db/util';
+import { implement } from '@main/ipc/router';
+import { defineModule } from '@main/module-types';
+import { defineTool } from '@main/system/tool-types';
+import { leadsContract, type ImportMapping } from './contract';
+import { guessMapping, leadsFromCsv, leadsFromRecords, leadsToCsv, sourceFromText, type ImportSource } from './csv';
+import { seedLeadsDemo } from './demo';
+import { decodeTextFile } from './encoding';
+import { isFollowUpDue } from './followup';
+import { LeadsService, policyFrom, readCandidates, readSentOn, snapshotOf } from './service';
+
+interface StagedImport {
+  file: string;
+  path: string;
+  source: ImportSource;
+}
+
+interface LinkedSource {
+  path: string;
+  mapping: ImportMapping;
+}
+
+const linkedFile = (ctx: AppContext): string => join(ctx.paths.dataDir, 'lead-source.json');
+
+function readLinked(ctx: AppContext): LinkedSource | null {
+  try {
+    const raw = JSON.parse(readFileSync(linkedFile(ctx), 'utf8')) as Partial<LinkedSource>;
+    return typeof raw.path === 'string' && raw.mapping && typeof raw.mapping === 'object' ? { path: raw.path, mapping: raw.mapping } : null;
+  } catch {
+    return null;
+  }
+}
+const imports = new WeakMap<AppContext, Map<string, StagedImport>>();
+
+function rememberImport(ctx: AppContext, staged: StagedImport): string {
+  const all = imports.get(ctx) ?? new Map<string, StagedImport>();
+  imports.set(ctx, all);
+  // only the latest few picks are kept; an import is a short, interactive flow
+  while (all.size >= 3) all.delete(all.keys().next().value as string);
+  const token = `imp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  all.set(token, staged);
+  return token;
+}
+
+function stagedImport(ctx: AppContext, token: string): StagedImport {
+  const staged = imports.get(ctx)?.get(token);
+  if (!staged) throw new DeskError('NOT_FOUND', 'import session expired');
+  return staged;
+}
+
+const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
+
+export const leadsService = perContext((ctx: AppContext) => new LeadsService(ctx));
+
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+
+export default defineModule({
+  id: 'leads',
+  migrations,
+
+  ipc: (ctx) => {
+    const svc = leadsService(ctx);
+    return [
+      implement(leadsContract, {
+        list: (query) => svc.list(query),
+        get: ({ id }) => ({ lead: svc.get(id), history: svc.history(id) }),
+        create: (input) => svc.create(input),
+        update: ({ id, patch }) => svc.update(id, patch),
+        remove: ({ id }) => svc.remove(id),
+        enqueue: ({ ids }) => svc.enqueue(ids),
+        next: ({ skip }) => svc.next(skip),
+        compose: ({ leadId, kind, templateId, variantId }) => svc.compose(leadId, kind, templateId, variantId),
+        markSent: ({ leadId, kind, templateId, variantId }) => svc.markSent(leadId, kind, templateId, variantId),
+        outreach: () => svc.snapshot(),
+        verifyEmail: ({ id }) => svc.verifyEmail(id),
+        verifyQueue: () => svc.verifyQueue(),
+        bounce: ({ text, leadId, reason }) => svc.bounce({ text, leadId, reason }),
+        optOut: ({ id }) => svc.optOut(id),
+        analyzeSite: ({ id, force }) => svc.analyzeSite(id, force === true),
+        analyzeBatch: () => svc.analyzeBatch(),
+        importCsv: async () => {
+          const [file] = await ctx.platform.pickOpenFiles({ title: ru.leadsMain.importTitle, filters: [{ name: 'CSV', extensions: ['csv', 'txt'] }] });
+          if (!file) return null;
+          if (statSync(file).size > MAX_IMPORT_BYTES) throw new DeskError('VALIDATION', 'file is larger than 5 MB');
+          return svc.importParsed(leadsFromCsv(decodeTextFile(readFileSync(file))), basename(file));
+        },
+        importOpen: async () => {
+          const [file] = await ctx.platform.pickOpenFiles({ title: ru.leadsMain.importTitle, filters: [{ name: 'CSV / JSON', extensions: ['csv', 'txt', 'json'] }] });
+          if (!file) return null;
+          if (statSync(file).size > MAX_IMPORT_BYTES) throw new DeskError('VALIDATION', 'file is larger than 5 MB');
+          let source: ImportSource;
+          try {
+            source = sourceFromText(decodeTextFile(readFileSync(file)), file);
+          } catch (error) {
+            throw new DeskError('VALIDATION', error instanceof Error ? error.message : 'unreadable file');
+          }
+          const token = rememberImport(ctx, { file: basename(file), path: file, source });
+          return { token, file: basename(file), columns: source.columns, mapping: guessMapping(source.columns), head: source.records.slice(0, 3), total: source.records.length };
+        },
+        importPreview: ({ token, mapping }) => {
+          const staged = stagedImport(ctx, token);
+          return svc.previewParsed(leadsFromRecords(staged.source.records, staged.source.columns, mapping));
+        },
+        importCommit: ({ token, mapping }) => {
+          const staged = stagedImport(ctx, token);
+          const report = svc.importParsed(leadsFromRecords(staged.source.records, staged.source.columns, mapping), staged.file);
+          imports.get(ctx)?.delete(token);
+          writeFileSync(linkedFile(ctx), JSON.stringify({ path: staged.path, mapping } satisfies LinkedSource), 'utf8');
+          return report;
+        },
+        importLinked: () => {
+          const linked = readLinked(ctx);
+          return linked ? { file: basename(linked.path) } : null;
+        },
+        importRefresh: () => {
+          const linked = readLinked(ctx);
+          if (!linked) throw new DeskError('NOT_FOUND', 'no linked file yet: import one through the wizard first');
+          if (!existsSync(linked.path)) throw new DeskError('NOT_FOUND', `file is gone: ${linked.path}`);
+          if (statSync(linked.path).size > MAX_IMPORT_BYTES) throw new DeskError('VALIDATION', 'file is larger than 5 MB');
+          let source: ImportSource;
+          try {
+            source = sourceFromText(decodeTextFile(readFileSync(linked.path)), linked.path);
+          } catch (error) {
+            throw new DeskError('VALIDATION', error instanceof Error ? error.message : 'unreadable file');
+          }
+          return svc.importParsed(leadsFromRecords(source.records, source.columns, linked.mapping), basename(linked.path));
+        },
+        exportCsv: async (query) => {
+          const { items } = svc.list({ ...query, limit: 5000, offset: 0 });
+          const path = await ctx.platform.pickSaveFile({
+            title: ru.leadsMain.exportTitle,
+            defaultName: `leads-${svc.today()}.csv`,
+            filters: [{ name: 'CSV', extensions: ['csv'] }],
+          });
+          if (!path) return null;
+          writeFileSync(path, leadsToCsv(items), 'utf8');
+          return { path, count: items.length };
+        },
+      }),
+    ];
+  },
+
+  actionKinds: (ctx) => {
+    const svc = leadsService(ctx);
+    return [
+      defineAction({
+        kind: 'lead.update',
+        module: 'leads',
+        outbound: false,
+        assistant: true,
+        schema: z
+          .object({
+            leadId: zId,
+            status: z.enum(LEAD_STATUSES).optional(),
+            nextFollowUpOn: zDayKey.nullable().optional(),
+            appendNote: z.string().trim().min(1).max(1000).optional(),
+          })
+          .refine((p) => p.status !== undefined || p.nextFollowUpOn !== undefined || p.appendNote !== undefined, { message: 'emptyChange' }),
+        describe: (p) => {
+          const changes: string[] = [];
+          if (p.status) changes.push(ru.actionKinds.leadStatusChange(p.status));
+          if (p.nextFollowUpOn !== undefined) changes.push(ru.actionKinds.leadFollowUpChange(p.nextFollowUpOn));
+          if (p.appendNote) changes.push(ru.actionKinds.leadNoteAppend(truncate(p.appendNote, 120)));
+          return ru.actionKinds.leadUpdate(p.leadId, svc.find(p.leadId)?.name ?? '?', changes);
+        },
+        execute: (p) => {
+          const lead = svc.get(p.leadId);
+          const notes = p.appendNote ? `${lead.notes ? `${lead.notes}\n` : ''}[${svc.today()}] ${p.appendNote}`.slice(0, 5000) : undefined;
+          svc.update(p.leadId, {
+            ...(p.status ? { status: p.status } : {}),
+            ...(p.nextFollowUpOn !== undefined ? { nextFollowUpOn: p.nextFollowUpOn } : {}),
+            ...(notes !== undefined ? { notes } : {}),
+          });
+          return ru.leadsMain.updated(p.leadId);
+        },
+        autonomy: {
+          level: 3,
+          // a status change moves the lead through the outreach sequence: that waits for a click
+          allows: (p) => p.status === undefined,
+          run: (p) => {
+            const lead = svc.get(p.leadId);
+            const notes = p.appendNote ? `${lead.notes ? `${lead.notes}\n` : ''}[${svc.today()}] ${p.appendNote}`.slice(0, 5000) : undefined;
+            svc.update(p.leadId, {
+              ...(p.nextFollowUpOn !== undefined ? { nextFollowUpOn: p.nextFollowUpOn } : {}),
+              ...(notes !== undefined ? { notes } : {}),
+            });
+            return { message: ru.leadsMain.updated(p.leadId), undo: { leadId: p.leadId, notes: lead.notes, nextFollowUpOn: lead.nextFollowUpOn } };
+          },
+          undo: (data) => {
+            const d = data as { leadId: number; notes: string; nextFollowUpOn: string | null };
+            svc.update(d.leadId, { notes: d.notes, nextFollowUpOn: d.nextFollowUpOn });
+            return ru.leadsMain.updated(d.leadId);
+          },
+        },
+      }),
+      defineAction({
+        kind: 'lead.create',
+        module: 'leads',
+        outbound: false,
+        assistant: true,
+        schema: z.object({
+          name: zTitle,
+          channel: z.enum(LEAD_CHANNELS),
+          url: zUrlOrEmpty.optional(),
+          niche: z.string().trim().max(120).optional(),
+          city: z.string().trim().max(120).optional(),
+          language: z.enum(LANGUAGES).optional(),
+          notes: z.string().max(2000).optional(),
+        }),
+        describe: (p) => ru.actionKinds.leadCreate(p.name, p.channel),
+        execute: (p) => ru.leadsMain.created(svc.create({ ...p, status: 'new' }).id),
+        autonomy: {
+          level: 2,
+          run: (p) => {
+            const lead = svc.create({ ...p, status: 'new' });
+            return { message: ru.leadsMain.created(lead.id), undo: { leadId: lead.id } };
+          },
+          undo: (data) => {
+            const { leadId } = data as { leadId: number };
+            svc.remove(leadId);
+            return ru.leadsMain.removed(leadId);
+          },
+        },
+      }),
+    ];
+  },
+
+  tools: () => [
+    defineTool({
+      name: 'find_leads',
+      recordType: 'lead',
+      description:
+        'Search outreach leads in the local database. Optional filters: free-text query (name, niche, city, url, notes), status, channel, due_today (follow-up due today or overdue). Returns lead records with their ids.',
+      args: z.object({
+        query: z.string().max(100).optional(),
+        status: z.enum(LEAD_STATUSES).optional(),
+        channel: z.enum(LEAD_CHANNELS).optional(),
+        due_today: z.boolean().optional(),
+        limit: z.number().int().min(1).max(50).default(10),
+      }),
+      run: (args, t) => {
+        const where: string[] = [];
+        const params: unknown[] = [];
+        if (args.query) {
+          where.push("search_text LIKE ? ESCAPE '\\'");
+          params.push(likePattern(args.query));
+        }
+        if (args.status) {
+          where.push('status = ?');
+          params.push(args.status);
+        }
+        if (args.channel) {
+          where.push('channel = ?');
+          params.push(args.channel);
+        }
+        if (args.due_today) {
+          where.push("status = 'sent' AND next_followup_on IS NOT NULL AND next_followup_on <= ? AND followups_sent < ?");
+          params.push(t.today, t.settings.outreach.followUpOffsets.length);
+        }
+        const rows = t.db.all<Record<string, unknown>>(
+          `SELECT id, name, channel, status, niche, city, url, language, last_contact_on AS last_contact, next_followup_on AS next_follow_up,
+                  followups_sent, substr(notes, 1, 200) AS notes
+           FROM leads ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY updated_at DESC LIMIT ?`,
+          [...params, args.limit],
+        );
+        return { count: rows.length, leads: rows };
+      },
+    }),
+    defineTool({
+      name: 'outreach_status',
+      recordType: 'lead',
+      cites: (result) => ((result as { follow_up_lead_ids?: number[] }).follow_up_lead_ids ?? []),
+      description:
+        "Today's outreach numbers: messages marked as sent per channel versus the daily limit, follow-ups due, queued leads and how many contacts are still possible today.",
+      args: z.object({}),
+      run: (_args, t) => {
+        const policy = { offsets: t.settings.outreach.followUpOffsets, replyWindowDays: t.settings.outreach.replyWindowDays, cooldownDays: t.settings.outreach.cooldownDays };
+        const candidates = readCandidates(t.db);
+        const snap = snapshotOf(candidates, readSentOn(t.db, t.today), t.today, t.settings.outreach.limits, policy);
+        const due = candidates.filter((c) => isFollowUpDue(c, t.today, policy)).map((c) => c.id);
+        return { date: t.today, ...snap, follow_up_lead_ids: due.slice(0, 20) };
+      },
+    }),
+  ],
+
+  counters: (ctx, today) => {
+    const snap = leadsService(ctx).snapshot(today);
+    return [
+      { id: 'leads.toContact', module: 'leads', value: snap.contactable, tone: 'default', target: { screen: 'leads', tab: 'next' } },
+      { id: 'leads.followUpsDue', module: 'leads', value: snap.followUpsDue, tone: snap.followUpsDue > 0 ? 'warn' : 'default', target: { screen: 'leads', tab: 'due' } },
+    ];
+  },
+
+  meters: (ctx, today) =>
+    leadsService(ctx)
+      .snapshot(today)
+      .meters.map((m) => ({ id: `leads.${m.channel}`, module: 'leads', label: m.channel, value: m.sent, max: m.limit })),
+
+  deadlines: (ctx, from, to) => {
+    const policy = policyFrom(ctx.settings);
+    const rows = ctx.db
+      .prepare(
+        `SELECT id, name, next_followup_on FROM leads
+         WHERE status = 'sent' AND next_followup_on BETWEEN ? AND ? AND followups_sent < ? ORDER BY next_followup_on, id LIMIT 50`,
+      )
+      .all(from, to, policy.offsets.length) as { id: number; name: string; next_followup_on: string }[];
+    return rows.map((r) => ({
+      module: 'leads',
+      kind: 'followup' as const,
+      id: r.id,
+      title: r.name,
+      due: r.next_followup_on,
+      time: null,
+      target: { screen: 'leads', id: r.id },
+    }));
+  },
+
+  reminders: (ctx, now) => {
+    const prefs = ctx.settings.section('notifications');
+    if (now.getHours() < prefs.digestHour) return [];
+    const today = toDayKey(now);
+    const snap = leadsService(ctx).snapshot(today);
+    const out = [];
+    if (snap.followUpsDue > 0) {
+      out.push({ key: `leads:followups:${today}`, category: 'followUps' as const, ...ru.toasts.followUpsDue(snap.followUpsDue), target: { screen: 'leads', tab: 'next' } });
+    }
+    const queuedContactable = Math.max(0, snap.contactable - snap.followUpsDue);
+    if (queuedContactable > 0 && snap.queued > 0) {
+      out.push({ key: `leads:queue:${today}`, category: 'followUps' as const, ...ru.toasts.leadsQueued(queuedContactable), target: { screen: 'leads', tab: 'next' } });
+    }
+    return out;
+  },
+
+  /** Real event: a follow-up became due (the Summary sends a pulse; at most a few per pass). */
+  tick: (ctx, now) => {
+    const today = toDayKey(now);
+    const policy = policyFrom(ctx.settings);
+    const rows = ctx.db
+      .prepare(
+        `SELECT id, name FROM leads WHERE status = 'sent' AND next_followup_on IS NOT NULL AND next_followup_on <= ? AND followups_sent < ? ORDER BY next_followup_on, id LIMIT 3`,
+      )
+      .all(today, policy.offsets.length) as { id: number; name: string }[];
+    for (const r of rows) if (ctx.notifications.claim(`pulse:followup:${r.id}:${today}`)) ctx.activity.add('leads', 'lead.followup_due', { name: r.name }, r.id);
+  },
+
+  search: (ctx, query, limit) => {
+    const rows = ctx.db
+      .prepare("SELECT id, name, channel, status, city FROM leads WHERE search_text LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT ?")
+      .all(likePattern(query), limit) as { id: number; name: string; channel: string; status: string; city: string }[];
+    return rows.map((r) => ({
+      module: 'leads',
+      kind: 'lead',
+      id: r.id,
+      title: r.name,
+      subtitle: [ru.enums.leadChannel[r.channel], ru.enums.leadStatus[r.status], r.city].filter(Boolean).join(' · '),
+      target: { screen: 'leads', id: r.id },
+    }));
+  },
+
+  seedDemo: (ctx) => seedLeadsDemo(ctx, leadsService(ctx)),
+
+  init: (ctx) => {
+    leadsService(ctx).maintain();
+  },
+});
+

@@ -1,0 +1,179 @@
+import { z } from 'zod';
+import { zUrlOrEmpty } from './schemas';
+import { isHttpUrl } from './text';
+
+/**
+ * Application settings, stored in the `settings` table as one JSON row per section.
+ * Every field has a default so older/partial rows always parse.
+ */
+const dailyLimit = (fallback: number) => z.number().int().min(0).max(200).default(fallback);
+
+export const OutreachSettingsSchema = z.object({
+  /** Messages per channel per local calendar day (initial messages + follow-ups). */
+  limits: z
+    .object({
+      facebook: dailyLimit(3),
+      instagram: dailyLimit(3),
+      email: dailyLimit(10),
+      useme: dailyLimit(5),
+      other: dailyLimit(5),
+    })
+    .prefault({}),
+  /**
+   * Follow-up N is due `offsets[N]` days after the previous contact. Default: +4, then +9.
+   * Empty = one message per lead and no reminders (Poland: art. 398 PKE; US: a reminder to a silent
+   * lead mostly costs reputation); a second round is then started by hand (paused lead → queued).
+   */
+  followUpOffsets: z.array(z.number().int().min(1).max(90)).max(5).default([4, 9]),
+  /** After the last follow-up, wait this many days for a reply before cooling the lead down. */
+  replyWindowDays: z.number().int().min(1).max(90).default(7),
+  /** How long a cooled-down lead stays paused before it is offered again. */
+  cooldownDays: z.number().int().min(1).max(365).default(30),
+  /** Value of the `{portfolio_url}` placeholder. */
+  portfolioUrl: zUrlOrEmpty.default(''),
+  /** Value of the `{footer}` placeholder: signature, postal address and the "reply no" line every e-mail must carry. */
+  footer: z.string().max(1000).default(''),
+  /** Address the mail comes from and the host name announced when an address is checked (only used for checking). */
+  senderEmail: z.string().trim().max(200).default(''),
+  heloHost: z.string().trim().max(200).default(''),
+});
+
+export const NotificationSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  followUps: z.boolean().default(true),
+  deadlines: z.boolean().default(true),
+  tasks: z.boolean().default(true),
+  signals: z.boolean().default(true),
+  /** Local hour of the daily digest (follow-ups due, tasks for today). */
+  digestHour: z.number().int().min(0).max(23).default(9),
+  /** Warn about project deadlines this many days ahead (0 = only on the day). */
+  deadlineDaysAhead: z.number().int().min(0).max(14).default(1),
+});
+
+export const AppBehaviorSettingsSchema = z.object({
+  closeToTray: z.boolean().default(true),
+  startHidden: z.boolean().default(false),
+  autostart: z.boolean().default(false),
+  /** Local debugging port 127.0.0.1:9222 so Llivel can see and drive the running app; the app restarts to apply it. */
+  llivelLink: z.boolean().default(false),
+  reducedMotion: z.boolean().default(false),
+});
+
+export const FeedSettingsSchema = z.object({
+  pollEnabled: z.boolean().default(false),
+  pollIntervalMin: z.number().int().min(5).max(1440).default(15),
+  /** Origin of the configured feed URL, for display only (the URL itself is a secret). */
+  pollOrigin: z.string().max(300).default(''),
+  webhookEnabled: z.boolean().default(false),
+  webhookPort: z.number().int().min(1024).max(65535).default(47821),
+});
+
+export const ASSISTANT_PROVIDERS = ['mock', 'openai-compatible'] as const;
+export type AssistantProviderId = (typeof ASSISTANT_PROVIDERS)[number];
+
+export const AssistantSettingsSchema = z.object({
+  provider: z.enum(ASSISTANT_PROVIDERS).default('mock'),
+  /** OpenAI-compatible base URL, e.g. https://openrouter.ai/api/v1 or http://127.0.0.1:4000/v1 */
+  baseUrl: zUrlOrEmpty.default(''),
+  model: z.string().trim().max(200).default(''),
+  temperature: z.number().min(0).max(2).default(0.2),
+  /** Max provider round-trips (tool calls) per question. */
+  maxSteps: z.number().int().min(1).max(10).default(5),
+  /** Max characters of a single tool result passed to the model. */
+  toolResultBudget: z.number().int().min(500).max(20000).default(4000),
+  /** Recent messages sent verbatim; older ones go through the summarisation hook. */
+  historyMessages: z.number().int().min(2).max(50).default(12),
+  requestTimeoutSec: z.number().int().min(5).max(300).default(60),
+});
+
+export const AUTONOMY_MAX = 4;
+
+/** The inner layer: the Eye's autonomy, the current direction and how the Summary is shown. */
+export const ReverseSettingsSchema = z.object({
+  /**
+   * What the Eye may do on its own: 0 = nothing (only proposals) … 4 = every reversible internal
+   * change (tags, links, drafts, sorting, archiving duplicates). Outbound or irreversible steps
+   * always wait for a click, whatever the level.
+   */
+  autonomy: z.number().int().min(0).max(AUTONOMY_MAX).default(2),
+  /** One line: the current focus (`direction → …`); highlights the matching project. */
+  direction: z.string().trim().max(120).default(''),
+  /** Summary as a dense table instead of the scene. */
+  listView: z.boolean().default(false),
+  /** Folder of the user's Markdown vault (Memory graph). Empty = not set. Read-only until an explicit Save. */
+  vaultPath: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((v) => v === '' || /^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(v), { message: 'absolutePath' })
+    .default(''),
+  /** Vault folders (relative to the vault, `/`) the system may read. Everything else stays closed. `.` = the whole vault. */
+  vaultShared: z.array(z.string().trim().min(1).max(300)).max(60).default([]),
+  /** Folders inside a shared one that stay closed anyway. */
+  vaultClosed: z.array(z.string().trim().min(1).max(300)).max(60).default([]),
+  /** The system's own folder inside the vault: the only place it may create notes. Empty = it may not write. */
+  vaultSystem: z.string().trim().max(300).default('REVERSE'),
+  /** Address of the brand website's operator API (the local dev site by default). */
+  siteUrl: z
+    .string()
+    .trim()
+    .max(300)
+    .refine((v) => v === '' || isHttpUrl(v), { message: 'httpUrl' })
+    .default('http://localhost:3000'),
+  /** Holders whose pass cards are pinned on the "Сайт" screen. */
+  siteHolders: z
+    .array(z.string().trim().toUpperCase().regex(/^S3X-\d{6}$/))
+    .max(12)
+    .default(['S3X-000006', 'S3X-000009']),
+  /** Folder of the website project; "start the site" runs `npm run dev` there. Empty = not set. */
+  siteDir: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((v) => v === '' || /^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(v), { message: 'absolutePath' })
+    .default(''),
+});
+
+export const SettingsSchema = z.object({
+  outreach: OutreachSettingsSchema.prefault({}),
+  notifications: NotificationSettingsSchema.prefault({}),
+  app: AppBehaviorSettingsSchema.prefault({}),
+  feeds: FeedSettingsSchema.prefault({}),
+  assistant: AssistantSettingsSchema.prefault({}),
+  reverse: ReverseSettingsSchema.prefault({}),
+});
+
+export type Settings = z.infer<typeof SettingsSchema>;
+export type SettingsSection = keyof Settings;
+export type OutreachSettings = Settings['outreach'];
+export type AssistantSettings = Settings['assistant'];
+export type ReverseSettings = Settings['reverse'];
+
+export const SETTINGS_SECTIONS = ['outreach', 'notifications', 'app', 'feeds', 'assistant', 'reverse'] as const satisfies readonly SettingsSection[];
+
+export const SECTION_SCHEMAS = {
+  outreach: OutreachSettingsSchema,
+  notifications: NotificationSettingsSchema,
+  app: AppBehaviorSettingsSchema,
+  feeds: FeedSettingsSchema,
+  assistant: AssistantSettingsSchema,
+  reverse: ReverseSettingsSchema,
+} as const satisfies Record<SettingsSection, z.ZodType>;
+
+export function defaultSettings(): Settings {
+  return SettingsSchema.parse({});
+}
+
+type PlainObject = Record<string, unknown>;
+const isPlainObject = (v: unknown): v is PlainObject => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Deep-merges plain objects; arrays and scalars in `patch` replace the target value. */
+export function deepMerge<T>(target: T, patch: unknown): T {
+  if (!isPlainObject(target) || !isPlainObject(patch)) return (patch === undefined ? target : patch) as T;
+  const out: PlainObject = { ...target };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    out[key] = isPlainObject(value) && isPlainObject(out[key]) ? deepMerge(out[key], value) : value;
+  }
+  return out as T;
+}
