@@ -26,6 +26,8 @@ export interface LeadCandidate extends OutreachState {
   id: number;
   channel: LeadChannel;
   status: LeadStatus;
+  /** how strong the reason to write is (screening score); the queue is worked best first */
+  priority?: number;
 }
 
 export type NextPick =
@@ -43,8 +45,8 @@ export interface PickOptions {
 }
 
 /**
- * Next lead to contact: due follow-ups first (oldest due date first), then queued leads in queue
- * order (lowest id first). Channels that reached today's limit are skipped. When nothing can be
+ * Next lead to contact: due follow-ups first (oldest due date first), then queued leads by the strength of the reason
+ * to write (screening score, highest first), then queue order (lowest id first). Channels that reached today's limit are skipped. When nothing can be
  * sent, `reason` says whether the queue is empty or only blocked by limits.
  */
 export function pickNextLead(candidates: readonly LeadCandidate[], options: PickOptions): NextPick {
@@ -52,7 +54,8 @@ export function pickNextLead(candidates: readonly LeadCandidate[], options: Pick
   const due = candidates
     .filter((c) => !skip.has(c.id) && isFollowUpDue(c, options.today, options.policy))
     .sort((a, b) => (a.nextFollowUpOn ?? '').localeCompare(b.nextFollowUpOn ?? '') || a.id - b.id);
-  const queued = candidates.filter((c) => !skip.has(c.id) && c.status === 'queued').sort((a, b) => a.id - b.id);
+  // the strongest reason first (the screening score), then queue order
+  const queued = candidates.filter((c) => !skip.has(c.id) && c.status === 'queued').sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.id - b.id);
 
   const blocked = new Set<LeadChannel>();
   for (const lead of due) {

@@ -15,10 +15,12 @@ import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
 import { leadsContract, type ImportReport, type ImportSession } from './contract';
+import { SCREEN_STATES, type ScreenState } from './screen';
 import { BounceModal } from './BounceModal';
 import { ImportWizard } from './ImportWizard';
 import { LeadDrawer } from './LeadDrawer';
 import { NextLeadModal } from './NextLead';
+import { OutcomesModal } from './Outcomes';
 
 const leads = api(leadsContract);
 
@@ -29,6 +31,7 @@ function LeadsScreen({ params }: ScreenProps) {
   const [statuses, setStatuses] = useState<LeadStatus[]>([]);
   const [channels, setChannels] = useState<LeadChannel[]>([]);
   const [dueOnly, setDueOnly] = useState(false);
+  const [screens, setScreens] = useState<ScreenState[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [openId, setOpenId] = useState<number | 'new' | null>(null);
   const [nextOpen, setNextOpen] = useState(false);
@@ -37,6 +40,7 @@ function LeadsScreen({ params }: ScreenProps) {
   const [bounceOpen, setBounceOpen] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [siteChecking, setSiteChecking] = useState(false);
+  const [outcomesOpen, setOutcomesOpen] = useState(false);
 
   useEffect(() => {
     if (params.tab === 'next' || params.action === 'next') setNextOpen(true);
@@ -50,8 +54,10 @@ function LeadsScreen({ params }: ScreenProps) {
     ...(statuses.length ? { statuses } : {}),
     ...(channels.length ? { channels } : {}),
     ...(dueOnly ? { dueOnly } : {}),
+    ...(screens.length ? { screens, sort: 'reason' as const } : {}),
   };
-  const list = useQuery(() => leads.list({ ...query, limit: 1000 }), [q, statuses.join(), channels.join(), dueOnly], ['leads']);
+  const list = useQuery(() => leads.list({ ...query, limit: 1000 }), [q, statuses.join(), channels.join(), dueOnly, screens.join()], ['leads']);
+  const screenStats = useQuery(() => leads.screenStats(), [], ['leads']);
   const outreach = useQuery(() => leads.outreach(), [], ['leads', 'settings']);
   const linked = useQuery(() => leads.importLinked(), [], ['leads']);
   const items = list.data?.items ?? [];
@@ -99,7 +105,7 @@ function LeadsScreen({ params }: ScreenProps) {
     setSiteChecking(true);
     try {
       const result = await leads.analyzeBatch();
-      notify(ru.leads.site.batchDone(result.checked, result.withFinding), 'ok');
+      notify(ru.leads.site.batchDone(result.checked, result.withFinding, result.strong), 'ok');
     } catch (error) {
       notify(errorText(error), 'warn');
     } finally {
@@ -140,6 +146,7 @@ function LeadsScreen({ params }: ScreenProps) {
               {ru.leads.site.analyzeBatch}
             </Button>
             <Button onClick={() => setBounceOpen(true)}>{ru.leads.email.bounce}</Button>
+            <Button onClick={() => setOutcomesOpen(true)}>{ru.leads.outcomes.button}</Button>
             <Button onClick={() => setOpenId('new')}>+ {ru.leads.add}</Button>
             <Button variant="primary" onClick={() => setNextOpen(true)}>
               {ru.leads.next}
@@ -166,6 +173,13 @@ function LeadsScreen({ params }: ScreenProps) {
             {ru.leads.dueOnly}
           </Chip>
         </div>
+        <div className="chips">
+          {SCREEN_STATES.map((st) => (
+            <Chip key={st} active={screens.includes(st)} onClick={() => setScreens((v) => toggle(v, st))} {...(screenStats.data ? { count: screenStats.data.counts[st] } : {})}>
+              {ru.leads.screen.state[st]}
+            </Chip>
+          ))}
+        </div>
         {selected.size > 0 && (
           <Button small variant="primary" onClick={() => void enqueue()}>
             {ru.leads.enqueue(selected.size)}
@@ -181,6 +195,13 @@ function LeadsScreen({ params }: ScreenProps) {
           </div>
         )}
       </div>
+      {screenStats.data && screenStats.data.active > 0 && (
+        <div className="mono dim" style={{ padding: '4px var(--space-5)' }}>
+          &gt; {ru.leads.screen.progress(screenStats.data.active - screenStats.data.counts.pending, screenStats.data.active)}
+          {screenStats.data.counts.strong > 0 ? ` · ${ru.leads.screen.state.strong}: ${screenStats.data.counts.strong}` : ''}
+          {screenStats.data.checkAlive > 0 ? ` · ${screenStats.data.checkAlive} с мёртвым сайтом: проверить, открыто ли` : ''}
+        </div>
+      )}
       <div className="screen__body screen__body--flush" tabIndex={0} onKeyDown={nav.onKeyDown}>
         {list.data && items.length === 0 ? (
           <div style={{ padding: 'var(--space-4) var(--space-5)' }}>
@@ -198,6 +219,7 @@ function LeadsScreen({ params }: ScreenProps) {
                 <th>{ru.leads.columns.niche}</th>
                 <th>{ru.leads.columns.city}</th>
                 <th>{ru.leads.columns.status}</th>
+                <th>{ru.leads.screen.column}</th>
                 <th>{ru.leads.columns.lastContact}</th>
                 <th>{ru.leads.columns.followUp}</th>
               </tr>
@@ -220,6 +242,9 @@ function LeadsScreen({ params }: ScreenProps) {
                       {ru.enums.leadStatus[lead.status]}
                     </span>
                   </td>
+                  <td className={cx('mono', lead.screenState === 'strong' ? undefined : 'dim', lead.screenState === 'gone' && 'warn')} title={ru.leads.screen.hint[lead.screenState]}>
+                    {lead.screenState === 'pending' ? '…' : `${ru.leads.screen.state[lead.screenState]}${lead.screenState === 'strong' || lead.screenState === 'weak' ? ` · ${lead.screenScore}` : ''}`}
+                  </td>
                   <td className="mono dim">{lead.lastContactOn ? relativeDay(lead.lastContactOn) : '—'}</td>
                   <td className={cx('mono', lead.status === 'sent' && isOverdue(lead.nextFollowUpOn) && 'warn')}>
                     {lead.nextFollowUpOn ? relativeDay(lead.nextFollowUpOn) : '—'}
@@ -233,6 +258,7 @@ function LeadsScreen({ params }: ScreenProps) {
       <LeadDrawer id={openId} onClose={() => setOpenId(null)} />
       <ImportWizard session={wizard} onClose={() => setWizard(null)} />
       <BounceModal open={bounceOpen} onClose={() => setBounceOpen(false)} />
+      <OutcomesModal open={outcomesOpen} onClose={() => setOutcomesOpen(false)} />
       <NextLeadModal open={nextOpen} onClose={() => setNextOpen(false)} />
       <Modal open={report !== null} title={ru.leads.importErrors} onClose={() => setReport(null)}>
         {report && report.unknownColumns.length > 0 && <div className="warn mono">{ru.leads.unknownColumns(report.unknownColumns.join(', '))}</div>}

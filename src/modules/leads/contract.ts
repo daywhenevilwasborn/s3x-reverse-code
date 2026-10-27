@@ -14,6 +14,7 @@ import { zDayKey, zId, zSearch, zTitle, zUrlOrEmpty } from '@shared/schemas';
 import { BOUNCE_REASONS, type BounceReason, type EmailState } from '@shared/email';
 import type { OutreachMeter } from '@shared/types';
 import type { SiteProblem } from './site-check';
+import { SCREEN_STATES, type ScreenState } from './screen';
 
 export interface Lead {
   id: number;
@@ -38,6 +39,12 @@ export interface Lead {
   emailDetail: string;
   /** a "no" or an address that bounced for good: never offered, enqueued or marked sent again */
   doNotContact: boolean;
+  /** how strong the reason to write is, from a look at the lead's own site (see screen.ts) */
+  screenState: ScreenState;
+  screenScore: number;
+  screenCheckedAt: string | null;
+  /** the site is dead: the business may have closed, find out it is open before writing */
+  checkAlive: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -73,7 +80,7 @@ export const LeadCreateSchema = leadFields.partial().required({ name: true, chan
 export type LeadPatch = z.output<typeof LeadPatchSchema>;
 export type LeadCreate = z.output<typeof LeadCreateSchema>;
 
-export const LEAD_SORTS = ['updated', 'created', 'name', 'nextFollowUp'] as const;
+export const LEAD_SORTS = ['updated', 'created', 'name', 'nextFollowUp', 'reason'] as const;
 
 export const LeadQuerySchema = z
   .object({
@@ -82,6 +89,7 @@ export const LeadQuerySchema = z
     channels: z.array(z.enum(LEAD_CHANNELS)).max(5).optional(),
     /** only leads whose follow-up is due today or overdue */
     dueOnly: z.boolean().optional(),
+    screens: z.array(z.enum(SCREEN_STATES)).max(6).optional(),
     sort: z.enum(LEAD_SORTS).prefault('updated'),
     limit: z.number().int().min(1).max(5000).prefault(500),
     offset: z.number().int().min(0).prefault(0),
@@ -122,6 +130,44 @@ export interface SiteAnalysis {
   finding: string;
   builder: string | null;
   year: number | null;
+}
+
+/** A look at sites that is going on right now (one lead, or the background pass); `total` 0 = the length is not known. */
+export interface LeadWork {
+  key: string;
+  kind: 'site' | 'screen' | 'search';
+  /** the lead's name, for a look at one lead */
+  name: string;
+  done: number;
+  total: number;
+}
+
+export interface ScreenStats {
+  /** leads still in play (new or queued) by what the look at their site said */
+  counts: Record<ScreenState, number>;
+  /** of the strong ones: the site is dead, the business may be closed */
+  checkAlive: number;
+  active: number;
+}
+
+/** What the outreach has produced so far: who was written to and who answered, split by what could explain the difference. */
+export interface OutcomeRow {
+  key: string;
+  /** leads written to (first message) */
+  sent: number;
+  /** of them: answered, called, won */
+  answered: number;
+}
+
+export interface Outcomes {
+  totals: OutcomeRow;
+  byNiche: OutcomeRow[];
+  byCity: OutcomeRow[];
+  byChannel: OutcomeRow[];
+  byTemplate: OutcomeRow[];
+  byReason: OutcomeRow[];
+  /** messages sent per day, last 14 days (oldest first) */
+  perDay: { day: string; sent: number }[];
 }
 
 export interface VerifyQueueResult {
@@ -221,7 +267,13 @@ export const leadsContract = defineContract('leads', {
   /** Opens the lead's website like a visitor would and writes what is wrong with it into the notes (`finding:` line for the letter). */
   analyzeSite: mutation(z.object({ id: zId, force: z.boolean().optional() })).returns<SiteAnalysis>(),
   /** Does the same for the new / queued leads that have a website and have not been looked at yet. */
-  analyzeBatch: mutation(NoInput).returns<{ checked: number; withFinding: number }>(),
+  analyzeBatch: mutation(NoInput).returns<{ checked: number; withFinding: number; strong: number }>(),
+  /** How many of the leads still in play were looked at, and what was found. */
+  screenStats: query(NoInput).returns<ScreenStats>(),
+  /** What the app is looking at in the background right now (for the tray with progress bars). */
+  activity: query(NoInput).returns<LeadWork[]>(),
+  /** Sent and answered, by niche, city, channel, template and the strength of the reason. */
+  outcomes: query(NoInput).returns<Outcomes>(),
   /** The lead answered "no" (or asked to stop): never write again. */
   optOut: mutation(z.object({ id: zId })).returns<Lead>(),
   importCsv: mutation(NoInput).returns<ImportReport | null>(),

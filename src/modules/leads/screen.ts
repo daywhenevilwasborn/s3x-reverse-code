@@ -1,0 +1,71 @@
+import type { SiteProblem, SiteReport } from './site-check';
+
+/**
+ * How strong a reason there is to write to a lead, from what its site really looks like. The aim is not to throw leads away:
+ * every lead is looked at, the strongest reasons are offered first, the weak ones wait (their reason may become stronger
+ * as our own samples improve) and are looked at again before they are offered.
+ *
+ *   pending  not looked at yet
+ *   strong   a real, showable problem: worth writing now (queued, best first)
+ *   weak     the site works, only soft signs: kept for later
+ *   nosite   no site of its own to look at (social page only, or none): kept for a manual look
+ *   gone     the site worked before and does not now: the business may have closed, never offered without a manual check
+ *   error    the check itself failed (network): tried again later
+ */
+export const SCREEN_STATES = ['pending', 'strong', 'weak', 'nosite', 'gone', 'error'] as const;
+export type ScreenState = (typeof SCREEN_STATES)[number];
+
+/** how much each showable problem weighs; below STRONG_FROM the lead waits */
+const WEIGHT: Record<SiteProblem, number> = {
+  unreachable: 6,
+  parked: 6,
+  flash: 5,
+  cert: 5,
+  no_https: 4,
+  legacy: 4,
+  no_mobile: 3,
+  dated: 2,
+  no_booking: 1,
+};
+
+export const STRONG_FROM = 4;
+/** a result older than this is looked at again before the lead is offered */
+export const STALE_DAYS = 7;
+
+export interface ScreenDetail {
+  problems: SiteProblem[];
+  builder: string | null;
+  year: number | null;
+  /** the page answered at all */
+  reachable: boolean;
+  /** the business may be closed (the site is dead): find out it is open before writing */
+  checkAlive: boolean;
+}
+
+export interface ScreenResult {
+  state: ScreenState;
+  score: number;
+  detail: ScreenDetail;
+}
+
+const DEAD: readonly SiteProblem[] = ['unreachable', 'parked'];
+
+/** `wasReachable`: what the last look said (null = never looked), to tell a site that went down from one that never worked. */
+export function screenOf(report: SiteReport, wasReachable: boolean | null): ScreenResult {
+  const problems = report.problems;
+  const reachable = !problems.includes('unreachable');
+  const dead = problems.some((p) => DEAD.includes(p));
+  const score = Math.min(10, problems.reduce((sum, p) => sum + WEIGHT[p], 0));
+  const detail: ScreenDetail = { problems: [...problems], builder: report.builder, year: report.year, reachable, checkAlive: dead };
+  if (wasReachable === true && dead) return { state: 'gone', score, detail };
+  return { state: score >= STRONG_FROM ? 'strong' : 'weak', score, detail };
+}
+
+export function parseDetail(json: string): ScreenDetail | null {
+  try {
+    const raw = JSON.parse(json) as Partial<ScreenDetail>;
+    return Array.isArray(raw.problems) ? { problems: raw.problems, builder: raw.builder ?? null, year: raw.year ?? null, reachable: raw.reachable !== false, checkAlive: raw.checkAlive === true } : null;
+  } catch {
+    return null;
+  }
+}

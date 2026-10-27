@@ -107,10 +107,10 @@ export interface TestApp extends Booted {
 
 /**
  * Boots the real core + modules against an in-memory SQLite database.
- * `now` is interpreted in local time (no `Z`), like the app's clock.
+ * `now` is interpreted in local time (no `Z`), like the app's clock. `plainSettings` keeps every setting at the app's default.
  */
-export function createTestApp(options: { now?: string; modules?: readonly string[] } = {}): TestApp {
-  const dir = mkdtempSync(join(tmpdir(), 's3x-desk-test-'));
+export function createTestApp(options: { now?: string; modules?: readonly string[]; plainSettings?: boolean } = {}): TestApp {
+  const dir = mkdtempSync(join(tmpdir(), 's3x-reverse-test-'));
   const paths: AppPaths = {
     userData: dir,
     dataDir: dir,
@@ -136,6 +136,8 @@ export function createTestApp(options: { now?: string; modules?: readonly string
     platform,
     modules: loadMainModules(options.modules),
   });
+  // the app's own default is one message per lead and no reminders; most tests exercise follow-ups, so they get +4 / +9 unless asked for the plain defaults
+  if (!options.plainSettings) booted.ctx.settings.update('outreach', { followUpOffsets: [4, 9] });
   return {
     ...booted,
     clock,

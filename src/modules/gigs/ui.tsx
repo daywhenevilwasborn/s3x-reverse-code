@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
-import { Badge, Button, Chip, Empty, Input, ScreenHeader, Select, Toggle } from '@renderer/components/ui';
+import { Badge, Button, Chip, Empty, Field, Input, Modal, NumberInput, ScreenHeader, Select, Textarea, Toggle } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
@@ -23,7 +23,70 @@ function ago(iso: string | null): string {
   return ru.gigs.daysAgo(Math.round(hours / 24));
 }
 
-function GigRow({ gig, label, onStatus }: { gig: Gig; label: string; onStatus: (status: GigStatus) => void }) {
+/** The first draft of an offer for a Useme order; the owner sends it on the board himself, then records it here. */
+function OfferModal({ gig, onClose }: { gig: Gig; onClose: () => void }) {
+  const z = ru.gigs.offer;
+  const draft = useQuery(() => gigs.draft({ id: gig.id }), [gig.id], ['gigs']);
+  const [text, setText] = useState<string | null>(null);
+  const [price, setPrice] = useState<number | null>(null);
+  const [days, setDays] = useState<number | null>(null);
+  const d = draft.data;
+  const shownText = text ?? d?.text ?? '';
+  const shownPrice = price ?? d?.price ?? 0;
+  const shownDays = days ?? d?.days ?? 7;
+  return (
+    <Modal
+      open
+      wide
+      title={`${z.title} · ${gig.title.slice(0, 70)}`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button small variant="ghost" onClick={() => attempt(() => shell.openExternal({ url: gig.url }))}>
+            {z.open}
+          </Button>
+          <Button small onClick={() => attempt(() => shell.copyText({ text: shownText }).then(() => notify(ru.common.copied, 'ok')))}>
+            {z.copy}
+          </Button>
+          <Button
+            disabled={!d || shownPrice <= 0}
+            onClick={() =>
+              attempt(async () => {
+                await gigs.apply({ id: gig.id, price: shownPrice, days: Math.max(1, shownDays), notes: '' });
+                notify(z.sentDone, 'ok');
+                onClose();
+              })
+            }
+          >
+            {z.sent}
+          </Button>
+        </>
+      }
+    >
+      <div className="stack">
+        <div className="dim mono">&gt; {z.hint}</div>
+        {d && (
+          <div className="row row--wrap" style={{ gap: 8 }}>
+            <Badge tone="accent">{z.kinds[d.kind] ?? d.kind}</Badge>
+            <span className="mono dim">{z.month(d.sentThisMonth)}</span>
+            {d.todo.length > 0 && <span className="mono warn">{z.todo(d.todo.join('; '))}</span>}
+          </div>
+        )}
+        <div className="row row--wrap" style={{ gap: 12 }}>
+          <Field label={z.price}>
+            <NumberInput value={shownPrice} min={0} onChange={(v) => setPrice(v ?? 0)} />
+          </Field>
+          <Field label={z.days}>
+            <NumberInput value={shownDays} min={1} onChange={(v) => setDays(v ?? 7)} />
+          </Field>
+        </div>
+        <Textarea mono rows={18} value={shownText} onChange={(e) => setText(e.target.value)} />
+      </div>
+    </Modal>
+  );
+}
+
+function GigRow({ gig, label, onStatus, onOffer }: { gig: Gig; label: string; onStatus: (status: GigStatus) => void; onOffer: () => void }) {
   const z = ru.gigs;
   return (
     <div className={cx('gig', gig.status === 'skip' && 'dim')} style={{ padding: '10px 0', borderBottom: '1px solid var(--hair-color, #222)' }}>
@@ -36,7 +99,13 @@ function GigRow({ gig, label, onStatus }: { gig: Gig; label: string; onStatus: (
           <div className="row row--wrap" style={{ gap: 8 }}>
             <Badge tone={gig.kind === 'job' ? 'default' : 'accent'}>{z.kinds[gig.kind]}</Badge>
             <Badge>{label}</Badge>
+            {gig.bid && <Badge tone={gig.bid.status === 'sent' ? 'default' : gig.bid.status === 'lost' ? 'warn' : 'ok'}>{z.myBid(ru.bids.statuses[gig.bid.status] ?? gig.bid.status)}</Badge>}
             {gig.budget && <span className="mono dim">{gig.budget}</span>}
+            {gig.offers !== null && (
+              <span className="mono dim" title={z.offersHint}>
+                {z.offers(gig.offers)}
+              </span>
+            )}
             <span className="mono dim">{ago(gig.postedAt ?? gig.fetchedAt)}</span>
             {gig.score > 0 && (
               <span className="mono dim" title={z.scoreHint}>
@@ -55,6 +124,11 @@ function GigRow({ gig, label, onStatus }: { gig: Gig; label: string; onStatus: (
           <Button small onClick={() => attempt(() => shell.openExternal({ url: gig.url }))}>
             {z.open}
           </Button>
+          {gig.source === 'useme' && gig.status !== 'applied' && (
+            <Button small onClick={onOffer}>
+              {z.offer.button}
+            </Button>
+          )}
           {gig.status !== 'saved' && (
             <Button small variant="ghost" onClick={() => onStatus('saved')}>
               {z.save}
@@ -89,6 +163,7 @@ function GigsScreen() {
   const [days, setDays] = useState('14');
   const [sort, setSort] = useState<'match' | 'fresh'>('match');
   const [busy, setBusy] = useState(false);
+  const [offerFor, setOfferFor] = useState<Gig | null>(null);
   const sources = useQuery(() => gigs.sources(), [], ['gigs']);
   const list = useQuery(
     () => gigs.list({ status, ...(source ? { source } : {}), ...(q.trim() ? { q: q.trim() } : {}), everything, maxAgeDays: Number(days), sort, limit: 200 }),
@@ -145,9 +220,10 @@ function GigsScreen() {
         {list.data && list.data.length === 0 ? (
           <Empty>{z.empty}</Empty>
         ) : (
-          (list.data ?? []).map((g) => <GigRow key={g.id} gig={g} label={labels.get(g.source) ?? g.source} onStatus={(next) => attempt(() => gigs.setStatus({ id: g.id, status: next }))} />)
+          (list.data ?? []).map((g) => <GigRow key={g.id} gig={g} label={labels.get(g.source) ?? g.source} onStatus={(next) => attempt(() => gigs.setStatus({ id: g.id, status: next }))} onOffer={() => setOfferFor(g)} />)
         )}
       </div>
+      {offerFor && <OfferModal gig={offerFor} onClose={() => setOfferFor(null)} />}
     </div>
   );
 }

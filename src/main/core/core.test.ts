@@ -112,10 +112,10 @@ describe('router', () => {
 
 describe('settings store', () => {
   it('fills defaults and deep-merges partial updates', () => {
-    const app = createTestApp({ modules: [] });
+    const app = createTestApp({ modules: [], plainSettings: true });
     const settings = app.ctx.settings;
     expect(settings.section('outreach').limits).toEqual({ facebook: 3, instagram: 3, email: 10, useme: 5, other: 5 });
-    expect(settings.section('outreach').followUpOffsets).toEqual([4, 9]);
+    expect(settings.section('outreach').followUpOffsets).toEqual([]);
     settings.update('outreach', { limits: { facebook: 4 } });
     expect(settings.section('outreach').limits).toEqual({ facebook: 4, instagram: 3, email: 10, useme: 5, other: 5 });
     expect(() => settings.update('outreach', { limits: { email: -1 } })).toThrow(DeskError);

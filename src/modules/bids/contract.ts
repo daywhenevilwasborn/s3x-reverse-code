@@ -26,6 +26,8 @@ export interface Bid {
   status: BidStatus;
   followUpOn: DayKey | null;
   notes: string;
+  /** the order on the board this offer answers (Заказы), when it is known */
+  gigId: number | null;
   /** what is left in the hand (Useme in PLN only: its commission and tax); null when it cannot be told */
   netEstimate: number | null;
   /** days since the offer was sent, only while it waits for an answer */
@@ -46,6 +48,7 @@ const bidFields = z.object({
   status: z.enum(BID_STATUSES),
   followUpOn: zDayKey.nullable(),
   notes: z.string().max(3000),
+  gigId: zId.nullable(),
 });
 export const BidCreateSchema = bidFields.partial().required({ title: true });
 export const BidPatchSchema = bidFields.partial();
@@ -60,9 +63,27 @@ export interface BidSummary {
   wonNet: number;
 }
 
+export interface BidOutcomeRow {
+  key: string;
+  /** offers sent (withdrawn ones do not count) */
+  sent: number;
+  /** the client picked us, or the job was done */
+  chosen: number;
+  lost: number;
+}
+
+/** What the sent offers have produced so far; with a handful of them the numbers say little, but this is where it starts to show what works. */
+export interface BidOutcomes {
+  totals: { sent: number; chosen: number; lost: number; waiting: number };
+  byKind: BidOutcomeRow[];
+  byPrice: BidOutcomeRow[];
+  byPlatform: BidOutcomeRow[];
+}
+
 export const bidsContract = defineContract('bids', {
   list: query(z.object({ statuses: z.array(z.enum(BID_STATUSES)).max(5).optional() }).prefault({})).returns<Bid[]>(),
   summary: query(NoInput).returns<BidSummary>(),
+  outcomes: query(NoInput).returns<BidOutcomes>(),
   create: mutation(BidCreateSchema).returns<Bid>(),
   update: mutation(z.object({ id: zId, patch: BidPatchSchema })).returns<Bid>(),
   remove: mutation(z.object({ id: zId })).returns<void>(),

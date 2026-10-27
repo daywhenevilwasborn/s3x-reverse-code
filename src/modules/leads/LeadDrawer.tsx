@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { extractEmail } from '@shared/email';
+import { NextLeadModal } from './NextLead';
 import { BounceModal } from './BounceModal';
 import { shellContract } from '@shared/contracts/core';
 import { LANGUAGES, LEAD_CHANNELS, LEAD_STATUSES, type Language, type LeadChannel, type LeadStatus } from '@shared/domain';
@@ -58,6 +59,7 @@ export function LeadDrawer({ id, onClose }: { id: number | 'new' | null; onClose
   const [bounceOpen, setBounceOpen] = useState(false);
   const [checking, setChecking] = useState(false);
   const [siteBusy, setSiteBusy] = useState(false);
+  const [writeOpen, setWriteOpen] = useState(false);
   const lead = detail.data?.lead;
 
   useEffect(() => {
@@ -231,6 +233,11 @@ export function LeadDrawer({ id, onClose }: { id: number | 'new' | null; onClose
               {ru.leads.site.analyze}
             </Button>
           )}
+          {!lead.doNotContact && ['new', 'queued', 'paused', 'lost'].includes(lead.status) && (
+            <Button small variant="primary" onClick={() => setWriteOpen(true)}>
+              {ru.leads.workflow.write}
+            </Button>
+          )}
           {!lead.doNotContact && (
             <Button small onClick={() => void optOut()}>
               {ru.leads.email.optOut}
@@ -258,6 +265,7 @@ export function LeadDrawer({ id, onClose }: { id: number | 'new' | null; onClose
         <Textarea rows={4} value={v.notes} onChange={(e) => form.set('notes', e.target.value)} />
       </Field>
       {typeof id === 'number' && <LinkedNotes type="lead" id={id} />}
+      {typeof id === 'number' && writeOpen && <NextLeadModal open leadId={id} onClose={() => setWriteOpen(false)} />}
       {typeof id === 'number' && <BounceModal open={bounceOpen} leadId={id} onClose={() => setBounceOpen(false)} />}
       {lead && (
         <div className="stack stack--tight">

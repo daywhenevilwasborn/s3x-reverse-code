@@ -57,8 +57,17 @@ export function currentVersion(db: Db, module: string): number {
   return row.v;
 }
 
-export function runMigrations(db: Db, sets: readonly MigrationSet[], nowIso: () => string = () => new Date().toISOString()): AppliedMigration[] {
+/**
+ * `beforeApply` runs once, right before the first pending migration, and only for a database that already holds data
+ * (a first start has nothing to protect): the place for a safety copy.
+ */
+export function runMigrations(db: Db, sets: readonly MigrationSet[], nowIso: () => string = () => new Date().toISOString(), beforeApply?: () => void): AppliedMigration[] {
   db.exec(SCHEMA_VERSION_DDL);
+  if (beforeApply) {
+    const hasData = sets.some((set) => currentVersion(db, set.module) > 0);
+    const pending = sets.some((set) => set.migrations.some((m) => m.version > currentVersion(db, set.module)));
+    if (hasData && pending) beforeApply();
+  }
   const applied: AppliedMigration[] = [];
   const record = db.prepare('INSERT INTO schema_version (module, version, name, applied_at) VALUES (?, ?, ?, ?)');
 

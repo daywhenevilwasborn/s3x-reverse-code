@@ -1323,6 +1323,8 @@
 .job__stop { background: none; border: 0; color: var(--muted); cursor: pointer; font: inherit; text-decoration: underline; }
 .job__error { color: var(--error); font-size: 11px; }
 @keyframes pulse-bar { 50% { opacity: 0.65; } }
+.job__fill--unknown { width: 35%; animation: scan-bar 1.4s ease-in-out infinite; }
+@keyframes scan-bar { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
 
 .jobs-tray {
   position: fixed;

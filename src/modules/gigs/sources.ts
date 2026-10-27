@@ -13,6 +13,9 @@ export interface RawGig {
   summary: string;
   kind: GigKind;
   postedAt: string | null;
+  /** how many offers the listing already has (only where the board shows it) */
+  offers?: number | null;
+  category?: string;
 }
 
 export interface GigSource {
@@ -20,6 +23,8 @@ export interface GigSource {
   label: string;
   url: string;
   parse(body: string): RawGig[];
+  /** a paged list: the first `count` pages are read, with `pauseMs` between requests (the site's crawl delay) */
+  pages?: { count: number; url(n: number): string; pauseMs: number };
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
@@ -149,7 +154,46 @@ export function parseWorkingNomads(body: string): RawGig[] {
   });
 }
 
+/**
+ * Useme: the public list of open orders (`/pl/jobs/`, allowed by the site's robots.txt, which asks for a pause of 10 s between requests).
+ * Every order here is a direct request for work, and the list shows how many offers it already has.
+ */
+export function parseUseme(body: string): RawGig[] {
+  return (body.match(/<article class="job">[\s\S]*?<\/article>/g) ?? []).flatMap((card) => {
+    const link = /<a href="(\/pl\/jobs\/[^"]+,(\d+)\/)"[^>]*job__title/.exec(card);
+    if (!link) return [];
+    const title = plain(/job__title[^>]*>([\s\S]*?)<\/a>/.exec(card)?.[1] ?? '', 200);
+    if (!title) return [];
+    const offers = /job__header-details--offers[\s\S]*?<span>\s*(\d+)\s*<\/span>/.exec(card)?.[1];
+    const skills = [...card.matchAll(/class="tag tag--jobs"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => plain(m[1]!, 60)).filter(Boolean);
+    const category = plain(/href="\/pl\/jobs\/category\/[^"]*"[^>]*>\s*<p>([\s\S]*?)<\/p>/.exec(card)?.[1] ?? '', 80);
+    const text = plain(/<p class="mb-0 pb-0">([\s\S]*?)<\/p>/.exec(card)?.[1] ?? '', 360);
+    const budget = plain(/job__budget-value[^>]*>([\s\S]*?)<\/span>/.exec(card)?.[1] ?? '', 60);
+    return [
+      {
+        extId: link[2]!,
+        title,
+        company: plain(/<strong aria-label="([^"]*)"/.exec(card)?.[1] ?? '', 80),
+        url: `https://useme.com${link[1]!}`,
+        budget: /negocjacji/i.test(budget) ? '' : budget,
+        summary: [category, skills.join(', '), text].filter(Boolean).join(' · ').slice(0, 480),
+        kind: 'request' as const,
+        postedAt: null,
+        offers: offers === undefined ? null : Number(offers),
+        category,
+      },
+    ];
+  });
+}
+
 export const GIG_SOURCES: readonly GigSource[] = [
+  {
+    id: 'useme',
+    label: 'Useme · zlecenia',
+    url: 'https://useme.com/pl/jobs/',
+    parse: parseUseme,
+    pages: { count: 3, url: (n) => (n === 1 ? 'https://useme.com/pl/jobs/' : `https://useme.com/pl/jobs/?page=${n}`), pauseMs: process.env['VITEST'] ? 0 : 10_500 },
+  },
   { id: 'wwr-programming', label: 'We Work Remotely · код', url: 'https://weworkremotely.com/categories/remote-programming-jobs.rss', parse: parseWwr },
   { id: 'wwr-design', label: 'We Work Remotely · дизайн', url: 'https://weworkremotely.com/categories/remote-design-jobs.rss', parse: parseWwr },
   { id: 'remoteok', label: 'Remote OK', url: 'https://remoteok.com/api', parse: parseRemoteOk },
@@ -169,7 +213,23 @@ const TOPICS: readonly RegExp[] = [
   /\b(3d|blender|animation|motion)\b/i,
   /\b(automation|scrap(er|ing)|web ?scraper|chat ?bot|telegram bot|discord bot|api integration|zapier|n8n)\b/i,
   /\b(data (cleaning|entry)|spreadsheet|csv|crm)\b/i,
+  // the same topics in Polish (Useme)
+  /(stron(a|ę|y|ie|ą)\s+(internetow|www|firmow)|strony www|sklep(u|em)?\s+internetow|witryn|landing|wordpress|woocommerce|elementor|shoper|prestashop|programist|front-?end)/i,
+  /(logo|logotyp|wektoryzacj|identyfikacj|branding|projekt(u|y)?\s+graficzn|baner|makiet)/i,
+  /(animacj|\b3d\b|blender|motion)/i,
+  /(automatyzacj|skrypt|scrap|integracj|zapier|n8n|chatbot|\bbot\b|aplikacj|panel (admin|klienta)|audyt(u)? (strony|seo))/i,
 ];
+
+/** Work we do not sell: a title like this weighs the listing down even when it names a site or SEO in passing. */
+const OFF_PROFILE =
+  /(copywrit|redakcj|artyku[łl]|tekst(y|ów)? (sprzedażow|seo|reklamow)|opisy produkt|wpisy na bloga|tłumacz|korekt|telemarket|call ?center|cold ?call|umawian|zapraszani|spotka[ńn]|obsług[aię] klient|lektor|montaż|montażyst|wideo|video|film|reels|\bugc\b|(^|\s)fotograf(\s|$)|sesj[aię] zdj|księgow|rekrutac|social media|prowadzeni[ea] (profil|fanpage)|marketing|kampani|meta ads|google ads|wikipedi|handlowc|pozyskiwani[ea] klient|podkład|rapidograf|kalce)/i;
+
+/**
+ * What a title has to name for the listing to count as our kind of work (sites, shops, WordPress, logos, scripts and integrations).
+ * A listing whose title names none of it can still score a point or two from its description, but never rises above them.
+ */
+const CORE_TITLE =
+  /(stron[aęyiąo]?\b|\bwww\b|witryn|landing|wordpress|woocommerce|elementor|shoper|prestashop|shopify|webflow|sklep|szablon|motyw|logo|logotyp|wektoryzacj|identyfikacj|branding|baner|makiet|projekt (graficzn|menu|ulotk|plakat|etykiet)|plakat|ulotk|front-?end|programist|automatyzacj|skrypt|scrap|integracj|zapier|n8n|chatbot|\bbot\b|aplikacj|panel|\bapi\b|crm|audyt|\b(web ?site|web ?design(er)?|landing page|developer|react|next\.?js|three\.?js|webgl|typescript|javascript|figma|ui\/?ux|automation|scraper|integration|shop|store|e-?commerce)\b)/i;
 
 /** Senior positions want years of employment history; a freelancer's portfolio does not answer that. */
 const SENIOR = /\b(senior|sr\.?|staff|principal|lead|head of|director|manager|architect|vp)\b/i;
@@ -189,6 +249,9 @@ export function scoreGig(title: string, summary: string, kind: GigKind = 'job'):
     if (kind === 'contract') score += 2;
     if (kind === 'request') score += 3;
     if (SENIOR.test(title)) score -= 1;
+    if (OFF_PROFILE.test(title)) score = Math.min(score - 4, 1);
+    // the title names nothing we sell: the description alone does not make it our work
+    else if (!CORE_TITLE.test(title)) score = Math.min(score, 2);
   }
   if (kind === 'request') score = Math.max(score, 1);
   return Math.max(score, 0);

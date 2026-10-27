@@ -6,14 +6,19 @@ import { migrationsFromFiles } from '@main/db/migrate';
 import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { defineTool } from '@main/system/tool-types';
+import { hasTable } from '@main/db/util';
+import { bidsService } from '@modules/bids/main';
 import { gigsContract } from './contract';
+import { draftOffer } from './offer';
 import { GigsService } from './service';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
 export const gigsService = perContext((ctx: AppContext) => new GigsService(ctx));
 
-const POLL_MS = 3 * 3_600_000;
+const POLL_MS = 3_600_000;
+/** Useme alone is read more often: the first offers on an order matter, and the board asks for a pause of 10 s between requests only. */
+const USEME_POLL_MS = 1_200_000;
 const timers = new Set<ReturnType<typeof setInterval>>();
 
 export default defineModule({
@@ -27,6 +32,21 @@ export default defineModule({
         list: (query) => svc.list(query),
         sources: () => svc.sources(),
         setStatus: ({ id, status }) => svc.setStatus(id, status),
+        draft: ({ id }) => {
+          const gig = svc.get(id);
+          const draft = draftOffer(gig, ctx.settings.section('outreach').portfolioUrl);
+          const month = ctx.clock.now().toISOString().slice(0, 7);
+          const sentThisMonth = hasTable(ctx.db, 'bids') ? (ctx.db.prepare("SELECT COUNT(*) AS n FROM bids WHERE platform = 'useme' AND sent_on >= ?").get(`${month}-01`) as { n: number }).n : 0;
+          return { ...draft, sentThisMonth };
+        },
+        apply: ({ id, price, days, notes }) => {
+          const gig = svc.get(id);
+          const bid = bidsService(ctx).create({ platform: gig.source === 'useme' ? 'useme' : 'other', title: gig.title, client: gig.company, url: gig.url, price, currency: 'PLN', days, notes, gigId: gig.id });
+          svc.setStatus(id, 'applied');
+          ctx.events.emit({ type: 'data:changed', namespace: 'bids' });
+          ctx.events.emit({ type: 'data:changed', namespace: 'gigs' });
+          return { bidId: bid.id };
+        },
         refresh: async () => {
           const result = await svc.refresh();
           ctx.events.emit({ type: 'data:changed', namespace: 'gigs' });
@@ -39,6 +59,12 @@ export default defineModule({
   counters: (ctx) => {
     const n = gigsService(ctx).freshCount();
     return [{ id: 'gigs.fresh', module: 'gigs', value: n, tone: n > 0 ? 'ok' : 'default', target: { screen: 'gigs' } }];
+  },
+
+  reminders: (ctx) => {
+    const fresh = gigsService(ctx).freshUseme();
+    if (!fresh) return [];
+    return [{ key: `gigs:useme:${fresh.batch}`, category: 'signals' as const, ...ru.toasts.gigUseme(fresh.count, fresh.best.title, fresh.best.offers, fresh.best.budget), target: { screen: 'gigs' } }];
   },
 
   tools: () => [
@@ -69,8 +95,14 @@ export default defineModule({
         .refresh()
         .then(() => ctx.events.emit({ type: 'data:changed', namespace: 'gigs' }))
         .catch((error: unknown) => ctx.log.warn('gig refresh failed', error));
+    const runUseme = () =>
+      void svc
+        .refresh('useme')
+        .then(() => ctx.events.emit({ type: 'data:changed', namespace: 'gigs' }))
+        .catch((error: unknown) => ctx.log.warn('useme refresh failed', error));
     setTimeout(run, 45_000);
     timers.add(setInterval(run, POLL_MS));
+    timers.add(setInterval(runUseme, USEME_POLL_MS));
   },
 
   stop: () => {

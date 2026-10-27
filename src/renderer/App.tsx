@@ -144,7 +144,8 @@ function useHotkeys(): void {
         e.preventDefault();
         ui.setQuickAdd(ui.quickAdd ? null : 'task');
       } else if (/^[1-9]$/.test(e.key)) {
-        const module = uiModules[Number(e.key) - 1];
+        const hidden = useApp.getState().settings?.reverse.hiddenModules ?? [];
+        const module = uiModules.filter((m) => !hidden.includes(m.id))[Number(e.key) - 1];
         if (module) {
           e.preventDefault();
           useNav.getState().go(module.id);

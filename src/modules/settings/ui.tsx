@@ -100,6 +100,14 @@ function ReverseSection() {
         <Input mono value={v.direction} maxLength={120} onChange={(e) => s.set('direction', e.target.value)} />
       </Field>
       <Toggle checked={v.listView} onChange={(x) => s.set('listView', x)} label={ru.settings.reverse.listView} />
+      {(['projects', 'content'] as const).map((id) => (
+        <Toggle
+          key={id}
+          checked={v.hiddenModules.includes(id)}
+          onChange={(x) => s.set('hiddenModules', x ? [...v.hiddenModules, id] : v.hiddenModules.filter((m) => m !== id))}
+          label={ru.settings.reverse.hideModule(ru.nav[id])}
+        />
+      ))}
       <Field label={ru.settings.reverse.vault} hint={ru.settings.reverse.vaultHint} error={s.errors['vaultPath']}>
         <div className="row">
           <Input mono value={v.vaultPath} placeholder="D:\\Obsidian\\vault" onChange={(e) => s.set('vaultPath', e.target.value)} />

@@ -21,6 +21,8 @@ export function buildToday(ctx: AppContext): TodayData {
     contactable: 0,
     queued: 0,
     followUps: [],
+    followUpsOn: ctx.settings.section('outreach').followUpOffsets.length > 0,
+    screening: { strong: 0, checkAlive: 0, pending: 0, nosite: 0, top: [] },
     replies: [],
     silentBids: [],
     gigs: { fresh: 0, top: [] },
@@ -39,6 +41,15 @@ export function buildToday(ctx: AppContext): TodayData {
       )
       .all(today, ctx.settings.section('outreach').followUpOffsets.length) as { id: number; name: string; channel: LeadChannel; due: DayKey }[];
     data.followUps = due.map((r) => ({ id: r.id, name: r.name, channel: r.channel, dueOn: r.due, overdueDays: Math.max(0, daysBetween(r.due, today)) }));
+    const open = "status IN ('new', 'queued') AND do_not_contact = 0";
+    const count = (extra: string): number => (db.prepare(`SELECT COUNT(*) AS n FROM leads WHERE ${open} AND ${extra}`).get() as { n: number }).n;
+    data.screening.strong = count("screen_state = 'strong'");
+    data.screening.pending = count("screen_state IN ('pending', 'error')");
+    data.screening.nosite = count("screen_state = 'nosite'");
+    data.screening.checkAlive = count(`screen_detail LIKE '%"checkAlive":true%'`);
+    data.screening.top = (
+      db.prepare(`SELECT id, name, city, screen_score AS score, screen_detail AS detail FROM leads WHERE ${open} AND screen_state = 'strong' ORDER BY screen_score DESC, id LIMIT 5`).all() as { id: number; name: string; city: string; score: number; detail: string }[]
+    ).map((r) => ({ id: r.id, name: r.name, city: r.city, score: r.score, checkAlive: r.detail.includes('"checkAlive":true') }));
     const replies = db
       .prepare("SELECT id, name, status, last_contact_on FROM leads WHERE status IN ('replied', 'call') ORDER BY updated_at DESC LIMIT 20")
       .all() as { id: number; name: string; status: LeadStatus; last_contact_on: DayKey | null }[];

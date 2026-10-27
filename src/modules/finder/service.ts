@@ -60,7 +60,9 @@ function siteFromMail(email: string): string {
 const NOT_OWN_SITE =
   /(yelp|facebook|instagram|tripadvisor|mapquest|yellowpages|restaurantji|restaurantguru|chamberofcommerce|doordash|ubereats|grubhub|google|bing|yahoo|foursquare|linkedin|twitter|x\.com|tiktok|pinterest|youtube|opentable|wheree|placejoys|bbb\.org|manta|nextdoor|alignable|zomato|menupix|allmenus|seamless|postmates|toasttab|squareup|square\.site|linktr\.ee|wikipedia|reddit|patch\.com|eater|thumbtack|weddingwire|theknot|zola|etsy|groupon|clutch|zoominfo|birdeye|cylex|hotfrog|brownbook|citysearch|superpages|whitepages|apple\.com|booksy|vagaro|fresha|mindbody|classpass|expatexchange|snoflo|yelp\.|sites\.google|foodeist|waze|uber\.com|tock|resy|slicelife|beyondmenu|clover|toasttab|ezcater|cakeresume|indeed|glassdoor|ziprecruiter)/i;
 const NAME_STOPWORDS = new Set(['the', 'and', 'cafe', 'coffee', 'bakery', 'shop', 'studio', 'gallery', 'florist', 'flowers', 'yoga', 'pilates', 'house', 'company', 'inc', 'llc', 'co']);
-const normName = (s: string): string => s.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+/** Letters without accents ("Wrocław" = "wroclaw"), so a Polish name can be compared with a domain. */
+const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/gi, 'l');
+const normName = (s: string): string => fold(s.toLowerCase()).replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
 
 /** Does the web address look like the business's own domain (its name in the host)? */
 function looksLikeOwnSite(url: string, name: string): boolean {
@@ -75,12 +77,12 @@ function looksLikeOwnSite(url: string, name: string): boolean {
   const full = normName(name);
   if (label.length < 4 || full.length < 3) return false;
   if (label.includes(full) || (full.includes(label) && label.length >= 6)) return true;
-  const tokens = name.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 4 && !NAME_STOPWORDS.has(t));
+  const tokens = fold(name.toLowerCase()).split(/[^a-z0-9]+/).filter((t) => t.length >= 4 && !NAME_STOPWORDS.has(t));
   return tokens.length > 0 && tokens.every((t) => label.includes(t)) ;
 }
 
 /** Looks for the business's own website with a plain web search (public results page, one polite request). */
-async function searchSite(http: Deps['http'], name: string, city: string): Promise<string> {
+export async function searchSite(http: Deps['http'], name: string, city: string): Promise<string> {
   const q = new URLSearchParams({ q: `${name} ${city}` }).toString();
   const response = await http(`https://html.duckduckgo.com/html/?${q}`, { headers: { 'user-agent': UA_BROWSER, 'accept-language': 'en-US,en;q=0.9' }, signal: AbortSignal.timeout(8_000) });
   if (!response.ok) throw new Error(`search HTTP ${response.status}`);

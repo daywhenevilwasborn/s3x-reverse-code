@@ -5,7 +5,7 @@ import { BRAND, DATA_DIR_NAME } from '@shared/brand';
 import { DESK_EVENT_CHANNEL, type DeskEvent } from '@shared/events';
 import type { NavTarget } from '@shared/types';
 import { ru } from '@renderer/i18n/ru';
-import { applyPendingRestore, autoBackup } from './core/backup';
+import { applyPendingRestore, autoBackup, snapshotBefore } from './core/backup';
 import { boot, type Booted } from './core/bootstrap';
 import { systemClock } from './core/clock';
 import { createLogger, type Logger } from './core/logger';
@@ -117,6 +117,7 @@ async function start(): Promise<void> {
     http: (url, init) => net.fetch(url, init),
     platform: new ElectronPlatform(() => mainWindow, log),
     modules: loadMainModules(),
+    beforeMigrate: () => snapshotBefore(db, paths, app.getVersion(), new Date(), 'update', log),
     openReadDb: () => {
       const readonly = openDatabase(paths.dbFile, { readonly: true });
       connections.push(readonly);

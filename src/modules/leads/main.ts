@@ -16,10 +16,12 @@ import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { defineTool } from '@main/system/tool-types';
 import { leadsContract, type ImportMapping } from './contract';
-import { guessMapping, leadsFromCsv, leadsFromRecords, leadsToCsv, sourceFromText, type ImportSource } from './csv';
+import { guessMapping, leadsFromCsv, leadsFromRecords, leadsToCsv, type ImportSource } from './csv';
+import { sourceFromFileBytes } from './xlsx';
 import { seedLeadsDemo } from './demo';
 import { decodeTextFile } from './encoding';
 import { isFollowUpDue } from './followup';
+import { snapshotBefore } from '@main/core/backup';
 import { LeadsService, policyFrom, readCandidates, readSentOn, snapshotOf } from './service';
 
 interface StagedImport {
@@ -66,6 +68,7 @@ const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.
 export const leadsService = perContext((ctx: AppContext) => new LeadsService(ctx));
 
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+const screeningTimers = new Set<ReturnType<typeof setTimeout>>();
 
 export default defineModule({
   id: 'leads',
@@ -73,6 +76,9 @@ export default defineModule({
 
   ipc: (ctx) => {
     const svc = leadsService(ctx);
+    /** a safety copy of the database before a file is merged into the leads */
+    const safetyCopy = () => void snapshotBefore(ctx.db, ctx.paths, 'import', ctx.clock.now(), 'import', ctx.log);
+    svc.onWork = () => ctx.events.emit({ type: 'data:changed', namespace: 'leads-work' });
     return [
       implement(leadsContract, {
         list: (query) => svc.list(query),
@@ -81,7 +87,7 @@ export default defineModule({
         update: ({ id, patch }) => svc.update(id, patch),
         remove: ({ id }) => svc.remove(id),
         enqueue: ({ ids }) => svc.enqueue(ids),
-        next: ({ skip }) => svc.next(skip),
+        next: ({ skip }) => svc.nextFresh(skip),
         compose: ({ leadId, kind, templateId, variantId }) => svc.compose(leadId, kind, templateId, variantId),
         markSent: ({ leadId, kind, templateId, variantId }) => svc.markSent(leadId, kind, templateId, variantId),
         outreach: () => svc.snapshot(),
@@ -89,21 +95,25 @@ export default defineModule({
         verifyQueue: () => svc.verifyQueue(),
         bounce: ({ text, leadId, reason }) => svc.bounce({ text, leadId, reason }),
         optOut: ({ id }) => svc.optOut(id),
-        analyzeSite: ({ id, force }) => svc.analyzeSite(id, force === true),
+        analyzeSite: ({ id, force }) => svc.checkOne(id, force === true),
         analyzeBatch: () => svc.analyzeBatch(),
+        screenStats: () => svc.screenStats(),
+        activity: () => svc.activity(),
+        outcomes: () => svc.outcomes(),
         importCsv: async () => {
           const [file] = await ctx.platform.pickOpenFiles({ title: ru.leadsMain.importTitle, filters: [{ name: 'CSV', extensions: ['csv', 'txt'] }] });
           if (!file) return null;
           if (statSync(file).size > MAX_IMPORT_BYTES) throw new DeskError('VALIDATION', 'file is larger than 5 MB');
+          safetyCopy();
           return svc.importParsed(leadsFromCsv(decodeTextFile(readFileSync(file))), basename(file));
         },
         importOpen: async () => {
-          const [file] = await ctx.platform.pickOpenFiles({ title: ru.leadsMain.importTitle, filters: [{ name: 'CSV / JSON', extensions: ['csv', 'txt', 'json'] }] });
+          const [file] = await ctx.platform.pickOpenFiles({ title: ru.leadsMain.importTitle, filters: [{ name: 'CSV / JSON / XLSX', extensions: ['csv', 'txt', 'json', 'xlsx'] }] });
           if (!file) return null;
           if (statSync(file).size > MAX_IMPORT_BYTES) throw new DeskError('VALIDATION', 'file is larger than 5 MB');
           let source: ImportSource;
           try {
-            source = sourceFromText(decodeTextFile(readFileSync(file)), file);
+            source = sourceFromFileBytes(readFileSync(file), file);
           } catch (error) {
             throw new DeskError('VALIDATION', error instanceof Error ? error.message : 'unreadable file');
           }
@@ -116,6 +126,7 @@ export default defineModule({
         },
         importCommit: ({ token, mapping }) => {
           const staged = stagedImport(ctx, token);
+          safetyCopy();
           const report = svc.importParsed(leadsFromRecords(staged.source.records, staged.source.columns, mapping), staged.file);
           imports.get(ctx)?.delete(token);
           writeFileSync(linkedFile(ctx), JSON.stringify({ path: staged.path, mapping } satisfies LinkedSource), 'utf8');
@@ -132,10 +143,11 @@ export default defineModule({
           if (statSync(linked.path).size > MAX_IMPORT_BYTES) throw new DeskError('VALIDATION', 'file is larger than 5 MB');
           let source: ImportSource;
           try {
-            source = sourceFromText(decodeTextFile(readFileSync(linked.path)), linked.path);
+            source = sourceFromFileBytes(readFileSync(linked.path), linked.path);
           } catch (error) {
             throw new DeskError('VALIDATION', error instanceof Error ? error.message : 'unreadable file');
           }
+          safetyCopy();
           return svc.importParsed(leadsFromRecords(source.records, source.columns, linked.mapping), basename(linked.path));
         },
         exportCsv: async (query) => {
@@ -374,6 +386,36 @@ export default defineModule({
 
   init: (ctx) => {
     leadsService(ctx).maintain();
+  },
+
+  /** Every lead gets looked at in the background (a few at a time, politely), until none is left waiting; new finder leads join in. */
+  start: (ctx) => {
+    const svc = leadsService(ctx);
+    let running = false;
+    const pass = async () => {
+      if (running) return;
+      running = true;
+      try {
+        const result = await svc.analyzeBatch(24);
+        const lookup = await svc.searchNoSite(3);
+        if (lookup.found > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
+        if (result.checked > 0) {
+          await svc.verifyQueue(6);
+          ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
+        }
+      } catch (error) {
+        ctx.log.warn('lead screening pass failed', error);
+      } finally {
+        running = false;
+      }
+    };
+    screeningTimers.add(setTimeout(() => void pass(), 40_000));
+    screeningTimers.add(setInterval(() => void pass(), 60_000));
+  },
+
+  stop: () => {
+    for (const t of screeningTimers) clearTimeout(t);
+    screeningTimers.clear();
   },
 });
 

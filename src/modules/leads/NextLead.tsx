@@ -17,7 +17,7 @@ const shell = api(shellContract);
  * The outreach workflow: next lead within today's limits → message from a template (variant
  * rotation) → Copy text / Open page / Mark sent. Nothing is sent by the app: the user sends it.
  */
-export function NextLeadModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function NextLeadModal({ open, onClose, leadId }: { open: boolean; onClose: () => void; leadId?: number }) {
   const [skip, setSkip] = useState<number[]>([]);
   const [state, setState] = useState<NextLeadResult | null>(null);
   const [compose, setCompose] = useState<ComposeResult | null>(null);
@@ -25,11 +25,22 @@ export function NextLeadModal({ open, onClose }: { open: boolean; onClose: () =>
   const [subject, setSubject] = useState('');
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [finding, setFinding] = useState(false);
 
   const load = async (skipList: number[]) => {
     setBusy(true);
     try {
-      const result = await leads.next({ skip: skipList });
+      // opened from a lead's card: the message is for that lead, not for whoever is next in the queue
+      const result: NextLeadResult =
+        leadId !== undefined
+          ? await Promise.all([leads.get({ id: leadId }), leads.outreach(), leads.compose({ leadId, kind: 'initial' })]).then(([detail, snap, composed]) => ({
+              ...snap,
+              status: 'ok' as const,
+              lead: detail.lead,
+              compose: composed,
+              blockedChannels: [],
+            }))
+          : await leads.next({ skip: skipList });
       setState(result);
       setCompose(result.compose);
       setText(result.compose?.text ?? '');
@@ -59,7 +70,7 @@ export function NextLeadModal({ open, onClose }: { open: boolean; onClose: () =>
     if (!open) return;
     setSkip([]);
     void load([]);
-  }, [open]);
+  }, [open, leadId]);
 
   if (!open) return null;
   const lead = state?.lead ?? null;
@@ -76,12 +87,36 @@ export function NextLeadModal({ open, onClose }: { open: boolean; onClose: () =>
     }
   };
 
+  /** Opens the lead's site, writes what is wrong with it into the notes and puts it into the text. */
+  const findReason = async () => {
+    if (!lead) return;
+    setFinding(true);
+    try {
+      const result = await leads.analyzeSite({ id: lead.id });
+      setState((prev) => (prev ? { ...prev, lead: result.lead } : prev));
+      const next = await leads.compose({ leadId: lead.id, kind: compose?.kind ?? 'initial', ...(compose?.templateId ? { templateId: compose.templateId } : {}), ...(compose?.variantId ? { variantId: compose.variantId } : {}) });
+      setCompose(next);
+      setText(next.text);
+      setSubject(next.subject);
+      notify(next.missing.includes('finding') ? ru.leads.workflow.reasonNone : ru.leads.workflow.reasonDone, next.missing.includes('finding') ? 'default' : 'ok');
+    } catch (error) {
+      notify(errorText(error), 'warn');
+    } finally {
+      setFinding(false);
+    }
+  };
+
   const markSent = async () => {
     if (!lead || !compose) return;
     setBusy(true);
     try {
       await leads.markSent({ leadId: lead.id, kind: compose.kind, templateId: compose.templateId, variantId: compose.variantId });
       notify(ru.leads.workflow.sent, 'ok');
+      if (leadId !== undefined) {
+        setBusy(false);
+        onClose();
+        return;
+      }
       await load(skip);
     } catch (error) {
       notify(errorText(error), 'warn');
@@ -130,7 +165,13 @@ export function NextLeadModal({ open, onClose }: { open: boolean; onClose: () =>
               <Badge tone="accent">{compose.kind === 'initial' ? ru.leads.workflow.initial : ru.leads.workflow.followUp(compose.followUpNumber ?? 1)}</Badge>
               <ChannelBadge lead={lead} />
               <Badge tone={statusTone(lead.status)}>{ru.enums.leadStatus[lead.status]}</Badge>
+              {lead.screenState === 'strong' && (
+                <Badge tone="ok" title={ru.leads.screen.hint.strong}>
+                  {ru.leads.screen.state.strong} · {lead.screenScore}
+                </Badge>
+              )}
             </div>
+            {lead.checkAlive && <div className="warn mono">&gt; {ru.leads.screen.checkAlive}</div>}
             <div className="lead-card__name">{lead.name}</div>
             <div className="muted">{[lead.niche, lead.city].filter(Boolean).join(' · ')}</div>
             {lead.contact && <div className="mono selectable">{lead.contact}</div>}
@@ -186,6 +227,16 @@ export function NextLeadModal({ open, onClose }: { open: boolean; onClose: () =>
                 </Field>
                 {compose.languageFallback && <div className="warn mono">{ru.leads.workflow.languageFallback}</div>}
                 {compose.missing.length > 0 && <div className="warn mono">{ru.leads.workflow.missing(compose.missing.join(', '))}</div>}
+                {compose.missing.includes('finding') && (
+                  <div className="row row--wrap">
+                    <span className="warn mono">{ru.leads.workflow.noReason}</span>
+                    {lead.url && !/(instagram|facebook|tiktok|linktr|yelp)\./i.test(lead.url) && (
+                      <Button small busy={finding} onClick={() => void findReason()}>
+                        {ru.leads.workflow.findReason}
+                      </Button>
+                    )}
+                  </div>
+                )}
                 {compose.unknown.length > 0 && <div className="warn mono">{ru.leads.workflow.unknown(compose.unknown.join(', '))}</div>}
               </>
             )}
@@ -203,9 +254,15 @@ export function NextLeadModal({ open, onClose }: { open: boolean; onClose: () =>
               <Button variant="primary" busy={busy} disabled={lead.emailState === 'bad'} onClick={() => void markSent()}>
                 {ru.leads.workflow.markSent}
               </Button>
-              <Button variant="ghost" busy={busy} onClick={skipLead}>
-                {ru.leads.workflow.skip}
-              </Button>
+              {leadId === undefined ? (
+                <Button variant="ghost" busy={busy} onClick={skipLead}>
+                  {ru.leads.workflow.skip}
+                </Button>
+              ) : (
+                <Button variant="ghost" onClick={onClose}>
+                  {ru.leads.workflow.close}
+                </Button>
+              )}
             </div>
           </div>
         </div>

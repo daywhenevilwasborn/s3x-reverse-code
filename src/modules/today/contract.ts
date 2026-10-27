@@ -10,6 +10,10 @@ export interface TodayData {
   contactable: number;
   queued: number;
   followUps: { id: number; name: string; channel: LeadChannel; dueOn: DayKey; overdueDays: number }[];
+  /** follow-ups exist at all (no reminders when the policy has no offsets) */
+  followUpsOn: boolean;
+  /** what the site check found among the leads still to write to */
+  screening: { strong: number; checkAlive: number; pending: number; nosite: number; top: { id: number; name: string; city: string; score: number; checkAlive: boolean }[] };
   /** leads that answered: the ball is on our side */
   replies: { id: number; name: string; status: LeadStatus; lastContactOn: DayKey | null }[];
   /** offers on freelance platforms that have been waiting too long */

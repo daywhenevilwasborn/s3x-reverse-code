@@ -1,8 +1,22 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { gigsContract } from './contract';
+import { bidsContract } from '@modules/bids/contract';
 import { gigsService } from './main';
-import { parseForhire, parseJobicy, parseRemoteOk, parseRemotive, parseWorkingNomads, parseWwr, plain, scoreGig } from './sources';
+import { draftOffer, offerKindOf, priceFromBudget } from './offer';
+import { parseForhire, parseJobicy, parseRemoteOk, parseRemotive, parseUseme, parseWorkingNomads, parseWwr, plain, scoreGig } from './sources';
+
+const useme = (id: number, title: string, offers: number, budget = 'Do negocjacji') => `
+<article class="job">
+  <div class="job__headline"><strong aria-label="Acme Sp. z o.o.">Acme</strong>
+    <div class="job__header-details--offers job__header-details"><span class="svg-icon"></span><span>${offers}</span></div></div>
+  <div class="job__content"><a href="/pl/jobs/slug-${id},${id}/" class="pb-0 stretched-link job__title-link mb-0 job__title">
+    ${title}
+  </a><p class="mb-0 pb-0">${title} Szukamy osoby do wykonania &amp; wdrożenia.</p></div>
+  <footer class="job__details"><div class="job__category"><a href="/pl/jobs/category/serwisy-internetowe,1/strony-internetowe,2/"><p>Strony internetowe</p></a></div>
+  <div class="job__budget"><span class="job__budget-value">${budget}</span></div>
+  <div class="job__skills"><a class="tag tag--jobs" href="/pl/tags/jobs/wordpress/">wordpress</a></div></footer>
+</article>`;
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -34,6 +48,43 @@ describe('feed parsers', () => {
     expect(parseJobicy(JSON.stringify({ jobs: [{ id: 3, jobTitle: 'Logo designer', companyName: 'Baz', url: 'https://jobicy.com/3', jobType: ['Freelance'] }] }))).toMatchObject([{ kind: 'contract' }]);
     expect(parseWorkingNomads(JSON.stringify([{ url: 'https://workingnomads.com/4', title: 'Scraper dev', description: '<p>x</p>', tags: 'python' }]))).toHaveLength(1);
     for (const parse of [parseRemoteOk, parseRemotive, parseJobicy, parseWorkingNomads, parseWwr, parseForhire]) expect(parse('not a feed at all')).toEqual([]);
+  });
+
+  it('reads the Useme list: id, title, offers, budget, category and skills', () => {
+    const gigs = parseUseme(useme(146658, 'Strona internetowa dla fotografa – WordPress', 63, '2 000,00 PLN') + useme(146651, 'Wektoryzacja logo', 40) + '<article class="job">broken</article>');
+    expect(gigs).toHaveLength(2);
+    expect(gigs[0]).toMatchObject({
+      extId: '146658',
+      title: 'Strona internetowa dla fotografa – WordPress',
+      company: 'Acme Sp. z o.o.',
+      url: 'https://useme.com/pl/jobs/slug-146658,146658/',
+      budget: '2 000,00 PLN',
+      offers: 63,
+      category: 'Strony internetowe',
+      kind: 'request',
+    });
+    expect(gigs[0]!.summary).toContain('wordpress');
+    expect(gigs[1]).toMatchObject({ budget: '', offers: 40 });
+    expect(parseUseme('<html>nothing</html>')).toEqual([]);
+  });
+
+  it('scores Polish orders by our topics and never hides a Useme order', () => {
+    expect(scoreGig('Strona internetowa dla fotografa', 'Strony internetowe · wordpress', 'request')).toBeGreaterThanOrEqual(5);
+    expect(scoreGig('Wektoryzacja logo do druku', '', 'request')).toBeGreaterThanOrEqual(5);
+    expect(scoreGig('UGC aktorka influencerka', 'Social media', 'request')).toBe(1);
+  });
+
+  it('keeps our kind of work above what only mentions a site in passing', () => {
+    // work we sell: sites, shops, templates, logos
+    for (const title of ['Przeniesienie sklepów DE, CZ na nowy szablon', 'Wykonanie logo', 'Zakład kamieniarski - Strona internetowa']) {
+      expect(scoreGig(title, 'strony internetowe wordpress', 'request')).toBeGreaterThanOrEqual(4);
+    }
+    // calling, marketing, video and encyclopedia entries are not, even when the text says "strony internetowe"
+    for (const title of ['Umawianie rozmów z lokalnymi firmami - strony internetowe, seo', 'Specjalista ds. marketingu i kampanii leadowych', 'Montażysta / Motion Designer - film produktowy']) {
+      expect(scoreGig(title, 'strony internetowe wordpress landing', 'request')).toBeLessThanOrEqual(2);
+    }
+    // a title that names nothing we sell is capped even when the description is full of our words
+    expect(scoreGig('Wikipedia', 'strony internetowe wordpress landing page elementor', 'request')).toBeLessThanOrEqual(2);
   });
 
   it('turns HTML and entities into one clean line', () => {
@@ -85,5 +136,85 @@ describe('gigs service', () => {
     const sources = await client.sources();
     expect(sources.find((s) => s.id === 'wwr-programming')).toMatchObject({ count: 1, lastError: null });
     expect(sources.find((s) => s.id === 'jobicy')?.lastError).toBe('HTTP 503');
+  });
+  it('reads Useme (three pages) and only moves the offer count of an order it already has', async () => {
+    app = createTestApp({ modules: ['gigs'] });
+    let offers = 5;
+    app.http.handler = (url) => {
+      if (url.startsWith('https://useme.com/pl/jobs/')) return new Response(url.includes('page=') ? '' : useme(146658, 'Strona internetowa dla fotografa', offers));
+      return new Response('down', { status: 503 });
+    };
+    const client = app.client(gigsContract);
+    expect((await client.refresh()).added).toBe(1);
+    offers = 12;
+    expect((await client.refresh()).added).toBe(0);
+    const [gig] = await client.list({ source: 'useme' });
+    expect(gig).toMatchObject({ offers: 12, source: 'useme', status: 'new' });
+    expect(gigsService(app.ctx).freshUseme()).toMatchObject({ count: 1, best: { title: 'Strona internetowa dla fotografa' } });
+    await client.setStatus({ id: gig!.id, status: 'applied' });
+    expect(gigsService(app.ctx).freshUseme()).toBeNull();
+  });
+
+  it('drafts an offer for an order and records the sent offer in Bids', async () => {
+    app = createTestApp({ modules: ['gigs', 'bids'] });
+    app.http.handler = (url) => (url.startsWith('https://useme.com/pl/jobs/') && !url.includes('page=') ? new Response(useme(146700, 'Sklep internetowy WooCommerce', 20, '3 000 - 5 000 PLN')) : new Response('down', { status: 503 }));
+    const client = app.client(gigsContract);
+    await client.refresh();
+    const [gig] = await client.list({ source: 'useme' });
+    const draft = await client.draft({ id: gig!.id });
+    expect(draft).toMatchObject({ kind: 'shop', price: 4200, sentThisMonth: 0 });
+    expect(draft.days).toBeGreaterThanOrEqual(7);
+    expect(draft.text).toContain('4200 zł');
+    expect(draft.text).toContain('Pozdrawiam');
+
+    const { bidId } = await client.apply({ id: gig!.id, price: 4200, days: 14, notes: '' });
+    const bid = (await app.client(bidsContract).list({})).find((b) => b.id === bidId);
+    expect(bid).toMatchObject({ platform: 'useme', price: 4200, days: 14, status: 'sent', url: gig!.url });
+    expect((await client.list({ status: 'applied' })).map((g) => g.id)).toEqual([gig!.id]);
+    expect((await client.draft({ id: gig!.id })).sentThisMonth).toBe(1);
+    // the offer knows its order, and the order shows the offer's state
+    expect(bid?.gigId).toBe(gig!.id);
+    expect((await client.list({ status: 'applied' }))[0]!.bid).toEqual({ id: bidId, status: 'sent' });
+    await app.client(bidsContract).update({ id: bidId, patch: { status: 'lost' } });
+    expect((await client.list({ status: 'applied' }))[0]!.bid).toEqual({ id: bidId, status: 'lost' });
+  });
+
+  it('links an offer saved by hand to its order through the number in the address', async () => {
+    app = createTestApp({ modules: ['gigs', 'bids'] });
+    app.http.handler = (url) => (url.startsWith('https://useme.com/pl/jobs/') && !url.includes('page=') ? new Response(useme(146701, 'Strona dla warsztatu', 4)) : new Response('down', { status: 503 }));
+    await app.client(gigsContract).refresh();
+    const gig = app.ctx.db.prepare("SELECT id, ext_id AS extId FROM gigs WHERE source = 'useme' LIMIT 1").get() as { id: number; extId: string };
+    const bids = app.client(bidsContract);
+    const hand = await bids.create({ title: 'By hand', platform: 'useme', url: `https://useme.com/pl/jobs/strona-dla-warsztatu,${gig.extId}/` });
+    expect(hand.gigId).toBeNull();
+    const { bidsService } = await import('@modules/bids/main');
+    expect(bidsService(app.ctx).linkGigs()).toBe(1);
+    expect((await bids.list({})).find((b) => b.id === hand.id)?.gigId).toBe(gig.id);
+    expect(bidsService(app.ctx).linkGigs()).toBe(0);
+  });
+});
+
+describe('offer draft', () => {
+  const order = (title: string, budget = '') => ({ title, summary: '', category: '', budget });
+  it('tells the kind of work from the title first', () => {
+    expect(offerKindOf(order('Wektoryzacja logo barbera'))).toBe('logo');
+    expect(offerKindOf(order('Sklep internetowy dla firmy'))).toBe('shop');
+    expect(offerKindOf(order('Skrypt do pobierania danych'))).toBe('automation');
+    expect(offerKindOf(order('Strona internetowa dla fotografa'))).toBe('site');
+    expect(offerKindOf(order('Pomoc przy czymś'))).toBe('other');
+    expect(offerKindOf({ title: 'Montażysta / Motion Designer', summary: 'film z animacjami, skrypt, panel', category: '' })).toBe('other');
+  });
+  it('prices from the budget range, never at its bottom', () => {
+    expect(priceFromBudget('1 000 - 3 000 PLN')).toBe(2200);
+    expect(priceFromBudget('500 zł')).toBe(500);
+    expect(priceFromBudget('')).toBeNull();
+  });
+  it('flags what the owner still has to fill in', () => {
+    expect(draftOffer(order('Coś niejasnego')).todo.join(' ')).toContain('cena');
+    expect(draftOffer(order('Logo dla kawiarni')).todo.join(' ')).toContain('linki');
+    expect(draftOffer(order('Strona dla fotografa')).text).toContain('https://shear.pages.dev');
+  });
+  it('weighs an off-profile title down', () => {
+    expect(scoreGig('Copywriter: teksty na strony internetowe', '', 'request')).toBeLessThan(scoreGig('Strona internetowa dla fotografa', '', 'request'));
   });
 });

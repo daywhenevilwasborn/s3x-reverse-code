@@ -29,6 +29,8 @@ export interface BootOptions {
   modules: readonly MainModule[];
   /** Opens the read-only connection for assistant tools; defaults to a guarded view of `db`. */
   openReadDb?: () => ReadOnlyDb;
+  /** Called once before pending migrations change a database that already has data (a safety copy goes here). */
+  beforeMigrate?: () => void;
 }
 
 export interface Booted {
@@ -51,6 +53,7 @@ export function boot(options: BootOptions): Booted {
     db,
     modules.map((m) => ({ module: m.id, migrations: m.migrations })),
     () => nowIso(clock),
+    options.beforeMigrate,
   );
   if (applied.length > 0) log.info(`applied ${applied.length} migration(s): ${applied.map((m) => `${m.module}@${m.version}`).join(', ')}`);
 

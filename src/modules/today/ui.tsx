@@ -33,7 +33,7 @@ function TodayScreen() {
     <div className="screen">
       <ScreenHeader
         title={z.title}
-        meta={d ? z.meta(d.followUps.length, d.silentBids.length, d.replies.length) : undefined}
+        meta={d ? z.meta(d.screening.strong, d.silentBids.length, d.replies.length) : undefined}
         actions={
           <>
             <Button onClick={() => go('bids', { action: 'create' })}>+ {ru.bids.add}</Button>
@@ -60,17 +60,34 @@ function TodayScreen() {
               {email && email.sent >= email.limit && <div className="warn mono">{z.emailFull}</div>}
             </Panel>
 
-            <Panel title={z.followUps(d.followUps.length)}>
-              {d.followUps.length === 0 ? (
-                <Empty>{z.noFollowUps}</Empty>
+            <Panel title={z.strong(d.screening.strong)} actions={<Button small onClick={() => go('leads', { tab: 'next' })}>{z.open}</Button>}>
+              {d.screening.top.length === 0 ? (
+                <Empty>{z.noStrong}</Empty>
               ) : (
-                d.followUps.map((f) => (
-                  <Row key={f.id} onClick={() => go('leads', { id: f.id })} hint={f.overdueDays > 0 ? z.overdue(f.overdueDays) : z.today}>
-                    {f.name} <span className="dim">· {ru.enums.leadChannel[f.channel]}</span>
+                d.screening.top.map((l) => (
+                  <Row key={l.id} onClick={() => go('leads', { id: l.id })} hint={l.checkAlive ? z.checkAlive : `${l.score}`}>
+                    {l.name} <span className="dim">· {l.city}</span>
                   </Row>
                 ))
               )}
+              <div className="dim mono" style={{ marginTop: 8 }}>
+                {z.screening(d.screening.pending, d.screening.nosite, d.screening.checkAlive)}
+              </div>
             </Panel>
+
+            {d.followUpsOn && (
+              <Panel title={z.followUps(d.followUps.length)}>
+                {d.followUps.length === 0 ? (
+                  <Empty>{z.noFollowUps}</Empty>
+                ) : (
+                  d.followUps.map((f) => (
+                    <Row key={f.id} onClick={() => go('leads', { id: f.id })} hint={f.overdueDays > 0 ? z.overdue(f.overdueDays) : z.today}>
+                      {f.name} <span className="dim">· {ru.enums.leadChannel[f.channel]}</span>
+                    </Row>
+                  ))
+                )}
+              </Panel>
+            )}
 
             <Panel title={z.replies(d.replies.length)}>
               {d.replies.length === 0 ? (

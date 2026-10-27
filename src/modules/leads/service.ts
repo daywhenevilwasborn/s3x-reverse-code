@@ -5,12 +5,14 @@ import { nowIso } from '@main/core/clock';
 import type { AppContext } from '@main/core/context';
 import { readOnlyView, type ReadOnlyDb } from '@main/db/readonly';
 import { defined, hasTable, likePattern, placeholders, searchText } from '@main/db/util';
+import { searchSite } from '@modules/finder/service';
 import { TemplatesService } from '@modules/templates/service';
 import { chooseTemplate, pickVariant, renderTemplate } from '@modules/templates/render';
 import { extractEmail, parseBounce, type BounceReason, type EmailState } from '@shared/email';
 import { checkEmail } from './email-check';
-import { checkSite } from './site-check';
-import type { BounceResult, SiteAnalysis, ComposeResult, ImportPreview, ImportReport, Lead, LeadCreate, LeadPatch, LeadQuery, NextLeadResult, OutreachLogEntry, OutreachSnapshot, SendKindValue, VerifyQueueResult } from './contract';
+import { checkSite, type SiteReport } from './site-check';
+import { parseDetail, screenOf, STALE_DAYS, type ScreenState } from './screen';
+import type { BounceResult, Outcomes, OutcomeRow, ScreenStats, SiteAnalysis, ComposeResult, LeadWork, ImportPreview, ImportReport, Lead, LeadCreate, LeadPatch, LeadQuery, NextLeadResult, OutreachLogEntry, OutreachSnapshot, SendKindValue, VerifyQueueResult } from './contract';
 import { leadIdentity, type LeadImportRow, type ParsedLeads } from './csv';
 import { afterSend, afterStatusChange, evaluate, isFollowUpDue, nextFollowUpNumber, type FollowUpPolicy, type OutreachState } from './followup';
 import { canSend, contactableToday, outreachMeters, pickNextLead, type ChannelCounts, type ChannelLimits, type LeadCandidate } from './limits';
@@ -35,6 +37,10 @@ export interface LeadRow {
   email_checked_at: string | null;
   email_detail: string;
   do_not_contact: number;
+  screen_state: ScreenState;
+  screen_score: number;
+  screen_checked_at: string | null;
+  screen_detail: string;
   created_at: string;
   updated_at: string;
 }
@@ -59,6 +65,10 @@ export const toLead = (r: LeadRow): Lead => ({
   emailCheckedAt: r.email_checked_at,
   emailDetail: r.email_detail,
   doNotContact: r.do_not_contact === 1,
+  screenState: r.screen_state,
+  screenScore: r.screen_score,
+  screenCheckedAt: r.screen_checked_at,
+  checkAlive: parseDetail(r.screen_detail)?.checkAlive === true,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -93,8 +103,8 @@ export function policyFrom(settings: AppContext['settings']): FollowUpPolicy {
 
 export function readCandidates(db: ReadOnlyDb): LeadCandidate[] {
   return db
-    .all<{ id: number; channel: LeadChannel; status: LeadStatus; followups_sent: number; last_contact_on: string | null; next_followup_on: string | null; cooldown_until: string | null }>(
-      "SELECT id, channel, status, followups_sent, last_contact_on, next_followup_on, cooldown_until FROM leads WHERE status IN ('queued', 'sent') AND do_not_contact = 0 AND email_state != 'bad'",
+    .all<{ id: number; channel: LeadChannel; status: LeadStatus; followups_sent: number; last_contact_on: string | null; next_followup_on: string | null; cooldown_until: string | null; screen_score: number }>(
+      "SELECT id, channel, status, followups_sent, last_contact_on, next_followup_on, cooldown_until, screen_score FROM leads WHERE status IN ('queued', 'sent') AND do_not_contact = 0 AND email_state != 'bad'",
     )
     .map((r) => ({
       id: r.id,
@@ -104,6 +114,7 @@ export function readCandidates(db: ReadOnlyDb): LeadCandidate[] {
       lastContactOn: r.last_contact_on,
       nextFollowUpOn: r.next_followup_on,
       cooldownUntil: r.cooldown_until,
+      priority: r.screen_score,
     }));
 }
 
@@ -121,7 +132,7 @@ export function snapshotOf(candidates: LeadCandidate[], sent: ChannelCounts, tod
   };
 }
 
-type Deps = Pick<AppContext, 'db' | 'clock' | 'settings' | 'activity'>;
+type Deps = Pick<AppContext, 'db' | 'clock' | 'settings' | 'activity' | 'http'>;
 
 interface LeadFields {
   name: string;
@@ -149,6 +160,37 @@ export class LeadsService {
 
   private get db() {
     return this.deps.db;
+  }
+
+  /* ---------- what is being looked at right now (the tray shows it) ---------- */
+
+  private readonly work = new Map<string, LeadWork>();
+  /** called whenever the list of running looks or their progress changes */
+  onWork: () => void = () => {};
+
+  activity(): LeadWork[] {
+    return [...this.work.values()];
+  }
+
+  private async tracked<T>(job: Omit<LeadWork, 'done'>, run: (step: () => void) => Promise<T>): Promise<T> {
+    const entry: LeadWork = { ...job, done: 0 };
+    this.work.set(job.key, entry);
+    this.onWork();
+    try {
+      return await run(() => {
+        entry.done += 1;
+        this.onWork();
+      });
+    } finally {
+      this.work.delete(job.key);
+      this.onWork();
+    }
+  }
+
+  /** The same as `analyzeSite`, but visible in the tray while the site is being opened (a site that does not answer can take up to a minute). */
+  checkOne(id: number, force = false): Promise<SiteAnalysis> {
+    const lead = this.get(id);
+    return this.tracked({ key: `site:${id}`, kind: 'site', name: lead.name, total: 0 }, () => this.analyzeSite(id, force));
   }
 
   today(): DayKey {
@@ -182,11 +224,16 @@ export class LeadsService {
       where.push("status = 'sent' AND next_followup_on IS NOT NULL AND next_followup_on <= ? AND followups_sent < ?");
       params.push(this.today(), this.policy().offsets.length);
     }
+    if (query.screens?.length) {
+      where.push(`screen_state IN (${placeholders(query.screens.length)})`);
+      params.push(...query.screens);
+    }
     const order = {
       updated: 'updated_at DESC, id DESC',
       created: 'id DESC',
       name: 'name COLLATE NOCASE ASC, id ASC',
       nextFollowUp: 'next_followup_on IS NULL, next_followup_on ASC, id ASC',
+      reason: 'screen_score DESC, id ASC',
     }[query.sort];
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const total = (this.db.prepare(`SELECT COUNT(*) AS n FROM leads ${whereSql}`).get(...params) as { n: number }).n;
@@ -597,41 +644,190 @@ export class LeadsService {
     const add = [`site-check [${this.today()}]: ${report.problems.length ? report.problems.join(', ') : 'no problems found'}`];
     if (report.finding && (!manualFinding || force)) add.push(`finding: ${report.finding}`);
     const notes = [...kept.filter((l) => l.trim() !== ''), ...add].join('\n').slice(0, 5000);
-    const updated = this.update(id, { notes });
+    this.update(id, { notes });
+    this.recordScreen(id, report);
     this.deps.activity.add('leads', 'lead.site_checked', { name: lead.name, problems: report.problems.length }, id);
-    return { lead: updated, problems: report.problems, finding: report.finding, builder: report.builder, year: report.year };
+    return { lead: this.get(id), problems: report.problems, finding: report.finding, builder: report.builder, year: report.year };
   }
 
-  /** New / queued leads with a site of their own that nobody has looked at yet, a few at a time. */
-  async analyzeBatch(limit = 30): Promise<{ checked: number; withFinding: number }> {
+  /** Writes what the look at the site said (how strong a reason to write it is); a strong lead that is still "new" goes to the queue. */
+  private recordScreen(id: number, report: SiteReport): void {
+    const row = this.db.prepare('SELECT screen_detail, screen_checked_at FROM leads WHERE id = ?').get(id) as { screen_detail: string; screen_checked_at: string | null };
+    const wasReachable = row.screen_checked_at ? (parseDetail(row.screen_detail)?.reachable ?? null) : null;
+    const screen = screenOf(report, wasReachable);
+    this.db
+      .prepare('UPDATE leads SET screen_state = ?, screen_score = ?, screen_checked_at = ?, screen_detail = ? WHERE id = ?')
+      .run(screen.state, screen.score, nowIso(this.deps.clock), JSON.stringify(screen.detail), id);
+    const lead = this.get(id);
+    if (screen.state === 'strong' && lead.status === 'new' && !lead.doNotContact && lead.emailState !== 'bad') this.update(id, { status: 'queued' });
+  }
+
+  private static readonly NO_SITE_SQL =
+    "(url = '' OR url LIKE '%instagram.%' OR url LIKE '%facebook.%' OR url LIKE '%tiktok.%' OR url LIKE '%linktr%' OR url LIKE '%yelp.%')";
+
+  /**
+   * Looks at every lead still in play that nobody has looked at yet, a few at a time: the strong ones go to the queue (best first),
+   * the weak ones wait, the ones without a site of their own are marked for a manual look. Nothing is ever deleted.
+   */
+  async analyzeBatch(limit = 30): Promise<{ checked: number; withFinding: number; strong: number }> {
+    const now = nowIso(this.deps.clock);
+    this.db
+      .prepare(`UPDATE leads SET screen_state = 'nosite', screen_checked_at = ? WHERE status IN ('new', 'queued') AND screen_state = 'pending' AND ${LeadsService.NO_SITE_SQL}`)
+      .run(now);
+    const retryBefore = new Date(this.deps.clock.now().getTime() - 86_400_000).toISOString();
     const rows = this.db
       .prepare(
         `SELECT id FROM leads
-         WHERE status IN ('new', 'queued') AND do_not_contact = 0 AND url != '' AND notes NOT LIKE '%site-check%'
-           AND url NOT LIKE '%instagram.%' AND url NOT LIKE '%facebook.%' AND url NOT LIKE '%tiktok.%' AND url NOT LIKE '%linktr%' AND url NOT LIKE '%yelp.%'
+         WHERE status IN ('new', 'queued') AND do_not_contact = 0 AND NOT ${LeadsService.NO_SITE_SQL}
+           AND (screen_state = 'pending' OR (screen_state = 'error' AND screen_checked_at < ?))
          ORDER BY (notes LIKE '%★%') DESC, (channel = 'email') DESC, id LIMIT ?`,
       )
-      .all(limit) as { id: number }[];
+      .all(retryBefore, limit) as { id: number }[];
     const ids = rows.map((r) => r.id);
     let checked = 0;
     let withFinding = 0;
-    for (let i = 0; i < ids.length; i += 3) {
-      const done = await Promise.all(
-        ids.slice(i, i + 3).map(async (id) => {
-          try {
-            return await this.analyzeSite(id);
-          } catch {
-            return null;
-          }
-        }),
-      );
-      for (const r of done) {
-        if (!r) continue;
-        checked += 1;
-        if (r.finding) withFinding += 1;
+    let strong = 0;
+    if (ids.length === 0) return { checked, withFinding, strong };
+    await this.tracked({ key: 'screen', kind: 'screen', name: '', total: ids.length }, async (step) => {
+      for (let i = 0; i < ids.length; i += 4) {
+        const done = await Promise.all(
+          ids.slice(i, i + 4).map(async (id) => {
+            try {
+              return await this.analyzeSite(id);
+            } catch {
+              // the look itself failed: tried again tomorrow
+              this.db.prepare("UPDATE leads SET screen_state = 'error', screen_checked_at = ? WHERE id = ?").run(nowIso(this.deps.clock), id);
+              return null;
+            } finally {
+              step();
+            }
+          }),
+        );
+        for (const r of done) {
+          if (!r) continue;
+          checked += 1;
+          if (r.finding) withFinding += 1;
+          if (r.lead.screenState === 'strong') strong += 1;
+        }
       }
+    });
+    return { checked, withFinding, strong };
+  }
+
+  private searchPausedUntil = 0;
+
+  /**
+   * Leads marked "no site of their own" get one polite web search each (a few per pass). A site that looks like theirs goes back to
+   * the screening; nothing found stays marked for a manual look and is not searched again. A search that fails pauses searching for half an hour.
+   */
+  async searchNoSite(limit = 3): Promise<{ searched: number; found: number }> {
+    if (this.deps.clock.now().getTime() < this.searchPausedUntil) return { searched: 0, found: 0 };
+    const rows = this.db
+      .prepare(
+        `SELECT id, name, city FROM leads
+         WHERE status IN ('new', 'queued') AND do_not_contact = 0 AND screen_state = 'nosite' AND screen_detail NOT LIKE '%"searched":true%'
+         ORDER BY (channel = 'email') DESC, id LIMIT ?`,
+      )
+      .all(limit) as { id: number; name: string; city: string }[];
+    let searched = 0;
+    let found = 0;
+    if (rows.length === 0) return { searched, found };
+    await this.tracked({ key: 'search', kind: 'search', name: '', total: rows.length }, async (step) => {
+      for (const row of rows) {
+        step();
+        let site = '';
+        try {
+          // the part of a long name before a separator is what the domain is named after ("OFF TATTOO | laserowe usuwanie…")
+          site = await searchSite(this.deps.http, row.name.split(/\s[|–-]\s|[,(]/)[0]!.trim(), row.city);
+        } catch {
+          this.searchPausedUntil = this.deps.clock.now().getTime() + 30 * 60_000;
+          break;
+        }
+        searched += 1;
+        if (site) {
+          found += 1;
+          this.db.prepare("UPDATE leads SET url = ?, screen_state = 'pending', screen_detail = '', notes = notes || ? WHERE id = ?").run(site, `
+site found by search: ${site}`, row.id);
+        } else {
+          this.db.prepare("UPDATE leads SET screen_detail = '{\"searched\":true}' WHERE id = ?").run(row.id);
+        }
+        await new Promise((resolve) => setTimeout(resolve, process.env['VITEST'] ? 0 : 2_500));
+      }
+    });
+    return { searched, found };
+  }
+
+  screenStats(): ScreenStats {
+    const counts: ScreenStats['counts'] = { pending: 0, strong: 0, weak: 0, nosite: 0, gone: 0, error: 0 };
+    const rows = this.db
+      .prepare("SELECT screen_state AS state, COUNT(*) AS n FROM leads WHERE status IN ('new', 'queued') AND do_not_contact = 0 GROUP BY screen_state")
+      .all() as { state: ScreenState; n: number }[];
+    for (const r of rows) counts[r.state] = r.n;
+    const checkAlive = (this.db.prepare(`SELECT COUNT(*) AS n FROM leads WHERE status IN ('new', 'queued') AND screen_state = 'strong' AND screen_detail LIKE '%"checkAlive":true%'`).get() as { n: number }).n;
+    return { counts, checkAlive, active: Object.values(counts).reduce((a, b) => a + b, 0) };
+  }
+
+  /** Who was written to and who answered, split by niche, city, channel, template and the strength of the reason (what the screening said when it was written). */
+  outcomes(): Outcomes {
+    const rows = this.db
+      .prepare(
+        `SELECT l.niche AS niche, l.city AS city, l.channel AS channel, l.screen_score AS score, l.status AS status,
+                (SELECT t.name FROM outreach_log o JOIN templates t ON t.id = o.template_id WHERE o.lead_id = l.id AND o.kind = 'initial' ORDER BY o.id LIMIT 1) AS template
+         FROM leads l WHERE EXISTS (SELECT 1 FROM outreach_log o WHERE o.lead_id = l.id AND o.kind = 'initial')`,
+      )
+      .all() as { niche: string; city: string; channel: string; score: number; status: LeadStatus; template: string | null }[];
+    const table = (keyOf: (r: (typeof rows)[number]) => string): OutcomeRow[] => {
+      const map = new Map<string, OutcomeRow>();
+      for (const r of rows) {
+        const key = keyOf(r) || '—';
+        const row = map.get(key) ?? { key, sent: 0, answered: 0 };
+        row.sent += 1;
+        if (['replied', 'call', 'won'].includes(r.status)) row.answered += 1;
+        map.set(key, row);
+      }
+      return [...map.values()].sort((a, b) => b.sent - a.sent || a.key.localeCompare(b.key));
+    };
+    const since = new Date(this.deps.clock.now().getTime() - 13 * 86_400_000);
+    const days = (this.db.prepare('SELECT day, COUNT(*) AS n FROM outreach_log WHERE day >= ? GROUP BY day').all(toDayKey(since)) as { day: string; n: number }[]).reduce<Record<string, number>>((acc, r) => ({ ...acc, [r.day]: r.n }), {});
+    const perDay = Array.from({ length: 14 }, (_, i) => {
+      const day = toDayKey(new Date(since.getTime() + i * 86_400_000));
+      return { day, sent: days[day] ?? 0 };
+    });
+    return {
+      totals: table(() => 'all')[0] ?? { key: 'all', sent: 0, answered: 0 },
+      byNiche: table((r) => r.niche),
+      byCity: table((r) => r.city),
+      byChannel: table((r) => r.channel),
+      byTemplate: table((r) => r.template ?? ''),
+      byReason: table((r) => (r.score >= 6 ? 'сильная (6+)' : r.score >= 4 ? 'сильная (4–5)' : r.score > 0 ? 'слабая' : 'не проверялась / нет сайта')),
+      perDay,
+    };
+  }
+
+  /** The lead's site is looked at again when the last look is old (things change, businesses close); a lead whose reason is gone goes back to the shelf. */
+  async freshen(id: number): Promise<Lead> {
+    const lead = this.get(id);
+    if (lead.status !== 'queued' || !this.hasOwnSite(lead)) return lead;
+    const stale = !lead.screenCheckedAt || this.deps.clock.now().getTime() - new Date(lead.screenCheckedAt).getTime() > STALE_DAYS * 86_400_000;
+    if (!stale) return lead;
+    try {
+      await this.analyzeSite(id);
+    } catch {
+      return this.get(id);
     }
-    return { checked, withFinding };
+    const after = this.get(id);
+    return after.status === 'queued' && after.screenState !== 'strong' ? this.update(id, { status: 'new' }) : after;
+  }
+
+  /** "Next lead" with the look repeated for a stale one first; a lead that no longer has a reason is skipped. */
+  async nextFresh(skip: readonly number[]): Promise<NextLeadResult> {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const result = this.next(skip);
+      if (!result.lead || result.lead.status !== 'queued') return result;
+      const fresh = await this.freshen(result.lead.id);
+      if (fresh.status === 'queued') return this.next(skip);
+    }
+    return this.next(skip);
   }
 
   /** Dry run: what an import would do, without writing anything. */

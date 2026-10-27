@@ -77,7 +77,7 @@ export default defineModule({
           const now = ctx.clock.now();
           const path = await ctx.platform.pickSaveFile({
             title: ru.settingsMain.exportTitle,
-            defaultName: `s3x-desk-backup-${toDayKey(now)}.zip`,
+            defaultName: `s3x-reverse-backup-${toDayKey(now)}.zip`,
             filters: [{ name: 'ZIP', extensions: ['zip'] }],
           });
           if (!path) return null;

@@ -54,7 +54,7 @@ export function createBackup(db: Db, paths: AppPaths, appVersion: string, now: D
   }
 }
 
-const AUTO_KEEP = 7;
+const AUTO_KEEP = 14;
 const AUTO_NAME = /^auto-\d{4}-\d{2}-\d{2}\.zip$/;
 
 /**
@@ -78,6 +78,34 @@ export function autoBackup(db: Db, paths: AppPaths, appVersion: string, now: Dat
     return file;
   } catch (error) {
     log.warn('auto backup failed', error);
+    return null;
+  }
+}
+
+const BEFORE_KEEP = 12;
+const BEFORE_NAME = /^before-\d{8}-\d{6}-[a-z-]+\.zip$/;
+
+/**
+ * A safety copy taken right before something that rewrites a lot (a lead import, a database update), kept next to the daily ones.
+ * The name starts with the time, so the oldest sort first; the last 12 are kept. Never throws: a failed copy must not stop the work it guards.
+ */
+export function snapshotBefore(db: Db, paths: AppPaths, appVersion: string, now: Date, label: string, log: Logger): string | null {
+  const dir = join(paths.dataDir, 'backups');
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${p2(now.getMonth() + 1)}${p2(now.getDate())}-${p2(now.getHours())}${p2(now.getMinutes())}${p2(now.getSeconds())}`;
+  const file = join(dir, `before-${stamp}-${label.replace(/[^a-z-]/g, '-')}.zip`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    const { bytes } = createBackup(db, paths, appVersion, now);
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, bytes);
+    renameSync(tmp, file);
+    const old = readdirSync(dir).filter((n) => BEFORE_NAME.test(n)).sort().slice(0, -BEFORE_KEEP);
+    for (const name of old) rmSync(join(dir, name), { force: true });
+    log.info(`safety copy before ${label}: ${file}`);
+    return file;
+  } catch (error) {
+    log.warn(`safety copy before ${label} failed`, error);
     return null;
   }
 }

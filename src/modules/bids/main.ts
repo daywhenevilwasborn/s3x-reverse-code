@@ -25,11 +25,16 @@ export default defineModule({
       implement(bidsContract, {
         list: ({ statuses }) => svc.list(statuses),
         summary: () => svc.summary(),
+        outcomes: () => svc.outcomes(),
         create: (input) => svc.create(input),
         update: ({ id, patch }) => svc.update(id, patch),
         remove: ({ id }) => svc.remove(id),
       }),
     ];
+  },
+
+  start: (ctx) => {
+    bidsService(ctx).linkGigs();
   },
 
   counters: (ctx) => {

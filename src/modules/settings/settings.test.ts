@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
-import { applyPendingRestore, autoBackup, inspectBackup } from '@main/core/backup';
+import { applyPendingRestore, autoBackup, inspectBackup, snapshotBefore } from '@main/core/backup';
 import { schemaVersions } from '@main/db/migrate';
 import { silentLogger } from '@main/core/logger';
 import { readDataDirOverride } from '@main/paths';
@@ -76,7 +76,7 @@ describe('settings module', () => {
 
     const known = Object.fromEntries(app.ctx.modules.map((m) => [m.id, m.migrations.length]));
     const inspected = inspectBackup(new Uint8Array(readFileSync(zip)), known);
-    expect(inspected.manifest.schema).toMatchObject({ core: 2, leads: 3 });
+    expect(inspected.manifest.schema).toMatchObject({ core: 2, leads: 4 });
     expect(() => inspectBackup(new Uint8Array(readFileSync(zip)), { ...known, leads: 0 })).toThrow(/newer app version/);
     expect(() => inspectBackup(new Uint8Array([1, 2, 3]), known)).toThrow(/zip/);
 
@@ -103,16 +103,30 @@ describe('settings module', () => {
 });
 
 describe('auto backup', () => {
-  it('writes one validated copy per day and keeps the last seven', () => {
+  it('writes one validated copy per day and keeps the last fourteen', () => {
     app = createTestApp({ modules: ['settings'] });
     const dir = join(app.paths.dataDir, 'backups');
-    const days = Array.from({ length: 9 }, (_, i) => new Date(2026, 9, 1 + i, 12));
+    const days = Array.from({ length: 16 }, (_, i) => new Date(2026, 9, 1 + i, 12));
     for (const day of days) expect(autoBackup(app.ctx.db, app.paths, '0.1.0', day, silentLogger)).not.toBeNull();
-    expect(autoBackup(app.ctx.db, app.paths, '0.1.0', days[8]!, silentLogger)).toBeNull();
+    expect(autoBackup(app.ctx.db, app.paths, '0.1.0', days[15]!, silentLogger)).toBeNull();
     const names = readdirSync(dir).sort();
-    expect(names).toHaveLength(7);
+    expect(names).toHaveLength(14);
     expect(names[0]).toBe('auto-2026-10-03.zip');
     const known = schemaVersions(app.ctx.db);
-    expect(inspectBackup(new Uint8Array(readFileSync(join(dir, names[6]!))), known).manifest.app).toBeTruthy();
+    expect(inspectBackup(new Uint8Array(readFileSync(join(dir, names[13]!))), known).manifest.app).toBeTruthy();
+  });
+
+  it('takes a safety copy before a risky step, separate from the daily ones, and keeps the last twelve', () => {
+    app = createTestApp({ modules: ['settings'] });
+    const dir = join(app.paths.dataDir, 'backups');
+    const times = Array.from({ length: 14 }, (_, i) => new Date(2026, 9, 20, 10, i, 0));
+    for (const t of times) expect(snapshotBefore(app.ctx.db, app.paths, '0.1.0', t, 'import', silentLogger)).not.toBeNull();
+    autoBackup(app.ctx.db, app.paths, '0.1.0', times[0]!, silentLogger);
+    const names = readdirSync(dir).sort();
+    expect(names.filter((n) => n.startsWith('before-'))).toHaveLength(12);
+    expect(names).toContain('before-20261020-101300-import.zip');
+    expect(names).not.toContain('before-20261020-100000-import.zip');
+    expect(names).toContain('auto-2026-10-20.zip');
+    expect(inspectBackup(new Uint8Array(readFileSync(join(dir, 'before-20261020-101300-import.zip'))), schemaVersions(app.ctx.db)).manifest.app).toBeTruthy();
   });
 });

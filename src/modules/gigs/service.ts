@@ -1,9 +1,9 @@
 import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
 import type { AppContext } from '@main/core/context';
-import { likePattern } from '@main/db/util';
+import { hasTable, likePattern } from '@main/db/util';
 import type { Gig, GigKind, GigQuery, GigSourceInfo, GigStatus } from './contract';
-import { GIG_SOURCES, scoreGig } from './sources';
+import { GIG_SOURCES, scoreGig, type RawGig } from './sources';
 
 interface GigRow {
   id: number;
@@ -18,7 +18,11 @@ interface GigRow {
   status: GigStatus;
   posted_at: string | null;
   fetched_at: string;
+  offers: number | null;
+  category: string;
 }
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const toGig = (r: GigRow): Gig => ({
   id: r.id,
@@ -33,6 +37,9 @@ const toGig = (r: GigRow): Gig => ({
   status: r.status,
   postedAt: r.posted_at,
   fetchedAt: r.fetched_at,
+  offers: r.offers,
+  category: r.category,
+  bid: null,
 });
 
 const FETCH_TIMEOUT_MS = 20_000;
@@ -70,13 +77,23 @@ export class GigsService {
     const rows = this.db
       .prepare(`SELECT * FROM gigs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${query.sort === 'fresh' ? '' : 'score DESC, '}COALESCE(posted_at, fetched_at) DESC LIMIT ?`)
       .all(...params, query.limit) as GigRow[];
-    return rows.map(toGig);
+    return this.withBids(rows.map(toGig));
+  }
+
+  /** Puts our offer (if any) next to each order. */
+  private withBids(list: Gig[]): Gig[] {
+    if (list.length === 0 || !hasTable(this.db, 'bids')) return list;
+    const rows = this.db
+      .prepare(`SELECT gig_id AS gigId, id, status FROM bids WHERE gig_id IN (${list.map(() => '?').join(',')}) ORDER BY id`)
+      .all(...list.map((g) => g.id)) as { gigId: number; id: number; status: string }[];
+    const byGig = new Map(rows.map((r) => [r.gigId, { id: r.id, status: r.status }]));
+    return list.map((g) => ({ ...g, bid: byGig.get(g.id) ?? null }));
   }
 
   get(id: number): Gig {
     const row = this.db.prepare('SELECT * FROM gigs WHERE id = ?').get(id) as GigRow | undefined;
     if (!row) throw new DeskError('NOT_FOUND', `gig ${id} not found`);
-    return toGig(row);
+    return this.withBids([toGig(row)])[0]!;
   }
 
   setStatus(id: number, status: GigStatus): Gig {
@@ -89,6 +106,17 @@ export class GigsService {
   freshCount(): number {
     const since = new Date(this.deps.clock.now().getTime() - 86_400_000).toISOString();
     return (this.db.prepare("SELECT COUNT(*) AS n FROM gigs WHERE status = 'new' AND score > 0 AND fetched_at >= ?").get(since) as { n: number }).n;
+  }
+
+  /** New Useme orders of the last poll (every 20 minutes): how many, and the best match among them (one toast per batch, not one per order). */
+  freshUseme(withinMinutes = 25): { count: number; best: Gig; batch: string } | null {
+    const since = new Date(this.deps.clock.now().getTime() - withinMinutes * 60_000).toISOString();
+    const rows = this.db
+      .prepare("SELECT * FROM gigs WHERE source = 'useme' AND status = 'new' AND fetched_at >= ? ORDER BY score DESC, id DESC")
+      .all(since) as GigRow[];
+    if (rows.length === 0) return null;
+    const batch = rows.reduce((max, r) => (r.fetched_at > max ? r.fetched_at : max), '').slice(0, 16);
+    return { count: rows.length, best: toGig(rows[0]!), batch };
   }
 
   sources(): GigSourceInfo[] {
@@ -109,13 +137,15 @@ export class GigsService {
     })();
   }
 
-  /** Reads every feed; a broken feed is reported and never stops the others. */
-  async refresh(): Promise<{ added: number; errors: { source: string; message: string }[] }> {
+  /** Reads every feed (or just `only`); a broken feed is reported and never stops the others. */
+  async refresh(only?: string): Promise<{ added: number; errors: { source: string; message: string }[] }> {
     const now = nowIso(this.deps.clock);
     const insert = this.db.prepare(
-      `INSERT OR IGNORE INTO gigs (source, ext_id, title, company, url, budget, summary, kind, score, posted_at, fetched_at)
-       VALUES (@source, @extId, @title, @company, @url, @budget, @summary, @kind, @score, @postedAt, @now)`,
+      `INSERT OR IGNORE INTO gigs (source, ext_id, title, company, url, budget, summary, kind, score, posted_at, fetched_at, offers, category)
+       VALUES (@source, @extId, @title, @company, @url, @budget, @summary, @kind, @score, @postedAt, @now, @offers, @category)`,
     );
+    // a listing we already hold: only the number of offers moves
+    const refreshOffers = this.db.prepare('UPDATE gigs SET offers = ? WHERE source = ? AND ext_id = ? AND offers IS NOT ?');
     const mark = this.db.prepare(
       `INSERT INTO gig_sources (source, last_ok_at, last_error) VALUES (?, ?, ?)
        ON CONFLICT (source) DO UPDATE SET last_ok_at = COALESCE(excluded.last_ok_at, last_ok_at), last_error = excluded.last_error`,
@@ -123,19 +153,31 @@ export class GigsService {
     let added = 0;
     const errors: { source: string; message: string }[] = [];
     for (const source of GIG_SOURCES) {
+      if (only && source.id !== only) continue;
       try {
-        const response = await this.deps.http(source.url, {
-          headers: { 'user-agent': 'S3X-REVERSE/0.1 (personal desk; reads public feeds)', accept: 'application/json, application/rss+xml, application/atom+xml, */*' },
-          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-        });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const body = await response.text();
-        if (body.length > MAX_BODY) throw new Error('feed is too large');
-        const found = source.parse(body);
+        const urls = source.pages ? Array.from({ length: source.pages.count }, (_, i) => source.pages!.url(i + 1)) : [source.url];
+        const found: RawGig[] = [];
+        for (const [i, url] of urls.entries()) {
+          if (i > 0) await sleep(source.pages!.pauseMs);
+          const response = await this.deps.http(url, {
+            headers: { 'user-agent': 'S3X-REVERSE/0.1 (personal desk; reads public feeds)', accept: 'application/json, application/rss+xml, application/atom+xml, text/html, */*' },
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          });
+          if (!response.ok) {
+            // a later page failing keeps what the earlier ones gave
+            if (i > 0) break;
+            throw new Error(`HTTP ${response.status}`);
+          }
+          const body = await response.text();
+          if (body.length > MAX_BODY) throw new Error('feed is too large');
+          found.push(...source.parse(body));
+        }
         const tx = this.db.transaction(() => {
           for (const g of found) {
-            const result = insert.run({ ...g, source: source.id, score: scoreGig(g.title, `${g.summary} ${g.company}`, g.kind), now });
+            const offers = g.offers ?? null;
+            const result = insert.run({ ...g, offers, category: g.category ?? '', source: source.id, score: scoreGig(g.title, `${g.summary} ${g.company}`, g.kind), now });
             added += result.changes;
+            if (result.changes === 0 && offers !== null) refreshOffers.run(offers, source.id, g.extId, offers);
           }
         });
         tx();

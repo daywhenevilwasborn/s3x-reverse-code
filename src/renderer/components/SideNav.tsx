@@ -27,6 +27,8 @@ export function SideNav() {
   const unread = useApp((s) => s.unread);
   const contactable = useApp((s) => s.contactable);
   const restartRequired = useApp((s) => s.restartRequired);
+  const hidden = useApp((s) => s.settings?.reverse.hiddenModules ?? []);
+  const shown = uiModules.filter((m) => !hidden.includes(m.id) || m.id === screen);
 
   const badge = (id: string): string | null => {
     if (id === 'signals' && unread > 0) return String(unread);
@@ -38,7 +40,7 @@ export function SideNav() {
   return (
     <nav className="sidenav">
       <ul className="sidenav__list">
-        {uiModules.map((m, i) => (
+        {shown.map((m, i) => (
           <li key={m.id}>
             <button
               type="button"

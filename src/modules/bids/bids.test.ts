@@ -48,4 +48,24 @@ describe('bids module', () => {
     await expect(bids.create({ title: '' })).rejects.toMatchObject({ code: 'VALIDATION' });
     await expect(bids.create({ title: 'x', price: -5 })).rejects.toMatchObject({ code: 'VALIDATION' });
   });
+
+  it('counts what the offers produced, by kind of work, price and platform; withdrawn ones do not count', async () => {
+    const bids = boot();
+    const a = await bids.create({ title: 'Strona internetowa dla fotografa', price: 2000 });
+    const b = await bids.create({ title: 'Strona internetowa restauracji', price: 3200 });
+    const c = await bids.create({ title: 'Wektoryzacja logo', price: 100 });
+    const d = await bids.create({ title: 'Sklep internetowy', price: 4000 });
+    await bids.update({ id: a.id, patch: { status: 'chosen' } });
+    await bids.update({ id: b.id, patch: { status: 'lost' } });
+    await bids.update({ id: d.id, patch: { status: 'withdrawn' } });
+    void c;
+    const o = await bids.outcomes();
+    expect(o.totals).toEqual({ sent: 3, chosen: 1, lost: 1, waiting: 1 });
+    expect(o.byKind).toEqual([
+      { key: 'site', sent: 2, chosen: 1, lost: 1 },
+      { key: 'logo', sent: 1, chosen: 0, lost: 0 },
+    ]);
+    expect(o.byPrice.map((r) => r.key)).toEqual(['до 500', '1500–3000', 'от 3000']);
+    expect(o.byPlatform).toEqual([{ key: 'useme', sent: 3, chosen: 1, lost: 1 }]);
+  });
 });

@@ -20,11 +20,10 @@ export const OutreachSettingsSchema = z.object({
     })
     .prefault({}),
   /**
-   * Follow-up N is due `offsets[N]` days after the previous contact. Default: +4, then +9.
-   * Empty = one message per lead and no reminders (Poland: art. 398 PKE; US: a reminder to a silent
-   * lead mostly costs reputation); a second round is then started by hand (paused lead → queued).
+   * Follow-up N is due `offsets[N]` days after the previous contact. Default: empty, which means one message per lead and no reminders
+   * (Poland: art. 398 PKE; US: a reminder to a silent lead mostly costs reputation); a second round is then started by hand (paused lead → queued).
    */
-  followUpOffsets: z.array(z.number().int().min(1).max(90)).max(5).default([4, 9]),
+  followUpOffsets: z.array(z.number().int().min(1).max(90)).max(5).default([]),
   /** After the last follow-up, wait this many days for a reply before cooling the lead down. */
   replyWindowDays: z.number().int().min(1).max(90).default(7),
   /** How long a cooled-down lead stays paused before it is offered again. */
@@ -100,6 +99,8 @@ export const ReverseSettingsSchema = z.object({
   direction: z.string().trim().max(120).default(''),
   /** Summary as a dense table instead of the scene. */
   listView: z.boolean().default(false),
+  /** Modules left out of the side menu (still reachable from the command palette, Ctrl+K). */
+  hiddenModules: z.array(z.string().max(30)).max(20).default(['projects', 'content']),
   /** Folder of the user's Markdown vault (Memory graph). Empty = not set. Read-only until an explicit Save. */
   vaultPath: z
     .string()

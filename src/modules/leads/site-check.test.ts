@@ -22,6 +22,15 @@ describe('analyzeHtml', () => {
     expect(analyzeHtml(page('', '© 2020 Modern enough. Book now'), 2026).problems).not.toContain('dated');
   });
 
+  it('reads hosting placeholders as dead pages and 90s layouts as legacy', () => {
+    expect(analyzeHtml(page('<meta name="viewport" content="x">', 'Website Expired. This account has expired'), 2026).problems).toContain('parked');
+    expect(analyzeHtml(page('<meta name="viewport" content="x">', '<script>var u="/lander"</script>'), 2026).problems).toContain('parked');
+    // a big real site that merely mentions such words is not a placeholder
+    expect(analyzeHtml(page('<meta name="viewport" content="x">', 'site not found? '.repeat(6000)), 2026).problems).not.toContain('parked');
+    expect(analyzeHtml(page('', '<center><font size=2>Welcome</font></center> © 2019 Book now'), 2026).problems).toEqual(expect.arrayContaining(['legacy', 'no_mobile']));
+    expect(analyzeHtml(page('<meta name="viewport" content="x">', '<center>Welcome</center> Book now'), 2026).problems).not.toContain('legacy');
+  });
+
   it('flags Flash and parked pages', () => {
     expect(analyzeHtml(page('<meta name="viewport" content="x">', '<embed src="intro.swf">'), 2026).problems).toContain('flash');
     expect(analyzeHtml(page('<meta name="viewport" content="x">', 'This domain is for sale'), 2026).problems).toContain('parked');
@@ -77,7 +86,166 @@ describe('analyzeSite in the lead notes', () => {
     await expect(svc.analyzeSite(insta.id)).rejects.toMatchObject({ code: 'VALIDATION' });
     svc.create({ name: 'One', channel: 'email', url: 'https://one.example' });
     svc.create({ name: 'Two', channel: 'email', url: 'https://two.example' });
-    expect(await svc.analyzeBatch()).toEqual({ checked: 2, withFinding: 2 });
-    expect(await svc.analyzeBatch()).toEqual({ checked: 0, withFinding: 0 });
+    expect(await svc.analyzeBatch()).toEqual({ checked: 2, withFinding: 2, strong: 2 });
+    expect(await svc.analyzeBatch()).toEqual({ checked: 0, withFinding: 0, strong: 0 });
+  });
+});
+
+describe('what is being looked at right now', () => {
+  let app: TestApp;
+  afterEach(() => app?.close());
+
+  it('lists a look at one lead while it runs, counts the batch, and is empty afterwards', async () => {
+    app = createTestApp({ now: '2026-10-27T10:00:00', modules: ['leads', 'templates'] });
+    let release: (r: SiteReport) => void = () => {};
+    const slow = (url: string) => new Promise<SiteReport>((resolve) => (release = (r) => resolve({ ...r, url })));
+    const svc = new LeadsService(app.ctx, undefined, slow);
+    const changes: number[] = [];
+    svc.onWork = () => changes.push(svc.activity().length);
+    const lead = svc.create({ name: 'Slow Bakery', channel: 'email', url: 'https://slow.example', contact: 'a@slow.example' });
+
+    const running = svc.checkOne(lead.id);
+    expect(svc.activity()).toEqual([{ key: `site:${lead.id}`, kind: 'site', name: 'Slow Bakery', total: 0, done: 0 }]);
+    release({ url: '', problems: ['cert'], builder: null, year: null, finding: 'noticed that A.' });
+    await running;
+    expect(svc.activity()).toEqual([]);
+    expect(changes).toEqual([1, 0]);
+
+    // the background pass reports how far it got
+    svc.create({ name: 'One', channel: 'email', url: 'https://one.example' });
+    svc.create({ name: 'Two', channel: 'email', url: 'https://two.example' });
+    const seen: string[] = [];
+    const batch = new LeadsService(app.ctx, undefined, async (url) => ({ url, problems: [], builder: null, year: null, finding: '' }));
+    batch.onWork = () => seen.push(batch.activity().map((w) => `${w.kind}:${w.done}/${w.total}`).join(','));
+    await batch.analyzeBatch();
+    expect(seen[0]).toBe('screen:0/2');
+    expect(seen.at(-2)).toBe('screen:2/2');
+    expect(seen.at(-1)).toBe('');
+  });
+});
+
+describe('screening: how strong a reason to write is', () => {
+  let app: TestApp;
+  afterEach(() => app?.close());
+
+  const fake = (byUrl: Record<string, Partial<SiteReport>>) => async (url: string): Promise<SiteReport> => ({ url, problems: [], builder: null, year: null, finding: '', ...byUrl[url] });
+  const make = (svc: LeadsService, name: string, extra: Partial<Parameters<LeadsService['create']>[0]> = {}) => svc.create({ name, channel: 'email', url: `https://${name.toLowerCase()}.example`, contact: `hi@${name.toLowerCase()}.example`, ...extra });
+
+  it('queues strong leads, keeps weak ones, marks the ones without a site, and never deletes', async () => {
+    app = createTestApp({ now: '2026-10-27T10:00:00', modules: ['leads', 'templates'] });
+    const svc = new LeadsService(
+      app.ctx,
+      undefined,
+      fake({
+        'https://cert.example': { problems: ['cert'], finding: 'noticed that A.' },
+        'https://dated.example': { problems: ['dated', 'no_booking'], finding: 'noticed that B.' },
+        'https://fine.example': { problems: [] },
+      }),
+    );
+    const cert = make(svc, 'Cert');
+    const dated = make(svc, 'Dated');
+    const fine = make(svc, 'Fine');
+    const insta = svc.create({ name: 'Insta', channel: 'instagram', url: 'https://instagram.com/insta' });
+    expect(svc.screenStats().counts.pending).toBe(4);
+
+    const result = await svc.analyzeBatch();
+    expect(result).toEqual({ checked: 3, withFinding: 2, strong: 1 });
+    expect(svc.get(cert.id)).toMatchObject({ status: 'queued', screenState: 'strong', screenScore: 5 });
+    expect(svc.get(dated.id)).toMatchObject({ status: 'new', screenState: 'weak', screenScore: 3 });
+    expect(svc.get(fine.id)).toMatchObject({ status: 'new', screenState: 'weak', screenScore: 0 });
+    expect(svc.get(insta.id)).toMatchObject({ status: 'new', screenState: 'nosite' });
+    expect(svc.screenStats()).toMatchObject({ counts: { strong: 1, weak: 2, nosite: 1, pending: 0 }, active: 4 });
+    expect(svc.list({ screens: ['weak'], sort: 'reason', limit: 10, offset: 0 }).items.map((l) => l.name)).toEqual(['Dated', 'Fine']);
+  });
+
+  it('searches the web once for leads without a site: a site that looks theirs goes back to the screening', async () => {
+    app = createTestApp({ now: '2026-10-27T10:00:00', modules: ['leads', 'templates'] });
+    const svc = new LeadsService(app.ctx, undefined, fake({ 'https://wujekcafe.pl': { problems: ['no_https'] } }));
+    const own = svc.create({ name: 'Wujek Café | kawa i ciasta', channel: 'instagram', city: 'Wrocław', url: 'https://instagram.com/wujek' });
+    const none = svc.create({ name: 'Zupełnie Nikt', channel: 'instagram', city: 'Wrocław', url: 'https://instagram.com/nikt' });
+    await svc.analyzeBatch();
+    expect(svc.get(own.id).screenState).toBe('nosite');
+    const results = (...hrefs: string[]) => `<html>${hrefs.map((h) => `<a class="result__a" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(h)}">x</a>`).join('')}</html>`;
+    let calls = 0;
+    app.http.handler = (url) => {
+      calls += 1;
+      return new Response(url.includes('Wujek') ? results('https://www.facebook.com/wujek', 'https://wujekcafe.pl/') : results('https://www.facebook.com/nikt'));
+    };
+    expect(await svc.searchNoSite(5)).toEqual({ searched: 2, found: 1 });
+    expect(svc.get(own.id)).toMatchObject({ url: 'https://wujekcafe.pl/', screenState: 'pending' });
+    expect(svc.get(none.id)).toMatchObject({ screenState: 'nosite' });
+    // the one that was found is looked at like any other; the other is not searched again
+    expect(await svc.analyzeBatch()).toMatchObject({ checked: 1 });
+    expect(await svc.searchNoSite(5)).toEqual({ searched: 0, found: 0 });
+    expect(calls).toBe(2);
+  });
+
+  it('offers the strongest reason first', async () => {
+    app = createTestApp({ now: '2026-10-27T10:00:00', modules: ['leads', 'templates'] });
+    const svc = new LeadsService(app.ctx, undefined, fake({ 'https://weakish.example': { problems: ['no_https'] }, 'https://dead.example': { problems: ['unreachable'] }, 'https://cert.example': { problems: ['cert'] } }));
+    make(svc, 'Weakish');
+    make(svc, 'Dead');
+    make(svc, 'Cert');
+    await svc.analyzeBatch();
+    expect(svc.next([]).lead?.name).toBe('Dead');
+    expect(svc.next([svc.next([]).lead!.id]).lead?.name).toBe('Cert');
+  });
+
+  it('flags a dead site for a manual "is it still open" check, and calls a site that went down "gone"', async () => {
+    app = createTestApp({ now: '2026-10-27T10:00:00', modules: ['leads', 'templates'] });
+    let down = false;
+    const svc = new LeadsService(app.ctx, undefined, async (url) => ({ url, problems: down ? ['unreachable'] : ['no_https'], builder: null, year: null, finding: '' }));
+    const lead = make(svc, 'Shop');
+    await svc.analyzeBatch();
+    expect(svc.get(lead.id)).toMatchObject({ screenState: 'strong', checkAlive: false });
+    down = true;
+    await svc.analyzeSite(lead.id);
+    // it worked before and does not now: the business may have closed, so it is not offered
+    expect(svc.get(lead.id)).toMatchObject({ screenState: 'gone', checkAlive: true });
+
+    const never = make(svc, 'Never');
+    await svc.analyzeSite(never.id);
+    expect(svc.get(never.id)).toMatchObject({ screenState: 'strong', checkAlive: true });
+  });
+
+  it('looks at a stale lead again before offering it, and shelves it when the reason is gone', async () => {
+    app = createTestApp({ now: '2026-10-27T10:00:00', modules: ['leads', 'templates'] });
+    let fixed = false;
+    let calls = 0;
+    const svc = new LeadsService(app.ctx, undefined, async (url) => {
+      calls += 1;
+      return { url, problems: fixed ? [] : ['cert'], builder: null, year: null, finding: fixed ? '' : 'noticed that A.' };
+    });
+    const lead = make(svc, 'Cafe');
+    await svc.analyzeBatch();
+    expect(calls).toBe(1);
+    // looked at today: no new look
+    expect((await svc.nextFresh([])).lead?.name).toBe('Cafe');
+    expect(calls).toBe(1);
+
+    // eight days later the owner has fixed the certificate: the reason is gone, the lead goes back to the shelf
+    app.clock.set('2026-11-04T10:00:00');
+    fixed = true;
+    const next = await svc.nextFresh([]);
+    expect(calls).toBe(2);
+    expect(next.lead).toBeNull();
+    expect(svc.get(lead.id)).toMatchObject({ status: 'new', screenState: 'weak' });
+  });
+
+  it('reports sent and answered by niche, template and the strength of the reason', async () => {
+    app = createTestApp({ now: '2026-10-27T10:00:00', modules: ['leads', 'templates'] });
+    const svc = new LeadsService(app.ctx, undefined, fake({ 'https://a.example': { problems: ['cert'] }, 'https://b.example': { problems: [] } }));
+    const a = make(svc, 'A', { niche: 'cafe' });
+    const b = make(svc, 'B', { niche: 'bakery' });
+    await svc.analyzeBatch();
+    svc.markSent(a.id, 'initial', null, null);
+    svc.markSent(b.id, 'initial', null, null);
+    svc.update(a.id, { status: 'replied' });
+    const o = svc.outcomes();
+    expect(o.totals).toMatchObject({ sent: 2, answered: 1 });
+    expect(o.byNiche).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'cafe', sent: 1, answered: 1 }), expect.objectContaining({ key: 'bakery', sent: 1, answered: 0 })]));
+    expect(o.byReason.find((r) => r.key.startsWith('сильная'))).toMatchObject({ sent: 1, answered: 1 });
+    expect(o.perDay).toHaveLength(14);
+    expect(o.perDay[13]).toMatchObject({ day: '2026-10-27', sent: 2 });
   });
 });
