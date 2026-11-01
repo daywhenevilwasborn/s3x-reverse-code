@@ -39,6 +39,29 @@ export interface Platform {
   windowControl(action: 'minimize' | 'toggleMaximize' | 'close'): void;
   isMaximized(): boolean;
   relaunch(): void;
+  /** Opens a page in a hidden browser window and measures it (absent in tests). */
+  renderPage?(url: string): Promise<RenderedPage>;
+}
+
+/** What a real browser saw when it opened a page: the drawn HTML and a few measurements. */
+export interface RenderedPage {
+  /** the page after its scripts ran */
+  html: string;
+  finalUrl: string;
+  /** errors the page wrote to the console */
+  consoleErrors: string[];
+  /** requests that failed (status 0 = no answer) */
+  failedRequests: { url: string; status: number }[];
+  requestCount: number;
+  /** bytes the page pulled in (approximate) */
+  transferBytes: number;
+  /** largest contentful paint and layout shift, as measured on this computer */
+  lcpMs: number | null;
+  cls: number;
+  domNodes: number;
+  images: { total: number; broken: number; oversized: number };
+  /** at a phone width (390 px) */
+  mobile: { overflowX: boolean; smallTargets: number };
 }
 
 export interface Notifier {

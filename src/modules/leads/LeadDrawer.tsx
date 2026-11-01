@@ -17,6 +17,7 @@ import { detectChannel } from './csv';
 import { reachLabel } from './ChannelBadge';
 import { reachOf } from '@shared/reach';
 import { LinkedNotes } from '@modules/notes/LinkedNotes';
+import { AuditPitch } from './AuditPitch';
 
 const leads = api(leadsContract);
 const shell = api(shellContract);
@@ -264,6 +265,7 @@ export function LeadDrawer({ id, onClose }: { id: number | 'new' | null; onClose
       <Field label={ru.leads.fields.notes}>
         <Textarea rows={4} value={v.notes} onChange={(e) => form.set('notes', e.target.value)} />
       </Field>
+      {typeof id === 'number' && lead?.url && /^https?:\/\//i.test(lead.url) && <AuditPitch url={lead.url} language={v.language} onKeep={(text) => form.set('notes', `${v.notes}${v.notes ? '\n\n' : ''}${text}`)} />}
       {typeof id === 'number' && <LinkedNotes type="lead" id={id} />}
       {typeof id === 'number' && writeOpen && <NextLeadModal open leadId={id} onClose={() => setWriteOpen(false)} />}
       {typeof id === 'number' && <BounceModal open={bounceOpen} leadId={id} onClose={() => setBounceOpen(false)} />}

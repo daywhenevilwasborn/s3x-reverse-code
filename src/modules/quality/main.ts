@@ -1,0 +1,30 @@
+import type { AppContext } from '@main/core/context';
+import { perContext } from '@main/core/per-context';
+import { migrationsFromFiles } from '@main/db/migrate';
+import { implement } from '@main/ipc/router';
+import { defineModule } from '@main/module-types';
+import { qualityContract } from './contract';
+import { RULES } from './rules';
+import { QualityService } from './service';
+
+const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
+
+export const qualityService = perContext((ctx: AppContext) => new QualityService(ctx));
+
+export default defineModule({
+  id: 'quality',
+  migrations,
+
+  ipc: (ctx) => {
+    const svc = qualityService(ctx);
+    return [
+      implement(qualityContract, {
+        run: ({ target }) => svc.run(target),
+        history: () => svc.history(),
+        rules: () => RULES,
+        pitch: ({ id, language }) => svc.pitch(id, language),
+        exportReport: ({ id }) => svc.exportReport(id),
+      }),
+    ];
+  },
+});

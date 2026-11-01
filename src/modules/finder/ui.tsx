@@ -8,7 +8,7 @@ import { errorText } from '@renderer/lib/errors';
 import { useQuery } from '@renderer/lib/use-query';
 import { defineUi } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
-import { cityKey, NICHES, STATES } from './catalog';
+import { cityKey, countryOf, NICHES, STATES, type Country } from './catalog';
 import { finderContract } from './contract';
 
 const finder = api(finderContract);
@@ -21,10 +21,10 @@ const toggle = <T,>(set: Set<T>, value: T): Set<T> => {
 };
 
 /** The states as a tile map (rows and columns roughly where they lie), so a region is one click. */
-function StateMap({ current, picked, coverage, onPick }: { current: string; picked: Set<string>; coverage: Record<string, number>; onPick: (code: string) => void }) {
+function StateMap({ country, current, picked, coverage, onPick }: { country: Country; current: string; picked: Set<string>; coverage: Record<string, number>; onPick: (code: string) => void }) {
   return (
     <div className="usmap">
-      {STATES.map((state) => {
+      {STATES.filter((s) => countryOf(s) === country).map((state) => {
         const keys = state.cities.map((c) => cityKey(c, state));
         const chosen = keys.some((k) => picked.has(k));
         const have = coverage[state.code] ?? 0;
@@ -50,7 +50,8 @@ function FinderScreen() {
   const z = ru.finder;
   const jobs = useQuery(() => finder.jobs(), [], ['finder']);
   const coverage = useQuery(() => finder.coverage(), [], ['leads', 'finder']);
-  const [current, setCurrent] = useState('TX');
+  const [country, setCountry] = useState<Country>('PL');
+  const [current, setCurrent] = useState('DS');
   const [cities, setCities] = useState<Set<string>>(new Set());
   const [niches, setNiches] = useState<Set<string>>(new Set(['tattoo', 'barber']));
   const [perCell, setPerCell] = useState('10');
@@ -81,7 +82,22 @@ function FinderScreen() {
       <div className="screen__body" style={{ padding: 'var(--space-6)' }}>
         <div className="row row--wrap" style={{ gap: 40, alignItems: 'flex-start' }}>
           <div className="stack">
+            <div className="row" style={{ gap: 6 }}>
+              {(['PL', 'US'] as Country[]).map((code) => (
+                <Chip
+                  key={code}
+                  active={country === code}
+                  onClick={() => {
+                    setCountry(code);
+                    setCurrent(code === 'PL' ? 'DS' : 'TX');
+                  }}
+                >
+                  {code === 'PL' ? z.countryPL : z.countryUS}
+                </Chip>
+              ))}
+            </div>
             <StateMap
+              country={country}
               current={current}
               picked={cities}
               coverage={coverage.data ?? {}}
@@ -107,7 +123,7 @@ function FinderScreen() {
                   })
                 }
               >
-                {z.wholeState}
+                {country === 'PL' ? z.wholeVoivodeship : z.wholeState}
               </Chip>
               {state.cities.map((c) => {
                 const key = cityKey(c, state);

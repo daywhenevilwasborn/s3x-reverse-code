@@ -83,6 +83,10 @@ describe('feed parsers', () => {
     for (const title of ['Umawianie rozmów z lokalnymi firmami - strony internetowe, seo', 'Specjalista ds. marketingu i kampanii leadowych', 'Montażysta / Motion Designer - film produktowy']) {
       expect(scoreGig(title, 'strony internetowe wordpress landing', 'request')).toBeLessThanOrEqual(2);
     }
+    // a site for a photo/video studio is a site; a booking system is software we build
+    expect(scoreGig('Estetyczna strona wizytówkowa / portfolio dla studia fotografii i wideo', 'Strony internetowe', 'request')).toBeGreaterThanOrEqual(4);
+    expect(scoreGig('Własny system rezerwacji wizyt', 'Oprogramowanie · system rezerwacji online', 'request')).toBeGreaterThanOrEqual(4);
+    expect(scoreGig('Montaż wideo na stronę internetową', 'strony internetowe', 'request')).toBeLessThanOrEqual(2);
     // a title that names nothing we sell is capped even when the description is full of our words
     expect(scoreGig('Wikipedia', 'strony internetowe wordpress landing page elementor', 'request')).toBeLessThanOrEqual(2);
   });

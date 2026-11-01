@@ -12,6 +12,12 @@ export const SECRET_KEYS = [
   'feeds.pollToken',
   'webhook.secret',
   'site.notifySecret',
+  'agents.key.1',
+  'agents.key.2',
+  'agents.key.3',
+  'agents.key.4',
+  'agents.key.5',
+  'agents.key.6',
 ] as const;
 export type SecretKey = (typeof SECRET_KEYS)[number];
 export type SecretStatus = Record<SecretKey, boolean>;
@@ -33,4 +39,10 @@ export const SECRET_SCHEMAS: Record<SecretKey, z.ZodType<string>> = {
   'feeds.pollToken': token,
   'webhook.secret': z.string().trim().min(16, { message: 'secretTooShort' }).max(256).regex(/^\S+$/, { message: 'noSpaces' }),
   'site.notifySecret': token,
+  'agents.key.1': token,
+  'agents.key.2': token,
+  'agents.key.3': token,
+  'agents.key.4': token,
+  'agents.key.5': token,
+  'agents.key.6': token,
 };

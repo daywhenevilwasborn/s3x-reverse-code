@@ -67,10 +67,14 @@ export const FeedSettingsSchema = z.object({
   webhookPort: z.number().int().min(1024).max(65535).default(47821),
 });
 
-export const ASSISTANT_PROVIDERS = ['mock', 'openai-compatible'] as const;
+export const ASSISTANT_PROVIDERS = ['mock', 'openai-compatible', 'office'] as const;
 export type AssistantProviderId = (typeof ASSISTANT_PROVIDERS)[number];
 
+export const ASSISTANT_VOICES = ['llivel', 'system'] as const;
+
 export const AssistantSettingsSchema = z.object({
+  /** llivel = Лливель, the working voice for now; system = the voice of S3X SYSTEM (kept for when it gets its own voice). */
+  voice: z.enum(ASSISTANT_VOICES).default('llivel'),
   provider: z.enum(ASSISTANT_PROVIDERS).default('mock'),
   /** OpenAI-compatible base URL, e.g. https://openrouter.ai/api/v1 or http://127.0.0.1:4000/v1 */
   baseUrl: zUrlOrEmpty.default(''),

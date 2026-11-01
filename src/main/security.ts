@@ -13,11 +13,19 @@ export async function openExternalSafely(url: string): Promise<void> {
  * no <webview>. External links are routed to the default browser.
  */
 export function hardenApp(isAppUrl: (url: string) => boolean, log: Logger): void {
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+  // only the microphone (audio, no camera) and only for the app's own page: push-to-talk with Лливель
+  const micOnly = (permission: string, url: string | undefined, types: readonly string[] | undefined): boolean =>
+    permission === 'media' && !!url && isAppUrl(url) && (types ?? []).length > 0 && (types ?? []).every((t) => t === 'audio');
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    const types = (details as { mediaTypes?: string[] }).mediaTypes;
+    if (micOnly(permission, (details as { requestingUrl?: string }).requestingUrl, types)) return callback(true);
     log.warn(`permission request denied: ${permission}`);
     callback(false);
   });
-  session.defaultSession.setPermissionCheckHandler(() => false);
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin, details) => {
+    const mediaType = (details as { mediaType?: string }).mediaType;
+    return permission === 'media' && isAppUrl(requestingOrigin) && (mediaType === 'audio' || mediaType === 'unknown');
+  });
 
   app.on('web-contents-created', (_event, contents: WebContents) => {
     contents.setWindowOpenHandler(({ url }) => {

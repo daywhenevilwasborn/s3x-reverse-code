@@ -78,12 +78,27 @@ export interface BidOutcomes {
   byKind: BidOutcomeRow[];
   byPrice: BidOutcomeRow[];
   byPlatform: BidOutcomeRow[];
+  /** by how many other offers the order already had when we looked (Useme shows it) */
+  byCompetition: BidOutcomeRow[];
+  /** by how fast after the order was posted our offer went out */
+  bySpeed: BidOutcomeRow[];
+  /** plain sentences drawn from the numbers above; only said when there are enough offers behind them */
+  insights: string[];
+}
+
+/** What the daily look at the orders of waiting offers found. */
+export interface ClosedCheck {
+  checked: number;
+  failed: number;
+  closed: { id: number; title: string; reason: 'removed' | 'expired' }[];
 }
 
 export const bidsContract = defineContract('bids', {
   list: query(z.object({ statuses: z.array(z.enum(BID_STATUSES)).max(5).optional() }).prefault({})).returns<Bid[]>(),
   summary: query(NoInput).returns<BidSummary>(),
   outcomes: query(NoInput).returns<BidOutcomes>(),
+  /** Opens the public page of every waiting Useme offer and marks the ones whose order is gone or has run out. */
+  checkClosed: mutation(NoInput).returns<ClosedCheck>(),
   create: mutation(BidCreateSchema).returns<Bid>(),
   update: mutation(z.object({ id: zId, patch: BidPatchSchema })).returns<Bid>(),
   remove: mutation(z.object({ id: zId })).returns<void>(),

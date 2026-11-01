@@ -106,6 +106,18 @@ export function OutcomesModal({ open, onClose }: { open: boolean; onClose: () =>
           <BidTable title={z.bidsByKind} rows={offers.byKind} label={(k) => z.kinds[k] ?? k} />
           <BidTable title={z.bidsByPrice} rows={offers.byPrice} />
           <BidTable title={z.bidsByPlatform} rows={offers.byPlatform} />
+          <BidTable title={z.bidsByCompetition} rows={offers.byCompetition} />
+          <BidTable title={z.bidsBySpeed} rows={offers.bySpeed} />
+          {offers.insights.length > 0 && (
+            <div className="stack stack--tight">
+              <div className="dim mono">&gt; {z.bidsInsights}</div>
+              {offers.insights.map((t) => (
+                <div key={t} style={{ maxWidth: 720 }}>
+                  {t}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </Modal>

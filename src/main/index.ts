@@ -183,7 +183,7 @@ async function shutdown(): Promise<void> {
 }
 
 // Llivel's window into the running app: switched on in settings, bound to this computer only
-if (existsSync(join(app.getPath('appData'), DATA_DIR_NAME, LINK_FLAG))) app.commandLine.appendSwitch('remote-debugging-port', '9222');
+if (existsSync(join(app.getPath('appData'), DATA_DIR_NAME, LINK_FLAG))) app.commandLine.appendSwitch('remote-debugging-port', /^\d{4,5}$/.test(process.env['REVERSE_DEBUG_PORT'] ?? '') ? process.env['REVERSE_DEBUG_PORT']! : '9222');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();

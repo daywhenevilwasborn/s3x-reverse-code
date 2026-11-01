@@ -14,6 +14,7 @@ import './styles/layout.css';
 import './styles/ui.css';
 import './styles/eye.css';
 import './styles/screens.css';
+import './styles/skin.css';
 import { App } from './App';
 
 const root = document.getElementById('root');

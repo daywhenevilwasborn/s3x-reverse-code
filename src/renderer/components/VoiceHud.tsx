@@ -1,0 +1,51 @@
+import { useEffect, useState } from 'react';
+import { cx } from '../lib/cx';
+import { stopAll, toggleVoice } from '../lib/converse';
+import { useLlivel } from '../store/llivel';
+
+/** The microphone that is always at hand: a round chrome button, a line of what she said, Ctrl+Space from any screen. */
+export function VoiceHud() {
+  const mode = useLlivel((s) => s.mode);
+  const hud = useLlivel((s) => s.hud);
+  const problem = useLlivel((s) => s.problem);
+  const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'Space') {
+        e.preventDefault();
+        void toggleVoice();
+      } else if (e.key === 'Escape' && useLlivel.getState().mode !== 'idle') {
+        void stopAll();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const showLine = hud && now - hud.at < (mode === 'speaking' ? 60_000 : 12_000);
+  const label = mode === 'listening' ? 'слушаю…' : mode === 'thinking' ? 'думаю…' : mode === 'speaking' ? 'говорю' : null;
+  return (
+    <div className="voicehud">
+      {(showLine || problem || label) && (
+        <div className={cx('voicehud__line', problem && 'voicehud__line--problem')}>
+          {problem ? problem : label ? <span className="mono">{label}</span> : null}
+          {!problem && showLine && <span>{hud!.text.length > 220 ? `${hud!.text.slice(0, 219)}…` : hud!.text}</span>}
+        </div>
+      )}
+      {mode !== 'idle' && (
+        <button type="button" className="stopbtn" onClick={() => void stopAll()} title="Стоп: замолчать и отменить запрос (Esc)" aria-label="Стоп">
+          ■
+        </button>
+      )}
+      <button type="button" className={cx('mic', mode === 'listening' && 'mic--on')} onClick={() => void toggleVoice()} title="Голос: Ctrl+Пробел" aria-label="Говорить с Лливель" aria-pressed={mode === 'listening'}>
+        <span className="mic__dot" />
+      </button>
+    </div>
+  );
+}

@@ -1,8 +1,11 @@
+import { AmbientField } from './components/AmbientField';
 import { useEffect, useState } from 'react';
 import { settingsContract } from '@modules/settings/contract';
 import { CommandPalette } from './components/CommandPalette';
 import { eyeDriver } from './components/Eye/driver';
 import { EyeDock } from './components/EyeDock';
+import { ReportStage } from './components/ReportStage';
+import { VoiceHud } from './components/VoiceHud';
 import { JobsTray } from './components/JobsTray';
 import { Notices } from './components/Notices';
 import { PendingDrawer } from './components/PendingDrawer';
@@ -221,10 +224,13 @@ export function App() {
       <Titlebar />
       <SideNav />
       <main className="main">
+        <AmbientField />
         <ActiveScreen />
       </main>
       <StatusBar />
       <EyeDock />
+      <VoiceHud />
+      <ReportStage />
       <Frame />
       <CommandPalette />
       <QuickAdd />

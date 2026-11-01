@@ -13,6 +13,8 @@ export interface FinderState {
   row: number;
   col: number;
   cities: FinderCity[];
+  /** unset = the United States */
+  country?: 'PL';
 }
 
 const c = (name: string, lat: number, lon: number): FinderCity => ({ name, lat, lon });
@@ -69,7 +71,28 @@ export const STATES: FinderState[] = [
   { code: 'HI', name: 'Hawaii', row: 7, col: 0, cities: [c('Honolulu', 21.31, -157.86)] },
   { code: 'TX', name: 'Texas', row: 7, col: 3, cities: [c('Austin', 30.27, -97.74), c('Houston', 29.76, -95.37), c('Dallas', 32.78, -96.8), c('San Antonio', 29.42, -98.49)] },
   { code: 'FL', name: 'Florida', row: 7, col: 8, cities: [c('Miami', 25.77, -80.19), c('Tampa', 27.95, -82.46), c('Orlando', 28.54, -81.38), c('Jacksonville', 30.33, -81.66)] },
+
+  // Poland: the voivodeships on the same kind of tile map (Małopolskie is MP so it does not clash with Massachusetts)
+  { code: 'ZP', name: 'Zachodniopomorskie', country: 'PL', row: 0, col: 0, cities: [c('Szczecin', 53.43, 14.55), c('Koszalin', 54.19, 16.17)] },
+  { code: 'PM', name: 'Pomorskie', country: 'PL', row: 0, col: 1, cities: [c('Gdańsk', 54.35, 18.65), c('Gdynia', 54.52, 18.53), c('Słupsk', 54.46, 17.03)] },
+  { code: 'WN', name: 'Warmińsko-Mazurskie', country: 'PL', row: 0, col: 3, cities: [c('Olsztyn', 53.78, 20.49), c('Elbląg', 54.16, 19.4), c('Ełk', 53.82, 22.36)] },
+  { code: 'KP', name: 'Kujawsko-Pomorskie', country: 'PL', row: 1, col: 1, cities: [c('Bydgoszcz', 53.12, 18.01), c('Toruń', 53.01, 18.6)] },
+  { code: 'MZ', name: 'Mazowieckie', country: 'PL', row: 1, col: 2, cities: [c('Warszawa', 52.23, 21.01), c('Radom', 51.4, 21.15), c('Płock', 52.55, 19.7)] },
+  { code: 'PD', name: 'Podlaskie', country: 'PL', row: 1, col: 3, cities: [c('Białystok', 53.13, 23.16), c('Suwałki', 54.1, 22.93)] },
+  { code: 'LB', name: 'Lubuskie', country: 'PL', row: 2, col: 0, cities: [c('Zielona Góra', 51.94, 15.51), c('Gorzów Wielkopolski', 52.74, 15.24)] },
+  { code: 'WP', name: 'Wielkopolskie', country: 'PL', row: 2, col: 1, cities: [c('Poznań', 52.41, 16.93), c('Kalisz', 51.76, 18.09), c('Konin', 52.22, 18.25)] },
+  { code: 'LD', name: 'Łódzkie', country: 'PL', row: 2, col: 2, cities: [c('Łódź', 51.76, 19.46), c('Piotrków Trybunalski', 51.41, 19.7)] },
+  { code: 'LU', name: 'Lubelskie', country: 'PL', row: 2, col: 3, cities: [c('Lublin', 51.25, 22.57), c('Zamość', 50.72, 23.25)] },
+  { code: 'DS', name: 'Dolnośląskie', country: 'PL', row: 3, col: 0, cities: [c('Wrocław', 51.11, 17.04), c('Wałbrzych', 50.77, 16.28), c('Legnica', 51.21, 16.16)] },
+  { code: 'OP', name: 'Opolskie', country: 'PL', row: 3, col: 1, cities: [c('Opole', 50.67, 17.93)] },
+  { code: 'SL', name: 'Śląskie', country: 'PL', row: 3, col: 2, cities: [c('Katowice', 50.26, 19.02), c('Gliwice', 50.29, 18.67), c('Bielsko-Biała', 49.82, 19.06), c('Częstochowa', 50.81, 19.12)] },
+  { code: 'SK', name: 'Świętokrzyskie', country: 'PL', row: 3, col: 3, cities: [c('Kielce', 50.87, 20.63)] },
+  { code: 'MP', name: 'Małopolskie', country: 'PL', row: 4, col: 2, cities: [c('Kraków', 50.06, 19.94), c('Tarnów', 50.01, 20.99), c('Nowy Sącz', 49.62, 20.7)] },
+  { code: 'PK', name: 'Podkarpackie', country: 'PL', row: 4, col: 3, cities: [c('Rzeszów', 50.04, 22.0), c('Przemyśl', 49.78, 22.77)] },
 ];
+
+export type Country = 'US' | 'PL';
+export const countryOf = (state: FinderState): Country => state.country ?? 'US';
 
 export const cityKey = (city: FinderCity, state: FinderState): string => `${city.name}, ${state.code}`;
 
@@ -93,6 +116,8 @@ export interface FinderNiche {
   ru: string;
   /** how the lead's niche is written (outreach is in English) */
   lead: string;
+  /** the same in Polish, for leads found in Poland */
+  pl: string;
   /** OpenStreetMap filters */
   osm: string[];
   /** whether a missing online booking is a reason to pitch */
@@ -100,19 +125,24 @@ export interface FinderNiche {
 }
 
 export const NICHES: FinderNiche[] = [
-  { id: 'tattoo', ru: 'Тату-студии', lead: 'tattoo studio', osm: ['["shop"="tattoo"]'], booking: true },
-  { id: 'barber', ru: 'Барберы', lead: 'barbershop', osm: ['["shop"="hairdresser"]["name"~"barber",i]', '["shop"="barber"]', '["shop"="hairdresser"]["barber"="yes"]'], booking: true },
-  { id: 'salon', ru: 'Салоны красоты', lead: 'hair salon', osm: ['["shop"="hairdresser"]'], booking: true },
-  { id: 'cafe', ru: 'Кофейни и кафе', lead: 'cafe', osm: ['["amenity"="cafe"]'], booking: false },
-  { id: 'yoga', ru: 'Йога и пилатес', lead: 'yoga / pilates studio', osm: ['["sport"="yoga"]', '["sport"="pilates"]', '["leisure"="fitness_centre"]["name"~"yoga|pilates|barre",i]'], booking: true },
-  { id: 'photographer', ru: 'Фотографы', lead: 'photographer', osm: ['["craft"="photographer"]', '["shop"="photo_studio"]', '["office"="photographer"]'], booking: true },
-  { id: 'dentist', ru: 'Стоматологии', lead: 'dentist', osm: ['["amenity"="dentist"]'], booking: true },
-  { id: 'florist', ru: 'Цветочные', lead: 'florist', osm: ['["shop"="florist"]'], booking: false },
-  { id: 'bakery', ru: 'Пекарни', lead: 'bakery', osm: ['["shop"="bakery"]'], booking: false },
-  { id: 'auto', ru: 'Автосервисы', lead: 'auto repair shop', osm: ['["shop"="car_repair"]'], booking: false },
-  { id: 'grooming', ru: 'Груминг', lead: 'pet groomer', osm: ['["shop"="pet_grooming"]'], booking: true },
-  { id: 'brewery', ru: 'Крафт-пивоварни', lead: 'craft brewery', osm: ['["craft"="brewery"]', '["microbrewery"="yes"]'], booking: false },
-  { id: 'law', ru: 'Юристы', lead: 'law office', osm: ['["office"="lawyer"]'], booking: false },
-  { id: 'realestate', ru: 'Недвижимость', lead: 'real estate agency', osm: ['["office"="estate_agent"]'], booking: false },
-  { id: 'gallery', ru: 'Галереи', lead: 'art gallery', osm: ['["tourism"="gallery"]'], booking: false },
+  { id: 'tattoo', ru: 'Тату-студии', lead: 'tattoo studio', pl: 'studio tatuażu', osm: ['["shop"="tattoo"]'], booking: true },
+  { id: 'barber', ru: 'Барберы', lead: 'barbershop', pl: 'barber', osm: ['["shop"="hairdresser"]["name"~"barber",i]', '["shop"="barber"]', '["shop"="hairdresser"]["barber"="yes"]'], booking: true },
+  { id: 'salon', ru: 'Салоны красоты', lead: 'hair salon', pl: 'salon fryzjerski', osm: ['["shop"="hairdresser"]'], booking: true },
+  { id: 'cafe', ru: 'Кофейни и кафе', lead: 'cafe', pl: 'kawiarnia', osm: ['["amenity"="cafe"]'], booking: false },
+  { id: 'yoga', ru: 'Йога и пилатес', lead: 'yoga / pilates studio', pl: 'studio jogi / pilatesu', osm: ['["sport"="yoga"]', '["sport"="pilates"]', '["leisure"="fitness_centre"]["name"~"yoga|pilates|barre",i]'], booking: true },
+  { id: 'photographer', ru: 'Фотографы', lead: 'photographer', pl: 'fotograf', osm: ['["craft"="photographer"]', '["shop"="photo_studio"]', '["office"="photographer"]'], booking: true },
+  { id: 'dentist', ru: 'Стоматологии', lead: 'dentist', pl: 'gabinet stomatologiczny', osm: ['["amenity"="dentist"]'], booking: true },
+  { id: 'florist', ru: 'Цветочные', lead: 'florist', pl: 'kwiaciarnia', osm: ['["shop"="florist"]'], booking: false },
+  { id: 'bakery', ru: 'Пекарни', lead: 'bakery', pl: 'piekarnia / cukiernia', osm: ['["shop"="bakery"]'], booking: false },
+  { id: 'auto', ru: 'Автосервисы', lead: 'auto repair shop', pl: 'warsztat samochodowy', osm: ['["shop"="car_repair"]'], booking: false },
+  { id: 'grooming', ru: 'Груминг', lead: 'pet groomer', pl: 'salon groomerski', osm: ['["shop"="pet_grooming"]'], booking: true },
+  { id: 'brewery', ru: 'Крафт-пивоварни', lead: 'craft brewery', pl: 'browar rzemieślniczy', osm: ['["craft"="brewery"]', '["microbrewery"="yes"]'], booking: false },
+  { id: 'law', ru: 'Юристы', lead: 'law office', pl: 'kancelaria prawna', osm: ['["office"="lawyer"]'], booking: false },
+  { id: 'realestate', ru: 'Недвижимость', lead: 'real estate agency', pl: 'biuro nieruchomości', osm: ['["office"="estate_agent"]'], booking: false },
+  { id: 'beauty', ru: 'Косметологи и ногти', lead: 'beauty studio', pl: 'gabinet kosmetyczny', osm: ['["shop"="beauty"]'], booking: true },
+  { id: 'physio', ru: 'Физио и массаж', lead: 'physiotherapy / massage', pl: 'gabinet fizjoterapii', osm: ['["healthcare"="physiotherapist"]', '["shop"="massage"]'], booking: true },
+  { id: 'restaurant', ru: 'Рестораны', lead: 'restaurant', pl: 'restauracja', osm: ['["amenity"="restaurant"]'], booking: true },
+  { id: 'accountant', ru: 'Бухгалтеры', lead: 'accounting office', pl: 'biuro rachunkowe', osm: ['["office"="accountant"]'], booking: false },
+  { id: 'vet', ru: 'Ветеринары', lead: 'vet clinic', pl: 'gabinet weterynaryjny', osm: ['["amenity"="veterinary"]'], booking: true },
+  { id: 'gallery', ru: 'Галереи', lead: 'art gallery', pl: 'galeria sztuki', osm: ['["tourism"="gallery"]'], booking: false },
 ];

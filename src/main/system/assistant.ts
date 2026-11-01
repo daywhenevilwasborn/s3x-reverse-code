@@ -4,7 +4,8 @@ import { truncate } from '@shared/text';
 import { ru } from '@renderer/i18n/ru';
 import type { AppContext } from '../core/context';
 import { citableIds, finalizeAnswer, parseToolArguments, truncateToolResult } from './guardrails';
-import { buildSystemPrompt, type PersonaStore } from './persona';
+import { buildSystemPrompt, RULES_HEADING, type PersonaStore } from './persona';
+import { LLIVEL_PERSONA } from './persona-llivel';
 import type { ChatMessage, ChatProvider, ToolCall } from './provider';
 import { splitHistory, type Summarizer } from './summarize';
 import type { ToolContext } from './tool-types';
@@ -26,6 +27,13 @@ export interface AssistantDeps<Entry extends { id: number; role: 'user' | 'assis
   store: ConversationStore<Entry>;
 }
 
+/** Whose words the panel speaks: Лливель for now; the S3X SYSTEM persona file stays for when the system gets a voice. Rules from the error log apply to both. */
+export function voiceText(voice: 'llivel' | 'system', systemText: string): string {
+  if (voice === 'system') return systemText;
+  const at = systemText.indexOf(RULES_HEADING);
+  return at >= 0 ? `${LLIVEL_PERSONA.trim()}\n\n${systemText.slice(at)}` : LLIVEL_PERSONA;
+}
+
 export const MAX_CALLS_PER_STEP = 6;
 export const MAX_PROPOSALS_PER_TURN = 3;
 
@@ -44,6 +52,7 @@ export async function askAssistant<Entry extends { id: number; role: 'user' | 'a
   conversation: string,
   text: string,
   context?: { screen: string; id?: number | undefined },
+  signal?: AbortSignal,
 ): Promise<Entry> {
   const { ctx, provider, persona, summarizer, store } = deps;
   const settings = ctx.settings.section('assistant');
@@ -74,7 +83,7 @@ export async function askAssistant<Entry extends { id: number; role: 'user' | 'a
   const messages: ChatMessage[] = [
     {
       role: 'system',
-      content: buildSystemPrompt(persona.read().text, { today, weekday: weekdayIndex(today), time: toTimeOfDay(now), tools: specs.map((s) => s.name), summary, focus: context ? `${context.screen}${context.id ? ` #${context.id}` : ''}` : null }),
+      content: buildSystemPrompt(voiceText(settings.voice, persona.read().text), { today, weekday: weekdayIndex(today), time: toTimeOfDay(now), tools: specs.map((s) => s.name), summary, focus: context ? `${context.screen}${context.id ? ` #${context.id}` : ''}` : null }),
     },
     ...recent.map((e) => ({ role: e.role, content: e.content })),
     { role: 'user', content: text },
@@ -137,7 +146,8 @@ export async function askAssistant<Entry extends { id: number; role: 'user' | 'a
   try {
     while (steps < settings.maxSteps) {
       steps += 1;
-      const response = await provider.chat({ messages, tools: specs, temperature: settings.temperature });
+      if (signal?.aborted) throw new Error('cancelled');
+      const response = await provider.chat({ messages, tools: specs, temperature: settings.temperature, ...(signal ? { signal } : {}) });
       model = response.model ?? model;
       const calls = response.message.toolCalls.slice(0, MAX_CALLS_PER_STEP);
       if (calls.length === 0) {
@@ -149,11 +159,15 @@ export async function askAssistant<Entry extends { id: number; role: 'user' | 'a
     }
     if (answer === null) {
       // the step budget is spent: one more request without tools forces a final answer
-      answer = (await provider.chat({ messages, temperature: settings.temperature })).message.content;
+      answer = (await provider.chat({ messages, temperature: settings.temperature, ...(signal ? { signal } : {}) })).message.content;
     }
   } catch (error) {
-    failure = truncate(error instanceof Error ? error.message : String(error), 300);
-    answer = ru.systemMain.providerError(failure);
+    if (signal?.aborted) {
+      answer = '> отменено';
+    } else {
+      failure = truncate(error instanceof Error ? error.message : String(error), 300);
+      answer = ru.systemMain.providerError(failure);
+    }
   }
 
   const { text: finalText, check } = finalizeAnswer(answer ?? '', seen);

@@ -1,0 +1,609 @@
+import { DeskError } from '@shared/ipc';
+import { nowIso } from '@main/core/clock';
+import type { AppContext } from '@main/core/context';
+import type { AgentDetail, AgentEngine, AgentEvent, AgentFeedback, AgentInfo, AgentTask, AgentTaskStatus, Department } from './contract';
+import { pickPlaybooks } from './playbooks';
+import { FOLLOW_UP_TASKS, INITIAL_TASKS, PIPELINES, ROSTER } from './roster';
+
+interface AgentRow {
+  id: number;
+  slug: string;
+  name: string;
+  department: string;
+  role: string;
+  goal: string;
+  rules: string;
+  tools: string;
+  skills: string;
+  feeds: string;
+  scope: string;
+  files: string;
+  outbound: number;
+  open: number;
+  waiting: number;
+  running: number;
+  good: number;
+  bad: number;
+  done: number;
+  failed: number;
+}
+interface TaskRow {
+  id: number;
+  agent_id: number;
+  agent_name: string;
+  title: string;
+  brief: string;
+  status: string;
+  result: string;
+  log: string;
+  created_at: string;
+  updated_at: string;
+}
+export interface PipelineStageState {
+  agent: string;
+  agentName: string;
+  title: string;
+  taskId: number | null;
+  status: AgentTaskStatus | 'pending';
+}
+
+interface EngineRow {
+  slot: number;
+  name: string;
+  base_url: string;
+  model: string;
+  priority: number;
+  enabled: number;
+  cooldown_until: string | null;
+  last_error: string;
+  ok_count: number;
+  fail_count: number;
+  req_cap: number;
+  token_cap: number;
+  day_key: string;
+  day_req: number;
+  day_tokens: number;
+}
+interface FeedbackRow {
+  id: number;
+  agent_id: number;
+  task_id: number | null;
+  verdict: 'good' | 'bad';
+  note: string;
+  created_at: string;
+}
+
+const list = (json: string): string[] => {
+  try {
+    const v: unknown = JSON.parse(json);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+
+const AGENT_SQL = `
+  SELECT a.*,
+    (SELECT COUNT(*) FROM agent_tasks t WHERE t.agent_id = a.id AND t.status IN ('queued', 'running', 'waiting')) AS open,
+    (SELECT COUNT(*) FROM agent_tasks t WHERE t.agent_id = a.id AND t.status = 'waiting') AS waiting,
+    (SELECT COUNT(*) FROM agent_tasks t WHERE t.agent_id = a.id AND t.status = 'running') AS running,
+    (SELECT COUNT(*) FROM agent_feedback f WHERE f.agent_id = a.id AND f.verdict = 'good') AS good,
+    (SELECT COUNT(*) FROM agent_feedback f WHERE f.agent_id = a.id AND f.verdict = 'bad') AS bad,
+    (SELECT COUNT(*) FROM agent_tasks t WHERE t.agent_id = a.id AND t.status = 'done') AS done,
+    (SELECT COUNT(*) FROM agent_tasks t WHERE t.agent_id = a.id AND t.status = 'failed') AS failed
+  FROM agents a`;
+
+const toAgent = (r: AgentRow): AgentInfo => ({
+  id: r.id,
+  slug: r.slug,
+  name: r.name,
+  department: r.department as Department,
+  role: r.role,
+  goal: r.goal,
+  rules: r.rules,
+  tools: list(r.tools),
+  skills: list(r.skills),
+  feeds: list(r.feeds),
+  scope: (['brand', 'client'].includes(r.scope) ? r.scope : 'shared') as AgentInfo['scope'],
+  files: list(r.files),
+  outbound: r.outbound === 1,
+  open: r.open,
+  waiting: r.waiting,
+  running: r.running,
+  good: r.good,
+  bad: r.bad,
+  done: r.done,
+  failed: r.failed,
+});
+
+const toTask = (r: TaskRow): AgentTask => ({
+  id: r.id,
+  agentId: r.agent_id,
+  agentName: r.agent_name,
+  title: r.title,
+  brief: r.brief,
+  status: r.status as AgentTaskStatus,
+  result: r.result,
+  log: r.log,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+const toFeedback = (r: FeedbackRow): AgentFeedback => ({
+  id: r.id,
+  agentId: r.agent_id,
+  taskId: r.task_id,
+  verdict: r.verdict,
+  note: r.note,
+  createdAt: r.created_at,
+});
+
+const TASK_SQL = 'SELECT t.*, a.name AS agent_name FROM agent_tasks t JOIN agents a ON a.id = t.agent_id';
+
+type Deps = Pick<AppContext, 'db' | 'clock' | 'activity' | 'events'>;
+
+export class AgentsService {
+  constructor(private readonly deps: Deps) {}
+
+  private get db() {
+    return this.deps.db;
+  }
+
+  /**
+   * Keeps the stock roster in step with roster.ts: adds missing agents and refreshes the stock fields of
+   * existing ones (there is no editor for them yet). Tasks, feedback and engines are never touched.
+   */
+  seed(): void {
+    // nothing can be running at start: a task left «в работе» by a closed app goes back to the queue and says so
+    const left = this.db.prepare("SELECT id, checkpoint FROM agent_tasks WHERE status = 'running'").all() as { id: number; checkpoint: string }[];
+    this.db.prepare("UPDATE agent_tasks SET status = 'queued' WHERE status = 'running'").run();
+    for (const t of left) this.appendLog(t.id, t.checkpoint ? 'приложение было закрыто: продолжу с сохранённого шага' : 'приложение было закрыто: начну задачу заново', 'wait');
+    const exists = this.db.prepare('SELECT 1 FROM agents WHERE slug = ?');
+    const insert = this.db.prepare(
+      'INSERT INTO agents (slug, name, department, role, goal, rules, tools, skills, feeds, scope, files, outbound, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+    const update = this.db.prepare(
+      'UPDATE agents SET name = ?, department = ?, role = ?, goal = ?, rules = ?, tools = ?, skills = ?, feeds = ?, scope = ?, files = ?, outbound = ?, sort = ? WHERE slug = ?',
+    );
+    ROSTER.forEach((a, i) => {
+      const common = [a.name, a.department, a.role, a.goal, a.rules, JSON.stringify(a.tools), JSON.stringify(a.skills), JSON.stringify(a.feeds), a.scope, JSON.stringify(a.files), a.outbound ? 1 : 0, i] as const;
+      if (exists.get(a.slug)) update.run(...common, a.slug);
+      else insert.run(a.slug, ...common);
+    });
+    this.seedEngines();
+    this.seedPipelines();
+    if (this.meta('first_tasks') !== '1') {
+      const now = nowIso(this.deps.clock);
+      const find = this.db.prepare('SELECT id FROM agents WHERE slug = ?');
+      const add = this.db.prepare("INSERT INTO agent_tasks (agent_id, title, brief, status, created_at, updated_at) VALUES (?, ?, ?, 'queued', ?, ?)");
+      for (const t of INITIAL_TASKS) {
+        const row = find.get(t.agent) as { id: number } | undefined;
+        if (row) add.run(row.id, t.title, t.brief, now, now);
+      }
+      this.setMeta('first_tasks', '1');
+    }
+    for (const t of FOLLOW_UP_TASKS) {
+      if (this.meta(t.key) === '1') continue;
+      const row = this.db.prepare('SELECT id FROM agents WHERE slug = ?').get(t.agent) as { id: number } | undefined;
+      if (row) this.db.prepare("INSERT INTO agent_tasks (agent_id, title, brief, status, created_at, updated_at) VALUES (?, ?, ?, 'queued', ?, ?)").run(row.id, t.title, t.brief, nowIso(this.deps.clock), nowIso(this.deps.clock));
+      this.setMeta(t.key, '1');
+    }
+  }
+
+  /**
+   * The factory's own day: once a day (from 08:00, only while autorun is on) the routine jobs are queued by themselves —
+   * morning summary, engine report, the project checks and letters for the next leads.
+   */
+  dailyRoutines(): number {
+    const now = this.deps.clock.now();
+    const day = now.toISOString().slice(0, 10);
+    if (this.meta('autorun') !== '1' || now.getHours() < 8 || this.meta('routine_day') === day) return 0;
+    const jobs: [string, string, string][] = [
+      ['dispatcher', 'Отчёт по движкам (ежедневно)', 'Состояние движков и бюджет на сегодня.'],
+      ['qa', 'Прогнать typecheck и тесты (ежедневно)', 'run_check typecheck и test.'],
+      ['llivel', 'Утренняя сводка по офису (ежедневно)', 'Что в очереди, что ждёт «да», сбои.'],
+      ['ledger', 'Учёт отправок (ежедневно)', 'Сколько отправлено, лимиты, follow-up к сроку.'],
+      ['hunter', 'Свежие заказы (ежедневно)', 'Новые заказы за сутки по оценке модуля «Заказы».'],
+      ['demo-reviewer', 'Разобрать следующие три демо-сайта (ежедневно)', 'Следующие демо по кругу: проверка качества и метрики кода.'],
+    ];
+    if (now.getDay() === 0) {
+      jobs.push(['memory', 'Память за неделю (еженедельно)', 'Что изменилось в хранилище за неделю.']);
+      jobs.push(['scriptwriter', 'Идеи постов на неделю (еженедельно)', 'Три идеи для ТГК или рилс: одна строка хука и один смысл на каждую. Только черновик, без публикации.']);
+    }
+    if (now.getDay() === 0) jobs.push(['janitor', 'Уборка: что копится (еженедельно)', 'Счётчики и предложения, что почистить.']);
+    let made = 0;
+    for (const [slug, title, brief] of jobs) {
+      const row = this.db.prepare('SELECT id FROM agents WHERE slug = ?').get(slug) as { id: number } | undefined;
+      if (!row) continue;
+      this.createTask(row.id, title, brief);
+      made += 1;
+    }
+    for (const slug of ['health', 'letters']) {
+      this.startPipeline(slug, 'ежедневный запуск');
+      made += 1;
+    }
+    if (now.getDay() === 1) {
+      this.startPipeline('weekly', 'недельный круг');
+      made += 1;
+    }
+    this.setMeta('routine_day', day);
+    return made;
+  }
+
+  /** Removes a task that has not started yet (undo of a hand-off made by the Eye). */
+  deleteQueuedTask(id: number): boolean {
+    return this.db.prepare("DELETE FROM agent_tasks WHERE id = ? AND status = 'queued'").run(id).changes > 0;
+  }
+
+  /** "While you were away": what the office did since the person last looked. Null when there is nothing to tell. */
+  away(): { since: string; done: number; waiting: number; failed: number; resumed: number; top: { agent: string; title: string; status: AgentTaskStatus }[] } | null {
+    const seen = this.meta('last_seen');
+    if (!seen) {
+      this.setMeta('last_seen', nowIso(this.deps.clock));
+      return null;
+    }
+    const count = (sql: string): number => (this.db.prepare(sql).get(seen) as { n: number }).n;
+    const done = count("SELECT COUNT(*) AS n FROM agent_tasks WHERE status = 'done' AND updated_at > ?");
+    const waiting = (this.db.prepare("SELECT COUNT(*) AS n FROM agent_tasks WHERE status = 'waiting'").get() as { n: number }).n;
+    const failed = count("SELECT COUNT(*) AS n FROM agent_tasks WHERE status = 'failed' AND updated_at > ?");
+    const resumed = count("SELECT COUNT(*) AS n FROM agent_events WHERE kind = 'wait' AND text LIKE 'приложение было закрыто%' AND created_at > ?");
+    if (done + failed + resumed === 0 && waiting === 0) return null;
+    const top = (this.db
+      .prepare("SELECT a.name AS agent, t.title, t.status FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE (t.status IN ('done', 'failed') AND t.updated_at > ?) OR t.status = 'waiting' ORDER BY t.updated_at DESC LIMIT 8")
+      .all(seen) as { agent: string; title: string; status: AgentTaskStatus }[]);
+    return { since: seen, done, waiting, failed, resumed, top };
+  }
+
+  markSeen(): void {
+    this.setMeta('last_seen', nowIso(this.deps.clock));
+  }
+
+  paused(): boolean {
+    return this.meta('paused') === '1';
+  }
+
+  setPaused(on: boolean): void {
+    this.setMeta('paused', on ? '1' : '0');
+    this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+  }
+
+  checkpoint(id: number): string {
+    return (this.db.prepare('SELECT checkpoint FROM agent_tasks WHERE id = ?').get(id) as { checkpoint: string } | undefined)?.checkpoint ?? '';
+  }
+
+  saveCheckpoint(id: number, json: string): void {
+    this.db.prepare('UPDATE agent_tasks SET checkpoint = ? WHERE id = ?').run(json.slice(0, 400_000), id);
+  }
+
+  seedPipelines(): void {
+    const exists = this.db.prepare('SELECT id FROM agent_pipelines WHERE slug = ?');
+    PIPELINES.forEach((p, i) => {
+      const row = exists.get(p.slug) as { id: number } | undefined;
+      if (row) this.db.prepare('UPDATE agent_pipelines SET name = ?, about = ?, steps = ?, sort = ? WHERE id = ?').run(p.name, p.about, JSON.stringify(p.steps), i, row.id);
+      else this.db.prepare('INSERT INTO agent_pipelines (slug, name, about, steps, sort) VALUES (?, ?, ?, ?, ?)').run(p.slug, p.name, p.about, JSON.stringify(p.steps), i);
+    });
+  }
+
+  /** Puts the first stage of a conveyor into its agent's queue. */
+  startPipeline(slug: string, input = ''): number {
+    const p = this.db.prepare('SELECT id, name, steps FROM agent_pipelines WHERE slug = ?').get(slug) as { id: number; name: string; steps: string } | undefined;
+    if (!p) throw new DeskError('NOT_FOUND', `конвейер «${slug}» не найден`);
+    const steps = JSON.parse(p.steps) as { agent: string; title: string; brief: string }[];
+    const now = nowIso(this.deps.clock);
+    const runId = Number(this.db.prepare('INSERT INTO agent_runs (pipeline_id, input, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(p.id, input, 'running', now, now).lastInsertRowid);
+    this.stageTask(runId, p.name, steps, 0, input, '');
+    this.deps.activity.add('agents', 'pipeline.start', { pipeline: p.name }, runId);
+    return runId;
+  }
+
+  private stageTask(runId: number, pipelineName: string, steps: { agent: string; title: string; brief: string }[], stage: number, input: string, previous: string): void {
+    const st = steps[stage]!;
+    const agent = this.db.prepare('SELECT id, name FROM agents WHERE slug = ?').get(st.agent) as { id: number; name: string } | undefined;
+    if (!agent) throw new DeskError('NOT_FOUND', `в конвейере нет агента «${st.agent}»`);
+    const brief = [st.brief, input && `Вход конвейера: ${input}`, previous && `Результат предыдущей стадии:\n${previous.slice(0, 3500)}`, `(конвейер «${pipelineName}», стадия ${stage + 1} из ${steps.length}, запуск #${runId})`].filter(Boolean).join('\n\n');
+    const now = nowIso(this.deps.clock);
+    const id = Number(
+      this.db.prepare('INSERT INTO agent_tasks (agent_id, title, brief, status, created_at, updated_at, run_id, stage) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(agent.id, st.title, brief, 'queued', now, now, runId, stage).lastInsertRowid,
+    );
+    this.event(agent.id, id, 'start', `конвейер «${pipelineName}»: стадия ${stage + 1} из ${steps.length}`, null);
+  }
+
+  /** A finished (or waiting-for-a-human) stage hands its result to the next one; the last stage closes the run. */
+  advancePipeline(taskId: number): void {
+    const t = this.db.prepare('SELECT run_id, stage, result, status FROM agent_tasks WHERE id = ?').get(taskId) as { run_id: number | null; stage: number; result: string; status: string } | undefined;
+    if (!t || t.run_id === null) return;
+    const run = this.db.prepare('SELECT r.id, r.input, p.name, p.steps FROM agent_runs r JOIN agent_pipelines p ON p.id = r.pipeline_id WHERE r.id = ?').get(t.run_id) as { id: number; input: string; name: string; steps: string } | undefined;
+    if (!run) return;
+    const steps = JSON.parse(run.steps) as { agent: string; title: string; brief: string }[];
+    const now = nowIso(this.deps.clock);
+    if (t.status === 'failed') {
+      this.db.prepare("UPDATE agent_runs SET status = 'failed', updated_at = ? WHERE id = ?").run(now, run.id);
+      return;
+    }
+    if (t.stage + 1 >= steps.length) {
+      this.db.prepare("UPDATE agent_runs SET status = 'done', updated_at = ? WHERE id = ?").run(now, run.id);
+      return;
+    }
+    const already = this.db.prepare('SELECT 1 FROM agent_tasks WHERE run_id = ? AND stage = ?').get(run.id, t.stage + 1);
+    if (!already) this.stageTask(run.id, run.name, steps, t.stage + 1, run.input, t.result);
+    this.db.prepare('UPDATE agent_runs SET updated_at = ? WHERE id = ?').run(now, run.id);
+  }
+
+  /** Ids of queued tasks that belong to a running conveyor: they go first. */
+  pipelineTaskIds(): Set<number> {
+    return new Set((this.db.prepare("SELECT id FROM agent_tasks WHERE run_id IS NOT NULL AND status = 'queued'").all() as { id: number }[]).map((r) => r.id));
+  }
+
+  /** Every conveyor with the state of its latest run, taken from the real tasks (nothing animated for show). */
+  pipelines(): { slug: string; name: string; about: string; runId: number | null; runStatus: string | null; stages: PipelineStageState[] }[] {
+    const rows = this.db.prepare('SELECT id, slug, name, about, steps FROM agent_pipelines ORDER BY sort, id').all() as { id: number; slug: string; name: string; about: string; steps: string }[];
+    return rows.map((p) => {
+      const steps = JSON.parse(p.steps) as { agent: string; title: string }[];
+      const run = this.db.prepare('SELECT id, status FROM agent_runs WHERE pipeline_id = ? ORDER BY id DESC LIMIT 1').get(p.id) as { id: number; status: string } | undefined;
+      const tasks = run ? (this.db.prepare('SELECT id, stage, status FROM agent_tasks WHERE run_id = ?').all(run.id) as { id: number; stage: number; status: AgentTaskStatus }[]) : [];
+      const names = new Map((this.db.prepare('SELECT slug, name FROM agents').all() as { slug: string; name: string }[]).map((a) => [a.slug, a.name]));
+      return {
+        slug: p.slug,
+        name: p.name,
+        about: p.about,
+        runId: run?.id ?? null,
+        runStatus: run?.status ?? null,
+        stages: steps.map((st, i) => {
+          const task = tasks.find((x) => x.stage === i);
+          return { agent: st.agent, agentName: names.get(st.agent) ?? st.agent, title: st.title, taskId: task?.id ?? null, status: task?.status ?? 'pending' };
+        }),
+      };
+    });
+  }
+
+  meta(key: string): string | null {
+    return (this.db.prepare('SELECT value FROM agent_meta WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? null;
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db.prepare('INSERT INTO agent_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+  }
+
+  engineRows(): EngineRow[] {
+    return this.db.prepare('SELECT * FROM agent_engines ORDER BY priority, slot').all() as EngineRow[];
+  }
+
+  engines(hasKey: (slot: number) => boolean): AgentEngine[] {
+    return this.engineRows().map((r) => ({
+      slot: r.slot,
+      name: r.name,
+      baseUrl: r.base_url,
+      model: r.model,
+      priority: r.priority,
+      enabled: r.enabled === 1,
+      hasKey: hasKey(r.slot),
+      cooldownUntil: r.cooldown_until,
+      lastError: r.last_error,
+      ok: r.ok_count,
+      fail: r.fail_count,
+      reqCap: r.req_cap,
+      tokenCap: r.token_cap,
+      dayReq: r.day_key === this.dayKey() ? r.day_req : 0,
+      dayTokens: r.day_key === this.dayKey() ? r.day_tokens : 0,
+    }));
+  }
+
+  dayKey(): string {
+    return this.deps.clock.now().toISOString().slice(0, 10);
+  }
+
+  /** True while the engine still has room in today's budget. */
+  withinBudget(e: { req_cap: number; token_cap: number; day_key: string; day_req: number; day_tokens: number }): boolean {
+    if (e.day_key !== this.dayKey()) return true;
+    if (e.req_cap > 0 && e.day_req >= e.req_cap) return false;
+    if (e.token_cap > 0 && e.day_tokens >= e.token_cap) return false;
+    return true;
+  }
+
+  /** Counts one request (and its tokens) against today's budget. */
+  spend(slot: number, tokens: number): void {
+    const day = this.dayKey();
+    this.db
+      .prepare(
+        'UPDATE agent_engines SET day_req = CASE WHEN day_key = ? THEN day_req + 1 ELSE 1 END, day_tokens = CASE WHEN day_key = ? THEN day_tokens + ? ELSE ? END, day_key = ? WHERE slot = ?',
+      )
+      .run(day, day, tokens, tokens, day, slot);
+  }
+
+  /** First start: Gemini and Groq are waiting for their keys, with budgets that keep both inside the free tier. */
+  seedEngines(): void {
+    if (this.meta('engines_seeded') === '1') return;
+    if (this.engineRows().length === 0) {
+      this.saveEngine({ slot: 1, name: 'Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.8-flash', priority: 10, enabled: true, reqCap: 150, tokenCap: 0 });
+      this.saveEngine({ slot: 2, name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', priority: 20, enabled: true, reqCap: 300, tokenCap: 150000 });
+    }
+    this.setMeta('engines_seeded', '1');
+  }
+
+  saveEngine(e: { slot: number; name: string; baseUrl: string; model: string; priority: number; enabled: boolean; reqCap: number; tokenCap: number }): void {
+    this.db
+      .prepare(
+        `INSERT INTO agent_engines (slot, name, base_url, model, priority, enabled, req_cap, token_cap) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(slot) DO UPDATE SET name = excluded.name, base_url = excluded.base_url, model = excluded.model, priority = excluded.priority, enabled = excluded.enabled, req_cap = excluded.req_cap, token_cap = excluded.token_cap, cooldown_until = NULL`,
+      )
+      .run(e.slot, e.name, e.baseUrl, e.model, e.priority, e.enabled ? 1 : 0, e.reqCap, e.tokenCap);
+  }
+
+  removeEngine(slot: number): void {
+    this.db.prepare('DELETE FROM agent_engines WHERE slot = ?').run(slot);
+  }
+
+  engineResult(slot: number, ok: boolean, error: string, cooldownUntil: string | null): void {
+    if (ok) this.db.prepare("UPDATE agent_engines SET ok_count = ok_count + 1, last_error = '', cooldown_until = NULL WHERE slot = ?").run(slot);
+    else this.db.prepare('UPDATE agent_engines SET fail_count = fail_count + 1, last_error = ?, cooldown_until = ? WHERE slot = ?').run(error.slice(0, 300), cooldownUntil, slot);
+  }
+
+  /** What this agent and its neighbours did lately: the hand-over note an engine gets when another one ran out. */
+  recent(agentId: number, limit = 3): { title: string; result: string }[] {
+    return this.db
+      .prepare("SELECT title, result FROM agent_tasks WHERE agent_id = ? AND status IN ('done', 'waiting') AND result != '' ORDER BY updated_at DESC, id DESC LIMIT ?")
+      .all(agentId, limit) as { title: string; result: string }[];
+  }
+
+  nextQueued(): AgentTask | null {
+    const row = this.db.prepare(`${TASK_SQL} WHERE t.status = 'queued' ORDER BY t.id LIMIT 1`).get() as TaskRow | undefined;
+    return row ? toTask(row) : null;
+  }
+
+  runningCount(): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM agent_tasks WHERE status = 'running'").get() as { n: number }).n;
+  }
+
+  /** One line into the task log and the live feed; the UI refreshes at once. */
+  appendLog(id: number, line: string, kind = 'step', peerId: number | null = null): void {
+    this.db.prepare('UPDATE agent_tasks SET log = log || ? WHERE id = ?').run(`${line}
+`, id);
+    const row = this.db.prepare('SELECT agent_id FROM agent_tasks WHERE id = ?').get(id) as { agent_id: number } | undefined;
+    if (row) this.event(row.agent_id, id, kind, line, peerId);
+  }
+
+  event(agentId: number, taskId: number | null, kind: string, text: string, peerId: number | null = null): void {
+    this.db
+      .prepare('INSERT INTO agent_events (task_id, agent_id, peer_id, kind, text, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(taskId, agentId, peerId, kind, text.slice(0, 1200), nowIso(this.deps.clock));
+    this.db.prepare('DELETE FROM agent_events WHERE id < (SELECT MAX(id) FROM agent_events) - 2000').run();
+    this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+  }
+
+  feed(limit: number, agentId?: number): AgentEvent[] {
+    const sql = `SELECT e.*, a.name AS agent_name, p.name AS peer_name FROM agent_events e JOIN agents a ON a.id = e.agent_id LEFT JOIN agents p ON p.id = e.peer_id`;
+    const rows = (agentId ? this.db.prepare(`${sql} WHERE e.agent_id = ? OR e.peer_id = ? ORDER BY e.id DESC LIMIT ?`).all(agentId, agentId, limit) : this.db.prepare(`${sql} ORDER BY e.id DESC LIMIT ?`).all(limit)) as {
+      id: number; task_id: number | null; agent_id: number; peer_id: number | null; kind: string; text: string; created_at: string; agent_name: string; peer_name: string | null;
+    }[];
+    return rows.map((r) => ({ id: r.id, taskId: r.task_id, agentId: r.agent_id, agentName: r.agent_name, peerId: r.peer_id, peerName: r.peer_name, kind: r.kind, text: r.text, at: r.created_at }));
+  }
+
+  setTaskState(id: number, status: AgentTaskStatus, result: string): void {
+    this.db.prepare('UPDATE agent_tasks SET status = ?, result = ?, updated_at = ? WHERE id = ?').run(status, result, nowIso(this.deps.clock), id);
+    if (status === 'done' || status === 'waiting' || status === 'failed') {
+      this.db.prepare("UPDATE agent_tasks SET checkpoint = '' WHERE id = ?").run(id);
+      this.advancePipeline(id);
+    }
+    this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+  }
+
+  overview(): AgentInfo[] {
+    return (this.db.prepare(`${AGENT_SQL} ORDER BY a.sort, a.id`).all() as AgentRow[]).map(toAgent);
+  }
+
+  agent(id: number): AgentInfo {
+    const row = this.db.prepare(`${AGENT_SQL} WHERE a.id = ?`).get(id) as AgentRow | undefined;
+    if (!row) throw new DeskError('NOT_FOUND', `agent #${id} not found`);
+    return toAgent(row);
+  }
+
+  detail(id: number): AgentDetail {
+    const tasks = this.db.prepare(`${TASK_SQL} WHERE t.agent_id = ? ORDER BY t.id DESC LIMIT 100`).all(id) as TaskRow[];
+    const feedback = this.db.prepare('SELECT * FROM agent_feedback WHERE agent_id = ? ORDER BY id DESC LIMIT 100').all(id) as FeedbackRow[];
+    return { agent: this.agent(id), tasks: tasks.map(toTask), feedback: feedback.map(toFeedback) };
+  }
+
+  tasks(status?: AgentTaskStatus): AgentTask[] {
+    const rows = status
+      ? (this.db.prepare(`${TASK_SQL} WHERE t.status = ? ORDER BY t.updated_at DESC, t.id DESC LIMIT 300`).all(status) as TaskRow[])
+      : (this.db.prepare(`${TASK_SQL} ORDER BY t.updated_at DESC, t.id DESC LIMIT 300`).all() as TaskRow[]);
+    return rows.map(toTask);
+  }
+
+  task(id: number): AgentTask {
+    const row = this.db.prepare(`${TASK_SQL} WHERE t.id = ?`).get(id) as TaskRow | undefined;
+    if (!row) throw new DeskError('NOT_FOUND', `task #${id} not found`);
+    return toTask(row);
+  }
+
+  createTask(agentId: number, title: string, brief: string): AgentTask {
+    const agent = this.agent(agentId);
+    // «dismiss denylists the fingerprint» (StarNet scout): an idea you rejected within two weeks is not made again
+    const again = this.rejectedTwin(agentId, title);
+    if (again) {
+      this.event(agentId, again.id, 'note', `не повторяю: «${title.slice(0, 60)}» ты уже отклонял`, null);
+      return again;
+    }
+    const now = nowIso(this.deps.clock);
+    const id = Number(
+      this.db
+        .prepare('INSERT INTO agent_tasks (agent_id, title, brief, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(agentId, title, brief, 'queued', now, now).lastInsertRowid,
+    );
+    this.deps.activity.add('agents', 'agent.task', { title, agent: agent.name }, id);
+    return this.task(id);
+  }
+
+  /** A task of this agent with the same title that got a «bad» verdict in the last 14 days. */
+  private rejectedTwin(agentId: number, title: string): AgentTask | null {
+    const norm = (t: string): string => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const since = new Date(Date.parse(nowIso(this.deps.clock)) - 14 * 86_400_000).toISOString();
+    const rows = this.db
+      .prepare(`${TASK_SQL} WHERE t.agent_id = ? AND t.id IN (SELECT task_id FROM agent_feedback WHERE agent_id = ? AND verdict = 'bad' AND task_id IS NOT NULL AND created_at >= ?)`)
+      .all(agentId, agentId, since) as TaskRow[];
+    const want = norm(title);
+    const hit = rows.find((r) => norm(r.title) === want);
+    return hit ? toTask(hit) : null;
+  }
+
+  setTask(id: number, status: AgentTaskStatus, result?: string): AgentTask {
+    const current = this.task(id);
+    const agent = this.agent(current.agentId);
+    // what an outbound agent makes leaves the building: it must pass through «ждёт да» before it can be «готово»
+    if (status === 'done' && agent.outbound && current.status !== 'waiting' && current.status !== 'done') {
+      throw new DeskError('CONFLICT', `${agent.name}: результат уходит наружу — сначала «ждёт да», потом подтверждение`);
+    }
+    this.db
+      .prepare('UPDATE agent_tasks SET status = ?, result = ?, updated_at = ? WHERE id = ?')
+      .run(status, result ?? current.result, nowIso(this.deps.clock), id);
+    return this.task(id);
+  }
+
+  addFeedback(agentId: number, taskId: number | undefined, verdict: 'good' | 'bad', note: string): AgentFeedback {
+    this.agent(agentId);
+    const id = Number(
+      this.db
+        .prepare('INSERT INTO agent_feedback (agent_id, task_id, verdict, note, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(agentId, taskId ?? null, verdict, note, nowIso(this.deps.clock)).lastInsertRowid,
+    );
+    return toFeedback(this.db.prepare('SELECT * FROM agent_feedback WHERE id = ?').get(id) as FeedbackRow);
+  }
+
+  /** The prompt for Claude Code: role + rules + what the human already corrected + the task itself. */
+  brief(agentId: number, taskId?: number, readFile?: (rel: string) => string | null): string {
+    const agent = this.agent(agentId);
+    const bad = this.db.prepare("SELECT * FROM agent_feedback WHERE agent_id = ? AND verdict = 'bad' ORDER BY id DESC LIMIT 12").all(agentId) as FeedbackRow[];
+    const good = this.db.prepare("SELECT * FROM agent_feedback WHERE agent_id = ? AND verdict = 'good' ORDER BY id DESC LIMIT 4").all(agentId) as FeedbackRow[];
+    const parts: string[] = [
+      `Ты — «${agent.name}», отдел «${agent.department}» в системе S3X REVERSE.`,
+      `Роль: ${agent.role}`,
+    ];
+    if (agent.goal) parts.push(`Цель: ${agent.goal}`);
+    if (agent.rules) parts.push(`Правила: ${agent.rules}`);
+    if (agent.tools.length) parts.push(`Инструменты: ${agent.tools.join(', ')}`);
+    if (agent.skills.length) parts.push(`Навыки: ${agent.skills.join(', ')}`);
+    if (agent.scope === 'client') parts.push('Граница: это клиентская/демо работа. Лор, имена моделей и сигилы S.3.X. в неё не переносить и на них не ссылаться.');
+    if (agent.scope === 'brand') parts.push('Граница: это мир бренда S.3.X. Данные клиентов и их проекты сюда не приносить.');
+    if (agent.outbound) parts.push('Всё, что покидает систему (письма, посты), — только черновик. Финальное «да» даёт Lelouch.');
+    if (bad.length) parts.push(`Ошибки, которые тебе уже указывали (не повторять):\n${bad.map((f) => `- ${f.note}`).join('\n')}`);
+    if (good.length) parts.push(`Что получилось хорошо (держать планку):\n${good.map((f) => `- ${f.note}`).join('\n')}`);
+    const stock = ROSTER.find((r) => r.slug === agent.slug);
+    const taskText = taskId !== undefined ? (() => { const t = this.task(taskId); return `${t.title} ${t.brief}`; })() : '';
+    for (const p of pickPlaybooks(stock?.playbooks ?? [], taskText)) parts.push(`Плейбук «${p.name}» (рабочий метод):\n${p.text}`);
+    const recent = this.recent(agentId);
+    if (recent.length) parts.push('Недавно сделано (продолжай с того же места, не повторяй):\n' + recent.map((r) => `- ${r.title}: ${r.result.slice(0, 250)}`).join('\n'));
+    if (readFile) {
+      for (const rel of agent.files) {
+        const text = readFile(rel);
+        if (text) parts.push(`Материал «${rel}»:\n${text.slice(0, 2500)}`);
+      }
+    }
+    if (taskId !== undefined) {
+      const task = this.task(taskId);
+      parts.push(`Задача: ${task.title}`);
+      if (task.brief) parts.push(`Подробности: ${task.brief}`);
+    }
+    parts.push('В конце: что сделано, что осталось, что ждёт решения человека.');
+    return parts.join('\n\n');
+  }
+}

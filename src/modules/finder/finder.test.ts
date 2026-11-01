@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { leadsContract } from '../leads/contract';
-import { findCity, NICHES, STATES } from './catalog';
+import { countryOf, findCity, NICHES, STATES } from './catalog';
 import { finderContract } from './contract';
+import { INVITES } from './service';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -18,9 +19,33 @@ const PAGE = '<html><head><title>Old Ink</title></head><body>Copyright 2019 wixs
 
 describe('lead finder', () => {
   it('knows its cities and niches', () => {
-    expect(STATES).toHaveLength(51);
+    expect(STATES.filter((s) => countryOf(s) === 'US')).toHaveLength(51);
+    expect(STATES.filter((s) => countryOf(s) === 'PL')).toHaveLength(16);
     expect(findCity('Austin, TX')?.city.name).toBe('Austin');
+    expect(findCity('Wrocław, DS')?.state.name).toBe('Dolnośląskie');
+    // every tile code is unique, so the tile map and the per-region lead count never mix two regions
+    expect(new Set(STATES.map((s) => s.code)).size).toBe(STATES.length);
     expect(NICHES.some((n) => n.id === 'tattoo')).toBe(true);
+  });
+
+  it('recognises a place that invites offers, in Polish and English', () => {
+    for (const yes of ['Zapraszamy do współpracy z naszym studiem', 'Przyjmujemy oferty od agencji', 'We are open to collaboration', 'Business inquiries: hello@x.com']) expect(INVITES.test(yes)).toBe(true);
+    for (const no of ['Umów wizytę online', 'Our prices start at 50', 'Współpracujemy z markami premium']) expect(INVITES.test(no)).toBe(false);
+  });
+
+  it('finds places in a Polish city and writes the leads in Polish', async () => {
+    app = createTestApp({ modules: ['leads', 'finder'] });
+    app.http.handler = (url) => (url.includes('overpass') ? Response.json(OVERPASS) : new Response(PAGE));
+    const finder = app.client(finderContract);
+    const leads = app.client(leadsContract);
+    await finder.start({ cities: ['Wrocław, DS'], niches: ['barber'], perCell: 5 });
+    for (let i = 0; i < 50 && (await finder.jobs())[0]?.status !== 'done'; i++) await new Promise((r) => setTimeout(r, 50));
+    const list = await leads.list({});
+    const rows = Array.isArray(list) ? list : (list as { items: { city: string; language: string; niche: string }[] }).items;
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0]!.city).toBe('Wrocław, DS');
+    expect(rows[0]!.language).toBe('pl');
+    expect(rows[0]!.niche).toBe('barber');
   });
 
   it('searches in the background, adds the places worth a message as leads and skips known ones', async () => {

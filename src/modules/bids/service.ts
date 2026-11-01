@@ -5,9 +5,11 @@ import { nowIso } from '@main/core/clock';
 import type { AppContext } from '@main/core/context';
 import { defined, hasTable } from '@main/db/util';
 import { offerKindOf } from '@modules/gigs/offer';
-import { SILENT_AFTER_DAYS, type BidOutcomeRow, type BidOutcomes, type Bid, type BidCreate, type BidPatch, type BidStatus, type BidSummary } from './contract';
+import { SILENT_AFTER_DAYS, type ClosedCheck, type BidOutcomeRow, type BidOutcomes, type Bid, type BidCreate, type BidPatch, type BidStatus, type BidSummary } from './contract';
 
-type Deps = Pick<AppContext, 'db' | 'clock' | 'activity'>;
+type Deps = Pick<AppContext, 'db' | 'clock' | 'activity' | 'http' | 'log'>;
+
+const FEED_UA = 'S3X-REVERSE/0.1 (personal desk; reads public feeds)';
 
 interface Row {
   id: number;
@@ -154,6 +156,24 @@ export class BidsService {
       }
       return [...rows.values()].sort((a, b) => (order ? order.indexOf(a.key) - order.indexOf(b.key) : b.sent - a.sent || a.key.localeCompare(b.key)));
     };
+    // how many others had offered, and how quickly we did, from the order we answered
+    const COMP = ['до 10', '10–40', 'больше 40', 'неизвестно'] as const;
+    const SPEED = ['в первый час', 'до 6 часов', 'до суток', 'позже', 'неизвестно'] as const;
+    const gigInfo = new Map<number, { offers: number | null; postedAt: string | null }>();
+    if (hasTable(this.db, 'gigs') && all.some((b) => b.gigId !== null)) {
+      for (const g of this.db.prepare('SELECT id, offers, posted_at AS postedAt FROM gigs').all() as { id: number; offers: number | null; postedAt: string | null }[]) gigInfo.set(g.id, g);
+    }
+    const competition = (b: Bid): string => {
+      const o = gigInfo.get(b.gigId ?? -1)?.offers ?? null;
+      return o === null ? COMP[3] : o < 10 ? COMP[0] : o <= 40 ? COMP[1] : COMP[2];
+    };
+    const speed = (b: Bid): string => {
+      const posted = gigInfo.get(b.gigId ?? -1)?.postedAt;
+      if (!posted) return SPEED[4];
+      const hours = (Date.parse(b.createdAt) - Date.parse(posted)) / 3_600_000;
+      if (!Number.isFinite(hours) || hours < 0) return SPEED[4];
+      return hours <= 1 ? SPEED[0] : hours <= 6 ? SPEED[1] : hours <= 24 ? SPEED[2] : SPEED[3];
+    };
     const BANDS = ['до 500', '500–1500', '1500–3000', 'от 3000'] as const;
     const band = (b: Bid): string => (b.price < 500 ? BANDS[0] : b.price < 1500 ? BANDS[1] : b.price < 3000 ? BANDS[2] : BANDS[3]);
     return {
@@ -166,7 +186,66 @@ export class BidsService {
       byKind: group((b) => offerKindOf(gigs.get(b.gigId ?? -1) ?? { title: b.title, summary: '', category: '' })),
       byPrice: group(band, BANDS),
       byPlatform: group((b) => b.platform),
+      byCompetition: group(competition, COMP),
+      bySpeed: group(speed, SPEED),
+      insights: [],
     };
+  }
+
+  /** Outcomes with plain sentences drawn from them (said only when enough offers are behind a number). */
+  outcomesWithInsights(): BidOutcomes {
+    const o = this.outcomes();
+    const decided = o.totals.chosen + o.totals.lost;
+    const out: string[] = [];
+    if (o.totals.sent >= 5) {
+      const answered = decided;
+      out.push(
+        o.totals.chosen === 0
+          ? `Из ${o.totals.sent} оферт пока ни одну не выбрали (отказ: ${o.totals.lost}, ждём: ${o.totals.waiting}). Это ещё не вывод: ответы на Useme идут неделями, а у нас нет реализованных заказов для клиентов, только демо.`
+          : `Выбрали ${o.totals.chosen} из ${answered} решённых оферт (${Math.round((o.totals.chosen / Math.max(1, answered)) * 100)}%).`,
+      );
+    }
+    const rate = (r: BidOutcomeRow) => (r.chosen + r.lost > 0 ? r.chosen / (r.chosen + r.lost) : 0);
+    const best = (rows: BidOutcomeRow[]) => [...rows].filter((r) => r.chosen + r.lost >= 3 && r.key !== 'неизвестно').sort((a, b) => rate(b) - rate(a))[0];
+    const bk = best(o.byKind);
+    if (bk && rate(bk) > 0) out.push(`Лучше всего идёт «${bk.key}»: выбрали ${bk.chosen} из ${bk.chosen + bk.lost} решённых.`);
+    const fast = o.bySpeed.find((r) => r.key === 'в первый час');
+    const slow = o.bySpeed.find((r) => r.key === 'позже');
+    if (fast && slow && fast.sent >= 3 && slow.sent >= 3) out.push(`Оферты в первый час: выбрали ${fast.chosen} из ${fast.sent}; позже суток: ${slow.chosen} из ${slow.sent}.`);
+    const crowd = o.byCompetition.find((r) => r.key === 'больше 40');
+    if (crowd && crowd.sent >= 4 && crowd.chosen === 0) out.push(`В заказы, где уже больше 40 оферт, мы отправили ${crowd.sent} раз и ни разу не выбрали: шанс там низкий, лучше искать, где конкурентов меньше.`);
+    const stale = this.list(['sent']).filter((b) => (b.waitingDays ?? 0) >= 14).length;
+    if (stale > 0) out.push(`Ждут ответа больше двух недель: ${stale}. Скорее всего заказчик выбрал другого: проверь и поставь «отказ», чтобы статистика была честной.`);
+    return { ...o, insights: out };
+  }
+
+  /** Waiting Useme offers whose order page is gone (404/410) or whose public deadline has passed are marked as lost. Useme shows no "closed" mark to visitors, so an order closed early still needs a look by hand. */
+  async checkClosed(): Promise<ClosedCheck> {
+    const rows = this.db.prepare("SELECT id, title, url FROM bids WHERE platform = 'useme' AND status = 'sent' AND url LIKE '%/jobs/%'").all() as { id: number; title: string; url: string }[];
+    const result: ClosedCheck = { checked: 0, failed: 0, closed: [] };
+    const today = this.today();
+    for (const row of rows) {
+      try {
+        const response = await this.deps.http(row.url, { headers: { 'user-agent': FEED_UA }, signal: AbortSignal.timeout(15_000), redirect: 'follow' });
+        result.checked += 1;
+        let reason: 'removed' | 'expired' | null = null;
+        if (response.status === 404 || response.status === 410) reason = 'removed';
+        else if (response.status === 200) {
+          const until = /"validThrough"\s*:\s*"(\d{4}-\d{2}-\d{2})"/.exec((await response.text()).slice(0, 400_000))?.[1];
+          if (until && until < today) reason = 'expired';
+        }
+        if (reason) {
+          const bid = this.get(row.id);
+          this.update(row.id, { status: 'lost', notes: `${bid.notes}${bid.notes ? ' | ' : ''}${today}: ${reason === 'removed' ? 'заказ снят с площадки' : 'срок заказа на Useme истёк'} (автопроверка)` });
+          result.closed.push({ id: row.id, title: row.title, reason });
+        }
+      } catch (error) {
+        result.failed += 1;
+        this.deps.log.warn(`bids: could not look at ${row.url}`, error);
+      }
+      if (!process.env['VITEST']) await new Promise((resolve) => setTimeout(resolve, 1_500));
+    }
+    return result;
   }
 
   /**

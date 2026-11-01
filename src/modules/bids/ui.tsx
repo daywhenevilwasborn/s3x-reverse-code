@@ -104,6 +104,15 @@ function BidsScreen({ params }: ScreenProps) {
   const list = useQuery(() => bids.list(filter.length ? { statuses: filter } : {}), [filter.join()], ['bids']);
   const summary = useQuery(() => bids.summary(), [], ['bids']);
   const items = list.data ?? [];
+  const [checking, setChecking] = useState(false);
+  const checkClosed = () => {
+    setChecking(true);
+    bids
+      .checkClosed()
+      .then((r) => notify(ru.bids.closedResult(r.checked, r.closed.length, r.failed), r.closed.length ? 'ok' : undefined))
+      .catch((e: unknown) => notify(errorText(e), 'warn'))
+      .finally(() => setChecking(false));
+  };
 
   useEffect(() => {
     if (params.action === 'create') setAdding(true);
@@ -118,7 +127,16 @@ function BidsScreen({ params }: ScreenProps) {
       <ScreenHeader
         title={ru.bids.title}
         meta={summary.data ? ru.bids.meta(summary.data.waiting, summary.data.silent, Math.round(summary.data.waitingNet), Math.round(summary.data.wonNet)) : undefined}
-        actions={<Button variant="primary" onClick={() => setAdding(true)}>+ {ru.bids.add}</Button>}
+        actions={
+          <div className="row" style={{ gap: 8 }}>
+            <Button busy={checking} onClick={checkClosed}>
+              {ru.bids.checkClosed}
+            </Button>
+            <Button variant="primary" onClick={() => setAdding(true)}>
+              + {ru.bids.add}
+            </Button>
+          </div>
+        }
       />
       <div className="screen__toolbar">
         <div className="chips">

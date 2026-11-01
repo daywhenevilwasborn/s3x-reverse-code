@@ -52,6 +52,8 @@ export const systemContract = defineContract('system', {
       context: z.object({ screen: z.string().max(40), id: z.number().int().positive().optional() }).optional(),
     }),
   ).returns<ChatEntry>(),
+  /** «Стоп»: aborts the question that is being answered in this conversation. */
+  cancel: mutation(z.object({ conversation: zConversation })).returns<{ cancelled: boolean }>(),
   history: query(z.object({ conversation: zConversation })).returns<ChatEntry[]>(),
   conversations: query(NoInput).returns<Conversation[]>(),
   deleteConversation: mutation(z.object({ conversation: zConversation })).returns<void>(),

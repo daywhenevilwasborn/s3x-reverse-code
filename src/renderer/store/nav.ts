@@ -20,7 +20,7 @@ interface NavState {
 let counter = 0;
 
 export const useNav = create<NavState>((set) => ({
-  screen: 'dashboard',
+  screen: 'agents',
   params: {},
   go: (screen, params = {}) => set({ screen, params: { ...params, nonce: ++counter } }),
 }));

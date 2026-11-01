@@ -1,0 +1,30 @@
+-- The works we show (demo sites and client sites): one list for the hub, the platform portfolios and the checks.
+
+CREATE TABLE works (
+  id             INTEGER PRIMARY KEY,
+  slug           TEXT    NOT NULL UNIQUE,
+  name           TEXT    NOT NULL,
+  url            TEXT    NOT NULL DEFAULT '',
+  niche          TEXT    NOT NULL DEFAULT '',
+  folder         TEXT    NOT NULL DEFAULT '',
+  cover          TEXT    NOT NULL DEFAULT '',
+  useme_title    TEXT    NOT NULL DEFAULT '',
+  desc_pl        TEXT    NOT NULL DEFAULT '',
+  desc_en        TEXT    NOT NULL DEFAULT '',
+  notes          TEXT    NOT NULL DEFAULT '',
+  position       INTEGER NOT NULL DEFAULT 0,
+  live_ok        INTEGER,
+  live_status    INTEGER,
+  live_ms        INTEGER,
+  live_at        TEXT,
+  quality_score  INTEGER,
+  quality_at     TEXT,
+  gate_ok        INTEGER,
+  gate_score     INTEGER,
+  gate_at        TEXT,
+  gate_problems  TEXT    NOT NULL DEFAULT '[]',
+  on_useme       INTEGER,
+  useme_at       TEXT,
+  created_at     TEXT    NOT NULL,
+  updated_at     TEXT    NOT NULL
+);

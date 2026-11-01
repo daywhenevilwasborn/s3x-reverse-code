@@ -2,7 +2,7 @@ import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
 import type { AppContext } from '@main/core/context';
 import type { LeadCreate } from '../leads/contract';
-import { cityBox, findCity, NICHES, STATES, type FinderNiche } from './catalog';
+import { cityBox, countryOf, findCity, NICHES, STATES, type Country, type FinderNiche } from './catalog';
 import type { FinderJob, FinderStart } from './contract';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'events'>;
@@ -25,7 +25,14 @@ const NO_SITE_MAIL = 'нет сайта в данных карты и по до�
 const CHAINS =
   /\b(starbucks|dunkin|supercuts|great clips|sport clips|aspen dental|pearle|jiffy|midas|monro|firestone|petco|petsmart|panera|tim hortons|peet|caribou|jersey mike|subway|mcdonald|chick-fil|crumbl|nothing bundt|club pilates|orangetheory|planet fitness|anytime|lifetime|ymca|pure barre|yoga ?works|y7|corepower|f45|barry|solidcore|massage envy|european wax|drybar|regis|fantastic sams|smile direct|western union|coldwell|re\/max|remax|keller williams|century 21|compass|redfin|exp realty|berkshire hathaway|howard hanna|allstate|state farm|farmers insurance)\b/i;
 
+/** Polish chains and big networks: not a pitch for a small studio */
+const CHAINS_PL =
+  /\b(żabka|zabka|biedronka|rossmann|hebe|costa coffee|green caffè nero|green caffe nero|starbucks|pizza hut|kfc|burger king|mcdonald|tchibo|empik|lux ?med|medicover|enel-?med|diagnostyka|dentim|neodentica|vulco|euromaster|feu vert|norauto|bosch car service|oponeo|metrohouse|freedom nieruchomości|home ?broker|re\/max|remax|century 21|cukiernia sowa|wedel|smyk|inglot|douglas|sephora)\b/i;
+
 const BUILDERS: [string, RegExp][] = [
+  ['webwave', /webwave/i],
+  ['jimdo', /jimdo/i],
+  ['zyro', /zyro|hostinger website/i],
   ['wix', /wixstatic|wix\.com|X-Wix/i],
   ['squarespace', /squarespace/i],
   ['weebly', /weebly/i],
@@ -37,12 +44,16 @@ const BUILDERS: [string, RegExp][] = [
   ['carrd', /carrd\.co/i],
 ];
 const BOOKING =
-  /booksy|squareup\.com|square\.site|getporter|vagaro|acuity|calendly|fresha|mindbody|glossgenius|opentable|resy\.com|toasttab|tock|zenoti|schedulicity|simplybook|setmore|appointy|jane\.app|zocdoc|mangomint|boulevard|clover\.com|order\.online/i;
+  /versum|noona|znanylekarz|docplanner|bookero|reservio|planfi|ubook|booksy|squareup\.com|square\.site|getporter|vagaro|acuity|calendly|fresha|mindbody|glossgenius|opentable|resy\.com|toasttab|tock|zenoti|schedulicity|simplybook|setmore|appointy|jane\.app|zocdoc|mangomint|boulevard|clover\.com|order\.online/i;
 const JUNK_MAIL = /(mystore|company\.com|yourdomain|domain\.com|youremail|sentry|wixpress|example|domain|email@|your@|name@|user@|@2x|\.png|\.jpg|\.webp|\.svg|godaddy|squarespace|wix\.com|schema\.org|cloudflare)/i;
 const FREE_MAIL = ['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'aol.com', 'proton.me', 'protonmail.com', 'me.com', 'comcast.net', 'live.com', 'msn.com', 'att.net', 'sbcglobal.net', 'verizon.net'];
 /** pages that mean "there is no real site here": parked, expired, hosting placeholder, builder error */
 const DEAD_PAGE =
   /website expired|account has expired|connectyourdomain|lander_system|["'/]lander["']|domain (?:is )?for sale|buy this domain|this domain (?:may be|is) (?:for sale|parked)|defaultwebpage\.cgi|default web site page|account suspended|domain has expired|site not found/i;
+/** the place itself invites offers and collaboration: a message to them is an answer to an invitation (Poland, art. 398 PKE: consent first) */
+export const INVITES =
+  /zapraszamy do wsp[oó]łpracy|zapraszam do wsp[oó]łpracy|(?:jeste[śs]my|jestem) otwarci? na wsp[oó]łprac|otwarci? na wsp[oó]łprac|oferty wsp[oó]łpracy|propozycje wsp[oó]łpracy|zapytania ofertowe|przyjmuj(?:emy|ę) oferty|nawi[aą]żemy wsp[oó]łprac|szukamy wsp[oó]łpracy|open to (?:collaborat|partnership|proposals|new projects)|we welcome (?:partnership|collaborat|proposals)|business inquiries|looking for (?:partners|vendors)|vendor inquir|submit (?:a )?proposal/i;
+
 /** hand-made pages from the 90s */
 const LEGACY_GENERATOR = /<meta[^>]+name=["']generator["'][^>]+content=["'][^"']*(homestead|frontpage|netscape|dreamweaver|iweb)/i;
 
@@ -58,8 +69,8 @@ function siteFromMail(email: string): string {
 
 /** directories, maps, socials and booking platforms: a search hit on these is never the business's own site */
 const NOT_OWN_SITE =
-  /(yelp|facebook|instagram|tripadvisor|mapquest|yellowpages|restaurantji|restaurantguru|chamberofcommerce|doordash|ubereats|grubhub|google|bing|yahoo|foursquare|linkedin|twitter|x\.com|tiktok|pinterest|youtube|opentable|wheree|placejoys|bbb\.org|manta|nextdoor|alignable|zomato|menupix|allmenus|seamless|postmates|toasttab|squareup|square\.site|linktr\.ee|wikipedia|reddit|patch\.com|eater|thumbtack|weddingwire|theknot|zola|etsy|groupon|clutch|zoominfo|birdeye|cylex|hotfrog|brownbook|citysearch|superpages|whitepages|apple\.com|booksy|vagaro|fresha|mindbody|classpass|expatexchange|snoflo|yelp\.|sites\.google|foodeist|waze|uber\.com|tock|resy|slicelife|beyondmenu|clover|toasttab|ezcater|cakeresume|indeed|glassdoor|ziprecruiter)/i;
-const NAME_STOPWORDS = new Set(['the', 'and', 'cafe', 'coffee', 'bakery', 'shop', 'studio', 'gallery', 'florist', 'flowers', 'yoga', 'pilates', 'house', 'company', 'inc', 'llc', 'co']);
+  /(pkt\.pl|panoramafirm|zumi|aleo|gowork|znanylekarz|oferteo|fixly|olx|targeo|pyszne|wolt|glovo|trojmiasto|ceneo|booking\.com|gazeta\.pl|onet|wp\.pl|yelp|facebook|instagram|tripadvisor|mapquest|yellowpages|restaurantji|restaurantguru|chamberofcommerce|doordash|ubereats|grubhub|google|bing|yahoo|foursquare|linkedin|twitter|x\.com|tiktok|pinterest|youtube|opentable|wheree|placejoys|bbb\.org|manta|nextdoor|alignable|zomato|menupix|allmenus|seamless|postmates|toasttab|squareup|square\.site|linktr\.ee|wikipedia|reddit|patch\.com|eater|thumbtack|weddingwire|theknot|zola|etsy|groupon|clutch|zoominfo|birdeye|cylex|hotfrog|brownbook|citysearch|superpages|whitepages|apple\.com|booksy|vagaro|fresha|mindbody|classpass|expatexchange|snoflo|yelp\.|sites\.google|foodeist|waze|uber\.com|tock|resy|slicelife|beyondmenu|clover|toasttab|ezcater|cakeresume|indeed|glassdoor|ziprecruiter)/i;
+const NAME_STOPWORDS = new Set(['salon', 'gabinet', 'pracownia', 'kawiarnia', 'piekarnia', 'cukiernia', 'kwiaciarnia', 'fryzjer', 'barber', 'studio', 'zaklad', 'biuro', 'restauracja', 'the', 'and', 'cafe', 'coffee', 'bakery', 'shop', 'studio', 'gallery', 'florist', 'flowers', 'yoga', 'pilates', 'house', 'company', 'inc', 'llc', 'co']);
 /** Letters without accents ("Wrocław" = "wroclaw"), so a Polish name can be compared with a domain. */
 const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/gi, 'l');
 const normName = (s: string): string => fold(s.toLowerCase()).replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
@@ -82,9 +93,10 @@ function looksLikeOwnSite(url: string, name: string): boolean {
 }
 
 /** Looks for the business's own website with a plain web search (public results page, one polite request). */
-export async function searchSite(http: Deps['http'], name: string, city: string): Promise<string> {
-  const q = new URLSearchParams({ q: `${name} ${city}` }).toString();
-  const response = await http(`https://html.duckduckgo.com/html/?${q}`, { headers: { 'user-agent': UA_BROWSER, 'accept-language': 'en-US,en;q=0.9' }, signal: AbortSignal.timeout(8_000) });
+export async function searchSite(http: Deps['http'], name: string, city: string, country: Country = 'US'): Promise<string> {
+  const q = new URLSearchParams(country === 'PL' ? { q: `${name} ${city}`, kl: 'pl-pl' } : { q: `${name} ${city}` }).toString();
+  const lang = country === 'PL' ? 'pl-PL,pl;q=0.9,en;q=0.5' : 'en-US,en;q=0.9';
+  const response = await http(`https://html.duckduckgo.com/html/?${q}`, { headers: { 'user-agent': UA_BROWSER, 'accept-language': lang }, signal: AbortSignal.timeout(8_000) });
   if (!response.ok) throw new Error(`search HTTP ${response.status}`);
   const html = await response.text();
   if (!html.includes('result__a')) throw new Error('search gave no results page');
@@ -137,6 +149,8 @@ interface Signals {
   /** neither the secure nor the plain address could be read */
   unreadable: boolean;
   legacy: boolean;
+  /** the page invites offers / collaboration */
+  invites: boolean;
 }
 
 interface Scored extends Place {
@@ -195,7 +209,7 @@ async function analyze(http: Deps['http'], url: string): Promise<Signals> {
     page = await readPage(http, url.replace(/^https:/, 'http:')).catch(() => null);
   }
   if (!page) {
-    return { https: false, viewport: true, builder: 'custom/unknown', copyrightYear: null, booking: false, emails: [], instagram: '', bytes: 0, dead: false, certBroken: true, unreadable: true, legacy: false };
+    return { https: false, viewport: true, builder: 'custom/unknown', copyrightYear: null, booking: false, emails: [], instagram: '', bytes: 0, dead: false, certBroken: true, unreadable: true, legacy: false, invites: false };
   }
   const { html, final } = page;
   // the plain address redirected to a working secure one: the problem is only the other spelling, not worth a pitch
@@ -226,6 +240,7 @@ async function analyze(http: Deps['http'], url: string): Promise<Signals> {
     certBroken,
     unreadable: false,
     legacy: LEGACY_GENERATOR.test(html) || (!viewport && /<font[\s>]|<center>/i.test(html)),
+    invites: INVITES.test(text),
   };
 }
 
@@ -234,6 +249,8 @@ function pitchScore(sig: Signals, niche: FinderNiche): { score: number; why: str
   let score = 0;
   const why: string[] = [];
   if (sig.unreadable) return { score: 4, why: ['сайт не открывается (ошибка сертификата), проверить вручную'] };
+  // they ask for offers themselves: first in the queue, whatever the state of the site
+  if (sig.invites) (score += 10), why.push('САМИ ПРИГЛАШАЮТ предложения/сотрудничество (на сайте): писать первым');
   if (sig.dead) (score += 6), why.push('сайт-заглушка: домен припаркован, просрочен или пустая страница хостинга');
   if (sig.certBroken) (score += 3), why.push('сертификат HTTPS не работает');
   if (!sig.viewport) (score += 3), why.push('нет мобильной версии');
@@ -417,12 +434,13 @@ export class FinderService {
 
   /** The best places for one city and niche: public map data, then a polite look at each public homepage. */
   private async cell(key: string, niche: FinderNiche, perCell: number): Promise<Scored[]> {
+    const country = countryOf(findCity(key)!.state);
     const elements = await this.overpass(key, niche);
     const places = new Map<string, Place>();
     for (const el of elements) {
       const t = (el['tags'] ?? {}) as Record<string, string>;
       const name = tag(t, 'name');
-      if (!name || CHAINS.test(name) || t['brand'] || t['brand:wikidata']) continue;
+      if (!name || CHAINS.test(name) || (country === 'PL' && CHAINS_PL.test(name)) || t['brand'] || t['brand:wikidata']) continue;
       let website = tag(t, 'website', 'contact:website', 'url');
       if (website && !/^https?:\/\//.test(website)) website = `http://${website}`;
       const place: Place = {
@@ -448,7 +466,7 @@ export class FinderService {
       // after a few failures the search engine is blocking us: stop asking for a while instead of waiting on every place
       if (Date.now() < this.searchOffUntil) return;
       try {
-        const found = await searchSite(this.deps.http, p.name, findCity(key)!.city.name);
+        const found = await searchSite(this.deps.http, p.name, findCity(key)!.city.name, country);
         if (found) (p.website = found), (p.guessed = true);
         p.searched = true;
         this.searchFails = 0;
@@ -491,6 +509,7 @@ export class FinderService {
     const siteKey = (u: string) => u.toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/\/+$/, '');
     const urls = new Set(known.map((l) => siteKey(l.url)).filter(Boolean));
     const today = nowIso(this.deps.clock).slice(0, 10);
+    const pl = countryOf(findCity(city)!.state) === 'PL';
     let added = 0;
     for (const p of places) {
       const url = p.website || (p.instagram ? `https://instagram.com/${p.instagram}` : '');
@@ -504,9 +523,9 @@ export class FinderService {
         channel: p.email ? 'email' : 'instagram',
         url,
         contact: [p.email, p.instagram ? `instagram.com/${p.instagram}` : '', p.phone].filter(Boolean).join('  '),
-        niche: niche.lead,
+        niche: pl ? niche.pl : niche.lead,
         city,
-        language: 'en',
+        language: pl ? 'pl' : 'en',
         status: 'new',
         notes: `[finder ${today}] score ${p.score}: ${p.why.join('; ') || '—'}${p.address ? `\n${p.address}` : ''}`,
       });

@@ -4,6 +4,7 @@ import { BRAND } from '@shared/brand';
 import { app, BrowserWindow, clipboard, dialog, shell, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import type { Platform } from './core/context';
 import type { Logger } from './core/logger';
+import { renderPage } from './page-render';
 import { openExternalSafely } from './security';
 
 /** Presence of this file in the data folder opens the debugging port at the next start. */
@@ -18,6 +19,10 @@ export class ElectronPlatform implements Platform {
 
   async openExternal(url: string): Promise<void> {
     await openExternalSafely(url);
+  }
+
+  renderPage(url: string) {
+    return renderPage(url, this.log);
   }
 
   async openPath(path: string): Promise<void> {

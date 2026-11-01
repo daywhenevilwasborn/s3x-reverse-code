@@ -17,6 +17,7 @@ import { useEye } from '../store/eye';
 import { useNav } from '../store/nav';
 import { notify } from '../store/ui';
 import { Eye } from './Eye/Eye';
+import { LlivelOrb } from './LlivelOrb';
 import { PendingList } from './PendingList';
 import { Button, Empty, Textarea } from './ui';
 
@@ -192,10 +193,13 @@ export function EyeDock() {
   const pending = useApp((s) => s.pending);
   const eyeState = useEye((s) => s.state);
   const chip = useContextChip();
+  const voice = useApp((s) => s.settings?.assistant.voice ?? 'llivel');
+  const title = voice === 'system' ? ru.dock.title : 'ЛЛИВЕЛЬ';
 
   if (!open) {
     return (
       <button type="button" className={cx('dockfab', unread && 'is-unread')} onClick={() => setOpen(true)} title={`${ru.dock.open} · Ctrl+J`} aria-label={ru.dock.open}>
+        <LlivelOrb size={50} />
         <Eye size="header" glow={unread} />
       </button>
     );
@@ -203,8 +207,9 @@ export function EyeDock() {
   return (
     <aside className="dock" aria-label={ru.dock.title}>
       <header className="dock__head">
+        <LlivelOrb size={34} />
         <Eye size="header" title={ru.reverse.eye[eyeState]} />
-        <span className="dock__title">{ru.dock.title}</span>
+        <span className="dock__title">{title}</span>
         <span className="grow" />
         <Button small variant="ghost" onClick={() => useDock.getState().newConversation()} title={ru.dock.newChat}>
           +

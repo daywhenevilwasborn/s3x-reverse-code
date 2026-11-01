@@ -13,6 +13,8 @@ import { BidsService } from './service';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
+const closedTimers = new Set<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>();
+
 export const bidsService = perContext((ctx: AppContext) => new BidsService(ctx));
 
 export default defineModule({
@@ -25,7 +27,12 @@ export default defineModule({
       implement(bidsContract, {
         list: ({ statuses }) => svc.list(statuses),
         summary: () => svc.summary(),
-        outcomes: () => svc.outcomes(),
+        outcomes: () => svc.outcomesWithInsights(),
+        checkClosed: async () => {
+          const result = await svc.checkClosed();
+          if (result.closed.length) ctx.events.emit({ type: 'data:changed', namespace: 'bids' });
+          return result;
+        },
         create: (input) => svc.create(input),
         update: ({ id, patch }) => svc.update(id, patch),
         remove: ({ id }) => svc.remove(id),
@@ -35,6 +42,24 @@ export default defineModule({
 
   start: (ctx) => {
     bidsService(ctx).linkGigs();
+    // once a day (and a minute after start) look at the orders of the offers that are still waiting
+    const look = () =>
+      void bidsService(ctx)
+        .checkClosed()
+        .then((r) => {
+          if (r.closed.length) ctx.events.emit({ type: 'data:changed', namespace: 'bids' });
+        })
+        .catch((error: unknown) => ctx.log.warn('bids: closed-order check failed', error));
+    closedTimers.add(setTimeout(look, 90_000));
+    closedTimers.add(setInterval(look, 24 * 3_600_000));
+  },
+
+  stop: () => {
+    for (const t of closedTimers) {
+      clearTimeout(t as ReturnType<typeof setTimeout>);
+      clearInterval(t as ReturnType<typeof setInterval>);
+    }
+    closedTimers.clear();
   },
 
   counters: (ctx) => {

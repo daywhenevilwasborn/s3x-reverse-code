@@ -1,0 +1,205 @@
+import { z } from 'zod';
+import type { SecretKey } from '@shared/secrets';
+import { truncate } from '@shared/text';
+import { defineAction } from '@main/core/actions';
+import { defineTool } from '@main/system/tool-types';
+import type { AppContext } from '@main/core/context';
+import { perContext } from '@main/core/per-context';
+import { migrationsFromFiles } from '@main/db/migrate';
+import { implement } from '@main/ipc/router';
+import { defineModule } from '@main/module-types';
+import { vaultService } from '../notes/main';
+import { agentsContract } from './contract';
+import { registerProvider } from '@main/system/factory';
+import { OfficeProvider } from './office-provider';
+import { AgentRunner } from './runner';
+import { AgentsService } from './service';
+import { sharedVoice, stopSharedVoice, VoiceService } from './voice';
+
+const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
+
+export const agentsService = perContext((ctx: AppContext) => new AgentsService(ctx));
+
+/** Reads a vault note for an agent; any problem (no vault, closed zone, missing file) just means "no material". */
+const reader = (ctx: AppContext) => (rel: string): string | null => {
+  try {
+    return vaultService(ctx).read(rel).content;
+  } catch {
+    return null;
+  }
+};
+
+export const voiceService = perContext((ctx: AppContext) => new VoiceService(ctx, agentsService(ctx), undefined, sharedVoice(ctx.log)));
+
+export const agentRunner = perContext((ctx: AppContext) => new AgentRunner(agentsService(ctx), ctx, reader(ctx)));
+
+const keyOf = (slot: number) => `agents.key.${slot}` as SecretKey;
+
+export default defineModule({
+  id: 'agents',
+  migrations,
+
+  init: (ctx) => {
+    agentsService(ctx).seed();
+    registerProvider('office', {
+      make: (c) => new OfficeProvider(agentRunner(c)),
+      problem: () => null,
+    });
+  },
+
+  ipc: (ctx) => {
+    const svc = agentsService(ctx);
+    const runner = agentRunner(ctx);
+    const engines = () => svc.engines((slot) => runner.hasKey(slot));
+    return [
+      implement(agentsContract, {
+        feed: ({ agentId, limit }) => svc.feed(limit, agentId),
+        overview: () => svc.overview(),
+        detail: ({ id }) => svc.detail(id),
+        tasks: ({ status }) => svc.tasks(status),
+        taskCreate: ({ agentId, title, brief }) => svc.createTask(agentId, title, brief),
+        taskSet: ({ id, status, result }) => svc.setTask(id, status, result),
+        feedbackAdd: ({ agentId, taskId, verdict, note }) => svc.addFeedback(agentId, taskId, verdict, note),
+        brief: ({ agentId, taskId }) => svc.brief(agentId, taskId, reader(ctx)),
+        engines,
+        engineSave: ({ apiKey, ...engine }) => {
+          svc.saveEngine(engine);
+          if (apiKey) ctx.secrets.set(keyOf(engine.slot), apiKey);
+          return engines();
+        },
+        engineRemove: ({ slot }) => {
+          svc.removeEngine(slot);
+          ctx.secrets.clear(keyOf(slot));
+          return engines();
+        },
+        engineModels: ({ slot }) => runner.models(slot),
+        run: ({ id }) => runner.run(id),
+        pipelines: () => svc.pipelines(),
+        pipelineStart: ({ slug, input }) => ({ runId: svc.startPipeline(slug, input) }),
+        voiceInfo: () => voiceService(ctx).info(),
+        voiceSet: ({ speaker }) => {
+          voiceService(ctx).setSpeaker(speaker);
+          return { speaker };
+        },
+        voiceSpeak: ({ text }) => voiceService(ctx).speak(text),
+        voiceHear: ({ audio, mime }) => voiceService(ctx).hear(audio, mime),
+        away: () => svc.away(),
+        awaySeen: () => {
+          svc.markSeen();
+          return null;
+        },
+        paused: () => ({ paused: svc.paused() }),
+        pauseSet: ({ paused }) => {
+          svc.setPaused(paused);
+          return { paused };
+        },
+        autorun: () => ({ on: svc.meta('autorun') === '1' }),
+        autorunSet: ({ on }) => {
+          svc.setMeta('autorun', on ? '1' : '0');
+          return { on };
+        },
+      }),
+    ];
+  },
+
+  actionKinds: (ctx) => {
+    const svc = agentsService(ctx);
+    return [
+      defineAction({
+        kind: 'agent.task',
+        module: 'agents',
+        outbound: false,
+        assistant: true,
+        schema: z.object({ agent: z.string().trim().min(1).max(40), title: z.string().trim().min(1).max(200), brief: z.string().max(4000).default('') }),
+        describe: (p) => ({ title: `Задача агенту «${p.agent}»: ${truncate(p.title, 80)}`, preview: p.brief }),
+        execute: (p) => {
+          const target = svc.overview().find((a) => a.slug === p.agent);
+          if (!target) throw new Error(`нет агента «${p.agent}»; есть: ${svc.overview().map((a) => a.slug).join(', ')}`);
+          return `поставлена задача #${svc.createTask(target.id, p.title, p.brief).id} для «${target.name}»`;
+        },
+        autonomy: {
+          level: 1,
+          run: (p) => {
+            const target = svc.overview().find((a) => a.slug === p.agent);
+            if (!target) throw new Error(`нет агента «${p.agent}»`);
+            const task = svc.createTask(target.id, p.title, p.brief);
+            return { message: `задача #${task.id} для «${target.name}»`, undo: { taskId: task.id } };
+          },
+          undo: (data) => {
+            const { taskId } = data as { taskId: number };
+            return svc.deleteQueuedTask(taskId) ? `задача #${taskId} снята` : `задача #${taskId} уже в работе, не снимаю`;
+          },
+        },
+      }),
+    ];
+  },
+
+  tools: () => [
+    defineTool({
+      name: 'office_status',
+      recordType: 'office',
+      description: 'State of the agent office right now: tasks by status, what runs, what waits for the human, engines and today\'s budget, pause.',
+      args: z.object({}),
+      run: (_args, t) => {
+        const counts = t.db.all<{ status: string; n: number }>('SELECT status, COUNT(*) AS n FROM agent_tasks GROUP BY status');
+        const live = t.db.all<{ id: number; agent: string; title: string; status: string }>(
+          "SELECT t.id, a.name AS agent, t.title, t.status FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE t.status IN ('running', 'waiting') ORDER BY t.status DESC, t.updated_at DESC LIMIT 12",
+        );
+        const engines = t.db.all<{ name: string; model: string; enabled: number; day_req: number; req_cap: number; day_tokens: number; token_cap: number; cooldown_until: string | null }>(
+          'SELECT name, model, enabled, day_req, req_cap, day_tokens, token_cap, cooldown_until FROM agent_engines ORDER BY priority',
+        );
+        const paused = t.db.get<{ value: string }>("SELECT value FROM agent_meta WHERE key = 'paused'")?.value === '1';
+        return {
+          paused,
+          tasks: Object.fromEntries(counts.map((c) => [c.status, c.n])),
+          running_or_waiting: live,
+          engines: engines.map((e) => ({ name: e.name, model: e.model, enabled: e.enabled === 1, today: `${e.day_req}${e.req_cap ? `/${e.req_cap}` : ''} запросов, ${e.day_tokens}${e.token_cap ? `/${e.token_cap}` : ''} токенов`, resting_until: e.cooldown_until })),
+        };
+      },
+    }),
+    defineTool({
+      name: 'office_feed',
+      recordType: 'office',
+      description: 'Latest events of the agent office (who did what, hand-offs, errors), newest first.',
+      args: z.object({ limit: z.number().int().min(1).max(30).default(12), agent: z.string().max(40).optional() }),
+      run: (args, t) =>
+        t.db
+          .all<{ at: string; agent: string; kind: string; text: string; peer: string | null }>(
+            `SELECT e.created_at AS at, a.name AS agent, e.kind, e.text, p.name AS peer FROM agent_events e JOIN agents a ON a.id = e.agent_id LEFT JOIN agents p ON p.id = e.peer_id ${args.agent ? 'WHERE a.slug = ?' : ''} ORDER BY e.id DESC LIMIT ${args.limit}`,
+            args.agent ? [args.agent] : [],
+          )
+          .map((e) => ({ at: e.at, agent: e.agent, kind: e.kind, to: e.peer, text: truncate(e.text, 160) })),
+    }),
+    defineTool({
+      name: 'office_result',
+      recordType: 'office',
+      description: 'The result text of one office task by id (truncated), with its status and who made it.',
+      args: z.object({ task_id: z.number().int().positive() }),
+      run: (args, t) => {
+        const r = t.db.get<{ id: number; title: string; status: string; agent: string; result: string }>(
+          'SELECT t.id, t.title, t.status, a.name AS agent, t.result FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE t.id = ?',
+          [args.task_id],
+        );
+        return r ? { id: r.id, title: r.title, status: r.status, agent: r.agent, result: truncate(r.result, 2500) } : { found: false, id: args.task_id };
+      },
+    }),
+  ],
+
+  start: (ctx) => {
+    ctx.log.info('agents: office ready');
+    voiceService(ctx).warm();
+  },
+
+  stop: () => stopSharedVoice(),
+
+  tick: (ctx) => {
+    const svc = agentsService(ctx);
+    svc.dailyRoutines();
+    if (svc.meta('autorun') !== '1') return;
+    // up to a few tasks in a row: a conveyor then runs through at once instead of one stage per minute
+    void (async () => {
+      const runner = agentRunner(ctx);
+      for (let i = 0; i < 4; i += 1) if (!(await runner.runNext())) break;
+    })().catch((error: unknown) => ctx.log.warn('agents: autorun failed', error));
+  },
+});

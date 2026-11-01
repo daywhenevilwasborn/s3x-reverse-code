@@ -24,6 +24,9 @@ export const MODULES = [
   'gigs',
   'bids',
   'site',
+  'works',
+  'quality',
+  'agents',
   'system',
   'settings',
 ] as const;

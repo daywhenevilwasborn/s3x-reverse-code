@@ -4,7 +4,7 @@ import { migrationsFromFiles } from '@main/db/migrate';
 import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { askAssistant } from '@main/system/assistant';
-import { createProvider, providerProblem } from '@main/system/factory';
+import { createProvider, isCustomProvider, providerProblem } from '@main/system/factory';
 import { PersonaStore } from '@main/system/persona';
 import type { ChatProvider } from '@main/system/provider';
 import { extractiveSummarizer } from '@main/system/summarize';
@@ -24,8 +24,23 @@ export function overrideProvider(ctx: AppContext, provider: ChatProvider): void 
 }
 const providerFor = (ctx: AppContext): ChatProvider => providerOverrides.get(ctx) ?? createProvider(ctx);
 
+/** Questions in flight, by conversation: «стоп» aborts the request to the model. */
+const inflight = new Map<string, AbortController>();
+
 export function askSystem(ctx: AppContext, conversation: string, text: string, context?: { screen: string; id?: number | undefined }) {
-  return askAssistant({ ctx, provider: providerFor(ctx), persona: personaStore(ctx), summarizer: extractiveSummarizer, store: chatStore(ctx) }, conversation, text, context);
+  inflight.get(conversation)?.abort();
+  const controller = new AbortController();
+  inflight.set(conversation, controller);
+  return askAssistant({ ctx, provider: providerFor(ctx), persona: personaStore(ctx), summarizer: extractiveSummarizer, store: chatStore(ctx) }, conversation, text, context, controller.signal).finally(() => {
+    if (inflight.get(conversation) === controller) inflight.delete(conversation);
+  });
+}
+
+export function cancelAsk(conversation: string): boolean {
+  const c = inflight.get(conversation);
+  if (!c) return false;
+  c.abort();
+  return true;
 }
 
 export default defineModule({
@@ -43,6 +58,7 @@ export default defineModule({
     return [
       implement(systemContract, {
         ask: ({ conversation, text, context }) => askSystem(ctx, conversation, text, context),
+        cancel: ({ conversation }) => ({ cancelled: cancelAsk(conversation) }),
         history: ({ conversation }) => store.history(conversation),
         conversations: () => store.conversations(),
         deleteConversation: ({ conversation }) => store.deleteConversation(conversation),
@@ -73,6 +89,7 @@ export default defineModule({
           const s = ctx.settings.section('assistant');
           const problem = providerProblem(ctx);
           if (s.provider === 'mock') return { id: 'mock', name: 'Mock (offline)', model: null, ready: true, problem: null };
+          if (isCustomProvider(s.provider)) return { id: s.provider, name: 'Движки офиса агентов', model: null, ready: problem === null, problem };
           return { id: s.provider, name: 'OpenAI-compatible', model: s.model || null, ready: problem === null, problem };
         },
         testProvider: async () => {

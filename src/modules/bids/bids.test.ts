@@ -68,4 +68,34 @@ describe('bids module', () => {
     expect(o.byPrice.map((r) => r.key)).toEqual(['до 500', '1500–3000', 'от 3000']);
     expect(o.byPlatform).toEqual([{ key: 'useme', sent: 3, chosen: 1, lost: 1 }]);
   });
+
+  it('marks a waiting Useme offer as lost when its order was taken down or its deadline has passed, and leaves open ones alone', async () => {
+    const bids = boot();
+    app.http.handler = (url) => {
+      if (url.includes('/gone,1')) return new Response('nope', { status: 404 });
+      if (url.includes('/old,2')) return new Response('<script type="application/ld+json">{"validThrough": "2026-10-01"}</script>');
+      return new Response('<script type="application/ld+json">{"validThrough": "2026-11-29"}</script>');
+    };
+    const gone = await bids.create({ title: 'Gone', url: 'https://useme.com/pl/jobs/gone,100001/' });
+    const old = await bids.create({ title: 'Old', url: 'https://useme.com/pl/jobs/old,200002/' });
+    const open = await bids.create({ title: 'Open', url: 'https://useme.com/pl/jobs/open,300003/' });
+    const hand = await bids.create({ title: 'By hand', platform: 'fiverr', url: 'https://fiverr.com/x' });
+    const r = await bids.checkClosed();
+    expect(r).toMatchObject({ checked: 3, failed: 0 });
+    expect(r.closed.map((c) => [c.id, c.reason])).toEqual([[gone.id, 'removed'], [old.id, 'expired']]);
+    const list = await bids.list({});
+    const status = (id: number) => list.find((b) => b.id === id)!.status;
+    expect([status(gone.id), status(old.id), status(open.id), status(hand.id)]).toEqual(['lost', 'lost', 'sent', 'sent']);
+    expect(list.find((b) => b.id === gone.id)!.notes).toContain('автопроверка');
+  });
+
+  it('says in words what the numbers show, and only when there are enough offers behind them', async () => {
+    const bids = boot();
+    expect((await bids.outcomes()).insights).toEqual([]);
+    for (let i = 0; i < 6; i++) await bids.create({ title: `Strona internetowa ${i}`, price: 900, sentOn: '2026-10-01' });
+    const o = await bids.outcomes();
+    expect(o.insights.some((t) => t.includes('ни одну не выбрали'))).toBe(true);
+    expect(o.insights.some((t) => t.includes('больше двух недель'))).toBe(true);
+    expect(o.byCompetition.every((r) => r.key === 'неизвестно')).toBe(true);
+  });
 });

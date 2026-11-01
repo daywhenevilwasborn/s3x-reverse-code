@@ -1,0 +1,1036 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Badge, Button, Empty, Field, Input, Panel, ScreenHeader, Tabs, Textarea, Toggle } from '@renderer/components/ui';
+import { ru } from '@renderer/i18n/ru';
+import { api } from '@renderer/lib/api';
+import { cx } from '@renderer/lib/cx';
+import { errorText } from '@renderer/lib/errors';
+import { formatDateTime } from '@renderer/lib/format';
+import { useQuery } from '@renderer/lib/use-query';
+import { defineUi } from '@renderer/module-types';
+import { notify } from '@renderer/store/ui';
+import { LlivelOrb } from '@renderer/components/LlivelOrb';
+import { LlivelScreen } from './LlivelScreen';
+import './agents.css';
+import { levelOf } from './levels';
+import { agentsContract, TASK_STATUSES, type AgentEngine, type AgentEvent, type AgentInfo, type AgentTask, type AgentTaskStatus, type Department } from './contract';
+import { DEPARTMENT_INFO } from './roster';
+
+const agents = api(agentsContract);
+
+const STATUS_LABEL: Record<AgentTaskStatus, string> = {
+  queued: 'в очереди',
+  running: 'в работе',
+  waiting: 'ждёт «да»',
+  done: 'готово',
+  failed: 'сбой',
+};
+
+const SCOPE_LABEL = { brand: 'мир бренда', client: 'клиентские работы', shared: 'нейтрально' } as const;
+
+/** The loop, in order. «core» sits in the middle, «guard» runs along the bottom like a perimeter. */
+const LOOP: Department[] = ['research', 'content', 'creative', 'build', 'clients', 'analytics'];
+const W = 1200;
+const H = 1010;
+const CX = W / 2;
+const CY = 420;
+const ROOM_W = 330;
+const ROOM_H = 176;
+const STEP = 80;
+
+const roomCenter = (dep: Department): { x: number; y: number; w: number; h: number } => {
+  if (dep === 'core') return { x: CX, y: CY, w: 372, h: 190 };
+  if (dep === 'guard') return { x: CX, y: H - 95, w: 640, h: 170 };
+  const i = LOOP.indexOf(dep);
+  const angle = ((-150 + i * 60) * Math.PI) / 180;
+  return { x: CX + Math.cos(angle) * 430, y: CY + Math.sin(angle) * 285, w: ROOM_W, h: ROOM_H };
+};
+
+/** Absolute position of every agent on the map, so links can be drawn between rooms. */
+function layout(list: AgentInfo[]): Map<string, { x: number; y: number }> {
+  const out = new Map<string, { x: number; y: number }>();
+  const deps = [...LOOP, 'core', 'guard'] as Department[];
+  for (const dep of deps) {
+    const room = roomCenter(dep);
+    const members = list.filter((a) => a.department === dep);
+    const perRow = dep === 'core' ? 4 : 4;
+    members.forEach((a, i) => {
+      const row = Math.floor(i / perRow);
+      const col = i % perRow;
+      const inRow = Math.min(perRow, members.length - row * perRow);
+      out.set(a.slug, { x: room.x + (col - (inRow - 1) / 2) * STEP, y: room.y - room.h / 2 + 64 + row * 56 });
+    });
+  }
+  return out;
+}
+
+/** Short lines for the map: the role in 3 lines of about 15 characters. */
+const wrapRole = (text: string): string[] => {
+  const lines: string[] = [];
+  let cur = '';
+  for (const word of text.split(/\s+/)) {
+    if ((cur + ' ' + word).trim().length > 15 && cur) {
+      lines.push(cur);
+      cur = word;
+    } else cur = (cur + ' ' + word).trim();
+    if (lines.length === 3) break;
+  }
+  if (lines.length < 3 && cur) lines.push(cur);
+  const out = lines.slice(0, 3);
+  if (text.length > out.join(' ').length + 2) out[out.length - 1] = `${out[out.length - 1]!.replace(/[.,;:]$/, '')}…`;
+  return out;
+};
+
+const isLocalUrl = (url: string): boolean => /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])/.test(url);
+
+const mark = (name: string): string => [...name][0]?.toUpperCase() ?? '·';
+
+const KIND_MARK: Record<string, string> = { start: '▶', step: '·', engine: '◆', tool: '⚙', say: '✎', wait: '⏳', handoff: '→', result: '✓', error: '!' };
+
+const clock = (iso: string): string => new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+/** Latest event per agent that is working right now: what it is doing. */
+function doingNow(list: AgentInfo[], feed: AgentEvent[]): Map<number, AgentEvent> {
+  const out = new Map<number, AgentEvent>();
+  for (const e of feed) {
+    const a = list.find((x) => x.id === e.agentId);
+    if (a && a.running > 0 && !out.has(a.id) && e.kind !== 'handoff') out.set(a.id, e);
+  }
+  return out;
+}
+
+/** Handoffs of the last minutes: the links that are alive. */
+function liveLinks(list: AgentInfo[], feed: AgentEvent[]): Set<string> {
+  const out = new Set<string>();
+  const since = Date.now() - 5 * 60_000;
+  for (const e of feed) {
+    if (e.kind !== 'handoff' || e.peerId === null || new Date(e.at).getTime() < since) continue;
+    const from = list.find((x) => x.id === e.agentId);
+    const to = list.find((x) => x.id === e.peerId);
+    if (from && to) out.add(`${from.slug}>${to.slug}`);
+  }
+  return out;
+}
+
+function FeedRow({ e, showAgent }: { e: AgentEvent; showAgent?: boolean }) {
+  return (
+    <div className={cx('feed__row', `feed__row--${e.kind}`)}>
+      <span className="feed__time mono">{clock(e.at)}</span>
+      <span className="feed__mark">{KIND_MARK[e.kind] ?? '·'}</span>
+      <span className="feed__text">
+        {showAgent && <b>{e.agentName}</b>}
+        {showAgent && ' '}
+        {e.kind === 'handoff' && e.peerName ? <i>→ {e.peerName}: </i> : null}
+        {e.text}
+      </span>
+    </div>
+  );
+}
+
+function EngineMeters() {
+  const engines = useQuery(() => agents.engines(), [], ['agents']);
+  const list = (engines.data ?? []).filter((e) => e.enabled);
+  if (list.length === 0) return null;
+  return (
+    <div className="meters">
+      {list.map((e) => {
+        const resting = e.cooldownUntil && new Date(e.cooldownUntil).getTime() > Date.now();
+        const used = e.reqCap ? e.dayReq / e.reqCap : e.tokenCap ? e.dayTokens / e.tokenCap : 0;
+        const full = (e.reqCap && e.dayReq >= e.reqCap) || (e.tokenCap && e.dayTokens >= e.tokenCap);
+        const keyless = !e.hasKey && !isLocalUrl(e.baseUrl);
+        return (
+          <div key={e.slot} className={cx('meter', (resting || full || keyless) && 'meter--off')} title={`${e.model}\n${e.dayReq} запросов · ${e.dayTokens} токенов сегодня${e.lastError ? `\n${e.lastError.slice(0, 160)}` : ''}`}>
+            <span className="meter__name">{e.name}</span>
+            <span className="meter__bar">
+              <span style={{ width: `${Math.min(100, Math.round(used * 100))}%` }} />
+            </span>
+            <span className="meter__state mono">{keyless ? 'нет ключа' : full ? 'лимит дня' : resting ? 'отдыхает' : 'готов'}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const SOURCE_RE = /https?:\/\/[^\s"')]+|(?:demos|reverse|site)\/[\w./-]+|⚡Llivel\/[\w ./-]+\.md/g;
+
+/** Counts for a task's card, taken from its own events: steps (model answers), tools used, distinct sources touched. */
+function taskFacts(taskId: number, feed: AgentEvent[]): { steps: number; tools: number; sources: number; last: string } {
+  const mine = feed.filter((e) => e.taskId === taskId);
+  const sources = new Set<string>();
+  for (const e of mine) if (e.kind === 'tool') for (const m of e.text.matchAll(SOURCE_RE)) sources.add(m[0]);
+  const last = mine.find((e) => e.kind !== 'handoff')?.text ?? 'начинает';
+  return { steps: mine.filter((e) => e.kind === 'engine').length, tools: mine.filter((e) => e.kind === 'tool').length, sources: sources.size, last };
+}
+
+/** The «what I am doing now» card: one per running task, in the style of the inner layer: a frame, a progress line, three counters. */
+function LiveStrip({ list, feed, onPick }: { list: AgentInfo[]; feed: AgentEvent[]; onPick: (id: number) => void }) {
+  const running = useQuery(() => agents.tasks({ status: 'running' }), [], ['agents']);
+  const tasks = running.data ?? [];
+  if (tasks.length === 0)
+    return (
+      <div className="live live--idle mono">
+        <LlivelOrb size={38} showLabel />
+        <span>сейчас никто не работает</span>
+      </div>
+    );
+  return (
+    <div className="live">
+      <LlivelOrb size={38} showLabel />
+      {tasks.map((t) => {
+        const f = taskFacts(t.id, feed);
+        const agent = list.find((a) => a.id === t.agentId);
+        return (
+          <button key={t.id} type="button" className="workcard" onClick={() => agent && onPick(agent.id)}>
+            <span className="workcard__head mono">
+              <span className="live__dot" /> {t.agentName} // {truncateText(t.title, 44)}
+            </span>
+            <span className="workcard__now">{truncateText(f.last, 120)}</span>
+            <span className="workcard__bar">
+              <span style={{ width: `${Math.min(100, Math.max(6, Math.round((f.steps / 5) * 100)))}%` }} />
+            </span>
+            <span className="workcard__stats mono">
+              шагов {f.steps} · инструментов {f.tools} · источников {f.sources}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const truncateText = (text: string, n: number): string => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
+
+/** «While you were away»: one card with what the office did since the last look. */
+function AwayCard() {
+  const away = useQuery(() => agents.away(), [], ['agents']);
+  const [open, setOpen] = useState(false);
+  const a = away.data;
+  if (!a) return null;
+  const parts = [a.done ? `готово: ${a.done}` : '', a.waiting ? `ждёт «да»: ${a.waiting}` : '', a.failed ? `сбоев: ${a.failed}` : '', a.resumed ? `продолжено после закрытия: ${a.resumed}` : ''].filter(Boolean);
+  return (
+    <div className="awaycard">
+      <div className="awaycard__row">
+        <span className="awaycard__head mono">пока тебя не было · с {formatDateTime(a.since)}</span>
+        <span className="awaycard__line">{parts.join(' · ')}</span>
+        <span className="grow" />
+        <Button small variant="ghost" onClick={() => setOpen((v) => !v)}>
+          {open ? 'свернуть' : 'подробнее'}
+        </Button>
+        <Button small variant="ghost" onClick={() => void run(() => agents.awaySeen())}>
+          понятно
+        </Button>
+      </div>
+      {open && (
+        <ul className="awaycard__list">
+          {a.top.slice(0, 6).map((t, i) => (
+            <li key={i}>
+              <b>{t.agent}</b> {truncateText(t.title, 80)} <span className="mono dim">{STATUS_LABEL[t.status]}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Conveyors: each stage is a real task; the chip shows what that task is doing. Nothing here moves on its own. */
+function PipelinesTab() {
+  const pipes = useQuery(() => agents.pipelines(), [], ['agents']);
+  const [input, setInput] = useState<Record<string, string>>({});
+  const list = pipes.data ?? [];
+  if (list.length === 0) return <Empty>конвейеров нет</Empty>;
+  const mark = (status: string): string => (status === 'done' ? '✓' : status === 'running' ? '●' : status === 'waiting' ? '⏸' : status === 'failed' ? '✕' : status === 'queued' ? '…' : '○');
+  return (
+    <div className="pipes">
+      {list.map((p) => (
+        <section key={p.slug} className={cx('pipe', p.runStatus && `pipe--${p.runStatus}`)}>
+          <header className="pipe__head">
+            <h3>{p.name}</h3>
+            <span className="mono dim">{p.runStatus ? `запуск #${p.runId}: ${p.runStatus === 'running' ? 'идёт' : p.runStatus === 'done' ? 'завершён' : 'сбой'}` : 'ещё не запускался'}</span>
+          </header>
+          <p className="dim" style={{ margin: 0 }}>{p.about}</p>
+          <div className="pipe__line">
+            {p.stages.map((st, i) => (
+              <span key={i} className="pipe__stagewrap">
+                <span className={cx('pipe__stage', `pipe__stage--${st.status}`)} title={st.title}>
+                  <b>{mark(st.status)}</b> {st.agentName}
+                  <small>{truncateText(st.title, 34)}</small>
+                </span>
+                {i < p.stages.length - 1 && <span className="pipe__arrow">→</span>}
+              </span>
+            ))}
+          </div>
+          <div className="pipe__run">
+            <Input value={input[p.slug] ?? ''} placeholder="вход (необязательно)" onChange={(e) => setInput((v) => ({ ...v, [p.slug]: e.target.value }))} />
+            <Button small variant="primary" disabled={p.runStatus === 'running'} onClick={() => void run(() => agents.pipelineStart({ slug: p.slug, input: input[p.slug] ?? '' }), '> конвейер запущен')}>
+              {p.runStatus === 'running' ? 'идёт' : 'запустить'}
+            </Button>
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** The report wall: the latest finished work laid out in blocks, each with its own count of sources. */
+function ReportWall({ onOpenAgent }: { onOpenAgent: (id: number) => void }) {
+  const tasks = useQuery(() => agents.tasks({}), [], ['agents']);
+  const [open, setOpen] = useState<number | null>(null);
+  const blocks = (tasks.data ?? []).filter((t) => (t.status === 'done' || t.status === 'waiting') && t.result.length >= 120).slice(0, 18);
+  if (blocks.length === 0) return <Empty>витрина пуста: здесь появятся готовые отчёты</Empty>;
+  return (
+    <div className="wall">
+      {blocks.map((t) => {
+        const urls = new Set([...t.result.matchAll(SOURCE_RE)].map((m) => m[0]));
+        const plain = t.result.replace(/[#*_`>|-]+/g, ' ').replace(/\s+/g, ' ').trim();
+        const expanded = open === t.id;
+        return (
+          <article key={t.id} className={cx('block', t.status === 'waiting' && 'block--wait', expanded && 'block--open')}>
+            <header className="block__head mono">
+              <span>{t.agentName}</span>
+              <span>{STATUS_LABEL[t.status]}</span>
+            </header>
+            <h3 className="block__title">{t.title}</h3>
+            {expanded ? <pre className="block__full">{t.result}</pre> : <p className="block__text">{truncateText(plain, 260)}</p>}
+            <footer className="block__foot mono">
+              <span>{t.result.split('\n').length} строк · источников {urls.size}</span>
+              <span className="block__actions">
+                <Button small variant="ghost" onClick={() => setOpen(expanded ? null : t.id)}>
+                  {expanded ? 'свернуть' : 'раскрыть'}
+                </Button>
+                <Button small variant="ghost" onClick={() => onOpenAgent(t.agentId)}>
+                  агент
+                </Button>
+              </span>
+            </footer>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+function AgentLive({ agentId }: { agentId: number }) {
+  const feed = useQuery(() => agents.feed({ agentId, limit: 40 }), [agentId], ['agents']);
+  const items = feed.data ?? [];
+  return (
+    <Panel title={`Что делает · ${items.length}`}>
+      {items.length === 0 ? <Empty>пока тихо</Empty> : <div className="feed feed--panel">{items.slice(0, 25).map((e) => <FeedRow key={e.id} e={e} />)}</div>}
+    </Panel>
+  );
+}
+
+function FeedTab({ list }: { list: AgentInfo[] }) {
+  const [who, setWho] = useState<number | null>(null);
+  const feed = useQuery(() => agents.feed(who === null ? { limit: 200 } : { agentId: who, limit: 200 }), [who], ['agents']);
+  return (
+    <div className="feedtab">
+      <div className="tagrow" style={{ marginBottom: 8 }}>
+        <Button small variant={who === null ? 'primary' : 'ghost'} onClick={() => setWho(null)}>все</Button>
+        {list.map((a) => (
+          <Button key={a.id} small variant={who === a.id ? 'primary' : 'ghost'} onClick={() => setWho(a.id)}>{a.name}</Button>
+        ))}
+      </div>
+      <div className="feed">{(feed.data ?? []).map((e) => <FeedRow key={e.id} e={e} showAgent />)}</div>
+      {(feed.data ?? []).length === 0 && <Empty>лента пуста: поставь задачу и нажми «запустить»</Empty>}
+    </div>
+  );
+}
+
+function AgentDot({ agent, x, y, selected, onPick, doing }: { agent: AgentInfo; x: number; y: number; selected: boolean; onPick: () => void; doing?: AgentEvent | undefined }) {
+  const state = agent.waiting > 0 ? 'waiting' : agent.running > 0 ? 'running' : 'idle';
+  const lv = levelOf(agent);
+  return (
+    <g className={cx('agent', `agent--${state}`, selected && 'agent--selected')} transform={`translate(${x} ${y})`} onClick={onPick}>
+      <title>{`${agent.name}: ${agent.role} · ур. ${lv.level} ${lv.title} · ${lv.xp} XP`}</title>
+      <circle className="agent__dot" r={17} />
+      <circle className="agent__xp" r={21} pathLength={100} strokeDasharray={`${Math.round((lv.into / lv.span) * 100)} 100`} transform="rotate(-90)" />
+      <text className="agent__mark">{mark(agent.name)}</text>
+      <text className="agent__lv" x={15} y={-13}>{lv.level}</text>
+      <text className="agent__name" y={32}>
+        {agent.name.length > 13 ? `${agent.name.slice(0, 12)}…` : agent.name}
+      </text>
+      {doing && (
+        <text className="agent__doing" y={44}>
+          {`${KIND_MARK[doing.kind] ?? '·'} ${doing.text.slice(0, 26)}`}
+        </text>
+      )}
+      {agent.open > 0 && (
+        <text className="agent__count" y={-24}>
+          {agent.open}
+        </text>
+      )}
+    </g>
+  );
+}
+
+interface View {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+const FULL: View = { x: 0, y: 0, w: W, h: H };
+const MIN_W = 220;
+
+const clampView = (v: View): View => {
+  const w = Math.min(W, Math.max(MIN_W, v.w));
+  const h = (w / W) * H;
+  return { w, h, x: Math.min(W - w, Math.max(0, v.x)), y: Math.min(H - h, Math.max(0, v.y)) };
+};
+
+/** A view that frames a rectangle of the map with some air around it. */
+const frame = (cx: number, cy: number, width: number, height: number): View => {
+  const w = Math.max(MIN_W, Math.max(width, (height / H) * W) * 1.18);
+  return clampView({ w, h: (w / W) * H, x: cx - w / 2, y: cy - ((w / W) * H) / 2 });
+};
+
+function OfficeMap({ list, feed, selected, onPick }: { list: AgentInfo[]; feed: AgentEvent[]; selected: number | null; onPick: (id: number) => void }) {
+  const now = doingNow(list, feed);
+  const alive = liveLinks(list, feed);
+  const pos = useMemo(() => layout(list), [list]);
+  const loop = LOOP.map((dep, i) => ({ from: roomCenter(dep), to: roomCenter(LOOP[(i + 1) % LOOP.length]!), key: dep }));
+  const picked = list.find((a) => a.id === selected);
+  const links = list.flatMap((a) => a.feeds.map((to) => ({ from: a.slug, to })));
+  const deps = [...LOOP, 'core', 'guard'] as Department[];
+
+  const [view, setView] = useState<View>(FULL);
+  const [query, setQuery] = useState('');
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const anim = useRef(0);
+  const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
+  const zoomed = view.w < W * 0.62;
+
+  /** Glide to a view (about a fifth of a second), instead of jumping. */
+  const glide = useCallback((to: View) => {
+    cancelAnimationFrame(anim.current);
+    const from = viewRef.current;
+    const target = clampView(to);
+    const t0 = performance.now();
+    const step = (t: number) => {
+      const k = Math.min(1, (t - t0) / 220);
+      const e = 1 - (1 - k) ** 3;
+      setView({ x: from.x + (target.x - from.x) * e, y: from.y + (target.y - from.y) * e, w: from.w + (target.w - from.w) * e, h: from.h + (target.h - from.h) * e });
+      if (k < 1) anim.current = requestAnimationFrame(step);
+    };
+    anim.current = requestAnimationFrame(step);
+  }, []);
+
+  const zoomAt = useCallback((factor: number, px = 0.5, py = 0.5) => {
+    const v = viewRef.current;
+    const w = Math.min(W, Math.max(MIN_W, v.w * factor));
+    const h = (w / W) * H;
+    setView(clampView({ w, h, x: v.x + (v.w - w) * px, y: v.y + (v.h - h) * py }));
+  }, []);
+
+  // Ctrl + wheel (and trackpad pinch) zooms around the pointer; a plain wheel scrolls the page as usual
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      zoomAt(Math.exp(e.deltaY * 0.0022), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [zoomAt]);
+
+  const roomView = (dep: Department): View => {
+    const r = roomCenter(dep);
+    return frame(r.x, r.y, r.w, r.h);
+  };
+  const agentView = (slug: string): View | null => {
+    const p = pos.get(slug);
+    return p ? frame(p.x, p.y + 30, 330, 190) : null;
+  };
+
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? new Set(list.filter((a) => `${a.name} ${a.role} ${a.slug} ${a.tools.join(' ')}`.toLowerCase().includes(q)).map((a) => a.id)) : null;
+  }, [query, list]);
+
+  const jumpToFirstMatch = () => {
+    const first = list.find((a) => matches?.has(a.id));
+    if (!first) return;
+    onPick(first.id);
+    const v = agentView(first.slug);
+    if (v) glide(v);
+  };
+
+  const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if ((e.target as Element).closest('.agent')) return;
+    drag.current = { x: e.clientX, y: e.clientY, vx: viewRef.current.x, vy: viewRef.current.y, moved: false };
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const v = viewRef.current;
+    const dx = ((e.clientX - d.x) / r.width) * v.w;
+    const dy = ((e.clientY - d.y) / r.height) * v.h;
+    if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 3) d.moved = true;
+    if (d.moved) setView(clampView({ ...v, x: d.vx - dx, y: d.vy - dy }));
+  };
+  const onPointerUp = () => {
+    drag.current = null;
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const v = viewRef.current;
+    const step = v.w * 0.12;
+    if (e.key === '+' || e.key === '=') zoomAt(0.8);
+    else if (e.key === '-' || e.key === '_') zoomAt(1.25);
+    else if (e.key === '0') glide(FULL);
+    else if (e.key === 'ArrowLeft') setView(clampView({ ...v, x: v.x - step }));
+    else if (e.key === 'ArrowRight') setView(clampView({ ...v, x: v.x + step }));
+    else if (e.key === 'ArrowUp') setView(clampView({ ...v, y: v.y - step }));
+    else if (e.key === 'ArrowDown') setView(clampView({ ...v, y: v.y + step }));
+    else return;
+    e.preventDefault();
+  };
+
+  const pct = Math.round((W / view.w) * 100);
+  return (
+    <div className="mapwrap">
+      <div className="maptools">
+        <div className="maptools__row">
+          <Button small variant="ghost" onClick={() => zoomAt(1.25)} title="Отдалить (клавиша −)">−</Button>
+          <span className="mono maptools__pct">{pct}%</span>
+          <Button small variant="ghost" onClick={() => zoomAt(0.8)} title="Приблизить (клавиша +, или Ctrl + колесо)">+</Button>
+          <Button small variant="ghost" onClick={() => glide(FULL)} title="Весь офис (клавиша 0)">весь офис</Button>
+          <Input
+            className="maptools__search"
+            value={query}
+            placeholder="найти агента или инструмент"
+            onChange={(ev) => setQuery(ev.target.value)}
+            onKeyDown={(ev) => {
+              if (ev.key === 'Enter') jumpToFirstMatch();
+              if (ev.key === 'Escape') setQuery('');
+            }}
+          />
+        </div>
+        <div className="maptools__row maptools__deps">
+          {deps.map((d) => (
+            <Button key={d} small variant="ghost" onClick={() => glide(roomView(d))}>
+              {DEPARTMENT_INFO[d].title}
+            </Button>
+          ))}
+        </div>
+      </div>
+      <svg
+        ref={svgRef}
+        className={cx('officemap', drag.current?.moved && 'officemap--drag')}
+        viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+        preserveAspectRatio="xMidYMid meet"
+        role="img"
+        aria-label="Офис агентов"
+        tabIndex={0}
+        onKeyDown={onKeyDown}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onDoubleClick={(e) => {
+          if ((e.target as Element).closest('.agent')) return;
+          const el = (e.target as Element).closest('[data-dep]');
+          const dep = el?.getAttribute('data-dep') as Department | null;
+          glide(dep ? roomView(dep) : FULL);
+        }}
+      >
+        {loop.map(({ from, to, key }, i) => (
+          <g key={key}>
+            <path className="loop-line" d={`M${from.x},${from.y} L${to.x},${to.y}`} />
+            <circle className="loop-pulse" r={2.8}>
+              <animateMotion dur={`${6 + (i % 3)}s`} begin={`${i * 1.1}s`} repeatCount="indefinite" path={`M${from.x},${from.y} L${to.x},${to.y}`} />
+            </circle>
+          </g>
+        ))}
+        {deps.map((dep) => {
+          const r = roomCenter(dep);
+          const info = DEPARTMENT_INFO[dep];
+          return (
+            <g key={dep} data-dep={dep} className={cx('room', dep === 'core' && 'room--core', dep === 'guard' && 'room--guard')} transform={`translate(${r.x - r.w / 2} ${r.y - r.h / 2})`}>
+              <rect className="room__box" width={r.w} height={r.h} rx={2} />
+              <text className="room__title" x={14} y={22}>
+                {info.title}
+              </text>
+              <text className="room__about" x={14} y={r.h - 12}>
+                {info.about}
+              </text>
+            </g>
+          );
+        })}
+        {links.map(({ from, to }) => {
+          const a = pos.get(from);
+          const b = pos.get(to);
+          if (!a || !b) return null;
+          const hot = picked && (picked.slug === from || picked.slug === to);
+          const mx = (a.x + b.x) / 2;
+          const my = (a.y + b.y) / 2 - 24;
+          return <path key={`${from}>${to}`} className={cx('link', hot && 'link--hot', alive.has(`${from}>${to}`) && 'link--live')} d={`M${a.x},${a.y} Q${mx},${my} ${b.x},${b.y}`} />;
+        })}
+        {list.map((a) => {
+          const p = pos.get(a.slug);
+          if (!p) return null;
+          const dim = matches !== null && !matches.has(a.id);
+          return (
+            <g key={a.id} className={cx(dim && 'agent--dim', matches?.has(a.id) && 'agent--match')}>
+              <AgentDot agent={a} x={p.x} y={p.y} selected={selected === a.id} onPick={() => onPick(a.id)} doing={now.get(a.id)} />
+              {zoomed && (
+                <text className="agent__role" x={p.x} y={p.y + 46}>
+                  {wrapRole(a.role).map((line, i) => (
+                    <tspan key={i} x={p.x} dy={i === 0 ? 0 : 10}>
+                      {line}
+                    </tspan>
+                  ))}
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+      <div className="maphint mono">Ctrl + колесо: масштаб · перетаскивание: сдвиг · двойной клик по отделу: приблизить · + − 0 и стрелки при фокусе</div>
+    </div>
+  );
+}
+
+const run = async (fn: () => Promise<unknown>, ok?: string) => {
+  try {
+    await fn();
+    if (ok) notify(ok);
+  } catch (e) {
+    notify(errorText(e), 'warn');
+  }
+};
+
+function AgentPanel({ id }: { id: number }) {
+  const detail = useQuery(() => agents.detail({ id }), [id], ['agents']);
+  const [title, setTitle] = useState('');
+  const [brief, setBrief] = useState('');
+  const [note, setNote] = useState('');
+
+  if (detail.loading && !detail.data) return <Panel>…</Panel>;
+  if (!detail.data) return <Empty>{errorText(detail.error)}</Empty>;
+  const { agent, tasks, feedback } = detail.data;
+
+  const copyBrief = (taskId?: number) =>
+    run(async () => {
+      const text = await agents.brief(taskId === undefined ? { agentId: agent.id } : { agentId: agent.id, taskId });
+      await navigator.clipboard.writeText(text);
+    }, '> бриф скопирован — вставь его в Claude Code');
+
+  return (
+    <>
+      <AgentLive agentId={agent.id} />
+      <Panel
+        title={`${agent.name} · ${DEPARTMENT_INFO[agent.department].title}`}
+        actions={
+          <Button small onClick={() => void copyBrief()}>
+            бриф
+          </Button>
+        }
+      >
+        <p style={{ margin: '0 0 8px' }}>{agent.role}</p>
+        {(() => {
+          const lv = levelOf(agent);
+          return (
+            <div className="lvbar" title={`${lv.xp} XP: сделано ${agent.done}, «+» ${agent.good}, «−» ${agent.bad}, сбоев ${agent.failed}`}>
+              <span className="mono">{`ур. ${lv.level} · ${lv.title}`}</span>
+              <span className="lvbar__track"><span className="lvbar__fill" style={{ width: `${Math.round((lv.into / lv.span) * 100)}%` }} /></span>
+              <span className="mono">{`${lv.into}/${lv.span}`}</span>
+            </div>
+          );
+        })()}
+        {agent.goal && <p className="dim" style={{ margin: '0 0 8px' }}>{agent.goal}</p>}
+        {agent.rules && <p className="dim" style={{ margin: '0 0 8px' }}>⌁ {agent.rules}</p>}
+        <div className="tagrow">
+          {agent.tools.map((t) => (
+            <span key={t} className="mono">{t}</span>
+          ))}
+          {agent.skills.map((s) => (
+            <span key={s} className="mono">/{s}</span>
+          ))}
+        </div>
+        {agent.feeds.length > 0 && <p className="dim" style={{ margin: '8px 0 0' }}>→ передаёт: {agent.feeds.join(', ')}</p>}
+        <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <Badge>{SCOPE_LABEL[agent.scope]}</Badge>
+          {agent.outbound && <Badge tone="warn">только с твоим «да»</Badge>}
+          <Badge>{`+${agent.good} / −${agent.bad}`}</Badge>
+        </div>
+      </Panel>
+
+      <Panel title="Поручить">
+        <Field label="Задача">
+          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="что сделать" />
+        </Field>
+        <Field label="Подробности">
+          <Textarea rows={3} value={brief} onChange={(e) => setBrief(e.target.value)} />
+        </Field>
+        <Button
+          variant="primary"
+          disabled={!title.trim()}
+          onClick={() =>
+            void run(async () => {
+              await agents.taskCreate({ agentId: agent.id, title, brief });
+              setTitle('');
+              setBrief('');
+            }, '> поставлено')
+          }
+        >
+          Поставить в очередь
+        </Button>
+      </Panel>
+
+      <Panel title={`Задачи · ${tasks.length}`}>
+        {tasks.length === 0 ? <Empty>—</Empty> : tasks.slice(0, 8).map((t) => <TaskCard key={t.id} task={t} onBrief={() => void copyBrief(t.id)} compact />)}
+      </Panel>
+
+      <Panel title="Обратная связь">
+        <Field label="Что неверно или что держать" hint="Попадёт в бриф: агент надёжнеет от поправок, а не от настроек.">
+          <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {(['bad', 'good'] as const).map((verdict) => (
+            <Button
+              key={verdict}
+              small
+              disabled={!note.trim()}
+              onClick={() =>
+                void run(async () => {
+                  await agents.feedbackAdd({ agentId: agent.id, verdict, note });
+                  setNote('');
+                }, '> записано')
+              }
+            >
+              {verdict === 'bad' ? '− ошибка' : '+ держать'}
+            </Button>
+          ))}
+        </div>
+        {feedback.slice(0, 6).map((f) => (
+          <p key={f.id} className="dim" style={{ margin: '6px 0 0' }}>
+            {f.verdict === 'bad' ? '−' : '+'} {f.note} <span className="mono">{formatDateTime(f.createdAt)}</span>
+          </p>
+        ))}
+      </Panel>
+    </>
+  );
+}
+
+function TaskCard({ task, onBrief, compact }: { task: AgentTask; onBrief: () => void; compact?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [returning, setReturning] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const move = (status: AgentTaskStatus) => void run(() => agents.taskSet({ id: task.id, status }));
+  const go = async () => {
+    setBusy(true);
+    await run(() => agents.run({ id: task.id }));
+    setBusy(false);
+  };
+  const next = TASK_STATUSES.filter((s) => s !== task.status && s !== 'running');
+  const canRun = task.status === 'queued' || task.status === 'failed';
+  return (
+    <div className="taskcard">
+      <div>{task.title}</div>
+      {!compact && <div className="taskcard__who">{task.agentName}</div>}
+      {compact && <Badge tone={task.status === 'waiting' ? 'warn' : task.status === 'done' ? 'ok' : 'default'}>{STATUS_LABEL[task.status]}</Badge>}
+      <div className="taskcard__actions">
+        {canRun && (
+          <Button small variant="primary" busy={busy || task.status === 'running'} onClick={() => void go()}>
+            запустить
+          </Button>
+        )}
+        <Button small variant="ghost" onClick={onBrief}>бриф</Button>
+        {(task.result || task.log) && (
+          <Button small variant="ghost" onClick={() => setOpen((v) => !v)}>{open ? 'скрыть' : 'результат'}</Button>
+        )}
+        {next.map((s) => (
+          <Button key={s} small variant="ghost" onClick={() => move(s)}>
+            → {STATUS_LABEL[s]}
+          </Button>
+        ))}
+      </div>
+      {task.status === 'waiting' && (
+        <div className="taskcard__review">
+          <Button small variant="primary" onClick={() => void run(() => agents.taskSet({ id: task.id, status: 'done' }), '> принято')}>
+            одобрить
+          </Button>
+          <Button small variant="ghost" onClick={() => setReturning((v) => !v)}>
+            вернуть с замечанием
+          </Button>
+        </div>
+      )}
+      {returning && (
+        <div className="taskcard__review">
+          <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="что исправить: агент запомнит и вернётся к задаче" />
+          <Button
+            small
+            variant="primary"
+            disabled={!note.trim()}
+            onClick={() =>
+              void run(async () => {
+                await agents.feedbackAdd({ agentId: task.agentId, taskId: task.id, verdict: 'bad', note });
+                await agents.taskSet({ id: task.id, status: 'queued' });
+                setNote('');
+                setReturning(false);
+              }, '> вернула в очередь с замечанием')
+            }
+          >
+            вернуть
+          </Button>
+        </div>
+      )}
+      {open && (
+        <>
+          {task.result && <pre className="taskcard__result">{task.result}</pre>}
+          {task.log && <pre className="taskcard__log">{task.log}</pre>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Board() {
+  const tasks = useQuery(() => agents.tasks({}), [], ['agents']);
+  const by = useMemo(() => {
+    const map = new Map<AgentTaskStatus, AgentTask[]>(TASK_STATUSES.map((s) => [s, []]));
+    for (const t of tasks.data ?? []) map.get(t.status)?.push(t);
+    return map;
+  }, [tasks.data]);
+  const brief = (t: AgentTask) =>
+    run(async () => {
+      await navigator.clipboard.writeText(await agents.brief({ agentId: t.agentId, taskId: t.id }));
+    }, '> бриф скопирован');
+  return (
+    <div className="board">
+      {TASK_STATUSES.map((s) => (
+        <div key={s} className="board__col">
+          <div className="board__head">
+            {STATUS_LABEL[s]} · {by.get(s)?.length ?? 0}
+          </div>
+          {(by.get(s) ?? []).map((t) => (
+            <TaskCard key={t.id} task={t} onBrief={() => void brief(t)} />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const PRESETS: { name: string; baseUrl: string; model: string; hint: string }[] = [
+  { name: 'Ollama (локально)', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3:8b', hint: 'без ключа и лимитов, работает на твоей видеокарте; нужен Ollama' },
+  { name: 'Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash', hint: 'ключ: aistudio.google.com' },
+  { name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', hint: 'ключ: console.groq.com' },
+  { name: 'OpenRouter free', baseUrl: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-chat-v3.1:free', hint: 'ключ: openrouter.ai' },
+  { name: 'Mistral', baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-small-latest', hint: 'ключ: console.mistral.ai' },
+];
+
+function EngineRow({ e }: { e: AgentEngine }) {
+  const [key, setKey] = useState('');
+  const [reqCap, setReqCap] = useState(String(e.reqCap));
+  const [tokenCap, setTokenCap] = useState(String(e.tokenCap));
+  const [model, setModel] = useState(e.model);
+  const [models, setModels] = useState<string[] | null>(null);
+  const resting = e.cooldownUntil && new Date(e.cooldownUntil).getTime() > Date.now();
+  const save = (apiKey?: string) =>
+    run(
+      () =>
+        agents.engineSave({
+          slot: e.slot,
+          name: e.name,
+          baseUrl: e.baseUrl,
+          model: model.trim() || e.model,
+          priority: e.priority,
+          enabled: e.enabled,
+          reqCap: Math.max(0, Number(reqCap) || 0),
+          tokenCap: Math.max(0, Number(tokenCap) || 0),
+          ...(apiKey ? { apiKey } : {}),
+        }),
+      '> сохранено',
+    );
+  return (
+    <Panel
+      title={`№${e.slot} · ${e.name}`}
+      actions={
+        <Button small variant="ghost" onClick={() => void run(() => agents.engineRemove({ slot: e.slot }))}>
+          убрать
+        </Button>
+      }
+    >
+      <p className="dim" style={{ margin: '0 0 6px' }}>{e.model} · приоритет {e.priority}</p>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+        <Badge tone={e.hasKey || isLocalUrl(e.baseUrl) ? 'ok' : 'warn'}>{isLocalUrl(e.baseUrl) ? 'локально, ключ не нужен' : e.hasKey ? 'ключ есть' : 'нет ключа'}</Badge>
+        {resting && <Badge tone="warn">{`отдыхает до ${formatDateTime(e.cooldownUntil!)}`}</Badge>}
+        <Badge>{`сегодня: ${e.dayReq} запр. · ${e.dayTokens} ток.`}</Badge>
+        <Badge>{`всего ок ${e.ok} · сбой ${e.fail}`}</Badge>
+      </div>
+      {e.lastError && <p className="dim" style={{ margin: '0 0 6px' }}>{e.lastError}</p>}
+      <div style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'flex-end' }}>
+        <Field label="Модель">
+          <Input value={model} onChange={(ev) => setModel(ev.target.value)} mono />
+        </Field>
+        <Button
+          disabled={!e.hasKey}
+          onClick={() =>
+            void run(async () => {
+              setModels(await agents.engineModels({ slot: e.slot }));
+            })
+          }
+        >
+          список моделей
+        </Button>
+      </div>
+      {models && (
+        <div className="tagrow" style={{ marginBottom: 6, maxHeight: 120, overflow: 'auto' }}>
+          {models
+            .filter((m) => !model.trim() || m.toLowerCase().includes(model.trim().toLowerCase()) || m === e.model)
+            .slice(0, 60)
+            .map((m) => (
+              <Button key={m} small variant="ghost" onClick={() => setModel(m)}>
+                {m}
+              </Button>
+            ))}
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+        <Field label="Лимит запросов в день (0 = без)">
+          <Input value={reqCap} onChange={(ev) => setReqCap(ev.target.value)} inputMode="numeric" />
+        </Field>
+        <Field label="Лимит токенов в день (0 = без)">
+          <Input value={tokenCap} onChange={(ev) => setTokenCap(ev.target.value)} inputMode="numeric" />
+        </Field>
+        <Button onClick={() => void save()}>применить</Button>
+      </div>
+      <div style={{ display: 'flex', gap: 6 }}>
+        <Input value={key} onChange={(ev) => setKey(ev.target.value)} placeholder="вставить ключ (не показывается)" type="password" />
+        <Button
+          disabled={!key.trim()}
+          onClick={() =>
+            void save(key).then(() => setKey(''))
+          }
+        >
+          сохранить ключ
+        </Button>
+      </div>
+    </Panel>
+  );
+}
+
+function Engines() {
+  const engines = useQuery(() => agents.engines(), [], ['agents']);
+  const autorun = useQuery(() => agents.autorun(), [], ['agents']);
+  const list = engines.data ?? [];
+  const free = [1, 2, 3, 4, 5, 6].find((s) => !list.some((e) => e.slot === s));
+  const add = (p: (typeof PRESETS)[number]) => {
+    if (!free) return;
+    void run(() => agents.engineSave({ slot: free, name: p.name, baseUrl: p.baseUrl, model: p.model, priority: free * 10, enabled: true, reqCap: 100, tokenCap: 0 }), `> ${p.name} добавлен — вставь ключ`);
+  };
+  return (
+    <div className="engines">
+      <Panel title="Как это работает">
+        <p className="dim" style={{ margin: 0 }}>
+          Задача уходит первому по приоритету движку. Если у него кончился лимит или он ответил ошибкой, он отдыхает, а задача с тем же брифом и сводкой «что уже сделано» уходит следующему.
+          Свободные ключи получаешь сам на сайтах движков; подписка ChatGPT/Grok API не даёт.
+        </p>
+        <div style={{ marginTop: 10 }}>
+          <Toggle
+            checked={autorun.data?.on ?? false}
+            onChange={(on) => void run(() => agents.autorunSet({ on }), on ? '> автозапуск включён' : '> автозапуск выключен')}
+            label="Автозапуск: брать задачи из очереди каждую минуту"
+          />
+        </div>
+      </Panel>
+      {list.map((e) => (
+        <EngineRow key={e.slot} e={e} />
+      ))}
+      {free && (
+        <Panel title="Добавить движок">
+          <div className="tagrow">
+            {PRESETS.map((p) => (
+              <Button key={p.name} small onClick={() => add(p)} title={p.hint}>
+                + {p.name}
+              </Button>
+            ))}
+          </div>
+        </Panel>
+      )}
+    </div>
+  );
+}
+
+function AgentsScreen() {
+  const [tab, setTab] = useState<'llivel' | 'office' | 'pipes' | 'wall' | 'feed' | 'board' | 'engines'>('llivel');
+  const [selected, setSelected] = useState<number | null>(null);
+  const overview = useQuery(() => agents.overview(), [], ['agents']);
+  const list = overview.data ?? [];
+  const recent = useQuery(() => agents.feed({ limit: 120 }), [], ['agents']);
+  const paused = useQuery(() => agents.paused(), [], ['agents']);
+  const feedNow = recent.data ?? [];
+  const waiting = list.reduce((n, a) => n + a.waiting, 0);
+
+  return (
+    <div className="screen">
+      <ScreenHeader
+        title="Офис агентов"
+        meta={paused.data?.paused ? 'пауза: всё остановлено на безопасном шаге' : waiting ? `${waiting} ждут «да»` : `${list.length} агентов`}
+        actions={
+          <Button small variant={paused.data?.paused ? 'primary' : 'default'} onClick={() => void run(() => agents.pauseSet({ paused: !paused.data?.paused }), paused.data?.paused ? '> продолжаю' : '> пауза: сохраню шаг и остановлюсь')}>
+            {paused.data?.paused ? 'продолжить' : 'пауза'}
+          </Button>
+        }
+      />
+      <div className="screen__toolbar">
+        <Tabs
+          tabs={[
+            { id: 'llivel' as const, label: 'Лливель' },
+            { id: 'office' as const, label: 'Офис' },
+            { id: 'pipes' as const, label: 'Конвейеры' },
+            { id: 'wall' as const, label: 'Витрина' },
+            { id: 'feed' as const, label: 'Лента' },
+            { id: 'board' as const, label: 'Задачи' },
+            { id: 'engines' as const, label: 'Движки' },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+      </div>
+      {tab === 'llivel' && <LlivelScreen />}
+      {tab === 'pipes' && <PipelinesTab />}
+      {tab === 'wall' && (
+        <div className="wallwrap">
+          <ReportWall
+            onOpenAgent={(id) => {
+              setSelected(id);
+              setTab('office');
+            }}
+          />
+        </div>
+      )}
+      {tab === 'feed' && <FeedTab list={list} />}
+      {tab === 'board' && <Board />}
+      {tab === 'engines' && <Engines />}
+      {tab === 'office' && (
+        <div className="office">
+          <div className="office__map">
+            <AwayCard />
+            <EngineMeters />
+            <LiveStrip list={list} feed={feedNow} onPick={setSelected} />
+            {list.length === 0 ? <Empty>—</Empty> : <OfficeMap list={list} feed={feedNow} selected={selected} onPick={setSelected} />}
+          </div>
+          <div className="office__side">{selected === null ? <Empty>выбери агента</Empty> : <AgentPanel key={selected} id={selected} />}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default defineUi({
+  id: 'agents',
+  title: ru.nav.agents,
+  sigil: 'spade',
+  Screen: AgentsScreen,
+});
