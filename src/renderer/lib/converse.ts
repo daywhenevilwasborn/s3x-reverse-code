@@ -114,6 +114,19 @@ export async function converse(raw: string): Promise<void> {
         await say(`Запустила конвейер «${intent.label}». Стадии пойдут по порядку.`);
         return;
       }
+      case 'work': {
+        const list = await agents.overview();
+        const who = list.find((a) => a.slug === intent.agent);
+        if (!who) {
+          store.setMode('thinking');
+          const answer = await system.ask({ conversation: useDock.getState().conversation, text: intent.text, context: { screen: useNav.getState().screen } });
+          store.setHud(answer.content);
+          return;
+        }
+        await agents.taskCreate({ agentId: who.id, title: intent.title, brief: `Голосовая/чатовая просьба Lelouch: ${intent.text}` });
+        await say(`Это работа, не вопрос: отдала агенту «${intent.label}». Результат появится в витрине, когда будет готов.`);
+        return;
+      }
       case 'ask': {
         store.setMode('thinking');
         const answer = await system.ask({ conversation: useDock.getState().conversation, text: intent.text, context: { screen: useNav.getState().screen } });

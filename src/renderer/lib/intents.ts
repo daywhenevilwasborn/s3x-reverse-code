@@ -12,6 +12,7 @@ export type Intent =
   | { kind: 'close' }
   | { kind: 'open'; module: string; label: string }
   | { kind: 'pipeline'; slug: string; label: string }
+  | { kind: 'work'; agent: string; label: string; title: string; text: string; confidence: number }
   | { kind: 'ask'; text: string };
 
 const norm = (text: string): string =>
@@ -72,5 +73,54 @@ export function parseIntent(raw: string): Intent {
     if (hit && open[4]!.split(' ').length <= 3) return { kind: 'open', module: hit[1], label: hit[2] };
   }
   if (/(что (сейчас )?(в|на) офис|сводк[ауи] (по )?офис|как дела в офисе|что ждет (моего )?да|что в работе|доложи|статус офиса|что нового|что с офисом)/.test(t) || t === 'статус' || t === 'доклад') return { kind: 'status' };
+  const work = classifyWork(raw, t);
+  if (work) return work;
   return { kind: 'ask', text: raw.trim() };
+}
+
+/**
+ * Tier 3 of the router (the video's «classifier picks among fixed options with a probability»): a request that asks for real work
+ * (make / write / collect / analyse) goes to the agent whose area it names, as a task. Questions and chat stay with the quick model.
+ * Code only, no model: instant and free. Returns null unless the match is clear (confidence ≥ 0.6).
+ */
+const WORK_VERB = /^(?:лливель |слушай |так |ну |давай |пожалуйста |можешь |сможешь )*(сделай|создай|собери|подготовь|напиши|составь|разбери|проанализируй|проверь|найди|сверстай|набросай|придумай|сформируй|оформи|сгенерируй|исследуй)(?=\s|$)\s*(.*)$/;
+const AREAS: [RegExp, string, string][] = [
+  [/заказ|useme|fiverr/, 'hunter', 'Охотник'],
+  [/письм|оферт|рассылк|ответ клиент/, 'letters', 'Автор писем'],
+  [/рилс|reels|tiktok|тикток|пост|сценари|тгк|телеграм|дискорд/, 'scriptwriter', 'Сценарист'],
+  [/промпт|nano banana|картинк|изображени|видео для/, 'prompter', 'Промпт-мастер'],
+  [/референс|inspo|вдохновен/, 'curator', 'Куратор референсов'],
+  [/сайт|лендинг|страниц|демо|верстк/, 'web', 'Веб-сборщик'],
+  [/3d|blender|glb|модел[ьи]/, 'model3d', '3D-сборщик'],
+  [/конкурент|рынок|ниш/, 'scout', 'Разведчик'],
+  [/безопасност|уязвимост|owasp|утечк/, 'security', 'Страж безопасности'],
+  [/тест|typecheck|качеств|код/, 'qa', 'Контролёр качества'],
+  [/недел|цифр|статистик|метрик/, 'analyst', 'Аналитик'],
+  [/памят|заметк|obsidian/, 'memory', 'Хранитель'],
+];
+
+const GOAL = /^(?:лливель |llivel |слушай |так |давай )*(?:цель|задача офису|поставь цель|cel|zadanie dla biura)\s*[:\-—]?\s*(.+)$/;
+const RESEARCH = /^(?:лливель |слушай |так |ну |давай |пожалуйста |можешь |сможешь )*(?:исследуй|сделай исследование|проведи исследование|собери исследование|изучи в интернете|найди в интернете|zbadaj|zrób research|zrób badanie|sprawdź w internecie)(?=\s|$)\s*(.*)$/;
+
+export function classifyWork(raw: string, normalized = norm(raw)): Extract<Intent, { kind: 'work' }> | null {
+  const clean = raw.trim().replace(/^(?:лливель|llivel)[,\s]*/i, '');
+  // a goal goes to the headquarters (Лливель plans it into a conveyor of agents)
+  const g = GOAL.exec(normalized);
+  if (g && (g[1] ?? '').trim().split(' ').length >= 2) {
+    const goal = clean.replace(/^(?:слушай|так|давай)[,\s]+/i, '').replace(/^(?:цель|задача офису|поставь цель|cel|zadanie dla biura)\s*[:\-—]?\s*/i, '');
+    return { kind: 'work', agent: 'llivel', label: 'Штаб', title: `Цель: ${goal}`.slice(0, 160), text: raw.trim(), confidence: 0.95 };
+  }
+  // research on the open web goes to the researcher, whatever the topic
+  const r = RESEARCH.exec(normalized);
+  if (r && (r[1] ?? '').trim().split(' ').length >= 2) {
+    return { kind: 'work', agent: 'researcher', label: 'Исследователь', title: clean.slice(0, 120), text: raw.trim(), confidence: 0.9 };
+  }
+  const m = WORK_VERB.exec(normalized);
+  if (!m) return null;
+  const hits = AREAS.filter(([re]) => re.test(m[2] ?? ''));
+  if (hits.length !== 1) return null; // none or ambiguous: the quick model decides what to do
+  const [, agent, label] = hits[0]!;
+  const rest = (m[2] ?? '').trim();
+  const confidence = rest.split(' ').length >= 3 ? 0.9 : 0.6;
+  return { kind: 'work', agent, label, title: raw.trim().replace(/^лливель[,\s]*/i, '').slice(0, 120), text: raw.trim(), confidence };
 }

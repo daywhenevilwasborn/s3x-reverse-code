@@ -1,7 +1,8 @@
 import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
+import { toDayKey } from '@shared/dates';
 import type { AppContext } from '@main/core/context';
-import type { AgentDetail, AgentEngine, AgentEvent, AgentFeedback, AgentInfo, AgentTask, AgentTaskStatus, Department } from './contract';
+import type { AgentDecision, AgentProposal, AgentDetail, AgentEngine, AgentEvent, AgentFeedback, AgentInfo, AgentTask, AgentTaskStatus, Department } from './contract';
 import { pickPlaybooks } from './playbooks';
 import { FOLLOW_UP_TASKS, INITIAL_TASKS, PIPELINES, ROSTER } from './roster';
 
@@ -19,6 +20,7 @@ interface AgentRow {
   scope: string;
   files: string;
   outbound: number;
+  prefer_slot: number;
   open: number;
   waiting: number;
   running: number;
@@ -26,6 +28,8 @@ interface AgentRow {
   bad: number;
   done: number;
   failed: number;
+  bonus: number;
+  grant_layer: number | null;
 }
 interface TaskRow {
   id: number;
@@ -90,7 +94,9 @@ const AGENT_SQL = `
     (SELECT COUNT(*) FROM agent_feedback f WHERE f.agent_id = a.id AND f.verdict = 'good') AS good,
     (SELECT COUNT(*) FROM agent_feedback f WHERE f.agent_id = a.id AND f.verdict = 'bad') AS bad,
     (SELECT COUNT(*) FROM agent_tasks t WHERE t.agent_id = a.id AND t.status = 'done') AS done,
-    (SELECT COUNT(*) FROM agent_tasks t WHERE t.agent_id = a.id AND t.status = 'failed') AS failed
+    (SELECT COUNT(*) FROM agent_tasks t WHERE t.agent_id = a.id AND t.status = 'failed') AS failed,
+    (SELECT COALESCE(SUM(x.delta), 0) FROM agent_xp x WHERE x.agent_id = a.id) AS bonus,
+    (SELECT g.layer FROM agent_grants g WHERE g.agent_id = a.id) AS grant_layer
   FROM agents a`;
 
 const toAgent = (r: AgentRow): AgentInfo => ({
@@ -107,6 +113,7 @@ const toAgent = (r: AgentRow): AgentInfo => ({
   scope: (['brand', 'client'].includes(r.scope) ? r.scope : 'shared') as AgentInfo['scope'],
   files: list(r.files),
   outbound: r.outbound === 1,
+  preferSlot: r.prefer_slot,
   open: r.open,
   waiting: r.waiting,
   running: r.running,
@@ -114,6 +121,8 @@ const toAgent = (r: AgentRow): AgentInfo => ({
   bad: r.bad,
   done: r.done,
   failed: r.failed,
+  bonus: r.bonus,
+  grant: r.grant_layer,
 });
 
 const toTask = (r: TaskRow): AgentTask => ({
@@ -170,6 +179,7 @@ export class AgentsService {
       if (exists.get(a.slug)) update.run(...common, a.slug);
       else insert.run(a.slug, ...common);
     });
+    this.db.prepare('UPDATE agents SET goal = (SELECT goal FROM agent_overrides o WHERE o.slug = agents.slug), rules = (SELECT rules FROM agent_overrides o WHERE o.slug = agents.slug) WHERE slug IN (SELECT slug FROM agent_overrides)').run();
     this.seedEngines();
     this.seedPipelines();
     if (this.meta('first_tasks') !== '1') {
@@ -196,12 +206,13 @@ export class AgentsService {
    */
   dailyRoutines(): number {
     const now = this.deps.clock.now();
-    const day = now.toISOString().slice(0, 10);
+    const day = toDayKey(now);
     if (this.meta('autorun') !== '1' || now.getHours() < 8 || this.meta('routine_day') === day) return 0;
     const jobs: [string, string, string][] = [
       ['dispatcher', 'Отчёт по движкам (ежедневно)', 'Состояние движков и бюджет на сегодня.'],
       ['qa', 'Прогнать typecheck и тесты (ежедневно)', 'run_check typecheck и test.'],
       ['llivel', 'Утренняя сводка по офису (ежедневно)', 'Что в очереди, что ждёт «да», сбои.'],
+      ['letters-pl', 'Письма трём следующим лидам Польши (ежедневно)', 'queue_leads language=pl, только приглашающие предложения. Ничего не отправлять.'],
       ['ledger', 'Учёт отправок (ежедневно)', 'Сколько отправлено, лимиты, follow-up к сроку.'],
       ['hunter', 'Свежие заказы (ежедневно)', 'Новые заказы за сутки по оценке модуля «Заказы».'],
       ['demo-reviewer', 'Разобрать следующие три демо-сайта (ежедневно)', 'Следующие демо по кругу: проверка качества и метрики кода.'],
@@ -218,7 +229,15 @@ export class AgentsService {
       this.createTask(row.id, title, brief);
       made += 1;
     }
-    for (const slug of ['health', 'letters']) {
+    // the office checks itself twice a week (Monday, Thursday), not every day: the days are for work that brings something in
+    const healthDay = now.getDay() === 1 || now.getDay() === 4;
+    const healthAgents = new Set(['dogfood', 'auditor']);
+    for (const r of this.db.prepare('SELECT r.agent_id AS agentId, r.title, r.brief, a.slug FROM agent_routines r JOIN agents a ON a.id = r.agent_id WHERE r.on_ = 1').all() as { agentId: number; title: string; brief: string; slug: string }[]) {
+      if (healthAgents.has(r.slug)) continue; // the health conveyor already runs these two
+      this.createTask(r.agentId, `${r.title} (ежедневно)`, r.brief);
+      made += 1;
+    }
+    for (const slug of healthDay ? ['health', 'letters'] : ['letters']) {
       this.startPipeline(slug, 'ежедневный запуск');
       made += 1;
     }
@@ -227,6 +246,8 @@ export class AgentsService {
       made += 1;
     }
     this.setMeta('routine_day', day);
+    this.scout();
+    this.decide('routine', 'fire', null, null, `дневной круг: поставила ${made} задач`);
     return made;
   }
 
@@ -296,6 +317,23 @@ export class AgentsService {
     return runId;
   }
 
+  /**
+   * The headquarters' plan for a goal becomes a conveyor of its own (slug goal-<task>): the stages one after another, each
+   * with the previous result, and Лливель's summary at the end. Returns the run id.
+   */
+  startPlan(taskId: number, goal: string, steps: { agent: string; title: string; brief: string }[], context = ''): number {
+    if (steps.length === 0) throw new DeskError('VALIDATION', 'в плане нет стадий');
+    const slug = `goal-${taskId}`;
+    const short = goal.length > 60 ? `${goal.slice(0, 59)}…` : goal;
+    const all = [...steps, { agent: 'llivel', title: `Итог конвейера «Цель: ${short}»`, brief: 'Сведи результаты стадий в ответ на цель: что получилось, что ждёт «да», что дальше.' }];
+    const max = (this.db.prepare('SELECT COALESCE(MAX(sort), 0) AS m FROM agent_pipelines').get() as { m: number }).m;
+    const row = this.db.prepare('SELECT id FROM agent_pipelines WHERE slug = ?').get(slug) as { id: number } | undefined;
+    if (row) this.db.prepare('UPDATE agent_pipelines SET name = ?, about = ?, steps = ? WHERE id = ?').run(`Цель: ${short}`, goal, JSON.stringify(all), row.id);
+    else this.db.prepare('INSERT INTO agent_pipelines (slug, name, about, steps, sort) VALUES (?, ?, ?, ?, ?)').run(slug, `Цель: ${short}`, goal, JSON.stringify(all), max + 1);
+    this.decide('plan', 'fire', null, taskId, `Штаб: цель «${short}» → ${steps.length} стадий`);
+    return this.startPipeline(slug, [goal, context].filter(Boolean).join('\n\n'));
+  }
+
   private stageTask(runId: number, pipelineName: string, steps: { agent: string; title: string; brief: string }[], stage: number, input: string, previous: string): void {
     const st = steps[stage]!;
     const agent = this.db.prepare('SELECT id, name FROM agents WHERE slug = ?').get(st.agent) as { id: number; name: string } | undefined;
@@ -336,7 +374,10 @@ export class AgentsService {
 
   /** Every conveyor with the state of its latest run, taken from the real tasks (nothing animated for show). */
   pipelines(): { slug: string; name: string; about: string; runId: number | null; runStatus: string | null; stages: PipelineStageState[] }[] {
-    const rows = this.db.prepare('SELECT id, slug, name, about, steps FROM agent_pipelines ORDER BY sort, id').all() as { id: number; slug: string; name: string; about: string; steps: string }[];
+    const all = this.db.prepare('SELECT id, slug, name, about, steps FROM agent_pipelines ORDER BY sort, id').all() as { id: number; slug: string; name: string; about: string; steps: string }[];
+    // the fixed conveyors, and only the three latest goals of the headquarters
+    const goals = all.filter((p) => p.slug.startsWith('goal-')).slice(-3);
+    const rows = [...all.filter((p) => !p.slug.startsWith('goal-')), ...goals];
     return rows.map((p) => {
       const steps = JSON.parse(p.steps) as { agent: string; title: string }[];
       const run = this.db.prepare('SELECT id, status FROM agent_runs WHERE pipeline_id = ? ORDER BY id DESC LIMIT 1').get(p.id) as { id: number; status: string } | undefined;
@@ -354,6 +395,178 @@ export class AgentsService {
         }),
       };
     });
+  }
+
+  /**
+   * The ledger of autonomous decisions (after StarNet's autonomy ledger): every time the office starts, skips or puts off
+   * work on its own it leaves a line with the reason. The same decision repeated in a row is written once.
+   */
+  decide(source: 'routine' | 'autorun' | 'leash' | 'plan', kind: 'fire' | 'skip' | 'defer', agentId: number | null, taskId: number | null, reason: string): void {
+    const last = this.db.prepare('SELECT source, kind, agent_id, reason FROM agent_decisions ORDER BY id DESC LIMIT 1').get() as { source: string; kind: string; agent_id: number | null; reason: string } | undefined;
+    if (kind !== 'fire' && last && last.source === source && last.kind === kind && last.agent_id === agentId && last.reason === reason) return;
+    this.db.prepare('INSERT INTO agent_decisions (at, source, kind, agent_id, task_id, reason) VALUES (?, ?, ?, ?, ?, ?)').run(nowIso(this.deps.clock), source, kind, agentId, taskId, reason.slice(0, 240));
+    this.db.prepare('DELETE FROM agent_decisions WHERE id < (SELECT MAX(id) FROM agent_decisions) - 500').run();
+  }
+
+  decisions(limit = 40): AgentDecision[] {
+    return (
+      this.db
+        .prepare('SELECT d.id, d.at, d.source, d.kind, d.task_id AS taskId, d.reason, a.name AS agent FROM agent_decisions d LEFT JOIN agents a ON a.id = d.agent_id ORDER BY d.id DESC LIMIT ?')
+        .all(limit) as (Omit<AgentDecision, 'agent'> & { agent: string | null })[]
+    ).map((r) => ({ ...r, agent: r.agent ?? '' })) as AgentDecision[];
+  }
+
+  /**
+   * Scout (after StarNet's Scout): from what the person has already said, code (no model, no spend) stages ideas, each with its
+   * reason. Two sources: work he marked «хорошо» (develop it further) and tasks that failed lately (try again). An idea is
+   * proposed once; approving it queues the task, dismissing it denylists its fingerprint for good.
+   */
+  scout(): number {
+    const norm = (t: string): string => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const now = this.deps.clock.now().getTime();
+    const since = (days: number): string => new Date(now - days * 86_400_000).toISOString();
+    const open = new Set((this.db.prepare("SELECT title FROM agent_tasks WHERE status IN ('queued', 'running', 'waiting')").all() as { title: string }[]).map((r) => norm(r.title)));
+    const stage = (agentId: number, title: string, brief: string, why: string): boolean => {
+      const fp = `${agentId}:${norm(title)}`;
+      if (open.has(norm(title))) return false;
+      const done = this.db.prepare('INSERT OR IGNORE INTO agent_proposals (fingerprint, agent_id, title, brief, why, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(fp, agentId, title.slice(0, 200), brief.slice(0, 2000), why.slice(0, 400), nowIso(this.deps.clock));
+      return done.changes > 0;
+    };
+    let made = 0;
+    const liked = this.db
+      .prepare("SELECT f.agent_id AS agentId, f.note, t.title FROM agent_feedback f JOIN agent_tasks t ON t.id = f.task_id WHERE f.verdict = 'good' AND f.created_at >= ? ORDER BY f.id DESC LIMIT 6")
+      .all(since(30)) as { agentId: number; note: string; title: string }[];
+    for (const l of liked) if (stage(l.agentId, `Развить: ${l.title.replace(/^Развить: /, '')}`, `Ты отметил прошлый результат «${l.title}» как хороший: «${l.note}». Сделай следующий шаг в том же направлении, не повторяя сделанное.`, `ты отметил «${l.title}» как хорошее: «${l.note.slice(0, 120)}»`)) made += 1;
+    const failed = this.db
+      .prepare("SELECT agent_id AS agentId, title, brief, id FROM agent_tasks WHERE status = 'failed' AND updated_at >= ? ORDER BY updated_at DESC LIMIT 6")
+      .all(since(3)) as { agentId: number; title: string; brief: string; id: number }[];
+    for (const f of failed) {
+      if (/^Ещё раз: /.test(f.title)) continue;
+      if (stage(f.agentId, `Ещё раз: ${f.title}`, f.brief, `задача #${f.id} упала за последние три дня и не повторялась`)) made += 1;
+    }
+    // skill ladder (the video's «done by hand 3 times → automate»): the same job done again and again, no complaints, nothing outbound
+    const repeated = this.db
+      .prepare(
+        `SELECT t.agent_id AS agentId, t.title, t.brief, COUNT(*) AS n FROM agent_tasks t JOIN agents a ON a.id = t.agent_id
+         WHERE t.status = 'done' AND a.outbound = 0 AND t.updated_at >= ? AND t.title NOT LIKE '%(ежедневно)%' AND t.title NOT LIKE '%(еженедельно)%'
+           AND t.title NOT LIKE 'Сделать рутиной:%' AND t.title NOT LIKE 'Ещё раз:%' AND t.title NOT LIKE 'Развить:%'
+           AND NOT EXISTS (SELECT 1 FROM agent_feedback f WHERE f.task_id = t.id AND f.verdict = 'bad')
+         GROUP BY t.agent_id, lower(t.title) HAVING COUNT(*) >= 3 ORDER BY n DESC LIMIT 4`,
+      )
+      .all(since(30)) as { agentId: number; title: string; brief: string; n: number }[];
+    const already = new Set((this.db.prepare('SELECT agent_id AS a, title FROM agent_routines').all() as { a: number; title: string }[]).map((r) => `${r.a}:${norm(r.title)}`));
+    for (const r of repeated) {
+      if (already.has(`${r.agentId}:${norm(r.title)}`)) continue;
+      if (stage(r.agentId, `Сделать рутиной: ${r.title}`, r.brief, `сделано ${r.n} раза за месяц без единой претензии — пора делать самой каждый день (отправки наружу это не касается)`)) made += 1;
+    }
+    if (made) this.decide('routine', 'fire', null, null, `разведка: ${made} новых предложений ждут твоего решения`);
+    return made;
+  }
+
+  routines(): { id: number; agent: string; title: string }[] {
+    return this.db.prepare('SELECT r.id, a.name AS agent, r.title FROM agent_routines r JOIN agents a ON a.id = r.agent_id WHERE r.on_ = 1 ORDER BY r.id').all() as { id: number; agent: string; title: string }[];
+  }
+
+  routineOff(id: number): void {
+    this.db.prepare('UPDATE agent_routines SET on_ = 0 WHERE id = ?').run(id);
+    this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+  }
+
+  proposals(): AgentProposal[] {
+    const rows = this.db
+      .prepare(
+        "SELECT p.id, p.title, p.why, p.brief, p.agent_id AS agentId, p.created_at AS at, a.name AS agent, a.slug, a.role, a.goal FROM agent_proposals p JOIN agents a ON a.id = p.agent_id WHERE p.status = 'proposed' ORDER BY p.id DESC LIMIT 30",
+      )
+      .all() as { id: number; title: string; why: string; brief: string; agentId: number; at: string; agent: string; slug: string; role: string; goal: string }[];
+    return rows.map((r) => {
+      const stock = ROSTER.find((x) => x.slug === r.slug);
+      const me = stock?.plain ?? r.role;
+      const isRoutine = r.title.startsWith('Сделать рутиной: ');
+      const real = r.title.replace(/^(Сделать рутиной|Ещё раз|Развить): /, '');
+      const last = this.db.prepare("SELECT result, updated_at FROM agent_tasks WHERE agent_id = ? AND status IN ('done', 'waiting') AND result <> '' AND (title = ? OR title LIKE ?) ORDER BY id DESC LIMIT 1").get(r.agentId, real, `${real}%`) as { result: string; updated_at: string } | undefined;
+      const intent = isRoutine
+        ? `Предлагаю делать «${real}» самостоятельно каждый день, без твоей команды. Причина: ${r.why}.`
+        : r.title.startsWith('Ещё раз: ')
+          ? `Предлагаю повторить «${real}»: ${r.why}.`
+          : r.title.startsWith('Развить: ')
+            ? `Предлагаю сделать следующий шаг после «${real}»: ${r.why}.`
+            : `Предлагаю: ${r.title}. Причина: ${r.why}.`;
+      const outcome = isRoutine
+        ? 'Если «да»: задача будет ставиться сама каждый день (раз в сутки, пока включён автозапуск), её можно выключить крестиком в списке рутин. Если «нет»: предложение исчезнет и повторно не придёт.'
+        : 'Если «да»: задача встанет в очередь и сделается. Если «нет»: больше не предложу.';
+      const what = `Что я делаю: ${me}
+
+${intent}
+
+${outcome}`;
+      const detail = [
+        `Агент: ${r.agent}`,
+        `Роль: ${r.role}`,
+        `Цель: ${r.goal}`,
+        `Что именно сделает (бриф): ${r.brief || '—'}`,
+        last ? `Последний результат этого дела (${last.updated_at.slice(0, 10)}):\n${last.result.slice(0, 1200)}` : 'Раньше это дело ещё не давало результата.',
+      ].join('\n\n');
+      return { id: r.id, title: r.title, why: r.why, at: r.at, agent: r.agent, what, detail };
+    });
+  }
+
+  proposalAct(id: number, approve: boolean): AgentTask | null {
+    const row = this.db.prepare("SELECT agent_id AS agentId, title, brief FROM agent_proposals WHERE id = ? AND status = 'proposed'").get(id) as { agentId: number; title: string; brief: string } | undefined;
+    if (!row) throw new DeskError('NOT_FOUND', 'предложение уже разобрано');
+    this.db.prepare('UPDATE agent_proposals SET status = ? WHERE id = ?').run(approve ? 'approved' : 'dismissed', id);
+    if (approve && row.title.startsWith('Сделать рутиной: ')) {
+      const real = row.title.slice('Сделать рутиной: '.length);
+      this.db.prepare('INSERT OR IGNORE INTO agent_routines (agent_id, title, brief, every, created_at) VALUES (?, ?, ?, ?, ?)').run(row.agentId, real, row.brief, 'daily', nowIso(this.deps.clock));
+      this.decide('routine', 'fire', row.agentId, null, `«${real}» теперь ежедневная рутина`);
+      this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+      return null;
+    }
+    return approve ? this.createTask(row.agentId, row.title, row.brief) : null;
+  }
+
+  /** Which engine the agent likes best (0 = the usual order). The rest stay as fallback. */
+  setPrefer(id: number, slot: number): AgentInfo {
+    this.agent(id);
+    this.db.prepare('UPDATE agents SET prefer_slot = ? WHERE id = ?').run(slot, id);
+    this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+    return this.agent(id);
+  }
+
+  /** Edits an agent's goal and rules by hand (or restores the built-in text). Takes effect on its next run, no restart. */
+  tune(id: number, goal: string, rules: string, reset: boolean): AgentInfo {
+    const agent = this.agent(id);
+    const stock = ROSTER.find((r) => r.slug === agent.slug);
+    if (reset || !stock) {
+      this.db.prepare('DELETE FROM agent_overrides WHERE slug = ?').run(agent.slug);
+      if (stock) this.db.prepare('UPDATE agents SET goal = ?, rules = ? WHERE id = ?').run(stock.goal, stock.rules, id);
+    } else {
+      this.db.prepare('INSERT INTO agent_overrides (slug, goal, rules) VALUES (?, ?, ?) ON CONFLICT(slug) DO UPDATE SET goal = excluded.goal, rules = excluded.rules').run(agent.slug, goal, rules);
+      this.db.prepare('UPDATE agents SET goal = ?, rules = ? WHERE id = ?').run(goal, rules, id);
+    }
+    this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+    return this.agent(id);
+  }
+
+  /** The day's leash: how many tasks the office may start by itself in a local day (a restart does not reset it). */
+  leash(): { used: number; cap: number } {
+    const day = toDayKey(this.deps.clock.now());
+    const used = this.meta('beats_day') === day ? Number(this.meta('beats_used') ?? '0') || 0 : 0;
+    const cap = Math.max(0, Number(this.meta('beats_cap') ?? '') || 60);
+    return { used, cap };
+  }
+
+  /** Spends one start from the leash; false when the day's allowance is gone. */
+  takeBeat(): boolean {
+    const { used, cap } = this.leash();
+    if (used >= cap) return false;
+    this.setMeta('beats_day', toDayKey(this.deps.clock.now()));
+    this.setMeta('beats_used', String(used + 1));
+    return true;
+  }
+
+  /** How many different agents may work at the same moment. */
+  parallel(): number {
+    return Math.min(8, Math.max(1, Number(this.meta('parallel') ?? '') || 4));
   }
 
   meta(key: string): string | null {
@@ -544,6 +757,36 @@ export class AgentsService {
     const want = norm(title);
     const hit = rows.find((r) => norm(r.title) === want);
     return hit ? toTask(hit) : null;
+  }
+
+  /** A real result of the world adds (or takes) experience; one reward per event key. */
+  addXp(agentId: number, delta: number, reason: string, key: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO agent_xp (agent_id, delta, reason, ekey, at) VALUES (?, ?, ?, ?, ?)').run(agentId, delta, reason, key, nowIso(this.deps.clock));
+  }
+
+  /** The owner opens a layer by hand (null takes the permit back); what was earned stays. */
+  setGrant(agentId: number, layer: number | null): AgentInfo {
+    this.agent(agentId);
+    if (layer === null) this.db.prepare('DELETE FROM agent_grants WHERE agent_id = ?').run(agentId);
+    else this.db.prepare('INSERT INTO agent_grants (agent_id, layer, at) VALUES (?, ?, ?) ON CONFLICT(agent_id) DO UPDATE SET layer = excluded.layer, at = excluded.at').run(agentId, layer, nowIso(this.deps.clock));
+    return this.agent(agentId);
+  }
+
+  /** How many times the office has started this agent by itself today. */
+  runsToday(agentId: number): number {
+    const day = toDayKey(this.deps.clock.now());
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM agent_decisions WHERE agent_id = ? AND kind = 'fire' AND substr(at, 1, 10) = ?").get(agentId, day) as { n: number }).n;
+  }
+
+  /** Cancels a task that is not running: it disappears from the board (its events go with it); the conveyor it belonged to stops. */
+  removeTask(id: number): { removed: boolean } {
+    const current = this.task(id);
+    if (current.status === 'running') throw new DeskError('CONFLICT', 'задача сейчас в работе: дождись конца');
+    const run = this.db.prepare('SELECT run_id FROM agent_tasks WHERE id = ?').get(id) as { run_id: number | null } | undefined;
+    this.db.prepare('DELETE FROM agent_tasks WHERE id = ?').run(id);
+    if (run?.run_id) this.db.prepare("UPDATE agent_runs SET status = 'failed', updated_at = ? WHERE id = ? AND status = 'running'").run(nowIso(this.deps.clock), run.run_id);
+    this.deps.activity.add('agents', 'task.cancel', { title: current.title }, id);
+    return { removed: true };
   }
 
   setTask(id: number, status: AgentTaskStatus, result?: string): AgentTask {

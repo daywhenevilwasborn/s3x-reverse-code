@@ -7,7 +7,7 @@ import { citableIds, finalizeAnswer, parseToolArguments, truncateToolResult } fr
 import { buildSystemPrompt, RULES_HEADING, type PersonaStore } from './persona';
 import { LLIVEL_PERSONA } from './persona-llivel';
 import type { ChatMessage, ChatProvider, ToolCall } from './provider';
-import { splitHistory, type Summarizer } from './summarize';
+import { extractiveSummarizer, FOLD_EVERY, splitHistory, type Summarizer } from './summarize';
 import type { ToolContext } from './tool-types';
 import { moduleTools, PROPOSE_ACTION, proposeActionSpec, ProposeArgsSchema, toolSpec } from './tools';
 
@@ -70,7 +70,12 @@ export async function askAssistant<Entry extends { id: number; role: 'user' | 'a
   if (lastOlder) {
     const existing = store.summary(conversation);
     if (existing && existing.uptoId >= lastOlder.id) summary = existing.summary;
-    else {
+    else if (existing && summarizer.costly && older.filter((e) => e.id > existing.uptoId).length < FOLD_EVERY) {
+      // a paid fold is made in batches: until then the messages that just left the window are bridged by the free digest
+      const gap = await extractiveSummarizer.summarize(older.filter((e) => e.id > existing.uptoId).map((e) => ({ role: e.role, content: e.content })), null);
+      summary = `${existing.summary}
+${gap}`.slice(-2400);
+    } else {
       summary = await summarizer.summarize(
         older.map((e) => ({ role: e.role, content: e.content })),
         existing?.summary ?? null,
@@ -83,7 +88,10 @@ export async function askAssistant<Entry extends { id: number; role: 'user' | 'a
   const messages: ChatMessage[] = [
     {
       role: 'system',
-      content: buildSystemPrompt(voiceText(settings.voice, persona.read().text), { today, weekday: weekdayIndex(today), time: toTimeOfDay(now), tools: specs.map((s) => s.name), summary, focus: context ? `${context.screen}${context.id ? ` #${context.id}` : ''}` : null }),
+      content:
+        buildSystemPrompt(voiceText(settings.voice, persona.read().text), { today, weekday: weekdayIndex(today), time: toTimeOfDay(now), tools: specs.map((s) => s.name), summary, focus: context ? `${context.screen}${context.id ? ` #${context.id}` : ''}` : null }) +
+        // the interface is in Polish (e.g. for a demo): the answer follows it
+        (ctx.settings.get().app.uiLanguage === 'pl' ? '\n\nJĘZYK: odpowiadaj po polsku, nawet jeśli dane w bazie są po rosyjsku (tytuły zadań możesz streścić po polsku).' : ''),
     },
     ...recent.map((e) => ({ role: e.role, content: e.content })),
     { role: 'user', content: text },

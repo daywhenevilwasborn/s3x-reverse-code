@@ -26,6 +26,8 @@ export interface AgentInfo {
   files: string[];
   /** true = anything it makes leaves the building, so a human signs it off first */
   outbound: boolean;
+  /** the engine slot this agent prefers (0 = the usual order) */
+  preferSlot: number;
   open: number;
   waiting: number;
   running: number;
@@ -34,6 +36,10 @@ export interface AgentInfo {
   /** finished tasks / failed tasks: the raw material of the level */
   done: number;
   failed: number;
+  /** experience from real results of the world (replies, deals), on top of the finished tasks */
+  bonus: number;
+  /** the layer the owner opened by hand (0–5), or null */
+  grant: number | null;
 }
 
 export interface AgentTask {
@@ -109,6 +115,47 @@ export interface AgentEvent {
   at: string;
 }
 
+/** One line of the ledger of the office's own decisions: what it started, skipped or put off, and why. */
+export interface AgentDecision {
+  id: number;
+  at: string;
+  source: 'routine' | 'autorun' | 'leash' | 'plan';
+  kind: 'fire' | 'skip' | 'defer';
+  agent: string;
+  taskId: number | null;
+  reason: string;
+}
+
+/** An idea the office staged by itself, with the reason; it waits for a «да». */
+export type { MailboxInfo, OutboxItem } from './outbox-types';
+import type { MailboxInfo, OutboxItem } from './outbox-types';
+
+export const MailboxSaveSchema = z.object({
+  region: z.enum(['us', 'pl']),
+  preset: z.string().max(20).optional(),
+  host: z.string().max(200),
+  port: z.number().int().min(1).max(65535),
+  secure: z.boolean(),
+  user: z.string().max(200),
+  fromName: z.string().max(80),
+  fromEmail: z.string().max(200),
+  perDay: z.number().int().min(0).max(100),
+  enabled: z.boolean(),
+  password: z.string().max(500).optional(),
+});
+
+export interface AgentProposal {
+  id: number;
+  agent: string;
+  title: string;
+  why: string;
+  at: string;
+  /** the agent explains itself: what it does, why it proposes this, what happens on «да» and on «нет» */
+  what: string;
+  /** «подробнее»: the brief it would work from and the last result of the same job */
+  detail: string;
+}
+
 export interface AgentDetail {
   agent: AgentInfo;
   tasks: AgentTask[];
@@ -124,6 +171,18 @@ export const agentsContract = defineContract('agents', {
   taskCreate: mutation(
     z.object({ agentId: zId, title: z.string().trim().min(1).max(200), brief: z.string().max(10_000).prefault('') }),
   ).returns<AgentTask>(),
+  mailboxes: query(NoInput).returns<MailboxInfo[]>(),
+  mailboxSave: mutation(MailboxSaveSchema).returns<MailboxInfo[]>(),
+  mailboxClearPassword: mutation(z.object({ region: z.enum(['us', 'pl']) })).returns<MailboxInfo[]>(),
+  mailboxVerify: mutation(z.object({ region: z.enum(['us', 'pl']) })).returns<MailboxInfo[]>(),
+  mailboxTest: mutation(z.object({ region: z.enum(['us', 'pl']), to: z.string().min(5).max(200) })).returns<{ ok: true }>(),
+  mailboxAuto: mutation(z.object({ region: z.enum(['us', 'pl']), on: z.boolean() })).returns<MailboxInfo[]>(),
+  outbox: query(NoInput).returns<OutboxItem[]>(),
+  outboxSend: mutation(z.object({ id: zId })).returns<OutboxItem[]>(),
+  outboxSkip: mutation(z.object({ id: zId })).returns<OutboxItem[]>(),
+  outboxRelease: mutation(z.object({ id: zId })).returns<OutboxItem[]>(),
+  layerGrant: mutation(z.object({ id: zId, layer: z.number().int().min(0).max(5).nullable() })).returns<AgentInfo>(),
+  taskRemove: mutation(z.object({ id: zId })).returns<{ removed: boolean }>(),
   taskSet: mutation(z.object({ id: zId, status: z.enum(TASK_STATUSES), result: z.string().max(50_000).optional() })).returns<AgentTask>(),
   feedbackAdd: mutation(
     z.object({ agentId: zId, taskId: zId.optional(), verdict: z.enum(['good', 'bad']), note: z.string().trim().min(1).max(2_000) }),
@@ -164,6 +223,17 @@ export const agentsContract = defineContract('agents', {
   pauseSet: mutation(z.object({ paused: z.boolean() })).returns<{ paused: boolean }>(),
   autorun: query(NoInput).returns<{ on: boolean }>(),
   autorunSet: mutation(z.object({ on: z.boolean() })).returns<{ on: boolean }>(),
+  /** The ledger of the office's own decisions, newest first, and the day's leash (starts allowed per day, how many agents at once). */
+  decisions: query(z.object({ limit: z.number().int().min(1).max(200).prefault(40) }).prefault({})).returns<AgentDecision[]>(),
+  /** Hand-edit an agent's goal and rules (hot: used from its next run); reset restores the built-in text. */
+  agentTune: mutation(z.object({ id: zId, goal: z.string().max(1000).prefault(''), rules: z.string().max(2000).prefault(''), reset: z.boolean().prefault(false) })).returns<AgentInfo>(),
+  agentPrefer: mutation(z.object({ id: zId, slot: z.number().int().min(0).max(6) })).returns<AgentInfo>(),
+  proposals: query(NoInput).returns<AgentProposal[]>(),
+  routines: query(NoInput).returns<{ id: number; agent: string; title: string }[]>(),
+  routineOff: mutation(z.object({ id: zId })).returns<{ ok: true }>(),
+  proposalAct: mutation(z.object({ id: zId, approve: z.boolean() })).returns<{ ok: true }>(),
+  leash: query(NoInput).returns<{ used: number; cap: number; parallel: number }>(),
+  leashSet: mutation(z.object({ cap: z.number().int().min(0).max(1000).optional(), parallel: z.number().int().min(1).max(8).optional() })).returns<{ used: number; cap: number; parallel: number }>(),
   /** The prompt to hand to Claude Code for this agent: role, rules, what it was told before, then the task. */
   brief: query(z.object({ agentId: zId, taskId: zId.optional() })).returns<string>(),
 });

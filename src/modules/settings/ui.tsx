@@ -249,6 +249,9 @@ function AppSection() {
   return (
     <>
       <div className="stack">
+        <Field label="Язык интерфейса · Język interfejsu">
+          <Select value={v.uiLanguage} options={[{ value: 'ru', label: 'Русский' }, { value: 'pl', label: 'Polski' }]} onChange={(x) => s.set('uiLanguage', x as 'ru' | 'pl')} />
+        </Field>
         <Toggle checked={v.closeToTray} onChange={(x) => s.set('closeToTray', x)} label={ru.settings.app.closeToTray} />
         <Toggle checked={v.startHidden} onChange={(x) => s.set('startHidden', x)} label={ru.settings.app.startHidden} />
         <Toggle checked={v.autostart} onChange={(x) => s.set('autostart', x)} label={ru.settings.app.autostart} />

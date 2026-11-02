@@ -15,6 +15,7 @@ export const playbookText = (name: string): string | null => SECTIONS.get(name) 
 
 /** When a playbook is relevant to the words of a task. */
 const TRIGGERS: Record<string, RegExp> = {
+  'business-brief': /сайт|лендинг|страниц|демо|оферт|клиент|собра|макет/i,
   verification: /готов|провер|тест|аудит|сводк/i,
   'cold-email': /письм|лид|оферт|рассыл/i,
   'seo-audit': /seo|сайт|демо|качеств|индекс/i,

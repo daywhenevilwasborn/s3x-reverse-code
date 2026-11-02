@@ -15,6 +15,7 @@ import { OfficeProvider } from './office-provider';
 import { AgentRunner } from './runner';
 import { AgentsService } from './service';
 import { sharedVoice, stopSharedVoice, VoiceService } from './voice';
+import { OutboxService } from './outbox';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
@@ -28,6 +29,8 @@ const reader = (ctx: AppContext) => (rel: string): string | null => {
     return null;
   }
 };
+
+export const outboxService = perContext((ctx: AppContext) => new OutboxService(ctx, agentsService(ctx)));
 
 export const voiceService = perContext((ctx: AppContext) => new VoiceService(ctx, agentsService(ctx), undefined, sharedVoice(ctx.log)));
 
@@ -59,7 +62,38 @@ export default defineModule({
         tasks: ({ status }) => svc.tasks(status),
         taskCreate: ({ agentId, title, brief }) => svc.createTask(agentId, title, brief),
         taskSet: ({ id, status, result }) => svc.setTask(id, status, result),
+        taskRemove: ({ id }) => svc.removeTask(id),
+        layerGrant: ({ id, layer }) => svc.setGrant(id, layer),
+        mailboxes: () => outboxService(ctx).mailboxes(),
+        mailboxSave: (input) => outboxService(ctx).saveMailbox(input),
+        mailboxClearPassword: ({ region }) => outboxService(ctx).clearPassword(region),
+        mailboxVerify: ({ region }) => outboxService(ctx).verify(region),
+        mailboxTest: ({ region, to }) => outboxService(ctx).testSend(region, to),
+        mailboxAuto: ({ region, on }) => outboxService(ctx).setAuto(region, on),
+        outbox: () => outboxService(ctx).items(),
+        outboxSend: ({ id }) => outboxService(ctx).send(id, true),
+        outboxSkip: ({ id }) => outboxService(ctx).skip(id),
+        outboxRelease: ({ id }) => outboxService(ctx).release(id),
         feedbackAdd: ({ agentId, taskId, verdict, note }) => svc.addFeedback(agentId, taskId, verdict, note),
+        decisions: ({ limit }) => svc.decisions(limit),
+        agentTune: ({ id, goal, rules, reset }) => svc.tune(id, goal, rules, reset),
+        agentPrefer: ({ id, slot }) => svc.setPrefer(id, slot),
+        proposals: () => svc.proposals(),
+        routines: () => svc.routines(),
+        routineOff: ({ id }) => {
+          svc.routineOff(id);
+          return { ok: true as const };
+        },
+        proposalAct: ({ id, approve }) => {
+          svc.proposalAct(id, approve);
+          return { ok: true as const };
+        },
+        leash: () => ({ ...svc.leash(), parallel: svc.parallel() }),
+        leashSet: ({ cap, parallel }) => {
+          if (cap !== undefined) svc.setMeta('beats_cap', String(cap));
+          if (parallel !== undefined) svc.setMeta('parallel', String(parallel));
+          return { ...svc.leash(), parallel: svc.parallel() };
+        },
         brief: ({ agentId, taskId }) => svc.brief(agentId, taskId, reader(ctx)),
         engines,
         engineSave: ({ apiKey, ...engine }) => {
@@ -195,11 +229,12 @@ export default defineModule({
   tick: (ctx) => {
     const svc = agentsService(ctx);
     svc.dailyRoutines();
+    void outboxService(ctx).tick().catch((error: unknown) => ctx.log.warn('agents: autosend failed', error));
     if (svc.meta('autorun') !== '1') return;
     // up to a few tasks in a row: a conveyor then runs through at once instead of one stage per minute
     void (async () => {
       const runner = agentRunner(ctx);
-      for (let i = 0; i < 4; i += 1) if (!(await runner.runNext())) break;
+      for (let i = 0; i < 6; i += 1) if ((await runner.runWave()) === 0) break;
     })().catch((error: unknown) => ctx.log.warn('agents: autorun failed', error));
   },
 });

@@ -197,12 +197,21 @@
   color: var(--dim);
 }
 .engines {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(440px, 1fr));
   gap: 10px;
-  padding: 0 16px 16px;
-  max-width: 720px;
+  padding: 0 16px 96px;
+  align-content: start;
   overflow: auto;
+}
+.engines__wide {
+  grid-column: 1 / -1;
+}
+.engines > section,
+.engines > div:not(.engines__wide) {
+  border: 1px solid var(--hair);
+  background: var(--panel);
+  padding: 4px 12px 10px;
 }
 
 .office__map {
@@ -951,3 +960,155 @@
 .hudspec b { color: var(--muted); font-weight: 500; }
 .hudspec--tl { top: 26px; left: 30px; }
 .hudspec--tr { top: 26px; right: 30px; text-align: right; }
+
+.leash { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.leash .meter__bar { flex: 1; min-width: 80px; max-width: 220px; }
+
+.office__side {
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(6px);
+  padding: 10px;
+  border: 1px solid var(--hair);
+}
+
+/* scout panel: framed, so it reads as a block and not as loose text */
+.scoutbox {
+  margin: 0 16px 12px;
+  border: 1px solid var(--hair);
+  background: var(--panel);
+  padding: 4px 14px 10px;
+}
+.scoutbox .panel__head {
+  padding-top: 8px;
+}
+.scoutbox .scout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-top: 1px solid var(--hair-faint, var(--hair));
+}
+.scoutbox .scout:first-of-type {
+  border-top: 0;
+}
+.scoutbox .scout .dim {
+  font-size: 12px;
+}
+.scoutbox .routines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 6px;
+}
+.taskcard__move {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--hair);
+}
+.block__text {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.scoutbox .scout--card {
+  align-items: flex-start;
+}
+.scout__body {
+  min-width: 0;
+  flex: 1;
+}
+.scout__what {
+  margin-top: 4px;
+  white-space: pre-line;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.scout__detail {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-left: 1px solid var(--hair);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: 400 11.5px var(--font-mono);
+  color: var(--dim);
+  max-height: 280px;
+  overflow: auto;
+}
+
+/* the floating orb sits in the lower right corner: leave room so the last rows are never under it */
+.wallwrap,
+.pipes {
+  padding-bottom: 96px;
+}
+
+/* mail tab */
+.mailtab {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 16px 96px;
+  overflow: auto;
+}
+.mailtab > section,
+.mailtab__boxes > section {
+  border: 1px solid var(--hair);
+  background: var(--panel);
+  padding: 4px 14px 12px;
+}
+.mailtab__boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 12px;
+}
+.mailgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.outrow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--hair);
+}
+.outrow:first-of-type {
+  border-top: 0;
+}
+.outrow__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.outrow__body {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  border-left: 1px solid var(--hair);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: 400 12px var(--font-mono);
+  color: var(--muted);
+  max-height: 320px;
+  overflow: auto;
+}
+
+.layerbox {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.layerbox__text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}

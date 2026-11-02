@@ -3,6 +3,7 @@ import path from 'node:path';
 import { truncate } from '@shared/text';
 import { RULE_BY_ID } from '../quality/rules';
 import type { AppContext } from '@main/core/context';
+import { demoForNiche, lintDraft, splitDrafts } from './letter-style';
 import { leadsService } from '../leads/main';
 import { vaultService } from '../notes/main';
 import type { AgentsService } from './service';
@@ -272,42 +273,184 @@ function morningSummary(c: Ctx): Recipe {
   return { ask: null, evidence: lines.join('\n'), final: `**Сводка офиса**\n\n${lines.join('\n')}\n\n${engines}` };
 }
 
-/** Next three leads within today's limits, with the letter REVERSE already composes for each: the model only checks and sharpens. Nothing is marked as sent. */
-function lettersBatch(c: Ctx): Recipe {
+/** Where the lead's address leads over plain http, when that is another domain (the business may have moved or renamed itself). */
+async function redirectsElsewhere(rawUrl: string): Promise<string | null> {
+  try {
+    const start = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`);
+    const bare = (h: string): string => h.replace(/^www\./, '').toLowerCase();
+    let current = new URL(`http://${start.hostname}/`);
+    for (let hop = 0; hop < 4; hop += 1) {
+      const res = await fetch(current, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
+      const loc = res.headers.get('location');
+      if (res.status < 300 || res.status >= 400 || !loc) break;
+      current = new URL(loc, current);
+      if (bare(current.hostname) !== bare(start.hostname)) return current.hostname;
+    }
+  } catch {
+    /* an unreachable site is already reported by the site check */
+  }
+  return null;
+}
+
+const INVITES_OFFERS = /приглаша|wsp[oó]łprac|zapraszam|zapraszamy|po ofert|oferty|dm po|napisz do|zaproszen|do kontaktu|partner/i;
+
+/**
+ * The next three leads of ONE language (en = USA, pl = Poland) within today's limits. For each: the site is looked at by code (the same check as the
+ * «Проверить сайты» button), the letter REVERSE composes from the template is attached, and the model writes the final draft. Nothing is marked as sent.
+ * Poland: only leads whose notes show they invite offers; the rest are listed as skipped.
+ */
+/**
+ * Leads that already have a draft from the last 7 days (waiting for «да» or done): a lead is marked as sent only when the
+ * person sends, so without this every run would write to the same first lead of the queue again.
+ */
+export function recentlyDrafted(tasks: { agentName: string; status: string; result: string; updatedAt: string }[], now: Date, days = 7): Set<number> {
+  const since = now.getTime() - days * 86_400_000;
+  const ids = new Set<number>();
+  for (const t of tasks) {
+    if (!/Автор писем/.test(t.agentName) || !['waiting', 'done'].includes(t.status)) continue;
+    if (Date.parse(t.updatedAt) < since) continue;
+    for (const m of t.result.matchAll(/Лид #(\d+)/g)) ids.add(Number(m[1]));
+  }
+  return ids;
+}
+
+async function lettersBatch(c: Ctx, lang: 'en' | 'pl'): Promise<Recipe> {
   const leads = leadsService(c.ctx);
-  const skip: number[] = [];
+  const drafted = recentlyDrafted(c.svc.tasks(), new Date());
+  const skip: number[] = [...drafted];
+  if (drafted.size) c.emit('tool', `пропускаю лидов с черновиком за 7 дней: ${[...drafted].map((id) => `#${id}`).join(', ')}`);
   const blocks: string[] = [];
+  const skipped: string[] = [];
   let state = 'ok';
-  for (let i = 0; i < 3; i += 1) {
+  for (let guard = 0; guard < 80 && blocks.length < 3; guard += 1) {
     const next = leads.next(skip);
     state = next.status;
     if (next.status !== 'ok' || !next.lead || !next.compose) break;
     skip.push(next.lead.id);
     const l = next.lead;
+    if (l.language !== lang) continue;
+    if (lang === 'pl' && !INVITES_OFFERS.test(`${l.notes} ${l.url}`)) {
+      skipped.push(`${l.name}: нет приглашения предложений, пропускаю`);
+      continue;
+    }
     const m = next.compose;
-    c.emit('tool', `следующий лид: ${l.name} (${l.channel})`);
+    c.emit('tool', `следующий лид (${lang}): ${l.name} (${l.channel})`);
+    let site = 'у лида нет своего сайта (пусто или только соцсеть): причина обращения «нет своего сайта»';
+    if (leads.hasOwnSite(l)) {
+      try {
+        const r = await leads.analyzeSite(l.id);
+        site = `проверка сайта ${l.url}: проблемы [${r.problems.join(', ') || 'не найдено'}]${r.builder ? `; сборщик ${r.builder}` : ''}${r.year ? `; © ${r.year}` : ''}; находка: ${r.finding || 'явной проблемы нет, не выдумывай'}`;
+        c.emit('tool', `сайт ${l.name}: ${r.problems.join(', ') || 'без проблем'}`);
+        const moved = await redirectsElsewhere(l.url);
+        if (moved) {
+          site += `; ⚠ адрес перекидывает на ДРУГОЙ домен ${moved}: возможно, бизнес сменил название или переехал. Письмо не пиши, верни строку «⚠ проверить: сайт ведёт на ${moved}»`;
+          c.emit('tool', `сайт ${l.name} ведёт на другой домен: ${moved}`);
+        }
+      } catch (e) {
+        site = `сайт проверить не удалось (${e instanceof Error ? e.message : String(e)}): не выдумывай проблем`;
+      }
+    }
     blocks.push(
       [
         `## Лид #${l.id}: ${l.name}`,
         `канал: ${l.channel}; город: ${l.city || '—'}; ниша: ${l.niche || '—'}; язык: ${l.language}; сайт/ссылка: ${l.url || '—'}; контакт: ${l.contact || '—'}`,
-        l.notes ? `заметки: ${truncate(l.notes, 400)}` : 'заметок нет',
-        `вид отправки: ${m.kind}${m.followUpNumber ? ` №${m.followUpNumber}` : ''}; шаблон: ${m.templates.find((t) => t.id === m.templateId)?.name ?? '—'}`,
+        l.notes ? `заметки: ${truncate(l.notes, 500)}` : 'заметок нет',
+        site,
+        lang === 'pl' ? `демо для ниши: ${demoForNiche(`${l.niche} ${l.name}`)}` : '',
+        m.templates.length ? `шаблон REVERSE (основа, можно улучшать): ${m.templates.find((t) => t.id === m.templateId)?.name ?? '—'}` : '',
         m.missing.length ? `НЕ ЗАПОЛНЕНО в шаблоне: ${m.missing.join(', ')}` : '',
-        m.unknown.length ? `неизвестные метки: ${m.unknown.join(', ')}` : '',
-        m.subject ? `Тема: ${m.subject}` : '',
-        `Текст:\n${m.text}`,
+        m.subject ? `Тема шаблона: ${m.subject}` : '',
+        m.text ? `Текст шаблона:\n${m.text}` : '',
       ]
         .filter(Boolean)
         .join('\n'),
     );
   }
+  const region = lang === 'en' ? 'США' : 'Польши';
   if (blocks.length === 0) {
-    const why = state === 'limit' ? 'дневной лимит отправок исчерпан' : state === 'empty' ? 'в очереди нет лидов' : 'лиды не выбраны';
-    return { ask: null, evidence: why, final: `**Письма лидов**\n\nСегодня писем не готовлю: ${why}.` };
+    const why = state === 'limit' ? 'дневной лимит отправок исчерпан' : state === 'empty' ? 'в очереди нет подходящих лидов' : 'лиды не выбраны';
+    const extra = skipped.length ? `\n\nПропущено:\n${skipped.map((x) => `- ${x}`).join('\n')}` : '';
+    return { ask: null, evidence: why, final: `**Письма ${region}**\n\nСегодня писем не готовлю: ${why}.${extra}` };
   }
+  const tail = skipped.length ? `\n\nПропущено без письма:\n${skipped.map((x) => `- ${x}`).join('\n')}` : '';
+  const ask =
+    lang === 'en'
+      ? 'Выше лиды США с проверкой их сайтов. Для КАЖДОГО лида напиши готовый черновик на английском СТРОГО по стилю США из своих правил (коротко, без цен, без ссылок на демо, без комплиментов, подвал в e-mail). Причина письма только из «проверки сайта». Шаблон REVERSE ниже только справочный: его цены и демо в первое письмо НЕ переноси. Если у лида нет e-mail для письма, так и напиши. Если проверка показала, что сайт перекидывает на другой домен или в заметках есть признак смены названия, добавь «⚠ проверить: возможно, бизнес сменил название/домен» и письмо не пиши. Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».'
+      : 'Выше лиды Польши, которые сами приглашают предложения, с проверкой их сайтов и строкой «демо для ниши». Для КАЖДОГО напиши черновик по-польски СТРОГО по стилю Польши из своих правил (Dzień dobry!, одна причина, одно демо из строки «демо для ниши», цена одной строкой, подпись, без американского подвала, глаголы без рода). Оценку в Google называй только если она есть в заметках. Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».';
+  return { ask, evidence: blocks.join('\n\n') + tail };
+}
+
+/** Agents the headquarters never plans for: itself, the eye, and the ones that only look after the office. */
+const NOT_PLANNED = new Set(['llivel', 'eye', 'dispatcher', 'auditor', 'dogfood', 'janitor', 'ledger']);
+
+export interface PlanStep {
+  agent: string;
+  title: string;
+  brief: string;
+}
+
+/**
+ * The plan the headquarters wrote, taken from the first ```json block (or the first [...] in the text). Unknown agents and
+ * empty steps are dropped, at most 6 stages, and an agent that sends things outside may only be the LAST stage, so that
+ * nothing after it acts on an unapproved draft.
+ */
+export function parsePlan(answer: string, known: Set<string>, outbound: Set<string> = new Set()): { steps: PlanStep[]; dropped: string[] } {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(answer)?.[1];
+  const bare = /\[[\s\S]*\]/.exec(answer)?.[0];
+  const dropped: string[] = [];
+  let raw: unknown = null;
+  for (const text of [fenced, bare]) {
+    if (!text) continue;
+    try {
+      raw = JSON.parse(text);
+      break;
+    } catch {
+      /* try the next shape */
+    }
+  }
+  const list = Array.isArray(raw) ? raw : raw && typeof raw === 'object' && Array.isArray((raw as { steps?: unknown }).steps) ? (raw as { steps: unknown[] }).steps : [];
+  const steps: PlanStep[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const agent = String(o['agent'] ?? '').trim().toLowerCase();
+    const title = String(o['title'] ?? '').trim().slice(0, 200);
+    const brief = String(o['brief'] ?? '').trim().slice(0, 2000);
+    if (!known.has(agent) || NOT_PLANNED.has(agent)) {
+      dropped.push(agent || '(без агента)');
+      continue;
+    }
+    if (!title) continue;
+    steps.push({ agent, title, brief });
+    if (steps.length >= 6) break;
+  }
+  const firstOut = steps.findIndex((s) => outbound.has(s.agent));
+  if (firstOut >= 0 && firstOut < steps.length - 1) {
+    for (const s of steps.splice(firstOut + 1)) dropped.push(`${s.agent} (после черновика, который ждёт «да»)`);
+  }
+  return { steps, dropped };
+}
+
+/** The headquarters («Штаб», after the Ultron manager of the StarNet video): a goal → a plan of stages for the office's agents. */
+function goalPlan(c: Ctx): Recipe {
+  const team = c.svc
+    .overview()
+    .filter((a) => !NOT_PLANNED.has(a.slug))
+    .map((a) => `- ${a.slug} — ${a.name}: ${truncate(a.role, 150)}${a.outbound ? ' (готовит то, что уходит наружу: ждёт «да»)' : ''}`)
+    .join('\n');
+  c.emit('tool', 'Штаб: собираю план по цели');
   return {
-    ask: 'Выше черновики писем, которые REVERSE собрал из шаблонов для следующих лидов. Для КАЖДОГО лида: 1) одной строкой проверь: подставлены ли данные, нет ли пустых меток, подходит ли язык и тон канала; 2) дай улучшенную версию (тема + текст), добавь одну конкретную причину обращения ТОЛЬКО из данных лида (ниша, город, заметки, ссылка). Ничего не выдумывай про их бизнес: если данных нет, оставь общий текст. Одно письмо, без напоминаний. Подпись, подвал, цены, условия и ссылки из шаблона оставь дословно, ничего не добавляй от себя о нас (кто мы, где работали, что делали): таких данных у тебя нет. Метки вроде [Your Name] не изобретай: если подпись в шаблоне есть, оставь её как есть. Отправку не выполняй: это черновики для подтверждения.',
-    evidence: blocks.join('\n\n'),
+    ask: [
+      'Ты Штаб офиса. Разложи цель на 2–6 последовательных стадий для агентов из списка «КОМАНДА». Каждая стадия получает результат предыдущей.',
+      'Бери только тех, кто реально нужен; не добавляй проверки ради проверок. Если нужны факты из интернета, первой ставь researcher или scout. Агент, чей результат уходит наружу, может быть только последней стадией.',
+      'Итог по цели офис добавит сам, его в план не включай.',
+      'Ответ: сначала 2–4 строки по-русски «как будем достигать цели», затем ОДИН блок ```json со списком объектов {"agent": "slug", "title": "что сделать", "brief": "конкретно: вход, что сдать, критерий готовности"}.',
+    ].join('\n'),
+    evidence: `ЦЕЛЬ: ${c.taskTitle.replace(/^цель[:\s]*/i, '')}
+${c.taskBrief}
+
+КОМАНДА:
+${team}`,
   };
 }
 
@@ -332,7 +475,7 @@ function referenceInventory(c: Ctx): Recipe {
   };
 }
 
-const BRAND_TERMS = ['S.3.X', 'S3X', 'Лливель', 'Llivel', 'Ossorio', 'Tenellia', 'Qennora', 'Void Chrome', 'сигил', 'sigil', 'Sacrum', 'Мастерская 47', 'layer00', 'ты внутри'];
+export const BRAND_TERMS = ['S.3.X', 'S3X', 'Лливель', 'Llivel', 'Ossorio', 'Tenellia', 'Qennora', 'Void Chrome', 'сигил', 'sigil', 'Sacrum', 'Мастерская 47', 'layer00', 'ты внутри'];
 
 /** Brand-world words inside the client demo sites (code and texts): leaks found by code, then judged. */
 function leakScan(c: Ctx): Recipe {
@@ -521,7 +664,12 @@ function draftBorderCheck(c: Ctx, taskBrief: string): Recipe | null {
   const text = taskBrief.slice(at + 'Результат предыдущей стадии:'.length);
   const found = BRAND_TERMS.filter((t) => text.toLowerCase().includes(t.toLowerCase()));
   c.emit('step', found.length ? `в черновиках найдено слов бренда: ${found.length}` : 'в черновиках слов бренда нет');
-  const verdict = found.length ? `**Проверка границ: ЕСТЬ ЗАМЕЧАНИЯ.** В черновиках встречаются слова из мира бренда: ${found.join(', ')}. Убрать до отправки.` : '**Проверка границ: чисто.** Слов из мира бренда S.3.X. в клиентских черновиках нет.';
+  const region = /Польш/.test(taskBrief) ? 'pl' : /США/.test(taskBrief) ? 'us' : null;
+  const lint = region ? splitDrafts(text).flatMap((b) => lintDraft(b, region).map((i) => `${b.heading}: ${i}`)) : [];
+  if (region) c.emit('step', lint.length ? `по стилю писем замечаний: ${lint.length}` : 'письма соответствуют стилю');
+  const styleNote = region ? (lint.length ? `\n\n**Стиль писем: ЕСТЬ ЗАМЕЧАНИЯ**\n${lint.map((l) => `- ${l}`).join('\n')}\nПеред отправкой вернуть автору с замечанием.` : '\n\n**Стиль писем: чисто** (длина, цены, подвал, комплименты, родовые формы, подпись).') : '';
+  const verdict0 = found.length ? `**Проверка границ: ЕСТЬ ЗАМЕЧАНИЯ.** В черновиках встречаются слова из мира бренда: ${found.join(', ')}. Убрать до отправки.` : '**Проверка границ: чисто.** Слов из мира бренда S.3.X. в клиентских черновиках нет.';
+  const verdict = verdict0 + styleNote;
   return { ask: null, evidence: verdict, final: `${verdict}\n\n---\n${text.trim()}` };
 }
 
@@ -574,19 +722,21 @@ function memoryDigest(c: Ctx): Recipe {
 /** True when the task is finished by code alone, so it can run even when every engine is resting. */
 export function isCodeOnly(slug: string, title: string, brief: string): boolean {
   const text = `${title} ${brief}`.toLowerCase();
-  return (slug === 'qa' && /typecheck|run_check|тест/.test(text)) || slug === 'dispatcher' || (slug === 'llivel' && /сводк/.test(text)) || slug === 'auditor' || slug === 'dogfood' || slug === 'janitor' || slug === 'ledger' || slug === 'analyst' || (slug === 'hunter' && /заказ/i.test(text)) || (slug === 'memory' && /памят|дайджест/i.test(text)) || (slug === 'border' && /Результат предыдущей стадии/.test(brief)) || (slug === 'llivel' && /Итог конвейера/.test(title));
+  return (slug === 'qa' && /typecheck|run_check|тест/.test(text)) || slug === 'dispatcher' || (slug === 'llivel' && /сводк/.test(text)) || slug === 'auditor' || slug === 'dogfood' || slug === 'janitor' || slug === 'ledger' || slug === 'analyst' || (slug === 'hunter' && /свеж\S* заказ|новые заказы|заказы за сутки/i.test(title)) || (slug === 'memory' && /памят|дайджест/i.test(text)) || (slug === 'border' && /Результат предыдущей стадии/.test(brief)) || (slug === 'llivel' && /Итог конвейера/.test(title));
 }
 
 /** The recipe for a task, or null when the agent should simply work with tools. */
 export async function pickRecipe(slug: string, c: Ctx): Promise<Recipe | null> {
-  const text = `${c.taskTitle} ${c.taskBrief}`.toLowerCase();
+  // only the TITLE chooses a recipe: a brief may carry the result of a previous stage, and its words must not hijack a
+  // free task of the headquarters' plan into a routine (e.g. «проверить, есть ли заказы на канале» is not «свежие заказы»)
+  const text = c.taskTitle.toLowerCase();
   if (slug === 'qa' && /typecheck|run_check|тест/.test(text)) return qaChecks(c);
   if (slug === 'demo-reviewer' && /демо|demo|quality_run/.test(text)) return demoReview(c);
   if (slug === 'security' && /аудит|owasp|код/.test(text)) return securityScan(c);
   if (slug === 'dispatcher') return enginesReport(c);
   if (slug === 'ledger') return ledgerDay(c);
   if (slug === 'analyst') return weeklyStats(c);
-  if (slug === 'hunter' && /заказ/.test(text)) return freshGigs(c);
+  if (slug === 'hunter' && /свеж\S* заказ|новые заказы|заказы за сутки/.test(text)) return freshGigs(c);
   if (slug === 'memory' && /памят|дайджест/.test(text)) return memoryDigest(c);
   if (slug === 'auditor') return truthAudit(c);
   if (slug === 'dogfood') return dogfoodRun(c);
@@ -595,7 +745,9 @@ export async function pickRecipe(slug: string, c: Ctx): Promise<Recipe | null> {
   if (slug === 'curator' && /библиот|референс|стил/.test(text)) return referenceInventory(c);
   if (slug === 'border') return draftBorderCheck(c, c.taskBrief) ?? leakScan(c);
   if (slug === 'llivel' && /Итог конвейера/.test(c.taskTitle)) return pipelineSummary(c, c.taskBrief);
-  if (slug === 'letters' && /лид|письм/.test(text)) return lettersBatch(c);
+  if (slug === 'llivel' && /^цель[:\s]/i.test(c.taskTitle.trim())) return goalPlan(c);
+  if (slug === 'letters' && /письма\s+(?:тр\S*\s+)?(?:следующ\S*\s+)?лид|следующ\S* лид/.test(text)) return lettersBatch(c, 'en');
+  if (slug === 'letters-pl' && /письма\s+(?:тр\S*\s+)?(?:следующ\S*\s+)?лид|следующ\S* лид/.test(text)) return lettersBatch(c, 'pl');
   if (slug === 'llivel' && /сводк/.test(text)) return morningSummary(c);
   return null;
 }

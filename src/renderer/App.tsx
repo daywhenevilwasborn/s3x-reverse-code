@@ -1,4 +1,5 @@
 import { AmbientField } from './components/AmbientField';
+import { setUiLanguage } from '@renderer/lib/live-translate';
 import { useEffect, useState } from 'react';
 import { settingsContract } from '@modules/settings/contract';
 import { CommandPalette } from './components/CommandPalette';
@@ -193,6 +194,7 @@ export function App() {
   const ready = useApp((s) => s.ready);
   const bridgeError = useApp((s) => s.bridgeError);
   const reducedMotion = useApp((s) => s.settings?.app.reducedMotion ?? false);
+  const uiLang = useApp((s) => s.settings?.app.uiLanguage ?? 'ru');
 
   useEffect(() => {
     if (!bridgeAvailable()) return;
@@ -208,6 +210,7 @@ export function App() {
     eyeDriver.refreshMotion();
   }, [reducedMotion]);
   useEffect(() => (ready ? runBoot() : undefined), [ready]);
+  useEffect(() => setUiLanguage(uiLang), [uiLang, ready]);
   useEffect(() => {
     if (!ready) return;
     void useUniverse.getState().load();

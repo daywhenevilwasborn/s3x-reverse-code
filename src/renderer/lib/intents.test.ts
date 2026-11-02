@@ -29,4 +29,19 @@ describe('parseIntent', () => {
     expect(parseIntent('открой мне глаза на проблему с рассылкой письмами по всему городу')).toMatchObject({ kind: 'ask' });
     expect(parseIntent('')).toMatchObject({ kind: 'ask' });
   });
+
+  it('routes real work to the agent whose area it names, and keeps questions and unclear asks with the quick model', () => {
+    expect(parseIntent('сделай мне три идеи для рилс про хром')).toMatchObject({ kind: 'work', agent: 'scriptwriter' });
+    expect(parseIntent('Лливель, найди свежие заказы на сайты')).toMatchObject({ kind: 'ask' }); // two areas: orders and sites
+    expect(parseIntent('найди свежие заказы по 3d')).toMatchObject({ kind: 'ask' });
+    expect(parseIntent('подготовь письмо лиду из Вроцлава')).toMatchObject({ kind: 'work', agent: 'letters' });
+    expect(parseIntent('Лливель, цель: найти трёх клиентов на лендинг во Вроцлаве за неделю')).toMatchObject({ kind: 'work', agent: 'llivel', title: 'Цель: найти трёх клиентов на лендинг во Вроцлаве за неделю' });
+    expect(parseIntent('исследуй цены веб-студий в Польше на лендинги')).toMatchObject({ kind: 'work', agent: 'researcher' });
+    expect(parseIntent('сделай исследование рынка сайтов для барберов')).toMatchObject({ kind: 'work', agent: 'researcher' });
+    expect(parseIntent('цель')).not.toMatchObject({ agent: 'llivel' });
+    expect(parseIntent('Cel: krótki raport o cenach landing page w Polsce')).toMatchObject({ kind: 'work', agent: 'llivel', title: 'Цель: krótki raport o cenach landing page w Polsce' });
+    expect(parseIntent('zbadaj ceny stron internetowych w Polsce')).toMatchObject({ kind: 'work', agent: 'researcher' });
+    expect(parseIntent('что такое хром?')).toMatchObject({ kind: 'ask' });
+    expect(parseIntent('сделай красиво')).toMatchObject({ kind: 'ask' });
+  });
 });

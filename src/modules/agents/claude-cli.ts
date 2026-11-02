@@ -1,0 +1,138 @@
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { ProviderError, type ChatMessage, type ChatProvider, type ChatRequest, type ChatResponse, type ToolSpec } from '@main/system/provider';
+import { textToolCalls } from './guards';
+
+/**
+ * An engine that runs on a Claude subscription instead of a paid API key: each call is one headless `claude -p`
+ * (Claude Code, logged in by the owner), so it spends the plan's limits, not money. Address form:
+ *   claude-cli://local                      — the account Claude Code is logged into on this PC
+ *   claude-cli://local?config=D:\claude-eye — another account (its own CLAUDE_CONFIG_DIR), e.g. a second plan for the Eye
+ * Claude Code's own tools are switched off (--tools ""), no MCP, no saved session; it only answers. The office's tools are
+ * described in the prompt and called as `<tool_call>{json}</tool_call>`, which the runner already understands.
+ */
+
+export const isCli = (baseUrl: string): boolean => baseUrl.startsWith('claude-cli://');
+
+export const CLI_MODELS = ['sonnet', 'opus', 'haiku'];
+
+function claudeBin(): string {
+  const npm = process.env['APPDATA'] ? path.join(process.env['APPDATA'], 'npm', 'claude.cmd') : '';
+  return npm && existsSync(npm) ? npm : 'claude';
+}
+
+const roleName: Record<string, string> = { user: 'USER', assistant: 'ASSISTANT', tool: 'TOOL RESULT', system: 'SYSTEM' };
+
+/** The whole conversation as one prompt (the CLI takes a single message); the system part goes to --system-prompt. */
+export function renderPrompt(messages: ChatMessage[], tools: ToolSpec[]): { system: string; prompt: string } {
+  const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const turns = messages
+    .filter((m) => m.role !== 'system')
+    .map((m) => {
+      const calls = m.toolCalls?.length ? `\n${m.toolCalls.map((c) => `<tool_call>{"name": ${JSON.stringify(c.name)}, "arguments": ${c.arguments || '{}'}}</tool_call>`).join('\n')}` : '';
+      return `### ${roleName[m.role] ?? m.role}${m.name ? ` (${m.name})` : ''}\n${m.content}${calls}`;
+    })
+    .join('\n\n');
+  const toolPart = tools.length
+    ? [
+        '## Tools you may call',
+        ...tools.map((t) => `- ${t.name}: ${t.description}\n  arguments (JSON schema): ${JSON.stringify(t.parameters)}`),
+        '',
+        'To call tools, answer ONLY with one or more lines `<tool_call>{"name": "<tool>", "arguments": {...}}</tool_call>` and nothing else; the results come back in the next turn. When you have enough, answer normally without any tool_call.',
+      ].join('\n')
+    : '';
+  return { system, prompt: [toolPart, turns, '### ASSISTANT'].filter(Boolean).join('\n\n') };
+}
+
+export class ClaudeCliProvider implements ChatProvider {
+  readonly id = 'claude-cli';
+  readonly name = 'Claude (подписка)';
+  readonly model: string;
+  private readonly configDir: string | null;
+  private readonly timeoutMs: number;
+
+  constructor(options: { baseUrl: string; model: string; timeoutMs?: number }) {
+    this.model = options.model || 'sonnet';
+    this.timeoutMs = options.timeoutMs ?? 180_000;
+    let config: string | null = null;
+    try {
+      config = new URL(options.baseUrl.replace(/^claude-cli:/, 'http:')).searchParams.get('config');
+    } catch {
+      /* no options */
+    }
+    this.configDir = config;
+  }
+
+  chat(request: ChatRequest): Promise<ChatResponse> {
+    const { system, prompt } = renderPrompt(request.messages, request.tools ?? []);
+    const cwd = 'D:/Claude-work/eye-cli';
+    try {
+      mkdirSync(cwd, { recursive: true });
+    } catch {
+      /* the folder exists */
+    }
+    const args = ['-p', '--output-format', 'json', '--model', this.model, '--tools', '""', '--strict-mcp-config', '--no-session-persistence'];
+    if (system.trim()) args.push('--system-prompt-file', '-');
+    const env = { ...process.env, ...(this.configDir ? { CLAUDE_CONFIG_DIR: this.configDir } : {}) };
+    return new Promise((resolve, reject) => {
+      // the system prompt can be long: it goes through a temp file, the conversation through stdin
+      const sysFile = path.join(cwd, `sys-${process.pid}-${Date.now()}.txt`);
+      const finalArgs = system.trim() ? args.map((a) => (a === '-' ? `"${sysFile}"` : a)) : args;
+      if (system.trim()) {
+        try {
+          writeFileSync(sysFile, system, 'utf8');
+        } catch (e) {
+          reject(new ProviderError(`claude-cli: cannot write the system prompt (${String(e)})`));
+          return;
+        }
+      }
+      const child = spawn(`"${claudeBin()}"`, finalArgs, { cwd, env, shell: true, windowsHide: true });
+      let out = '';
+      let err = '';
+      const timer = setTimeout(() => child.kill(), this.timeoutMs);
+      const cleanup = () => {
+        clearTimeout(timer);
+        try {
+          rmSync(sysFile, { force: true });
+        } catch {
+          /* already gone */
+        }
+      };
+      request.signal?.addEventListener('abort', () => child.kill(), { once: true });
+      child.stdout.on('data', (d: Buffer) => (out += d.toString('utf8')));
+      child.stderr.on('data', (d: Buffer) => (err += d.toString('utf8')));
+      child.on('error', (e) => {
+        cleanup();
+        reject(new ProviderError(`claude-cli: ${e.message}`));
+      });
+      child.on('close', (code) => {
+        cleanup();
+        let body: { result?: string; is_error?: boolean; usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number }; stop_reason?: string } | null = null;
+        try {
+          body = JSON.parse(out.trim().split('\n').filter(Boolean).pop() ?? '');
+        } catch {
+          body = null;
+        }
+        if (!body || body.is_error || code !== 0) {
+          const text = (body?.result ?? err ?? out).toString();
+          // a hit plan limit behaves like a 429, so the office moves to the next engine and lets this one rest
+          reject(new ProviderError(/limit|usage|rate/i.test(text) ? `HTTP 429: ${text.slice(0, 300)}` : `claude-cli (${code}): ${text.slice(0, 300)}`));
+          return;
+        }
+        const content = body.result ?? '';
+        const names = new Set((request.tools ?? []).map((t) => t.name));
+        const parsed = names.size ? textToolCalls(content, names) : { calls: [], rest: content };
+        const u = body.usage ?? {};
+        resolve({
+          message: { content: parsed.calls.length ? parsed.rest : content, toolCalls: parsed.calls },
+          model: this.model,
+          finishReason: body.stop_reason === 'max_tokens' ? 'length' : 'stop',
+          usage: { promptTokens: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), completionTokens: u.output_tokens ?? 0 },
+        });
+      });
+      child.stdin.write(prompt, 'utf8');
+      child.stdin.end();
+    });
+  }
+}

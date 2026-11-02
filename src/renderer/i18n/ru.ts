@@ -1118,6 +1118,8 @@ export const ru = {
         'agents.key.4': 'Ключ движка агентов №4',
         'agents.key.5': 'Ключ движка агентов №5',
         'agents.key.6': 'Ключ движка агентов №6',
+        'mail.pass.us': 'Пароль почты США',
+        'mail.pass.pl': 'Пароль почты Польши',
       } as Record<string, string>,
       placeholder: 'новое значение',
       generate: 'Сгенерировать',

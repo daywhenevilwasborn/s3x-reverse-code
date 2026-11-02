@@ -1,4 +1,5 @@
 import type { Department } from './contract';
+import { PL_STYLE, US_STYLE } from './letter-style';
 
 export interface RosterEntry {
   slug: string;
@@ -23,6 +24,14 @@ export interface RosterEntry {
   code?: boolean;
   /** may run the two fixed project checks (typecheck, test) */
   checks?: boolean;
+  /** what this agent does, in plain words for the owner (shown when it proposes something); falls back to `role` */
+  plain?: string;
+  /** may check the site of a lead (lead_site: problems and a finding, like the «Проверить сайты» button) */
+  leadsite?: boolean;
+  /** may study a public reference site through REA (study_site) */
+  study?: boolean;
+  /** may search the open web and read public pages (web_search, web_read), citing every page as a numbered source */
+  web?: boolean;
   /** may propose actions for confirmation (the catalogue costs tokens, so only those who need it) */
   propose?: boolean;
   /** quality matters more than speed: big cloud models first, the small local one only when they are unavailable */
@@ -115,12 +124,34 @@ export const ROSTER: RosterEntry[] = [
     role: 'Ищет заказы (Useme, Fiverr, форумы) и фильтрует по сроку и деньгам.',
     goal: 'Быстрые лендинги в приоритете; оферты на все подходящие заказы. Развиваем сайты-миры, а не только Useme.',
     rules: 'Сроки считать от получения материалов. Не предлагать работу с вождением.',
-    tools: ['Chrome', 'WebSearch', 'REVERSE: Заказы'],
+    tools: ['web_search / web_read (открытый веб)', 'REVERSE: Заказы'],
     skills: [],
     feeds: ['letters', 'web'],
     data: ['list_gigs', 'list_bids', 'find_leads'],
+    web: true,
+    study: true,
     playbooks: ['customer-research', 'competitor-monitor'],
     scope: 'client',
+    files: [],
+  },
+  {
+    slug: 'researcher',
+    name: 'Исследователь',
+    department: 'research',
+    role: 'Глубокое исследование по вопросу: ищет в открытом вебе, читает десятки страниц и собирает отчёт блоками, где у каждого утверждения есть номер источника.',
+    plain: 'Исследует вопрос в интернете и приносит отчёт с источниками',
+    goal: 'Отчёт, который можно показать на экране: 6–12 блоков, в каждом вывод и факты с [n], в конце список источников. Чем больше прочитанных страниц, тем лучше (цель 10+).',
+    rules:
+      'Сниппет поиска не источник: опираться только на страницы, открытые через web_read. Каждое утверждение с фактом или цифрой заканчивается [n]. Не выдумывать цифры, имена и ссылки; если данных нет, так и писать. Противоречия между источниками показывать, а не сглаживать. Формат: «# Тема», короткое «Коротко» (3 строки), затем «## Блок N: заголовок» с выводом и фактами, в конце «## Источники» списком «[n] Заголовок — адрес».',
+    tools: ['web_search / web_read (открытый веб)', 'Obsidian (заметки)'],
+    skills: ['deep-research'],
+    feeds: ['strategist', 'scriptwriter', 'llivel'],
+    data: ['search_notes'],
+    web: true,
+    study: true,
+    heavy: true,
+    playbooks: ['grounded-citations', 'customer-research', 'competitor-monitor'],
+    scope: 'shared',
     files: [],
   },
   {
@@ -130,10 +161,13 @@ export const ROSTER: RosterEntry[] = [
     role: 'Реверс-инжиниринг конкурентов: где берут клиентов, какой контент гонят, какая цена, в чём слабое место.',
     goal: 'Карточка конкурента: каналы, форматы, частота, оффер.',
     rules: 'Только публичные данные; не обходить защиту сайтов.',
-    tools: ['Chrome', 'WebSearch', 'yt-dlp + whisper'],
+    tools: ['web_search / web_read (открытый веб)', 'REVERSE: Лиды, заметки'],
     skills: ['watch'],
-    feeds: ['scriptwriter', 'art-director', 'analyst'],
+    feeds: ['scriptwriter', 'art-director', 'analyst', 'researcher'],
     data: ['find_leads', 'search_notes'],
+    web: true,
+    study: true,
+    heavy: true,
     playbooks: ['competitor-monitor', 'grounded-citations', 'customer-research'],
     scope: 'client',
     files: [],
@@ -208,6 +242,7 @@ export const ROSTER: RosterEntry[] = [
     skills: ['video-to-superprompt'],
     feeds: ['art-director', 'prompter'],
     heavy: true,
+    study: true,
     playbooks: ['grounded-citations'],
     scope: 'shared',
     files: ['⚡Llivel/inspo/techniques-glossary.md', '⚡Llivel/inspo/design-styles.md', '⚡Llivel/inspo/web-wow-analysis-2026-10-30.md'],
@@ -219,7 +254,7 @@ export const ROSTER: RosterEntry[] = [
     role: 'Ревью экранов по шкале junior → mid → senior → staff.',
     goal: 'Иерархия, видимые фильтры, один язык форм, счётчик результата, текст не на фото, выбор вида.',
     rules: 'Не «меньше на экране», а «проще решение». Указывает, что поднимет экран на ступень.',
-    tools: ['Chrome (скриншоты)'],
+    tools: ['quality_run', 'код демо (чтение)'],
     skills: ['site-craft'],
     feeds: ['web'],
     data: [],
@@ -242,7 +277,8 @@ export const ROSTER: RosterEntry[] = [
     data: ['list_projects', 'get_project'],
     quality: true,
     code: true,
-    playbooks: ['publish-site', 'verification'],
+    study: true,
+    playbooks: ['business-brief', 'publish-site', 'verification'],
     scope: 'client',
     files: CRAFT,
   },
@@ -268,7 +304,7 @@ export const ROSTER: RosterEntry[] = [
     role: 'Разбирает готовые демо-сайты по карте папок (см. задачу): что держит, что хромает, что поднимет на ступень.',
     goal: 'По каждому демо — короткий вердикт и 3 правки; слабые не показывать клиентам, пока не подтянуты.',
     rules: 'Оценивает по уровню сильных (MIRRA, OKWIAT), а не по «нормально».',
-    tools: ['quality_run (Контроль качества)', 'Chrome (скриншоты)', 'D:/lab-showcase'],
+    tools: ['quality_run (Контроль качества)', 'D:/lab-showcase (чтение кода)'],
     skills: ['site-craft'],
     feeds: ['web', 'llivel'],
     data: ['list_projects'],
@@ -281,18 +317,38 @@ export const ROSTER: RosterEntry[] = [
   },
   {
     slug: 'letters',
-    name: 'Автор писем',
+    name: 'Автор писем · США',
     department: 'clients',
-    role: 'Черновики писем и оферт (США EN, Польша PL, Украина RU) — берёт данные из карточки лида в REVERSE.',
-    goal: 'Причина обращения конкретная, цена и срок понятны, подвал CAN-SPAM.',
-    rules: DRAFT_ONLY,
-    tools: ['REVERSE: Лиды', 'Шаблоны'],
+    role: 'Письма американским лидам (EN): сам находит проблему сайта, пишет тему, текст, подпись и подвал CAN-SPAM. Только черновик.',
+    goal: 'Каждое письмо про реальную проблему именно этого сайта (или про его отсутствие), честная тема, цена и срок понятны, подвал на месте.',
+    rules: DRAFT_ONLY + ' Работаешь ТОЛЬКО с лидами language=en. Порядок на каждого лида: (1) queue_leads с language=en даёт очередь; (2) lead_site даёт свежую проверку его сайта (проблемы и находка); у лида без своего сайта причина: «I couldn\'t find a website for <Name>»; пиши только то, что вернул lead_site, ничего не выдумывай; (3) пиши письмо по стилю ниже. ' + US_STYLE,
+    tools: ['REVERSE: Лиды', 'Шаблоны', 'проверка сайта лида'],
     skills: [],
-    feeds: ['ledger'],
-    data: ['find_leads', 'list_templates', 'outreach_status'],
+    feeds: ['border', 'ledger'],
+    data: ['queue_leads', 'find_leads', 'list_templates', 'outreach_status'],
+    leadsite: true,
     propose: true,
     heavy: true,
-    playbooks: ['cold-email', 'approval-loop', 'brand-voice', 'pricing-strategy'],
+    playbooks: ['cold-email', 'approval-loop', 'pricing-strategy', 'business-brief'],
+    scope: 'client',
+    files: [],
+    outbound: true,
+  },
+  {
+    slug: 'letters-pl',
+    name: 'Автор писем · Польша',
+    department: 'clients',
+    role: 'Письма польским лидам (PL): сам находит проблему сайта и пишет короткое письмо по-польски. Только черновик.',
+    goal: 'Тёплое, короткое, конкретное письмо на хорошем польском про реальную проблему сайта; пишем только тем, кто сам приглашает предложения.',
+    rules: DRAFT_ONLY + ' Работаешь ТОЛЬКО с лидами language=pl. Порядок на каждого лида: (1) queue_leads с language=pl даёт очередь; (2) читай заметки лида: пиши только тем, кто сам приглашает предложения («współpraca», «DM po ofertę», «zapraszam do kontaktu», раздел для партнёров); без такого сигнала письма нет, верни строку «нет приглашения, пропускаю»; (3) lead_site даёт свежую проверку сайта; у лида без своего сайта причина: «własnej strony nie ma»; пиши только то, что вернул lead_site. Потом пиши по стилю ниже. ' + PL_STYLE,
+    tools: ['REVERSE: Лиды', 'Шаблоны', 'проверка сайта лида'],
+    skills: [],
+    feeds: ['border', 'ledger'],
+    data: ['queue_leads', 'find_leads', 'list_templates', 'outreach_status'],
+    leadsite: true,
+    propose: true,
+    heavy: true,
+    playbooks: ['cold-email', 'approval-loop', 'business-brief'],
     scope: 'client',
     files: [],
     outbound: true,
@@ -330,6 +386,7 @@ export const ROSTER: RosterEntry[] = [
   {
     slug: 'auditor',
     name: 'Аудитор правды',
+    plain: 'Каждый день сверяю то, что офис показывает, с тем, что на самом деле записано в базе: нет ли задач, зависших «в работе» дольше 20 минут, нет ли «готово» без результата, не стоит ли движок без единого успеха, нет ли агента без дела или битой линии передачи. Нахожу расхождения и предлагаю, что починить; сама ничего не меняю. Тоже обычный код без нейросети.',
     department: 'guard',
     role: 'Каждый день сверяет то, что офис показывает, с тем, что лежит в базе: зависшие задачи, «готово» без результата, движки без единого успеха, агенты без дела, битые линии передачи.',
     goal: 'Ни одно «готово» без доказательства; красное остаётся красным. Выдаёт список находок и предложений по улучшению офиса.',
@@ -359,6 +416,7 @@ export const ROSTER: RosterEntry[] = [
   {
     slug: 'dogfood',
     name: 'Испытатель',
+    plain: 'Каждый день открываю офис так, как открываешь ты: карту агентов, очередь задач, ленту, движки, «пока тебя не было». Для каждого экрана меряю, сколько он грузится и не падает ли. Если что-то отвечает дольше 0,3 секунды или ломается, пишу это в отчёт, чтобы ты не нашёл это первым. Это обычный код без нейросети: лимиты движков не тратятся.',
     department: 'guard',
     role: 'Каждый день живёт как пользователь офиса: прогоняет те же запросы, что делает окно (карта, очередь, лента, движки, «пока тебя не было»), и меряет время и ошибки.',
     goal: 'Найти медленное и сломанное раньше, чем это заметит человек. Отчёт: что отвечает, что медленнее 300 мс, что падает.',
@@ -535,12 +593,22 @@ export const PIPELINES: PipelineDef[] = [
   },
   {
     slug: 'letters',
-    name: 'Письма лидам',
-    about: 'Следующие лиды из очереди → черновики → проверка границ мира → итог. Отправляет человек.',
+    name: 'Письма лидам · США',
+    about: 'Очередь США → проблема сайта → письмо с подвалом → проверка границ → итог. Отправляет человек.',
     steps: [
-      { agent: 'letters', title: 'Подготовить письма трём следующим лидам', brief: 'Следующие лиды в рамках дневных лимитов. Ничего не отправлять.' },
-      { agent: 'border', title: 'Проверка границ в черновиках', brief: 'Проверь, что в клиентских письмах нет слов из мира бренда.' },
-      { agent: 'llivel', title: 'Итог конвейера «Письма лидам»', brief: 'Собери итог по стадиям.' },
+      { agent: 'letters', title: 'Подготовить письма трём следующим лидам США', brief: 'queue_leads language=en, для каждого lead_site, письмо по шаблону с подвалом. Ничего не отправлять.' },
+      { agent: 'border', title: 'Проверка границ в черновиках США', brief: 'Проверь, что в клиентских письмах нет слов из мира бренда, а подвал на месте.' },
+      { agent: 'llivel', title: 'Итог конвейера «Письма США»', brief: 'Собери итог по стадиям.' },
+    ],
+  },
+  {
+    slug: 'letters-pl',
+    name: 'Письма лидам · Польша',
+    about: 'Очередь Польши → только кто приглашает предложения → проблема сайта → письмо по-польски без подвала → проверка границ → итог. Отправляет человек.',
+    steps: [
+      { agent: 'letters-pl', title: 'Подготовить письма трём следующим лидам Польши', brief: 'queue_leads language=pl, только приглашающие предложения, для каждого lead_site. Ничего не отправлять.' },
+      { agent: 'border', title: 'Проверка границ в черновиках Польши', brief: 'Проверь, что в клиентских письмах нет слов из мира бренда и нет американского подвала.' },
+      { agent: 'llivel', title: 'Итог конвейера «Письма Польша»', brief: 'Собери итог по стадиям.' },
     ],
   },
   {

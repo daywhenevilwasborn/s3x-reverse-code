@@ -292,6 +292,24 @@ export default defineModule({
       },
     }),
     defineTool({
+      name: 'queue_leads',
+      recordType: 'lead',
+      description:
+        'The queue of leads worth writing to, best reason first, for ONE language (en = USA, pl = Poland). Only leads that may be contacted: not "do not contact", e-mail not known to be bad, status new or queued, strong or not yet screened. Returns id, name, channel, contact, url, niche, city, language, screen state/score and the notes.',
+      args: z.object({ language: z.enum(LANGUAGES), limit: z.number().int().min(1).max(10).default(3) }),
+      run: (args, t) => {
+        const rows = t.db.all<Record<string, unknown>>(
+          `SELECT id, name, channel, status, contact, url, niche, city, language, screen_state, screen_score, email_state, substr(notes, 1, 700) AS notes
+           FROM leads
+           WHERE language = ? AND do_not_contact = 0 AND email_state <> 'bad' AND status IN ('new', 'queued') AND screen_state IN ('strong', 'pending', 'nosite')
+             AND (channel <> 'email' OR contact <> '')
+           ORDER BY (status = 'queued') DESC, screen_score DESC, id ASC LIMIT ?`,
+          [args.language, args.limit],
+        );
+        return { count: rows.length, leads: rows };
+      },
+    }),
+    defineTool({
       name: 'outreach_status',
       recordType: 'lead',
       cites: (result) => ((result as { follow_up_lead_ids?: number[] }).follow_up_lead_ids ?? []),

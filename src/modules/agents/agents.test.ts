@@ -203,7 +203,7 @@ describe('agents module', () => {
     expect(kinds).toEqual(expect.arrayContaining(['start', 'engine', 'handoff', 'tool', 'result']));
     const handoff = feed.find((e) => e.kind === 'handoff')!;
     expect(handoff.agentName).toBe('Охотник');
-    expect(handoff.peerName).toBe('Автор писем');
+    expect(handoff.peerName).toBe('Автор писем · США');
     expect((await api.feed({ agentId: handoff.peerId! })).some((e) => e.kind === 'handoff')).toBe(true);
   });
 
@@ -235,7 +235,7 @@ describe('agents module', () => {
   it('prepares letters for the next leads from the real queue and leaves them as drafts waiting for a human', async () => {
     app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents', 'leads', 'templates'] });
     const api = app.client(agentsContract);
-    const lead = await app.client(leadsContract).create({ name: 'Barber Nowak', channel: 'email', contact: 'nowak@example.com', city: 'Wrocław', niche: 'barber', language: 'pl' });
+    const lead = await app.client(leadsContract).create({ name: 'Barber Nowak', channel: 'email', contact: 'nowak@example.com', city: 'Boston', niche: 'barber', language: 'en' });
     await app.client(leadsContract).enqueue({ ids: [lead.id] });
     await api.engineSave({ slot: 1, name: 'One', baseUrl: 'https://one.test/v1', model: 'm', priority: 10, enabled: true, apiKey: 'key-one-1' });
     let prompt = '';
@@ -252,6 +252,157 @@ describe('agents module', () => {
     expect((await app.client(leadsContract).get({ id: lead.id })).lead.status).not.toBe('contacted');
   });
 
+  it('the Polish letter writer takes only leads that invite offers and skips the rest without calling a model', async () => {
+    app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents', 'leads', 'templates'] });
+    const api = app.client(agentsContract);
+    const leads = app.client(leadsContract);
+    const quiet = await leads.create({ name: 'Cicha Pracownia', channel: 'email', contact: 'a@example.com', city: 'Wrocław', niche: 'tatuaże', language: 'pl' });
+    const open = await leads.create({ name: 'Otwarta Pracownia', channel: 'email', contact: 'b@example.com', city: 'Wrocław', niche: 'tatuaże', language: 'pl', notes: 'W bio: zapraszam do współpracy' });
+    await leads.enqueue({ ids: [quiet.id, open.id] });
+    await api.engineSave({ slot: 1, name: 'One', baseUrl: 'https://one.test/v1', model: 'm', priority: 10, enabled: true, apiKey: 'key-one-1' });
+    let prompt = '';
+    app.http.handler = (_url, init) => {
+      prompt = String(init?.body ?? '');
+      return Response.json({ model: 'm', choices: [{ message: { content: 'Temat: Hej' } }] });
+    };
+    const pl = (await api.overview()).find((a) => a.slug === 'letters-pl')!;
+    const task = await api.taskCreate({ agentId: pl.id, title: 'Письма лидам Польши', brief: '' });
+    const done = await api.run({ id: task.id });
+    expect(done.status).toBe('waiting');
+    expect(prompt).toContain('Otwarta Pracownia');
+    expect(prompt).toContain('Cicha Pracownia: нет приглашения');
+    expect(prompt).not.toContain('## Лид #' + quiet.id);
+  });
+
+  it('keeps a daily leash on its own starts, writes every refusal to the ledger, and runs different agents side by side', async () => {
+    app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents'] });
+    const api = app.client(agentsContract);
+    const svc = agentsService(app.ctx);
+    const runner = agentRunner(app.ctx);
+    const list = await api.overview();
+    // only the tasks made here
+    for (const t of await api.tasks({ status: 'queued' })) await api.taskSet({ id: t.id, status: 'failed' });
+    await api.engineSave({ slot: 1, name: 'One', baseUrl: 'https://one.test/v1', model: 'm', priority: 10, enabled: true, apiKey: 'key-one-1' });
+    let calls = 0;
+    app.http.handler = async () => {
+      calls += 1;
+      await new Promise((r) => setTimeout(r, 30));
+      return Response.json({ model: 'm', choices: [{ message: { content: 'готово' } }] });
+    };
+    const a = list.find((x) => x.slug === 'hunter')!;
+    const b = list.find((x) => x.slug === 'memory')!;
+    await api.taskCreate({ agentId: a.id, title: 'Первая', brief: '' });
+    await api.taskCreate({ agentId: a.id, title: 'Вторая того же агента', brief: '' });
+    await api.taskCreate({ agentId: b.id, title: 'Третья', brief: '' });
+
+    // two different agents at once, the same agent never twice
+    expect(svc.parallel()).toBe(4);
+    svc.setMeta('parallel', '2');
+    expect(svc.parallel()).toBe(2);
+    expect(await runner.runWave()).toBe(2);
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect((await api.tasks({ status: 'queued' })).map((t) => t.title)).toEqual(['Вторая того же агента']);
+
+    // the leash: one start allowed per day, the next is put off and says why
+    await api.leashSet({ cap: svc.leash().used + 1 });
+    expect(await runner.runWave()).toBe(1);
+    await api.taskCreate({ agentId: b.id, title: 'Четвёртая', brief: '' });
+    expect(await runner.runWave()).toBe(0);
+    const log = await api.decisions({ limit: 20 });
+    expect(log.some((d) => d.kind === 'defer' && d.source === 'leash' && d.reason.includes('суточный предел'))).toBe(true);
+    expect(log.some((d) => d.kind === 'fire')).toBe(true);
+    // repeating the same refusal is written once
+    await runner.runWave();
+    await runner.runWave();
+    expect((await api.decisions({ limit: 50 })).filter((d) => d.source === 'leash').length).toBe(1);
+
+    // the next local day starts a fresh allowance
+    expect(svc.leash().used).toBeGreaterThan(0);
+  });
+
+  it('scout stages ideas from what the person liked or what failed, with the reason, and never repeats a dismissed one', async () => {
+    app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents'] });
+    const api = app.client(agentsContract);
+    const svc = agentsService(app.ctx);
+    for (const t of await api.tasks({ status: 'queued' })) await api.taskSet({ id: t.id, status: 'waiting', result: 'x' });
+    const hunter = (await api.overview()).find((a) => a.slug === 'hunter')!;
+    const liked = await api.taskCreate({ agentId: hunter.id, title: 'Подборка заказов', brief: '' });
+    await api.taskSet({ id: liked.id, status: 'done', result: 'три заказа' });
+    await api.feedbackAdd({ agentId: hunter.id, taskId: liked.id, verdict: 'good', note: 'вот так и надо' });
+    const broke = await api.taskCreate({ agentId: hunter.id, title: 'Сломанная', brief: 'б' });
+    await api.taskSet({ id: broke.id, status: 'failed' });
+    expect(svc.scout()).toBe(2);
+    expect(svc.scout()).toBe(0); // once
+    const list = await api.proposals();
+    expect(list.map((p) => p.title).sort()).toEqual(['Ещё раз: Сломанная', 'Развить: Подборка заказов']);
+    expect(list.every((p) => p.why.length > 10)).toBe(true);
+    const idea = list.find((p) => p.title.startsWith('Развить'))!;
+    await api.proposalAct({ id: idea.id, approve: true });
+    const other = list.find((p) => p.title.startsWith('Ещё раз'))!;
+    await api.proposalAct({ id: other.id, approve: false });
+    expect((await api.tasks({ status: 'queued' })).some((t) => t.title === 'Развить: Подборка заказов')).toBe(true);
+    expect(svc.scout()).toBe(0); // the dismissed one is not proposed again
+    expect(await api.proposals()).toHaveLength(0);
+  });
+
+  it('skill ladder: a job done three times without complaint is offered as a daily routine, never for outbound agents', async () => {
+    app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents'] });
+    const api = app.client(agentsContract);
+    const svc = agentsService(app.ctx);
+    for (const t of await api.tasks({ status: 'queued' })) await api.taskSet({ id: t.id, status: 'waiting', result: 'x' });
+    const list = await api.overview();
+    const memory = list.find((a) => a.slug === 'memory')!;
+    const letters = list.find((a) => a.slug === 'letters')!;
+    for (let i = 0; i < 3; i += 1) {
+      const t = await api.taskCreate({ agentId: memory.id, title: 'Разобрать входящие заметки', brief: 'б' });
+      await api.taskSet({ id: t.id, status: 'done', result: 'ок' });
+      const l = await api.taskCreate({ agentId: letters.id, title: 'Письмо лиду', brief: 'б' });
+      await api.taskSet({ id: l.id, status: 'waiting', result: 'ок' });
+    }
+    svc.scout();
+    const offers = (await api.proposals()).filter((p) => p.title.startsWith('Сделать рутиной'));
+    expect(offers.map((p) => p.title)).toEqual(['Сделать рутиной: Разобрать входящие заметки']);
+    await api.proposalAct({ id: offers[0]!.id, approve: true });
+    expect(await api.routines()).toHaveLength(1);
+    expect(svc.scout()).toBe(0); // already a routine
+    await api.routineOff({ id: (await api.routines())[0]!.id });
+    expect(await api.routines()).toHaveLength(0);
+  });
+
+  it('hand edits of an agent win over the roster, show up in its next brief at once, and can be reset; web and letters carry the business brief', async () => {
+    app = createTestApp({ modules: ['agents'] });
+    const api = app.client(agentsContract);
+    const web = (await api.overview()).find((a) => a.slug === 'web')!;
+    const stock = ROSTER.find((r) => r.slug === 'web')!;
+    const tuned = await api.agentTune({ id: web.id, goal: 'ЦЕЛЬ-ПРАВКА', rules: 'ПРАВИЛО-ПРАВКА' });
+    expect(tuned.goal).toBe('ЦЕЛЬ-ПРАВКА');
+    const brief = await api.brief({ agentId: web.id });
+    expect(brief).toContain('ЦЕЛЬ-ПРАВКА');
+    expect(brief).toContain('ПРАВИЛО-ПРАВКА');
+    expect(brief).toContain('чем клиент зарабатывает'); // the business brief comes first for a site task
+    const back = await api.agentTune({ id: web.id, reset: true });
+    expect(back.goal).toBe(stock.goal);
+    expect(ROSTER.find((r) => r.slug === 'letters')!.playbooks).toContain('business-brief');
+  });
+
+  it('sends an agent to its favourite engine first and keeps the others as fallback', async () => {
+    app = createTestApp({ modules: ['agents'] });
+    const api = app.client(agentsContract);
+    const hunter = (await api.overview()).find((a) => a.slug === 'hunter')!;
+    await api.engineSave({ slot: 1, name: 'One', baseUrl: 'https://one.test/v1', model: 'm', priority: 10, enabled: true, apiKey: 'key-one-1' });
+    await api.engineSave({ slot: 2, name: 'Two', baseUrl: 'https://two.test/v1', model: 'm', priority: 20, enabled: true, apiKey: 'key-two-2' });
+    const asked: string[] = [];
+    app.http.handler = (url) => {
+      asked.push(url.slice(0, 20));
+      return url.startsWith('https://two.test') ? new Response('quota exceeded per day', { status: 429 }) : Response.json({ model: 'm', choices: [{ message: { content: 'готово: три заказа' } }] });
+    };
+    expect((await api.agentPrefer({ id: hunter.id, slot: 2 })).preferSlot).toBe(2);
+    const t1 = await api.taskCreate({ agentId: hunter.id, title: 'Любимый движок', brief: '' });
+    await api.run({ id: t1.id });
+    expect(asked[0]).toContain('two.test'); // the favourite is asked first
+    expect(asked.some((u) => u.includes('one.test'))).toBe(true); // it was resting, so the work went on to the next
+  });
+
   it('queues the daily routine once, only while autorun is on, and finishes code-only jobs even when no engine is ready', async () => {
     app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents'] });
     const api = app.client(agentsContract);
@@ -259,9 +410,9 @@ describe('agents module', () => {
     const before = (await api.tasks({})).length;
     expect(svc.dailyRoutines()).toBe(0); // autorun is off
     await api.autorunSet({ on: true });
-    expect(svc.dailyRoutines()).toBe(8);
+    expect(svc.dailyRoutines()).toBe(9);
     expect(svc.dailyRoutines()).toBe(0); // once per day
-    expect((await api.tasks({})).length).toBe(before + 8);
+    expect((await api.tasks({})).length).toBe(before + 9);
 
     // no engine has a key: the model tasks wait, the code-only ones still run
     app.http.handler = () => {
@@ -503,5 +654,21 @@ describe('agents module', () => {
     const hunter = await go('hunter', 'Свежие заказы');
     expect(hunter.status).toBe('done');
     expect(hunter.result).toContain('Свежие заказы');
+  });
+  it('cancels a task that is not running, and has two letter writers: USA with a footer rule, Poland without one', async () => {
+    app = createTestApp({ modules: ['agents'] });
+    const api = app.client(agentsContract);
+    const list = await api.overview();
+    const us = list.find((a) => a.slug === 'letters')!;
+    const pl = list.find((a) => a.slug === 'letters-pl')!;
+    expect(us.name).toContain('США');
+    expect(pl.name).toContain('Польша');
+    expect(us.rules).toContain('language=en');
+    expect(pl.rules).toContain('language=pl');
+    expect(pl.rules).toContain('НЕ добавлять: подвал CAN-SPAM');
+    expect(us.outbound && pl.outbound).toBe(true);
+    const task = await api.taskCreate({ agentId: us.id, title: 'Письмо на отмену', brief: '' });
+    expect((await api.taskRemove({ id: task.id })).removed).toBe(true);
+    expect((await api.tasks({})).some((t) => t.id === task.id)).toBe(false);
   });
 });

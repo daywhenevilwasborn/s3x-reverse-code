@@ -18,6 +18,8 @@ export const SECRET_KEYS = [
   'agents.key.4',
   'agents.key.5',
   'agents.key.6',
+  'mail.pass.us',
+  'mail.pass.pl',
 ] as const;
 export type SecretKey = (typeof SECRET_KEYS)[number];
 export type SecretStatus = Record<SecretKey, boolean>;
@@ -45,4 +47,7 @@ export const SECRET_SCHEMAS: Record<SecretKey, z.ZodType<string>> = {
   'agents.key.4': token,
   'agents.key.5': token,
   'agents.key.6': token,
+  // app passwords are often written with spaces
+  'mail.pass.us': z.string().trim().min(1, { message: 'required' }).max(500),
+  'mail.pass.pl': z.string().trim().min(1, { message: 'required' }).max(500),
 };

@@ -7,7 +7,7 @@ import type { FinderJob, FinderStart } from './contract';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'events'>;
 
-const OVERPASS = 'https://overpass-api.de/api/interpreter';
+const OVERPASS_SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 const UA_BOT = 'S3X-REVERSE research (public data; contact on request)';
 const UA_BROWSER = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125 Safari/537.36';
 const PAGE_LIMIT = 600_000;
@@ -379,6 +379,7 @@ export class FinderService {
   private async run(job: JobState): Promise<void> {
     job.status = 'running';
     this.changed();
+    const failed: [string, FinderNiche][] = [];
     try {
       for (const nicheId of job.request.niches) {
         const niche = NICHES.find((n) => n.id === nicheId)!;
@@ -391,16 +392,33 @@ export class FinderService {
             job.found += top.length;
             job.added += this.save(top, key, niche);
           } catch (error) {
-            // one cell failing (network, busy map server) must not end the whole task
+            // one cell failing (network, busy map server) must not end the whole task: it goes to a second pass at the end
             this.deps.log.warn(`lead finder: ${key} / ${niche.id} failed`, error);
             job.failedCells += 1;
-            job.error = error instanceof Error ? error.message : String(error);
+            failed.push([key, niche]);
+            job.error = `${error instanceof Error ? error.message : String(error)} (сервер карт занят: ячеек пока пропущено ${job.failedCells}, в конце повторю, задача идёт дальше)`;
           }
           job.cellsDone += 1;
           this.changed();
           this.deps.events.emit({ type: 'data:changed', namespace: 'leads' });
           if (job.cellsDone < job.cellsTotal) await sleep(PAUSE_MS);
         }
+      }
+      // second pass: the cells the busy map server refused the first time
+      for (const [key, niche] of failed.splice(0)) {
+        if (job.cancelled) return this.finish(job, 'cancelled');
+        job.current = `повтор: ${key} · ${niche.ru}`;
+        this.changed();
+        await sleep(PAUSE_MS * 2);
+        try {
+          const top = await this.cell(key, niche, job.request.perCell);
+          job.found += top.length;
+          job.added += this.save(top, key, niche);
+          job.failedCells -= 1;
+        } catch {
+          // still busy: stays counted as failed
+        }
+        this.changed();
       }
       if (job.failedCells >= job.cellsTotal) return this.finish(job, 'error', job.error);
       this.finish(job, job.cancelled ? 'cancelled' : 'done', job.failedCells ? `ячеек не удалось: ${job.failedCells}` : null);
@@ -416,7 +434,7 @@ export class FinderService {
     const query = `[out:json][timeout:90];(${body});out center tags 400;`;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        const response = await this.deps.http(OVERPASS, {
+        const response = await this.deps.http(OVERPASS_SERVERS[(attempt - 1) % OVERPASS_SERVERS.length]!, {
           method: 'POST',
           headers: { 'user-agent': UA_BOT, 'content-type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({ data: query }).toString(),

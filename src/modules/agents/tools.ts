@@ -6,9 +6,12 @@ import { truncate } from '@shared/text';
 import type { AppContext } from '@main/core/context';
 import type { AssistantTool } from '@main/system/tool-types';
 import { vaultService } from '../notes/main';
+import { leadsService } from '../leads/main';
 import { qualityService } from '../quality/main';
 import type { AgentInfo } from './contract';
 import type { AgentsService } from './service';
+import { studySite } from './site-study';
+import { webRead, webSearch } from './web-research';
 
 /** Vault notes that belong to the S.3.X. world: agents of client work never read them (the boundary is enforced here, not only asked for). */
 const BRAND_PATH = /(projects\/s3x-|br3nd|s3x-lore|тенеллия|sigil|collection1|brand-direction|clothing-refs|office-props|hero-video|\/memory\/)/i;
@@ -58,12 +61,57 @@ interface Entry<A> {
   run: (a: A) => unknown | Promise<unknown>;
 }
 
-export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentInfo, taskId: number, allowQuality = false, allowCode = false, allowChecks = false): AgentToolbox {
+export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentInfo, taskId: number, allowQuality = false, allowCode = false, allowChecks = false, allowStudy = false, allowLeadSite = false, allowWeb = false): AgentToolbox {
   let handoffs = 0;
+  // every page read in this task gets a number for good: the report cites [n], the list of sources is built from here
+  const sources = new Map<string, { n: number; title: string }>();
+  let searches = 0;
+  let reads = 0;
   const vault = () => vaultService(ctx);
 
   const tool = <A>(e: Entry<A>): Entry<unknown> => e as unknown as Entry<unknown>;
   const entries: Entry<unknown>[] = [
+    tool({
+      name: 'web_search',
+      description:
+        'Search the open web (a public search engine). Returns up to 8 results: title, address, snippet. Snippets are NOT sources: open the pages you will rely on with web_read. Write the query in the language of the market you research (en / pl / ru). At most 12 searches per task.',
+      args: z.object({ query: z.string().min(2).max(200), lang: z.enum(['en', 'pl', 'ru']).optional() }),
+      run: async (a: { query: string; lang?: 'en' | 'pl' | 'ru' | undefined }) => {
+        if (!allowWeb) throw new Error('web_search is not available for this agent');
+        if (searches >= 12) throw new Error('at most 12 searches per task: write the report from what you have read');
+        searches += 1;
+        const hits = await webSearch((u, i) => fetch(u, i), a.query, a.lang ?? 'en');
+        return { query: a.query, results: hits, hint: hits.length ? 'open the useful ones with web_read' : 'nothing found: rephrase' };
+      },
+    }),
+    tool({
+      name: 'web_read',
+      description:
+        'Read one public web page: its title and readable text (up to ~7000 characters). The page gets a source number [n] for this task: cite it as [n] after every claim taken from it. Only public http(s) pages. At most 25 pages per task.',
+      args: z.object({ url: z.string().url().max(2000) }),
+      run: async (a: { url: string }) => {
+        if (!allowWeb) throw new Error('web_read is not available for this agent');
+        if (reads >= 25) throw new Error('at most 25 pages per task: write the report from what you have read');
+        reads += 1;
+        let page;
+        try {
+          page = await webRead((u, i) => fetch(u, i), a.url);
+        } catch (e) {
+          const m = e instanceof Error ? e.message : String(e);
+          // a closed or script-only page: the real browser (study_site) may still see it
+          throw new Error(/HTTP 40[13]|HTTP 429|not a text page/.test(m) && allowStudy ? `${m}; open it in the real browser with study_site` : m);
+        }
+        if (allowStudy && page.text.length < 200) {
+          return { source: null, url: page.url, title: page.title, text: page.text, hint: 'almost no text: the page is drawn by scripts; open it with study_site (a real Chrome)' };
+        }
+        let src = sources.get(page.url);
+        if (!src) {
+          src = { n: sources.size + 1, title: page.title || page.url };
+          sources.set(page.url, src);
+        }
+        return { source: src.n, cite_as: `[${src.n}]`, url: page.url, title: page.title, text: page.text, cut: page.cut, all_sources: [...sources].map(([u, s]) => `[${s.n}] ${s.title} — ${u}`) };
+      },
+    }),
     tool({
       name: 'office_handoff',
       description: 'Put a task into the queue of another agent of the office (by its slug). At most 3 per run. Use it to pass your result on, not to do your own work.',
@@ -160,6 +208,27 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
         };
         walk(start.real, start.rel);
         return hits;
+      },
+    }),
+    tool({
+      name: 'lead_site',
+      description:
+        'Check the website of one lead by its id (the same check as the «Проверить сайты» button): returns the problems found (cert, no_https, unreachable, parked, flash, no_mobile, legacy, dated, no_booking), the site builder, the copyright year and a ready one-sentence finding in English. A lead without a site of its own returns an error: then the reason to write is "no website". Takes up to a minute.',
+      args: z.object({ lead_id: z.number().int().min(1) }),
+      run: async (a: { lead_id: number }) => {
+        if (!allowLeadSite) throw new Error('lead_site is not available for this agent');
+        const r = await leadsService(ctx).analyzeSite(a.lead_id);
+        return { lead_id: a.lead_id, name: r.lead.name, url: r.lead.url, problems: r.problems, finding: r.finding, builder: r.builder, year: r.year };
+      },
+    }),
+    tool({
+      name: 'study_site',
+      description:
+        'Study a PUBLIC reference site with REA (a passive, read-only reverse-engineering reader): what the page is made of: scripts, styles, fonts, images, third-party hosts, likely libraries (three.js, GSAP…), DOM shape. Static view only, animations are not visible. One site at a time, takes about 15 seconds. Only https/http addresses of public sites.',
+      args: z.object({ url: z.string().min(8).max(500) }),
+      run: async (a: { url: string }) => {
+        if (!allowStudy) throw new Error('study_site is not available for this agent');
+        return studySite(a.url);
       },
     }),
     tool({

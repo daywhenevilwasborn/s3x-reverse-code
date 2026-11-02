@@ -11,8 +11,8 @@ import { notify } from '@renderer/store/ui';
 import { LlivelOrb } from '@renderer/components/LlivelOrb';
 import { LlivelScreen } from './LlivelScreen';
 import './agents.css';
-import { levelOf } from './levels';
-import { agentsContract, TASK_STATUSES, type AgentEngine, type AgentEvent, type AgentInfo, type AgentTask, type AgentTaskStatus, type Department } from './contract';
+import { ARCHETYPE_TEXT, archetypeOf, LAYERS, levelOf, XP_EVENTS } from './levels';
+import { agentsContract, TASK_STATUSES, type MailboxInfo, type OutboxItem, type AgentEngine, type AgentEvent, type AgentInfo, type AgentTask, type AgentTaskStatus, type Department } from './contract';
 import { DEPARTMENT_INFO } from './roster';
 
 const agents = api(agentsContract);
@@ -30,9 +30,9 @@ const SCOPE_LABEL = { brand: 'мир бренда', client: 'клиентски�
 /** The loop, in order. «core» sits in the middle, «guard» runs along the bottom like a perimeter. */
 const LOOP: Department[] = ['research', 'content', 'creative', 'build', 'clients', 'analytics'];
 const W = 1200;
-const H = 1010;
+const H = 900;
 const CX = W / 2;
-const CY = 420;
+const CY = 372;
 const ROOM_W = 330;
 const ROOM_H = 176;
 const STEP = 80;
@@ -42,7 +42,7 @@ const roomCenter = (dep: Department): { x: number; y: number; w: number; h: numb
   if (dep === 'guard') return { x: CX, y: H - 95, w: 640, h: 170 };
   const i = LOOP.indexOf(dep);
   const angle = ((-150 + i * 60) * Math.PI) / 180;
-  return { x: CX + Math.cos(angle) * 430, y: CY + Math.sin(angle) * 285, w: ROOM_W, h: ROOM_H };
+  return { x: CX + Math.cos(angle) * 430, y: CY + Math.sin(angle) * 240, w: ROOM_W, h: ROOM_H };
 };
 
 /** Absolute position of every agent on the map, so links can be drawn between rooms. */
@@ -282,7 +282,11 @@ function ReportWall({ onOpenAgent }: { onOpenAgent: (id: number) => void }) {
     <div className="wall">
       {blocks.map((t) => {
         const urls = new Set([...t.result.matchAll(SOURCE_RE)].map((m) => m[0]));
-        const plain = t.result.replace(/[#*_`>|-]+/g, ' ').replace(/\s+/g, ' ').trim();
+        const plain = t.result
+          .split(/\r?\n/)
+          .map((l) => l.replace(/^\s*(#{1,6}|[-*>]|\d+[.)])\s+/, '').replace(/[*_`|]+/g, '').trim())
+          .filter((l) => l && !/^-{3,}$/.test(l))
+          .join(' · ');
         const expanded = open === t.id;
         return (
           <article key={t.id} className={cx('block', t.status === 'waiting' && 'block--wait', expanded && 'block--open')}>
@@ -320,11 +324,62 @@ function AgentLive({ agentId }: { agentId: number }) {
   );
 }
 
+function LeashPanel() {
+  const leash = useQuery(() => agents.leash(), [], ['agents']);
+  const cap = leash.data?.cap ?? 60;
+  const used = leash.data?.used ?? 0;
+  const parallel = leash.data?.parallel ?? 2;
+  return (
+    <Panel title="Поводок: сколько офис делает сам">
+      <p className="dim" style={{ margin: '0 0 10px' }}>
+        Самостоятельно, без твоей кнопки, офис запускает не больше задач в день, чем здесь стоит, и не больше выбранного числа агентов одновременно. Счёт идёт по твоему местному дню и не сбрасывается перезапуском. Каждое «не запускаю, потому что…» пишется в журнал решений (вкладка «Лента»).
+      </p>
+      <div className="leash">
+        <span className="mono">сегодня {used} / {cap}</span>
+        <span className="meter__bar"><span style={{ width: `${cap ? Math.min(100, Math.round((used / cap) * 100)) : 100}%` }} /></span>
+        {[20, 60, 120, 300].map((n) => (
+          <Button key={n} small variant={cap === n ? 'primary' : 'ghost'} onClick={() => void run(() => agents.leashSet({ cap: n }), `> предел в день: ${n}`)}>{n}</Button>
+        ))}
+      </div>
+      <div className="leash" style={{ marginTop: 8 }}>
+        <span className="mono">одновременно агентов</span>
+        {[1, 2, 3, 4, 6, 8].map((n) => (
+          <Button key={n} small variant={parallel === n ? 'primary' : 'ghost'} onClick={() => void run(() => agents.leashSet({ parallel: n }), `> одновременно: ${n}`)}>{n}</Button>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
+function DecisionLog() {
+  const log = useQuery(() => agents.decisions({ limit: 40 }), [], ['agents']);
+  const rows = log.data ?? [];
+  if (rows.length === 0) return null;
+  const MARK = { fire: '▶', skip: '✕', defer: '…' } as const;
+  return (
+    <Panel title="Журнал решений офиса">
+      <div className="feed">
+        {rows.map((d) => (
+          <div key={d.id} className={cx('feed__row', `feed__row--${d.kind === 'fire' ? 'start' : 'wait'}`)}>
+            <span className="feed__time mono">{clock(d.at)}</span>
+            <span className="feed__mark">{MARK[d.kind]}</span>
+            <span className="feed__text">
+              {d.agent && <b>{d.agent} </b>}
+              {d.reason}
+            </span>
+          </div>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
 function FeedTab({ list }: { list: AgentInfo[] }) {
   const [who, setWho] = useState<number | null>(null);
   const feed = useQuery(() => agents.feed(who === null ? { limit: 200 } : { agentId: who, limit: 200 }), [who], ['agents']);
   return (
     <div className="feedtab">
+      <DecisionLog />
       <div className="tagrow" style={{ marginBottom: 8 }}>
         <Button small variant={who === null ? 'primary' : 'ghost'} onClick={() => setWho(null)}>все</Button>
         {list.map((a) => (
@@ -342,7 +397,7 @@ function AgentDot({ agent, x, y, selected, onPick, doing }: { agent: AgentInfo; 
   const lv = levelOf(agent);
   return (
     <g className={cx('agent', `agent--${state}`, selected && 'agent--selected')} transform={`translate(${x} ${y})`} onClick={onPick}>
-      <title>{`${agent.name}: ${agent.role} · ур. ${lv.level} ${lv.title} · ${lv.xp} XP`}</title>
+      <title>{`${agent.name}: ${agent.role} · ⟡${lv.layer.code} ${lv.title} · ${lv.xp} XP`}</title>
       <circle className="agent__dot" r={17} />
       <circle className="agent__xp" r={21} pathLength={100} strokeDasharray={`${Math.round((lv.into / lv.span) * 100)} 100`} transform="rotate(-90)" />
       <text className="agent__mark">{mark(agent.name)}</text>
@@ -607,6 +662,48 @@ const run = async (fn: () => Promise<unknown>, ok?: string) => {
   }
 };
 
+/** The engine this agent likes best; the others stay as fallback. */
+function PreferPicker({ agent }: { agent: AgentInfo }) {
+  const engines = useQuery(() => agents.engines(), [], ['agents']);
+  const list = engines.data ?? [];
+  if (list.length === 0) return null;
+  return (
+    <div className="tagrow" style={{ margin: '0 0 8px' }} title="Любимая модель агента; если она отдыхает, работа уйдёт на следующую">
+      <span className="mono">модель</span>
+      <Button small variant={agent.preferSlot === 0 ? 'primary' : 'ghost'} onClick={() => void run(() => agents.agentPrefer({ id: agent.id, slot: 0 }), '> обычный порядок')}>авто</Button>
+      {list.map((e) => (
+        <Button key={e.slot} small variant={agent.preferSlot === e.slot ? 'primary' : 'ghost'} onClick={() => void run(() => agents.agentPrefer({ id: agent.id, slot: e.slot }), `> ${agent.name}: ${e.name} первым`)}>{e.name}</Button>
+      ))}
+    </div>
+  );
+}
+
+function TuneBox({ agent }: { agent: AgentInfo }) {
+  const [open, setOpen] = useState(false);
+  const [goal, setGoal] = useState(agent.goal);
+  const [rules, setRules] = useState(agent.rules);
+  if (!open)
+    return (
+      <>
+        {agent.goal && <p className="dim" style={{ margin: '0 0 8px' }}>{agent.goal}</p>}
+        {agent.rules && <p className="dim" style={{ margin: '0 0 8px' }}>⌁ {agent.rules}</p>}
+        <PreferPicker agent={agent} />
+        <Button small variant="ghost" onClick={() => setOpen(true)} title="Изменить цель и правила: подхватится со следующего запуска, без перезапуска">править</Button>
+      </>
+    );
+  return (
+    <div style={{ marginBottom: 8 }}>
+      <Field label="Цель"><Textarea rows={2} value={goal} onChange={(e) => setGoal(e.target.value)} /></Field>
+      <Field label="Правила"><Textarea rows={3} value={rules} onChange={(e) => setRules(e.target.value)} /></Field>
+      <div className="tagrow">
+        <Button small variant="primary" onClick={() => void run(() => agents.agentTune({ id: agent.id, goal, rules, reset: false }), '> сохранила: со следующего запуска')}>сохранить</Button>
+        <Button small variant="ghost" onClick={() => void run(() => agents.agentTune({ id: agent.id, reset: true }), '> вернула заводской текст')}>как было</Button>
+        <Button small variant="ghost" onClick={() => setOpen(false)}>отмена</Button>
+      </div>
+    </div>
+  );
+}
+
 function AgentPanel({ id }: { id: number }) {
   const detail = useQuery(() => agents.detail({ id }), [id], ['agents']);
   const [title, setTitle] = useState('');
@@ -638,15 +735,29 @@ function AgentPanel({ id }: { id: number }) {
         {(() => {
           const lv = levelOf(agent);
           return (
-            <div className="lvbar" title={`${lv.xp} XP: сделано ${agent.done}, «+» ${agent.good}, «−» ${agent.bad}, сбоев ${agent.failed}`}>
-              <span className="mono">{`ур. ${lv.level} · ${lv.title}`}</span>
-              <span className="lvbar__track"><span className="lvbar__fill" style={{ width: `${Math.round((lv.into / lv.span) * 100)}%` }} /></span>
-              <span className="mono">{`${lv.into}/${lv.span}`}</span>
+            <div className="layerbox">
+              <div className="lvbar" title={`${lv.xp} XP: сделано ${agent.done}, «+» ${agent.good}, «−» ${agent.bad}, сбоев ${agent.failed}, результаты мира ${agent.bonus >= 0 ? '+' : ''}${agent.bonus}`}>
+                <span className="mono">{`⟡${lv.layer.code} ${lv.layer.name}`}</span>
+                <span className="lvbar__track"><span className="lvbar__fill" style={{ width: `${Math.round((lv.into / lv.span) * 100)}%` }} /></span>
+                <span className="mono">{lv.next ? `${lv.xp}/${lv.next.need}` : 'предел'}</span>
+              </div>
+              <p className="dim layerbox__text">
+                {lv.layer.ru} · {ARCHETYPE_TEXT[archetypeOf(agent.department)]}
+                {lv.permit !== null ? ` · допуск от тебя до ⟡0${lv.permit}` : ''}
+              </p>
+              <p className="dim layerbox__text">{lv.layer.gives}</p>
+              {lv.next && <p className="dim layerbox__text">{`До ⟡${lv.next.layer.code} ${lv.next.layer.name}: ещё ${Math.max(0, lv.next.need - lv.xp)} XP. Опыт даёт сделанная работа и «+», а главное — реальный отклик: ответ лида +${XP_EVENTS.replied}, сделка +${XP_EVENTS.won}.`}</p>}
+              <div className="tagrow">
+                <span className="mono dim">допуск вручную:</span>
+                {LAYERS.map((l) => (
+                  <Button key={l.index} small variant={lv.permit === l.index ? 'primary' : 'ghost'} onClick={() => void run(() => agents.layerGrant({ id: agent.id, layer: l.index }), `> допуск ⟡${l.code} ${l.name} выдан`)}>{l.code}</Button>
+                ))}
+                {lv.permit !== null && <Button small variant="ghost" onClick={() => void run(() => agents.layerGrant({ id: agent.id, layer: null }), '> допуск снят')}>снять</Button>}
+              </div>
             </div>
           );
         })()}
-        {agent.goal && <p className="dim" style={{ margin: '0 0 8px' }}>{agent.goal}</p>}
-        {agent.rules && <p className="dim" style={{ margin: '0 0 8px' }}>⌁ {agent.rules}</p>}
+        <TuneBox key={`${agent.id}:${agent.goal}:${agent.rules}`} agent={agent} />
         <div className="tagrow">
           {agent.tools.map((t) => (
             <span key={t} className="mono">{t}</span>
@@ -725,6 +836,7 @@ function TaskCard({ task, onBrief, compact }: { task: AgentTask; onBrief: () => 
   const [note, setNote] = useState('');
   const [returning, setReturning] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [moving, setMoving] = useState(false);
   const move = (status: AgentTaskStatus) => void run(() => agents.taskSet({ id: task.id, status }));
   const go = async () => {
     setBusy(true);
@@ -748,12 +860,22 @@ function TaskCard({ task, onBrief, compact }: { task: AgentTask; onBrief: () => 
         {(task.result || task.log) && (
           <Button small variant="ghost" onClick={() => setOpen((v) => !v)}>{open ? 'скрыть' : 'результат'}</Button>
         )}
-        {next.map((s) => (
-          <Button key={s} small variant="ghost" onClick={() => move(s)}>
-            → {STATUS_LABEL[s]}
-          </Button>
-        ))}
+        <Button small variant="ghost" onClick={() => setMoving((v) => !v)}>{moving ? 'не переносить' : 'перенести ▾'}</Button>
       </div>
+      {moving && (
+        <div className="taskcard__move">
+          {next.map((s) => (
+            <Button key={s} small variant="ghost" onClick={() => { setMoving(false); move(s); }}>
+              → {STATUS_LABEL[s]}
+            </Button>
+          ))}
+          {task.status !== 'waiting' && (
+            <Button small variant="ghost" onClick={() => void run(() => agents.taskRemove({ id: task.id }), '> задача отменена')}>
+              отменить
+            </Button>
+          )}
+        </div>
+      )}
       {task.status === 'waiting' && (
         <div className="taskcard__review">
           <Button small variant="primary" onClick={() => void run(() => agents.taskSet({ id: task.id, status: 'done' }), '> принято')}>
@@ -761,6 +883,9 @@ function TaskCard({ task, onBrief, compact }: { task: AgentTask; onBrief: () => 
           </Button>
           <Button small variant="ghost" onClick={() => setReturning((v) => !v)}>
             вернуть с замечанием
+          </Button>
+          <Button small variant="ghost" onClick={() => void run(() => agents.taskRemove({ id: task.id }), '> задача отменена')}>
+            отменить
           </Button>
         </div>
       )}
@@ -794,6 +919,42 @@ function TaskCard({ task, onBrief, compact }: { task: AgentTask; onBrief: () => 
   );
 }
 
+function ScoutPanel() {
+  const list = useQuery(() => agents.proposals(), [], ['agents']);
+  const rows = list.data ?? [];
+  const routines = useQuery(() => agents.routines(), [], ['agents']).data ?? [];
+  const [more, setMore] = useState<number | null>(null);
+  if (rows.length === 0 && routines.length === 0) return null;
+  return (
+    <div className="scoutbox">
+    <Panel title={`Разведка предлагает · ${rows.length}`}>
+      {routines.length > 0 && (
+        <div className="dim routines">
+          Рутины (сама каждый день):{' '}
+          {routines.map((r) => (
+            <Button key={r.id} small variant="ghost" onClick={() => void run(() => agents.routineOff({ id: r.id }), '> рутина выключена')}>{r.agent}: {r.title} ✕</Button>
+          ))}
+        </div>
+      )}
+      {rows.map((p) => (
+        <div key={p.id} className="scout scout--card">
+          <div className="scout__body">
+            <b>{p.agent}</b> · {p.title}
+            <div className="scout__what">{p.what}</div>
+            {more === p.id && <pre className="scout__detail">{p.detail}</pre>}
+          </div>
+          <div className="tagrow">
+            <Button small variant="primary" onClick={() => void run(() => agents.proposalAct({ id: p.id, approve: true }), '> поставила в очередь')}>да</Button>
+            <Button small variant="ghost" onClick={() => void run(() => agents.proposalAct({ id: p.id, approve: false }), '> больше не предлагаю')}>нет</Button>
+            <Button small variant="ghost" onClick={() => setMore(more === p.id ? null : p.id)}>{more === p.id ? 'скрыть' : 'подробнее'}</Button>
+          </div>
+        </div>
+      ))}
+    </Panel>
+    </div>
+  );
+}
+
 function Board() {
   const tasks = useQuery(() => agents.tasks({}), [], ['agents']);
   const by = useMemo(() => {
@@ -806,6 +967,8 @@ function Board() {
       await navigator.clipboard.writeText(await agents.brief({ agentId: t.agentId, taskId: t.id }));
     }, '> бриф скопирован');
   return (
+    <>
+    <ScoutPanel />
     <div className="board">
       {TASK_STATUSES.map((s) => (
         <div key={s} className="board__col">
@@ -818,15 +981,19 @@ function Board() {
         </div>
       ))}
     </div>
+    </>
   );
 }
 
-const PRESETS: { name: string; baseUrl: string; model: string; hint: string }[] = [
+const PRESETS: { name: string; baseUrl: string; model: string; hint: string; priority?: number; reqCap?: number }[] = [
+  { name: 'Claude (подписка)', baseUrl: 'claude-cli://local', model: 'sonnet', hint: 'без ключа и денег: тратит лимиты подписки Claude, в которую вошёл Claude Code на этом ПК; модели sonnet / opus / haiku', priority: 1, reqCap: 40 },
+  { name: 'Claude (Anthropic)', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-5-5', hint: 'ключ: platform.claude.com → API keys; платный, по балансу консоли; первый в очереди, 40 запросов в день', priority: 1, reqCap: 40 },
   { name: 'Ollama (локально)', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3:8b', hint: 'без ключа и лимитов, работает на твоей видеокарте; нужен Ollama' },
   { name: 'Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash', hint: 'ключ: aistudio.google.com' },
   { name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', hint: 'ключ: console.groq.com' },
   { name: 'OpenRouter free', baseUrl: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-chat-v3.1:free', hint: 'ключ: openrouter.ai' },
   { name: 'Mistral', baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-small-latest', hint: 'ключ: console.mistral.ai' },
+  { name: 'Cerebras', baseUrl: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', hint: 'ключ: cloud.cerebras.ai; сильная открытая модель, очень быстро; точное имя бери из «список моделей»' },
 ];
 
 function EngineRow({ e }: { e: AgentEngine }) {
@@ -920,6 +1087,133 @@ function EngineRow({ e }: { e: AgentEngine }) {
   );
 }
 
+
+const MAIL_PRESETS: Record<string, { host: string; port: number; secure: boolean; note: string }> = {
+  proton: { host: '127.0.0.1', port: 1025, secure: false, note: 'Proton Mail Bridge на этом компьютере (нужен платный план Proton и запущенный Bridge). Логин и пароль берутся из окна Bridge, а не от сайта Proton.' },
+  outlook: { host: 'smtp-mail.outlook.com', port: 587, secure: false, note: 'Outlook.com: нужен пароль приложения (в аккаунте Microsoft включи двухэтапную проверку и создай пароль приложения).' },
+  gmail: { host: 'smtp.gmail.com', port: 465, secure: true, note: 'Gmail: пароль приложения (двухэтапная проверка включена).' },
+  custom: { host: '', port: 587, secure: false, note: 'Любой SMTP: хост, порт, логин, пароль.' },
+};
+
+const OUTBOX_LABEL: Record<string, string> = { ready: 'готово к отправке', held: 'держу: есть замечания', sent: 'отправлено', failed: 'не ушло', skipped: 'пропущено' };
+
+function MailboxCard({ box }: { box: MailboxInfo }) {
+  const title = box.region === 'us' ? 'США · Proton' : 'Польша · Outlook';
+  const [f, setF] = useState({ preset: box.preset, host: box.host, port: String(box.port), secure: box.secure, user: box.user, fromName: box.fromName, fromEmail: box.fromEmail, perDay: String(box.perDay), enabled: box.enabled });
+  const [pass, setPass] = useState('');
+  const [testTo, setTestTo] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
+  const pick = (name: string) => {
+    const p = MAIL_PRESETS[name]!;
+    setF((x) => ({ ...x, preset: name, host: p.host || x.host, port: String(p.port), secure: p.secure }));
+  };
+  const save = () =>
+    run(
+      () => agents.mailboxSave({ region: box.region, preset: f.preset, host: f.host, port: Number(f.port) || 587, secure: f.secure, user: f.user, fromName: f.fromName, fromEmail: f.fromEmail, perDay: Math.max(0, Math.min(100, Number(f.perDay) || 0)), enabled: f.enabled, ...(pass ? { password: pass } : {}) }).then(() => setPass('')),
+      '> ящик сохранён: соединение нужно проверить заново',
+    );
+  const act = async (name: string, fn: () => Promise<unknown>, ok: string) => {
+    setBusy(name);
+    await run(fn, ok);
+    setBusy(null);
+  };
+  const preset = MAIL_PRESETS[f.preset] ?? MAIL_PRESETS['custom']!;
+  return (
+    <Panel title={`${title} · ${box.verifiedAt ? 'соединение проверено' : 'соединение не проверено'}`}>
+      <div className="tagrow">
+        {Object.keys(MAIL_PRESETS).map((k) => (
+          <Button key={k} small variant={f.preset === k ? 'primary' : 'ghost'} onClick={() => pick(k)}>{k === 'custom' ? 'свой SMTP' : k}</Button>
+        ))}
+      </div>
+      <p className="dim" style={{ margin: '8px 0' }}>{preset.note}</p>
+      <div className="mailgrid">
+        <Field label="Хост"><Input value={f.host} onChange={(e) => set('host', e.target.value)} /></Field>
+        <Field label="Порт"><Input value={f.port} onChange={(e) => set('port', e.target.value)} /></Field>
+        <Field label="Логин"><Input value={f.user} onChange={(e) => set('user', e.target.value)} /></Field>
+        <Field label="Адрес отправителя"><Input value={f.fromEmail} onChange={(e) => set('fromEmail', e.target.value)} /></Field>
+        <Field label="Имя отправителя"><Input value={f.fromName} onChange={(e) => set('fromName', e.target.value)} /></Field>
+        <Field label="Писем в день (максимум)"><Input value={f.perDay} onChange={(e) => set('perDay', e.target.value)} /></Field>
+      </div>
+      <Input value={pass} onChange={(e) => setPass(e.target.value)} placeholder={box.hasPassword ? 'пароль сохранён (введи новый, чтобы заменить)' : 'пароль ящика (не показывается)'} type="password" />
+      <div className="tagrow" style={{ marginTop: 8 }}>
+        <Toggle checked={f.secure} onChange={(v) => set('secure', v)} label="SSL сразу (порт 465)" />
+        <Toggle checked={f.enabled} onChange={(v) => set('enabled', v)} label="Ящик включён" />
+      </div>
+      <div className="tagrow" style={{ marginTop: 8 }}>
+        <Button small variant="primary" onClick={() => void save()}>сохранить</Button>
+        <Button small busy={busy === 'verify'} disabled={!box.hasPassword} onClick={() => void act('verify', () => agents.mailboxVerify({ region: box.region }), '> соединение проверено')}>проверить соединение</Button>
+        {box.hasPassword && <Button small variant="ghost" onClick={() => void run(() => agents.mailboxClearPassword({ region: box.region }), '> пароль удалён')}>удалить пароль</Button>}
+      </div>
+      <div className="tagrow" style={{ marginTop: 8 }}>
+        <Input value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder="тест на адрес (например, свой)" />
+        <Button small busy={busy === 'test'} disabled={!box.verifiedAt || !testTo.includes('@')} onClick={() => void act('test', () => agents.mailboxTest({ region: box.region, to: testTo }), '> тестовое письмо ушло')}>тест</Button>
+      </div>
+      <div style={{ marginTop: 10 }}>
+        <Toggle
+          checked={box.auto}
+          disabled={!box.verifiedAt || !box.enabled}
+          onChange={(on) => void run(() => agents.mailboxAuto({ region: box.region, on }), on ? '> автоотправка включена' : '> автоотправка выключена')}
+          label={`Автоотправка: ${box.window}`}
+        />
+        <p className="dim" style={{ margin: '6px 0 0' }}>
+          Сегодня отправлено {box.sentToday} из {box.capToday} (разгон: 2 в первый день, +1 каждые 2 дня, до твоего максимума {box.perDay}). Уходят только письма без замечаний по стилю, одному лиду одно письмо, с паузой между письмами; 3 сбоя подряд выключают автоотправку.
+        </p>
+        {box.lastError && <p className="dim" style={{ margin: '6px 0 0', color: 'var(--glitch)' }}>последняя ошибка: {box.lastError}</p>}
+      </div>
+    </Panel>
+  );
+}
+
+function OutboxRow({ it }: { it: OutboxItem }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    setBusy(true);
+    await run(() => agents.outboxSend({ id: it.id }), '> письмо отправлено');
+    setBusy(false);
+  };
+  const open_ = it.status === 'ready' || it.status === 'held' || it.status === 'failed';
+  return (
+    <div className="outrow">
+      <div className="outrow__head">
+        <Badge tone={it.status === 'sent' ? 'ok' : it.status === 'held' || it.status === 'failed' ? 'warn' : 'default'}>{OUTBOX_LABEL[it.status]}</Badge>
+        <b>{it.leadName}</b>
+        <span className="dim">{it.region === 'us' ? 'США' : 'Польша'} · {it.to}</span>
+      </div>
+      <div>{it.subject}</div>
+      {it.issues.length > 0 && <div className="dim">замечания: {it.issues.join('; ')}</div>}
+      {it.error && <div className="dim" style={{ color: 'var(--glitch)' }}>{it.error}</div>}
+      <div className="tagrow">
+        <Button small variant="ghost" onClick={() => setOpen((v) => !v)}>{open ? 'скрыть' : 'прочитать'}</Button>
+        {open_ && <Button small variant="primary" busy={busy} onClick={() => void send()}>отправить сейчас</Button>}
+        {(it.status === 'held' || it.status === 'failed') && <Button small variant="ghost" onClick={() => void run(() => agents.outboxRelease({ id: it.id }), '> разрешила автоотправку этого письма')}>разрешить автоотправку</Button>}
+        {open_ && <Button small variant="ghost" onClick={() => void run(() => agents.outboxSkip({ id: it.id }), '> письмо снято с очереди')}>не отправлять</Button>}
+      </div>
+      {open && <pre className="outrow__body">{it.body}</pre>}
+    </div>
+  );
+}
+
+function Mail() {
+  const boxes = useQuery(() => agents.mailboxes(), [], ['agents']);
+  const outbox = useQuery(() => agents.outbox(), [], ['agents']);
+  const items = outbox.data ?? [];
+  return (
+    <div className="mailtab">
+      <Panel title="Как это работает">
+        <p className="dim" style={{ margin: 0 }}>
+          Два ящика: США пишет с одного, Польша с другого. Пароли вводишь только ты, они хранятся в зашифрованном виде и не показываются. Автоотправка берёт готовые письма из очереди ниже, соблюдает дневные лимиты, часы работы и разгон. Письма с замечаниями по стилю уходят только когда ты нажмёшь «отправить сейчас» или «разрешить автоотправку».
+        </p>
+      </Panel>
+      <div className="mailtab__boxes">{(boxes.data ?? []).map((b) => <MailboxCard key={`${b.region}-${b.verifiedAt ?? ''}-${b.hasPassword}`} box={b} />)}</div>
+      <Panel title={`Очередь писем · ${items.filter((i) => i.status === 'ready' || i.status === 'held').length}`}>
+        {items.length === 0 ? <Empty>очередь пуста: письма появятся после работы авторов писем</Empty> : items.map((it) => <OutboxRow key={it.id} it={it} />)}
+      </Panel>
+    </div>
+  );
+}
+
 function Engines() {
   const engines = useQuery(() => agents.engines(), [], ['agents']);
   const autorun = useQuery(() => agents.autorun(), [], ['agents']);
@@ -927,11 +1221,11 @@ function Engines() {
   const free = [1, 2, 3, 4, 5, 6].find((s) => !list.some((e) => e.slot === s));
   const add = (p: (typeof PRESETS)[number]) => {
     if (!free) return;
-    void run(() => agents.engineSave({ slot: free, name: p.name, baseUrl: p.baseUrl, model: p.model, priority: free * 10, enabled: true, reqCap: 100, tokenCap: 0 }), `> ${p.name} добавлен — вставь ключ`);
+    void run(() => agents.engineSave({ slot: free, name: p.name, baseUrl: p.baseUrl, model: p.model, priority: p.priority ?? free * 10, enabled: true, reqCap: p.reqCap ?? 100, tokenCap: 0 }), `> ${p.name} добавлен — вставь ключ`);
   };
   return (
     <div className="engines">
-      <Panel title="Как это работает">
+      <div className="engines__wide"><Panel title="Как это работает">
         <p className="dim" style={{ margin: 0 }}>
           Задача уходит первому по приоритету движку. Если у него кончился лимит или он ответил ошибкой, он отдыхает, а задача с тем же брифом и сводкой «что уже сделано» уходит следующему.
           Свободные ключи получаешь сам на сайтах движков; подписка ChatGPT/Grok API не даёт.
@@ -943,12 +1237,13 @@ function Engines() {
             label="Автозапуск: брать задачи из очереди каждую минуту"
           />
         </div>
-      </Panel>
+      </Panel></div>
+      <div className="engines__wide"><LeashPanel /></div>
       {list.map((e) => (
         <EngineRow key={e.slot} e={e} />
       ))}
       {free && (
-        <Panel title="Добавить движок">
+        <div className="engines__wide"><Panel title="Добавить движок">
           <div className="tagrow">
             {PRESETS.map((p) => (
               <Button key={p.name} small onClick={() => add(p)} title={p.hint}>
@@ -956,14 +1251,14 @@ function Engines() {
               </Button>
             ))}
           </div>
-        </Panel>
+        </Panel></div>
       )}
     </div>
   );
 }
 
 function AgentsScreen() {
-  const [tab, setTab] = useState<'llivel' | 'office' | 'pipes' | 'wall' | 'feed' | 'board' | 'engines'>('llivel');
+  const [tab, setTab] = useState<'llivel' | 'office' | 'pipes' | 'wall' | 'feed' | 'board' | 'engines' | 'mail'>('llivel');
   const [selected, setSelected] = useState<number | null>(null);
   const overview = useQuery(() => agents.overview(), [], ['agents']);
   const list = overview.data ?? [];
@@ -993,6 +1288,7 @@ function AgentsScreen() {
             { id: 'feed' as const, label: 'Лента' },
             { id: 'board' as const, label: 'Задачи' },
             { id: 'engines' as const, label: 'Движки' },
+            { id: 'mail' as const, label: 'Почта' },
           ]}
           value={tab}
           onChange={setTab}
@@ -1013,15 +1309,19 @@ function AgentsScreen() {
       {tab === 'feed' && <FeedTab list={list} />}
       {tab === 'board' && <Board />}
       {tab === 'engines' && <Engines />}
+      {tab === 'mail' && <Mail />}
       {tab === 'office' && (
         <div className="office">
           <div className="office__map">
+            {list.length === 0 ? <Empty>—</Empty> : <OfficeMap list={list} feed={feedNow} selected={selected} onPick={setSelected} />}
+          </div>
+          <div className="office__side">
+            {selected !== null && <AgentPanel key={selected} id={selected} />}
             <AwayCard />
             <EngineMeters />
             <LiveStrip list={list} feed={feedNow} onPick={setSelected} />
-            {list.length === 0 ? <Empty>—</Empty> : <OfficeMap list={list} feed={feedNow} selected={selected} onPick={setSelected} />}
+            {selected === null && <Empty>выбери агента на карте</Empty>}
           </div>
-          <div className="office__side">{selected === null ? <Empty>выбери агента</Empty> : <AgentPanel key={selected} id={selected} />}</div>
         </div>
       )}
     </div>

@@ -7,7 +7,7 @@ import { askAssistant } from '@main/system/assistant';
 import { createProvider, isCustomProvider, providerProblem } from '@main/system/factory';
 import { PersonaStore } from '@main/system/persona';
 import type { ChatProvider } from '@main/system/provider';
-import { extractiveSummarizer } from '@main/system/summarize';
+import { modelSummarizer } from '@main/system/summarize';
 import { moduleTools, PROPOSE_ACTION } from '@main/system/tools';
 import { systemContract, type ProviderInfo } from './contract';
 import { ChatStore } from './store';
@@ -31,7 +31,7 @@ export function askSystem(ctx: AppContext, conversation: string, text: string, c
   inflight.get(conversation)?.abort();
   const controller = new AbortController();
   inflight.set(conversation, controller);
-  return askAssistant({ ctx, provider: providerFor(ctx), persona: personaStore(ctx), summarizer: extractiveSummarizer, store: chatStore(ctx) }, conversation, text, context, controller.signal).finally(() => {
+  return askAssistant({ ctx, provider: providerFor(ctx), persona: personaStore(ctx), summarizer: modelSummarizer(providerFor(ctx)), store: chatStore(ctx) }, conversation, text, context, controller.signal).finally(() => {
     if (inflight.get(conversation) === controller) inflight.delete(conversation);
   });
 }

@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest';
+import { assertPublicUrl, parseSearch, privateAddress, readableText, webRead } from './web-research';
+import { parsePlan, recentlyDrafted } from './recipes';
+
+const publicDns = async (): Promise<string[]> => ['93.184.216.34'];
+
+describe('web research: only the public internet', () => {
+  it('knows private and local addresses (v4 and v6)', () => {
+    for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.0.10', '172.16.5.5', '172.31.255.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1']) {
+      expect(privateAddress(ip), ip).toBe(true);
+    }
+    for (const ip of ['93.184.216.34', '8.8.8.8', '172.32.0.1', '2606:4700::1111']) expect(privateAddress(ip), ip).toBe(false);
+  });
+
+  it('refuses local names, logins, other schemes and names that resolve inside the network', async () => {
+    for (const bad of ['http://localhost:5210/', 'http://nas.local/', 'file:///C:/x', 'ftp://example.com', 'https://user:pw@example.com', 'http://127.0.0.1/', 'not a url']) {
+      await expect(assertPublicUrl(bad, publicDns), bad).rejects.toThrow();
+    }
+    await expect(assertPublicUrl('https://sneaky.example.com/', async () => ['192.168.1.1'])).rejects.toThrow(/private/);
+    await expect(assertPublicUrl('https://example.com/a', publicDns)).resolves.toBeInstanceOf(URL);
+  });
+
+  it('checks every redirect: a public page that redirects into the local network is not read', async () => {
+    const http = async (url: string): Promise<Response> =>
+      url.startsWith('https://example.com') ? new Response('', { status: 302, headers: { location: 'http://127.0.0.1:9333/json' } }) : new Response('secret', { status: 200, headers: { 'content-type': 'text/plain' } });
+    await expect(webRead(http, 'https://example.com/go', publicDns)).rejects.toThrow(/closed/);
+  });
+
+  it('reads the text of a public page without menus and scripts', async () => {
+    const html = '<html><head><title>Rates 2026</title><script>evil()</script></head><body><nav>Home | About</nav><main><h1>Prices</h1><p>A landing costs <b>1&nbsp;500</b> zł.</p><p>Shops start at 3 500 zł.</p></main><footer>© x</footer></body></html>';
+    const http = async (): Promise<Response> => new Response(html, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+    const page = await webRead(http, 'https://example.com/prices', publicDns);
+    expect(page.title).toBe('Rates 2026');
+    expect(page.text).toContain('A landing costs 1 500 zł.');
+    expect(page.text).toContain('## Prices');
+    expect(page.text).not.toMatch(/evil|Home \| About|©/);
+  });
+
+  it('refuses non-text answers', async () => {
+    const http = async (): Promise<Response> => new Response('x', { status: 200, headers: { 'content-type': 'application/pdf' } });
+    await expect(webRead(http, 'https://example.com/a.pdf', publicDns)).rejects.toThrow(/not a text page/);
+  });
+
+  it('takes the real addresses out of the search results page and skips ads', () => {
+    const html = [
+      '<div class="result results_links"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa&amp;rut=1">First <b>hit</b></a><a class="result__snippet" href="#">The <b>snippet</b> one</a></div>',
+      '<div class="result result--ad"><a class="result__a" href="https://duckduckgo.com/y.js?ad_provider=x">Ad</a></div>',
+      '<div class="result results_links"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fb">Second</a></div>',
+      '<div class="result results_links"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa">Duplicate</a></div>',
+    ].join('');
+    const hits = parseSearch(html);
+    expect(hits).toEqual([
+      { title: 'First hit', url: 'https://example.com/a', snippet: 'The snippet one' },
+      { title: 'Second', url: 'https://example.org/b', snippet: '' },
+    ]);
+  });
+
+  it('keeps paragraphs of a page apart', () => {
+    const { text } = readableText('<body><p>one</p><p>two</p><ul><li>a</li><li>b</li></ul></body>');
+    expect(text.split('\n')).toEqual(['one', 'two', 'a', 'b']);
+  });
+});
+
+describe('headquarters plan', () => {
+  const known = new Set(['researcher', 'scout', 'scriptwriter', 'letters', 'llivel', 'auditor', 'web']);
+  it('takes the stages from the json block, drops unknown and office-only agents', () => {
+    const answer = 'Как будем: сначала факты, потом текст.\n```json\n[{"agent":"researcher","title":"Цены веб-студий во Вроцлаве","brief":"10+ источников"},{"agent":"ghost","title":"x"},{"agent":"auditor","title":"проверить"},{"agent":"scriptwriter","title":"Три поста","brief":"по отчёту"}]\n```';
+    const { steps, dropped } = parsePlan(answer, known);
+    expect(steps.map((s) => s.agent)).toEqual(['researcher', 'scriptwriter']);
+    expect(dropped).toEqual(['ghost', 'auditor']);
+  });
+
+  it('reads a plain list too, and an object with steps', () => {
+    expect(parsePlan('план: [{"agent":"scout","title":"Конкуренты"}]', known).steps).toHaveLength(1);
+    expect(parsePlan('```json\n{"steps":[{"agent":"web","title":"Лендинг"}]}\n```', known).steps[0]!.agent).toBe('web');
+    expect(parsePlan('без плана', known).steps).toEqual([]);
+  });
+
+  it('an agent whose result goes outside may only be the last stage', () => {
+    const answer = '```json\n[{"agent":"letters","title":"Письма"},{"agent":"scriptwriter","title":"Посты по письмам"}]\n```';
+    const { steps, dropped } = parsePlan(answer, known, new Set(['letters']));
+    expect(steps.map((s) => s.agent)).toEqual(['letters']);
+    expect(dropped[0]).toMatch(/scriptwriter/);
+  });
+
+  it('caps the plan at six stages', () => {
+    const many = JSON.stringify(Array.from({ length: 9 }, (_, i) => ({ agent: 'researcher', title: `шаг ${i}` })));
+    expect(parsePlan(many, known).steps).toHaveLength(6);
+  });
+});
+
+describe('letters: no second draft for the same lead', () => {
+  it('collects the leads drafted in the last 7 days by the letter writers', () => {
+    const now = new Date('2026-11-02T20:00:00Z');
+    const tasks = [
+      { agentName: 'Автор писем · США', status: 'waiting', result: '## Лид #123: Tidemark\n## Лид #130: Ink', updatedAt: '2026-11-02T09:00:00Z' },
+      { agentName: 'Автор писем · Польша', status: 'done', result: '## Лид #77: Salon', updatedAt: '2026-10-30T09:00:00Z' },
+      { agentName: 'Автор писем · США', status: 'done', result: '## Лид #5: Old', updatedAt: '2026-10-20T09:00:00Z' },
+      { agentName: 'Страж границ', status: 'done', result: '## Лид #999: copy of a draft', updatedAt: '2026-11-02T09:00:00Z' },
+      { agentName: 'Автор писем · США', status: 'failed', result: '## Лид #41: broken', updatedAt: '2026-11-02T09:00:00Z' },
+    ];
+    expect([...recentlyDrafted(tasks, now)].sort((a, b) => a - b)).toEqual([77, 123, 130]);
+  });
+});
+
+describe('search fallback: Bing', () => {
+  it('decodes the real address hidden in the Bing redirect and skips Bing own links', async () => {
+    const { parseBing, bingTarget } = await import('./web-research');
+    const enc = (u: string) => 'a1' + Buffer.from(u).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    expect(bingTarget(`https://www.bing.com/ck/a?!&amp;&amp;p=1&amp;u=${enc('https://example.pl/cennik')}&amp;ntb=1`)).toBe('https://example.pl/cennik');
+    const html = `<ol><li class="b_algo"><h2><a href="https://www.bing.com/ck/a?!&amp;&amp;p=1&amp;u=${enc('https://example.pl/cennik')}&amp;ntb=1">Cennik <strong>stron</strong></a></h2><p>Strona od 1500 zł</p></li><li class="b_algo"><h2><a href="https://www.bing.com/search?q=x">More</a></h2></li></ol>`;
+    expect(parseBing(html)).toEqual([{ title: 'Cennik stron', url: 'https://example.pl/cennik', snippet: 'Strona od 1500 zł' }]);
+  });
+});

@@ -12,8 +12,13 @@ import type { AgentTask } from './contract';
 import { ROSTER } from './roster';
 import type { AgentsService } from './service';
 import { vaultService } from '../notes/main';
-import { isCodeOnly, pickRecipe } from './recipes';
+import { levelOf } from './levels';
+import { BRAND_TERMS, isCodeOnly, parsePlan, pickRecipe } from './recipes';
+import { OutboxService } from './outbox';
 import { agentToolbox } from './tools';
+import { CLI_MODELS, ClaudeCliProvider, isCli } from './claude-cli';
+import { KeyPool, splitKeys } from './keypool';
+import { LoopBreaker, isContextOverflow, isTransient, looksLikeToolMarkup, retryDelayMs, shrinkMessages, textToolCalls, type TurnCall } from './guards';
 
 const keyOf = (slot: number): SecretKey => `agents.key.${slot}` as SecretKey;
 
@@ -49,7 +54,6 @@ type Deps = Pick<AppContext, 'clock' | 'http' | 'secrets' | 'log'>;
 type FullCtx = AppContext;
 
 const PROMPT_TAIL = 'Работай по шагам: при необходимости бери данные инструментами, потом дай итог. Ответь по делу, без вступлений. Если не хватает данных — скажи, каких именно.';
-const MAX_STEPS = 5;
 const MAX_CALLS_PER_STEP = 4;
 const TOOL_BUDGET = 3500;
 
@@ -103,6 +107,9 @@ const quiet = (messages: ChatMessage[], baseUrl: string): ChatMessage[] =>
 
 export class AgentRunner {
   private readonly busy = new Set<number>();
+  private readonly pool = new KeyPool();
+  /** agents that are working on an autorun task right now */
+  private readonly working = new Set<number>();
 
   constructor(
     private readonly svc: AgentsService,
@@ -123,13 +130,19 @@ export class AgentRunner {
     return this.deps.secrets.get(keyOf(slot)) !== null;
   }
 
+  /** The keys of one engine (several may be stored, separated by a comma). */
+  private keysOf(slot: number): string[] {
+    return splitKeys(this.deps.secrets.get(keyOf(slot)));
+  }
+
   /** Model ids the engine's service lists (OpenAI-style GET /models with the stored key). */
   async models(slot: number): Promise<string[]> {
     const e = this.svc.engineRows().find((x) => x.slot === slot);
     if (!e) throw new DeskError('NOT_FOUND', 'движок не найден');
+    if (isCli(e.base_url)) return CLI_MODELS;
     const problem = checkBaseUrl(e.base_url);
     if (problem) throw new DeskError('VALIDATION', problem);
-    const key = this.deps.secrets.get(keyOf(slot));
+    const key = this.keysOf(slot)[0] ?? null;
     const response = await this.deps.http(`${e.base_url.replace(/\/+$/, '')}/models`, {
       headers: key ? { authorization: `Bearer ${key}` } : {},
       signal: AbortSignal.timeout(20_000),
@@ -152,7 +165,9 @@ export class AgentRunner {
       if (e.enabled !== 1) return false;
       if (e.cooldown_until && new Date(e.cooldown_until).getTime() > now) return false;
       if (!this.svc.withinBudget(e)) return false;
-      return isLocal(e.base_url) || this.hasKey(e.slot);
+      if (isLocal(e.base_url) || isCli(e.base_url)) return true;
+      const keys = this.keysOf(e.slot);
+      return keys.length > 0 && !this.pool.allResting(e.slot, keys.length, now);
     });
   }
 
@@ -161,48 +176,135 @@ export class AgentRunner {
     const note = (text: string, kind: string): void => {
       if (taskId !== null) this.svc.appendLog(taskId, text, kind);
     };
-    for (const e of this.ready(heavy)) {
-      try {
-        const provider = new OpenAICompatibleProvider({
-          baseUrl: e.base_url,
-          model: e.model,
-          apiKey: this.deps.secrets.get(keyOf(e.slot)),
-          temperature: 0.5,
-          timeoutMs: 120_000,
-          fetch: this.deps.http,
-        });
-        const problem = checkBaseUrl(e.base_url);
-        if (problem) throw new ProviderError(problem);
-        const wire = quiet(isGemini(e.base_url) ? flattenToolHistory(messages) : messages, e.base_url);
-        let response: ChatResponse;
+    // the agent's own favourite engine goes first; the rest keep their order as fallback
+    const favourite = taskId !== null ? this.svc.agent(this.svc.task(taskId).agentId).preferSlot : 0;
+    const order = this.ready(heavy);
+    if (favourite) order.sort((x, y) => Number(y.slot === favourite) - Number(x.slot === favourite));
+    const nowMs = (): number => this.deps.clock.now().getTime();
+    for (const e of order) {
+      const stored = this.keysOf(e.slot);
+      // a local engine has no key; a cloud one tries each free key in turn before the engine as a whole is given up on
+      const candidates: { key: string | null; index: number }[] = isLocal(e.base_url) || isCli(e.base_url) ? [{ key: null, index: -1 }] : this.pool.available(e.slot, stored, nowMs());
+      for (const [attemptNo, cand] of candidates.entries()) {
         try {
-          response = await provider.chat({ messages: wire, ...(tools.length ? { tools } : {}), ...(signal ? { signal } : {}) });
-        } catch (first) {
-          // a per-minute limit clears in seconds: wait for it instead of handing the work over
-          const wait = first instanceof Error && /HTTP 429/.test(first.message) ? retryAfterSeconds(first.message) : null;
-          if (wait === null || wait > 45) throw first;
-          note(`${e.name}: лимит в минуту, жду ${Math.ceil(wait) + 1} с`, 'wait');
-          await sleep(wait + 1);
-          response = await provider.chat({ messages: wire, ...(tools.length ? { tools } : {}), ...(signal ? { signal } : {}) });
+          const provider = isCli(e.base_url)
+            ? new ClaudeCliProvider({ baseUrl: e.base_url, model: e.model })
+            : new OpenAICompatibleProvider({
+                baseUrl: e.base_url,
+                model: e.model,
+                apiKey: cand.key,
+                temperature: 0.5,
+                timeoutMs: 120_000,
+                fetch: this.deps.http,
+              });
+          const problem = isCli(e.base_url) ? null : checkBaseUrl(e.base_url);
+          if (problem) throw new ProviderError(problem);
+          let wire = quiet(isGemini(e.base_url) ? flattenToolHistory(messages) : messages, e.base_url);
+          const once = (): Promise<ChatResponse> => provider.chat({ messages: wire, ...(tools.length ? { tools } : {}), ...(signal ? { signal } : {}) });
+          // a blip (5xx, timeout, dropped connection) gets a short jittered wait on the same key; an overlong prompt is cut back once
+          const send = async (): Promise<ChatResponse> => {
+            let blips = 0;
+            let shrunk = false;
+            for (;;) {
+              try {
+                return await once();
+              } catch (err) {
+                if (signal?.aborted) throw err;
+                const text = err instanceof Error ? err.message : String(err);
+                if (!shrunk && isContextOverflow(text)) {
+                  const cut = shrinkMessages(wire);
+                  if (cut !== wire) {
+                    shrunk = true;
+                    wire = cut;
+                    note(`${e.name}: контекст слишком длинный — обрезала старые ответы инструментов, повторяю`, 'wait');
+                    continue;
+                  }
+                }
+                const delay = isTransient(text) ? retryDelayMs(blips, Math.random()) : null;
+                if (delay === null) throw err;
+                blips += 1;
+                note(`${e.name}: сбой связи, повтор через ${(delay / 1000).toFixed(1)} с`, 'wait');
+                await sleep(delay / 1000);
+              }
+            }
+          };
+          let response: ChatResponse;
+          try {
+            response = await send();
+          } catch (first) {
+            // a per-minute limit clears in seconds: wait for it instead of handing the work over (only when no other key is left to try)
+            const wait = first instanceof Error && /HTTP 429/.test(first.message) ? retryAfterSeconds(first.message) : null;
+            const spare = attemptNo < candidates.length - 1;
+            if (wait === null || wait > 45 || spare) throw first;
+            note(`${e.name}: лимит в минуту, жду ${Math.ceil(wait) + 1} с`, 'wait');
+            await sleep(wait + 1);
+            response = await send();
+          }
+          response = { ...response, message: { ...response.message, content: stripThinking(response.message.content) } };
+          if (cand.index >= 0) this.pool.used(e.slot, cand.index, stored.length);
+          const spent = (response.usage?.promptTokens ?? 0) + (response.usage?.completionTokens ?? 0);
+          this.svc.spend(e.slot, spent);
+          this.svc.engineResult(e.slot, true, '', null);
+          note(`${e.name}${stored.length > 1 ? ` [ключ ${cand.index + 1}/${stored.length}]` : ''} (${response.model ?? e.model}): ответ, ${spent} ток.`, 'engine');
+          return response;
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          const message = error instanceof Error ? error.message : String(error);
+          const until = new Date(nowMs() + cooldownMinutes(message) * 60_000);
+          if (cand.index >= 0) this.pool.rest(e.slot, cand.index, until.getTime());
+          const lastKey = attemptNo === candidates.length - 1;
+          // the engine itself rests only when no key of it is left
+          if (lastKey) this.svc.engineResult(e.slot, false, message, until.toISOString());
+          note(`${e.name}${stored.length > 1 ? ` [ключ ${cand.index + 1}]` : ''}: ${truncate(message, 160)} → ${lastKey ? 'передаю следующему движку' : 'беру следующий ключ'}`, 'error');
+          this.deps.log.warn(`agent engine ${e.name} failed`, error);
         }
-        response = { ...response, message: { ...response.message, content: stripThinking(response.message.content) } };
-        this.svc.spend(e.slot, (response.usage?.promptTokens ?? 0) + (response.usage?.completionTokens ?? 0));
-        this.svc.engineResult(e.slot, true, '', null);
-        note(`${e.name} (${response.model ?? e.model}): ответ, ${(response.usage?.promptTokens ?? 0) + (response.usage?.completionTokens ?? 0)} ток.`, 'engine');
-        return response;
-      } catch (error) {
-        if (signal?.aborted) throw error;
-        const message = error instanceof Error ? error.message : String(error);
-        const until = new Date(this.deps.clock.now().getTime() + cooldownMinutes(message) * 60_000).toISOString();
-        this.svc.engineResult(e.slot, false, message, until);
-        note(`${e.name}: ${truncate(message, 160)} → передаю следующему`, 'error');
-        this.deps.log.warn(`agent engine ${e.name} failed`, error);
       }
     }
     return null;
   }
 
   /** The front door for finished work: a real note in the vault's system folder (only when the vault allows the system to write). */
+  /** Finished drafts of the two letter writers go into the sending queue (e-mail only; the autosender decides later). */
+  /** The headquarters' plan becomes a real conveyor: its stages go to the agents one after another, then a summary. */
+  private launchPlan(taskId: number, title: string, brief: string, answer: string): string {
+    const team = this.svc.overview();
+    const { steps, dropped } = parsePlan(answer, new Set(team.map((a) => a.slug)), new Set(team.filter((a) => a.outbound).map((a) => a.slug)));
+    if (steps.length === 0) {
+      this.svc.appendLog(taskId, 'Штаб: план не разобран (нет стадий с известными агентами)', 'error');
+      return `${answer}
+
+⚠ План не запущен: не нашла в ответе стадий с агентами офиса. Поставь цель ещё раз или уточни её.`;
+    }
+    const goal = title.trim().replace(/^цель[:\s]*/i, '');
+    try {
+      const runId = this.svc.startPlan(taskId, goal, steps, brief);
+      this.svc.appendLog(taskId, `Штаб: запущен конвейер из ${steps.length} стадий (запуск #${runId})`, 'handoff');
+      const names = new Map(team.map((a) => [a.slug, a.name]));
+      const list = steps.map((s, i) => `${i + 1}. ${names.get(s.agent) ?? s.agent}: ${s.title}`).join('\n');
+      return `${answer.replace(/```(?:json)?[\s\S]*?```/i, '').trim()}
+
+**План запущен** (конвейер «Цель: ${truncate(goal, 60)}», запуск #${runId}):
+${list}
+${steps.length + 1}. Лливель: итог по цели${dropped.length ? `
+
+Не вошли в план: ${dropped.join(', ')}` : ''}`;
+    } catch (e) {
+      this.svc.appendLog(taskId, `Штаб: не удалось запустить план: ${e instanceof Error ? e.message : String(e)}`, 'error');
+      return `${answer}
+
+⚠ План не запущен: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
+  private queueLetters(taskId: number, slug: string, text: string): void {
+    if (slug !== 'letters' && slug !== 'letters-pl') return;
+    try {
+      new OutboxService(this.ctx, this.svc).ingest(taskId, slug === 'letters' ? 'us' : 'pl', text, (t) => BRAND_TERMS.some((b) => t.toLowerCase().includes(b.toLowerCase())));
+    } catch (e) {
+      this.deps.log.warn('letters: could not queue the drafts', e);
+    }
+  }
+
   private outbox(taskId: number, agentName: string, title: string, text: string): void {
     if (text.length < 240) return;
     try {
@@ -227,7 +329,7 @@ export class AgentRunner {
       this.svc.setTaskState(taskId, 'running', task.result);
       this.svc.appendLog(taskId, `старт: ${task.title}`, 'start');
 
-      const box = agentToolbox(this.ctx, this.svc, agent, taskId, stock?.quality === true, stock?.code === true, stock?.checks === true);
+      const box = agentToolbox(this.ctx, this.svc, agent, taskId, stock?.quality === true, stock?.code === true, stock?.checks === true, stock?.study === true, stock?.leadsite === true, stock?.web === true);
       const emit = (kind: string, text: string) => this.svc.appendLog(taskId, text, kind);
 
       // 1) facts first, by code
@@ -241,6 +343,7 @@ export class AgentRunner {
         this.svc.appendLog(taskId, 'готово без языковой модели', 'result');
         this.svc.setTaskState(taskId, agent.outbound ? 'waiting' : 'done', recipe.final ?? recipe.evidence);
         this.outbox(taskId, agent.name, task.title, recipe.final ?? recipe.evidence);
+        this.queueLetters(taskId, agent.slug, recipe.final ?? recipe.evidence);
         return this.svc.task(taskId);
       }
 
@@ -259,7 +362,15 @@ export class AgentRunner {
         ? []
         : [
             ...record.map(toolSpec),
-            ...box.specs.filter((t) => (t.name !== 'quality_run' || stock?.quality) && (!t.name.startsWith('code_') || stock?.code) && (t.name !== 'run_check' || stock?.checks)),
+            ...box.specs.filter(
+              (t) =>
+                (t.name !== 'quality_run' || stock?.quality) &&
+                (!t.name.startsWith('code_') || stock?.code) &&
+                (t.name !== 'run_check' || stock?.checks) &&
+                (!t.name.startsWith('web_') || stock?.web) &&
+                (t.name !== 'study_site' || stock?.study) &&
+                (t.name !== 'lead_site' || stock?.leadsite),
+            ),
             ...(kinds.length ? [proposeActionSpec(kinds)] : []),
           ];
       const now = this.deps.clock.now();
@@ -267,8 +378,18 @@ export class AgentRunner {
       const userText = recipe
         ? `${task.title}\n\n${task.brief}\n\n${recipe.ask}\n\nДАННЫЕ:\n${recipe.evidence}`
         : `${task.title}\n\n${task.brief}\n\n${PROMPT_TAIL}`.trim();
+      // the role card lists tools in words; the model must know exactly what is wired, or it pretends to have searched or looked
+      const wired = specs.map((s) => s.name);
+      const truth = wired.length
+        ? `Подключённые инструменты (других у тебя НЕТ, не пиши, что пользовалась чем-то ещё): ${wired.join(', ')}.`
+        : 'Инструментов в этом шаге нет: работай только с данными из задачи и не пиши, что что-то искала или открывала.';
+      // the owner switched the interface to Polish (e.g. for a demo): results come in Polish too
+      const inPolish = this.ctx.settings.get().app.uiLanguage === 'pl';
+      const langLine = inPolish ? '\n\nJĘZYK: cały wynik pisz po polsku (nagłówki, wnioski, listy). Nazwy własne i cytaty zostaw w oryginale.' : '';
       let messages: ChatMessage[] = [
-        { role: 'system', content: system },
+        { role: 'system', content: `${system}
+
+${truth}${langLine}` },
         { role: 'user', content: userText },
       ];
       const saved = this.svc.checkpoint(taskId);
@@ -323,7 +444,8 @@ export class AgentRunner {
       };
 
       let answer: string | null = null;
-      const steps = recipe ? 1 : MAX_STEPS;
+      const breaker = new LoopBreaker();
+      const steps = recipe ? 1 : levelOf(this.svc.agent(agent.id)).layer.steps;
       for (let step = 0; step < steps; step += 1) {
         const response = await this.chat(taskId, messages, specs, stock?.heavy === true);
         if (!response) {
@@ -331,15 +453,58 @@ export class AgentRunner {
           this.svc.setTaskState(taskId, 'queued', task.result);
           return this.svc.task(taskId);
         }
-        const calls = response.message.toolCalls.slice(0, MAX_CALLS_PER_STEP);
+        let calls = response.message.toolCalls.slice(0, MAX_CALLS_PER_STEP);
+        if (calls.length === 0 && specs.length > 0 && looksLikeToolMarkup(response.message.content)) {
+          // the model wrote its calls as text: run them for real instead of storing the markup as the answer
+          const parsed = textToolCalls(response.message.content, new Set(specs.map((s) => s.name)));
+          if (parsed.calls.length) {
+            this.svc.appendLog(taskId, `модель написала вызовы текстом (${parsed.calls.map((c) => c.name).join(', ')}): выполняю их как настоящие`, 'wait');
+            calls = parsed.calls.slice(0, MAX_CALLS_PER_STEP);
+            response.message.content = parsed.rest;
+          }
+        }
         if (calls.length === 0) {
           answer = response.message.content.trim();
+          // cut off by the output limit: ask for the rest (up to twice) instead of storing half an answer
+          let cut = response.finishReason === 'length';
+          for (let more = 0; cut && more < 2; more += 1) {
+            this.svc.appendLog(taskId, 'ответ оборвался лимитом вывода — прошу продолжить', 'wait');
+            const next = await this.chat(taskId, [...messages, { role: 'assistant', content: answer }, { role: 'user', content: 'Продолжи ровно с места обрыва, без повторов.' }], [], stock?.heavy === true);
+            if (!next) break;
+            answer = `${answer}${/\s$/.test(answer) ? '' : ' '}${next.message.content.trim()}`;
+            cut = next.finishReason === 'length';
+          }
+          if (cut) answer += ' ⚠ Ответ обрезан лимитом модели.';
+          // leftovers of tool markup are not a result: ask for the real write-up once (another engine may take it)
+          if (looksLikeToolMarkup(answer)) {
+            this.svc.appendLog(taskId, 'в ответе обрывки вызовов инструментов вместо итога: прошу настоящий итог', 'wait');
+            const fix = await this.chat(taskId, [...messages, { role: 'user', content: 'Ты прислала разметку вызова инструмента вместо ответа. Вызывай инструменты только через механизм вызова, а сейчас дай итог текстом по тому, что уже прочитала.' }], [], stock?.heavy === true);
+            answer = fix && !looksLikeToolMarkup(fix.message.content) ? fix.message.content.trim() : '';
+          }
+          // silence is not an answer: one nudge to another engine before the task is written off
+          if (!answer) {
+            const nudge = await this.chat(taskId, [...messages, { role: 'user', content: 'Ответ пустой. Дай итог по задаче по тому, что уже известно, или скажи, чего не хватает.' }], [], stock?.heavy === true);
+            answer = nudge?.message.content.trim() ?? '';
+          }
           break;
         }
         if (response.message.content.trim()) this.svc.appendLog(taskId, response.message.content.trim(), 'say');
         messages.push({ role: 'assistant', content: response.message.content, toolCalls: calls });
-        for (const call of calls) messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content: await callTool(call) });
+        const turn: TurnCall[] = [];
+        for (const call of calls) {
+          const content = await callTool(call);
+          turn.push({ name: call.name, args: call.arguments, result: content });
+          messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content });
+        }
         this.svc.saveCheckpoint(taskId, JSON.stringify({ messages }));
+        const verdict = breaker.observe(turn);
+        if (verdict.action === 'warn') {
+          this.svc.appendLog(taskId, `предупреждение цикла: ${verdict.message}`, 'wait');
+          messages.push({ role: 'user', content: verdict.message });
+        } else if (verdict.action === 'stop') {
+          this.svc.appendLog(taskId, `остановила цикл: ${verdict.message}; даю итог по уже известному`, 'error');
+          break;
+        }
         if (this.svc.paused()) {
           this.svc.appendLog(taskId, 'пауза офиса: остановилась на этом шаге, продолжу при «продолжить»', 'wait');
           this.svc.setTaskState(taskId, 'queued', task.result);
@@ -352,7 +517,7 @@ export class AgentRunner {
         answer = last?.message.content.trim() ?? '';
       }
       if (!answer) {
-        this.svc.appendLog(taskId, 'пустой ответ', 'error');
+        this.svc.appendLog(taskId, 'пустой ответ даже после напоминания (модель замолчала): шаги инструментов могли уже что-то сделать — проверь журнал перед повтором', 'error');
         this.svc.setTaskState(taskId, 'failed', task.result);
         return this.svc.task(taskId);
       }
@@ -361,26 +526,86 @@ export class AgentRunner {
         answer += `\n\n⚠ Не подтверждено прочитанным (проверь вручную): ${invented.join(', ')}`;
         this.svc.appendLog(taskId, `проверка: ${invented.length} ссылок без источника`, 'error');
       }
+      if (agent.slug === 'llivel' && /^цель[:\s]/i.test(task.title.trim())) answer = this.launchPlan(taskId, task.title, task.brief, answer);
       this.svc.appendLog(taskId, truncate(answer, 300), 'result');
       // what leaves the building waits for a human; the rest is simply done
       this.svc.setTaskState(taskId, agent.outbound ? 'waiting' : 'done', answer);
       this.outbox(taskId, agent.name, task.title, answer);
+      this.queueLetters(taskId, agent.slug, answer);
       return this.svc.task(taskId);
     } finally {
       this.busy.delete(taskId);
     }
   }
 
-  /** One queued task per call (the scheduler calls it every minute while autorun is on, conveyor stages first). Code-only tasks go on even when every engine is resting. */
-  async runNext(): Promise<boolean> {
-    if (this.svc.paused() || this.busy.size > 0 || this.svc.runningCount() > 0) return false;
+  /**
+   * Starts the next queued task on its own, if the day's leash, the pause and the agent gate allow it (after StarNet's
+   * admission gate: a new agent may enter only while fewer than `parallel` different agents are working; an agent
+   * never works on two things at once). Returns the running promise, or null when nothing was started.
+   * Code-only tasks go on even when every engine is resting. Every refusal is written to the ledger with its reason.
+   */
+  private launch(): Promise<void> | null {
+    if (this.svc.paused()) {
+      this.svc.decide('autorun', 'skip', null, null, 'офис на паузе');
+      return null;
+    }
     const first = this.svc.pipelineTaskIds();
     const queued = this.svc.tasks('queued').sort((x, y) => Number(first.has(y.id)) - Number(first.has(x.id)) || x.id - y.id);
-    if (queued.length === 0) return false;
+    if (queued.length === 0) return null;
+    if (this.working.size >= this.svc.parallel() && !queued.some((t) => this.working.has(t.agentId))) {
+      this.svc.decide('autorun', 'defer', null, null, `уже работают ${this.working.size} из ${this.svc.parallel()}: жду свободное место`);
+      return null;
+    }
     const engineReady = this.ready().length > 0;
-    const pick = engineReady ? queued[0] : queued.find((t) => isCodeOnly(this.svc.agent(t.agentId).slug, t.title, t.brief));
-    if (!pick) return false;
-    await this.run(pick.id);
+    // the layer of an agent caps how often the office starts it by itself in a day (the owner's own «запустить» is never capped)
+    const capped = new Set<number>();
+    const underCap = (agentId: number): boolean => {
+      const a = this.svc.agent(agentId);
+      const lv = levelOf(a);
+      if (this.svc.runsToday(agentId) < lv.layer.dayRuns) return true;
+      if (!capped.has(agentId)) {
+        capped.add(agentId);
+        this.svc.decide('leash', 'defer', agentId, null, `${a.name}: слой ⟡${lv.layer.code} ${lv.layer.name} даёт до ${lv.layer.dayRuns} самостоятельных запусков в день, он исчерпан`);
+      }
+      return false;
+    };
+    const pick = queued.find((t) => !this.working.has(t.agentId) && (engineReady || isCodeOnly(this.svc.agent(t.agentId).slug, t.title, t.brief)) && underCap(t.agentId));
+    if (!pick) {
+      if (!engineReady) this.svc.decide('autorun', 'defer', null, null, 'все движки отдыхают или без бюджета: жду');
+      return null;
+    }
+    if (this.working.size >= this.svc.parallel()) return null;
+    if (!this.svc.takeBeat()) {
+      this.svc.decide('leash', 'defer', pick.agentId, pick.id, `суточный предел самостоятельных запусков (${this.svc.leash().cap}) исчерпан: «${pick.title}» подождёт до завтра или до твоего запуска`);
+      return null;
+    }
+    this.working.add(pick.agentId);
+    this.svc.decide('autorun', 'fire', pick.agentId, pick.id, `запустила «${pick.title}»`);
+    return this.run(pick.id)
+      .then(() => undefined)
+      .catch((error: unknown) => this.deps.log.warn('agent autorun failed', error))
+      .finally(() => {
+        this.working.delete(pick.agentId);
+      });
+  }
+
+  /** One queued task, and wait for it to finish. */
+  async runNext(): Promise<boolean> {
+    const started = this.launch();
+    if (!started) return false;
+    await started;
     return true;
+  }
+
+  /** As many queued tasks as the gate lets in at once (different agents side by side); resolves when this wave is done. Returns how many were started. */
+  async runWave(): Promise<number> {
+    const started: Promise<void>[] = [];
+    for (;;) {
+      const p = this.launch();
+      if (!p) break;
+      started.push(p);
+    }
+    await Promise.all(started);
+    return started.length;
   }
 }

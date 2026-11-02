@@ -180,7 +180,7 @@ export class VoiceService {
   private groq(): { baseUrl: string; key: string } | null {
     for (const e of this.svc.engineRows()) {
       if (e.enabled !== 1 || !/api\.groq\.com/.test(e.base_url)) continue;
-      const key = this.ctx.secrets.get(`agents.key.${e.slot}` as SecretKey);
+      const key = (this.ctx.secrets.get(`agents.key.${e.slot}` as SecretKey) ?? '').split(/[,;]/)[0]?.trim() ?? '';
       if (key) return { baseUrl: e.base_url.replace(/\/+$/, ''), key };
     }
     return null;

@@ -56,6 +56,8 @@ export const AppBehaviorSettingsSchema = z.object({
   /** Local debugging port 127.0.0.1:9222 so Llivel can see and drive the running app; the app restarts to apply it. */
   llivelLink: z.boolean().default(false),
   reducedMotion: z.boolean().default(false),
+  /** Interface language: Russian (the source) or Polish (a live layer over it, renderer/lib/live-translate.ts). Agents answer in it too. */
+  uiLanguage: z.enum(['ru', 'pl']).default('ru'),
 });
 
 export const FeedSettingsSchema = z.object({
