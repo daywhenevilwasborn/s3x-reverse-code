@@ -9,6 +9,34 @@ export function splitKeys(raw: string | null): string[] {
   return [...new Set(raw.split(/[,;]/).map((k) => k.trim()).filter(Boolean))];
 }
 
+/** The provider part of an engine address (scheme + host), or '' when it is not a URL. */
+function providerOf(baseUrl: string): string {
+  try {
+    const u = new URL(baseUrl);
+    return `${u.protocol}//${u.host}`.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * The stored secret of a slot. A slot with no key of its own borrows the key of another slot of the same provider
+ * (same scheme + host): one Groq key serves several Groq models, each in its own slot with its own limits and rests.
+ */
+export function resolveKey(slot: number, rows: { slot: number; base_url: string }[], get: (slot: number) => string | null): string | null {
+  const own = get(slot);
+  if (own !== null) return own;
+  const me = rows.find((r) => r.slot === slot);
+  const provider = me ? providerOf(me.base_url) : '';
+  if (!provider) return null;
+  for (const r of rows) {
+    if (r.slot === slot || providerOf(r.base_url) !== provider) continue;
+    const k = get(r.slot);
+    if (k !== null) return k;
+  }
+  return null;
+}
+
 export class KeyPool {
   /** `${slot}:${index}` → epoch ms until which this key rests */
   private readonly resting = new Map<string, number>();

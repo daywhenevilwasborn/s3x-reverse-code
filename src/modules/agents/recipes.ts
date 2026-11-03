@@ -3,8 +3,9 @@ import path from 'node:path';
 import { truncate } from '@shared/text';
 import { RULE_BY_ID } from '../quality/rules';
 import type { AppContext } from '@main/core/context';
-import { demoForNiche, lintDraft, splitDrafts } from './letter-style';
+import { demoForNiche, fixOffer, lintDraft, splitDrafts } from './letter-style';
 import { leadsService } from '../leads/main';
+import { OutboxService } from './outbox';
 import { vaultService } from '../notes/main';
 import type { AgentsService } from './service';
 import type { AgentToolbox } from './tools';
@@ -18,8 +19,13 @@ export interface Recipe {
   /** what the model is asked to do with the evidence; null = the recipe's own text is the whole answer (no model at all) */
   ask: string | null;
   evidence: string;
-  /** the final text when no model is needed */
+  /** the final text when no model is needed; with `parts`, a note that goes under the written pieces */
   final?: string;
+  /**
+   * Separate pieces, each written by its own model call that sees only this piece (one lead per letter): a writer that
+   * sees three leads at once carries facts from one to another.
+   */
+  parts?: { leadId: number; name: string; evidence: string }[];
 }
 
 interface Ctx {
@@ -315,14 +321,23 @@ export function recentlyDrafted(tasks: { agentName: string; status: string; resu
 }
 
 async function lettersBatch(c: Ctx, lang: 'en' | 'pl'): Promise<Recipe> {
+  const region = lang === 'en' ? 'США' : 'Польши';
+  // write only what the mailbox can send: no mailbox, no letters; a full queue, no new drafts
+  const room = new OutboxService(c.ctx, c.svc).draftRoom(lang === 'en' ? 'us' : 'pl');
+  if (room.room === 0) {
+    c.emit('tool', `черновики не нужны: ${room.reason}`);
+    return { ask: null, evidence: room.reason, final: `**Письма ${region}**\n\nСегодня писем не готовлю: ${room.reason}.` };
+  }
+  const want = Math.min(3, room.room);
   const leads = leadsService(c.ctx);
   const drafted = recentlyDrafted(c.svc.tasks(), new Date());
   const skip: number[] = [...drafted];
   if (drafted.size) c.emit('tool', `пропускаю лидов с черновиком за 7 дней: ${[...drafted].map((id) => `#${id}`).join(', ')}`);
   const blocks: string[] = [];
+  const parts: { leadId: number; name: string; evidence: string }[] = [];
   const skipped: string[] = [];
   let state = 'ok';
-  for (let guard = 0; guard < 80 && blocks.length < 3; guard += 1) {
+  for (let guard = 0; guard < 80 && blocks.length < want; guard += 1) {
     const next = leads.next(skip);
     state = next.status;
     if (next.status !== 'ok' || !next.lead || !next.compose) break;
@@ -340,6 +355,14 @@ async function lettersBatch(c: Ctx, lang: 'en' | 'pl'): Promise<Recipe> {
       try {
         const r = await leads.analyzeSite(l.id);
         site = `проверка сайта ${l.url}: проблемы [${r.problems.join(', ') || 'не найдено'}]${r.builder ? `; сборщик ${r.builder}` : ''}${r.year ? `; © ${r.year}` : ''}; находка: ${r.finding || 'явной проблемы нет, не выдумывай'}`;
+        if (r.problems.includes('closed') || r.problems.includes('blocked')) {
+          skipped.push(`${l.name}: ${r.problems.includes('closed') ? 'на сайте написано, что бизнес закрыт' : 'сайт отвечает ошибкой (403/5xx), проверить нечего'}`);
+          continue;
+        }
+        const offer = fixOffer(r.problems, lang === 'pl' ? 'pl' : 'us', l.niche, c.ctx.settings.get().outreach.fixPrices);
+        site += offer
+          ? `\nПРЕДЛОЖЕНИЕ (путь А, цена из прайса, менять нельзя): ${offer.what} — ${offer.price}`
+          : '\nПРЕДЛОЖЕНИЕ: починки из прайса нет → путь Б (простой сайт одной фразой + короткий вопрос, без цены и без обещания превью)';
         c.emit('tool', `сайт ${l.name}: ${r.problems.join(', ') || 'без проблем'}`);
         const moved = await redirectsElsewhere(l.url);
         if (moved) {
@@ -350,7 +373,7 @@ async function lettersBatch(c: Ctx, lang: 'en' | 'pl'): Promise<Recipe> {
         site = `сайт проверить не удалось (${e instanceof Error ? e.message : String(e)}): не выдумывай проблем`;
       }
     }
-    blocks.push(
+    const block = (
       [
         `## Лид #${l.id}: ${l.name}`,
         `канал: ${l.channel}; город: ${l.city || '—'}; ниша: ${l.niche || '—'}; язык: ${l.language}; сайт/ссылка: ${l.url || '—'}; контакт: ${l.contact || '—'}`,
@@ -363,10 +386,11 @@ async function lettersBatch(c: Ctx, lang: 'en' | 'pl'): Promise<Recipe> {
         m.text ? `Текст шаблона:\n${m.text}` : '',
       ]
         .filter(Boolean)
-        .join('\n'),
+        .join('\n')
     );
+    blocks.push(block);
+    parts.push({ leadId: l.id, name: l.name, evidence: block });
   }
-  const region = lang === 'en' ? 'США' : 'Польши';
   if (blocks.length === 0) {
     const why = state === 'limit' ? 'дневной лимит отправок исчерпан' : state === 'empty' ? 'в очереди нет подходящих лидов' : 'лиды не выбраны';
     const extra = skipped.length ? `\n\nПропущено:\n${skipped.map((x) => `- ${x}`).join('\n')}` : '';
@@ -375,9 +399,9 @@ async function lettersBatch(c: Ctx, lang: 'en' | 'pl'): Promise<Recipe> {
   const tail = skipped.length ? `\n\nПропущено без письма:\n${skipped.map((x) => `- ${x}`).join('\n')}` : '';
   const ask =
     lang === 'en'
-      ? 'Выше лиды США с проверкой их сайтов. Для КАЖДОГО лида напиши готовый черновик на английском СТРОГО по стилю США из своих правил (коротко, без цен, без ссылок на демо, без комплиментов, подвал в e-mail). Причина письма только из «проверки сайта». Шаблон REVERSE ниже только справочный: его цены и демо в первое письмо НЕ переноси. Если у лида нет e-mail для письма, так и напиши. Если проверка показала, что сайт перекидывает на другой домен или в заметках есть признак смены названия, добавь «⚠ проверить: возможно, бизнес сменил название/домен» и письмо не пиши. Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».'
-      : 'Выше лиды Польши, которые сами приглашают предложения, с проверкой их сайтов и строкой «демо для ниши». Для КАЖДОГО напиши черновик по-польски СТРОГО по стилю Польши из своих правил (Dzień dobry!, одна причина, одно демо из строки «демо для ниши», цена одной строкой, подпись, без американского подвала, глаголы без рода). Оценку в Google называй только если она есть в заметках. Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».';
-  return { ask, evidence: blocks.join('\n\n') + tail };
+      ? 'Ниже ОДИН лид США с проверкой его сайта и строкой ПРЕДЛОЖЕНИЕ. Напиши для него ОДИН готовый черновик на английском СТРОГО по стилю США из своих правил: путь А = починка на их текущем сайте за цену из строки ПРЕДЛОЖЕНИЕ (ровно эта цена) и одна строка про full refresh; путь Б = одна фраза, что могу сделать, и короткий вопрос, без цены и без превью. Без ссылок на демо, без комплиментов. Подвал НЕ пиши: система добавит его сама. Причина письма только из «проверки сайта» ЭТОГО лида: не переноси фразы и проблемы с одного лида на другой (если сайт открывается, нельзя писать «does not load»; если заказ/запись найдены, нельзя писать, что их нет). После последнего письма ничего не пиши: ни итогов, ни отчёта. Шаблон REVERSE ниже только справочный: его цены и демо НЕ переноси. Если у лида нет e-mail для письма, так и напиши. Если проверка показала, что сайт перекидывает на другой домен или в заметках есть признак смены названия, добавь «⚠ проверить: возможно, бизнес сменил название/домен» и письмо не пиши. Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».'
+      : 'Ниже ОДИН лид Польши, который сам приглашает предложения, с проверкой его сайта, строкой ПРЕДЛОЖЕНИЕ и «демо для ниши». Напиши для него ОДИН черновик по-польски СТРОГО по стилю Польши из своих правил: если есть путь А, предлагай починку за цену из ПРЕДЛОЖЕНИЯ и одной строкой новые strony (без демо); иначе одна причина, одно демо, цена стron одной строкой. Dzień dobry!, подпись, без американского подвала, глаголы без рода. Оценку в Google называй только если она есть в заметках. Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».';
+  return { ask, evidence: blocks.join('\n\n') + tail, parts, ...(tail ? { final: tail.trim() } : {}) };
 }
 
 /** Agents the headquarters never plans for: itself, the eye, and the ones that only look after the office. */

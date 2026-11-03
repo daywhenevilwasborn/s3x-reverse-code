@@ -73,6 +73,10 @@
   stroke: var(--pulse);
   animation: agent-breathe 1.8s ease-in-out infinite;
 }
+.agent--queued circle.agent__dot {
+  stroke: var(--pulse);
+  stroke-dasharray: 3 3;
+}
 .agent--waiting circle.agent__dot {
   stroke: var(--glitch);
   fill: var(--warn-soft);

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
@@ -79,6 +79,43 @@ export function autoBackup(db: Db, paths: AppPaths, appVersion: string, now: Dat
   } catch (error) {
     log.warn('auto backup failed', error);
     return null;
+  }
+}
+
+const MIRROR_KEEP = 30;
+
+/** The second place for the daily copies: another disk, so one dead drive does not take the base and its copies together. */
+export function defaultMirrorDir(env: NodeJS.ProcessEnv = process.env, platform = process.platform, exists = existsSync): string | null {
+  if (env['S3X_BACKUP_MIRROR']) return env['S3X_BACKUP_MIRROR'];
+  return platform === 'win32' && exists('D:/') ? 'D:/S3X_Backups/REVERSE' : null;
+}
+
+/**
+ * Copies the daily backups that the mirror does not have yet (or has with another size) and keeps the last 30 there.
+ * Never throws: a missing disk only means no second copy today. Returns how many files were copied.
+ */
+export function mirrorBackups(paths: AppPaths, mirrorDir: string | null, log: Logger): number {
+  if (!mirrorDir) return 0;
+  const dir = join(paths.dataDir, 'backups');
+  try {
+    if (!existsSync(dir)) return 0;
+    mkdirSync(mirrorDir, { recursive: true });
+    let copied = 0;
+    for (const name of readdirSync(dir).filter((n) => AUTO_NAME.test(n))) {
+      const from = join(dir, name);
+      const to = join(mirrorDir, name);
+      if (existsSync(to) && statSync(to).size === statSync(from).size) continue;
+      copyFileSync(from, `${to}.tmp`);
+      renameSync(`${to}.tmp`, to);
+      copied += 1;
+    }
+    const old = readdirSync(mirrorDir).filter((n) => AUTO_NAME.test(n)).sort().slice(0, -MIRROR_KEEP);
+    for (const name of old) rmSync(join(mirrorDir, name), { force: true });
+    if (copied) log.info(`backups mirrored to ${mirrorDir}: ${copied}`);
+    return copied;
+  } catch (error) {
+    log.warn(`backup mirror failed (${mirrorDir})`, error);
+    return 0;
   }
 }
 

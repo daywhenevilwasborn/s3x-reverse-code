@@ -6,8 +6,8 @@ const base = { done: 0, good: 0, bad: 0, failed: 0, waiting: 0 };
 describe('layers of the office', () => {
   it('starts at AWAKEN and climbs by what was really achieved', () => {
     expect(levelOf(base).layer.name).toBe('AWAKEN');
-    expect(levelOf({ ...base, done: 2 }).layer.name).toBe('CODE'); // 20 xp
-    expect(levelOf({ ...base, done: 5 }).layer.name).toBe('SIGNAL'); // 50 xp
+    expect(levelOf({ ...base, done: 4 }).layer.name).toBe('CODE'); // 12 xp: volume counts little
+    expect(levelOf({ ...base, done: 4, good: 3 }).layer.name).toBe('SIGNAL'); // 57 xp: the owner's «good» moves it
     expect(levelOf({ ...base, done: 100 }).layer.name).toBe('VOID');
   });
 
@@ -34,5 +34,13 @@ describe('layers of the office', () => {
     expect(archetypeOf('clients')).toBe('pulse');
     expect(archetypeOf('build')).toBe('frame');
     expect(archetypeOf('core')).toBe('glitch');
+  });
+
+  it('trust: unseen only from FLOW and while the owner keeps approving', async () => {
+    const { mayGoUnseen } = await import('./levels');
+    expect(mayGoUnseen(2, { approved: 20, rejected: 0 })).toBe(false);
+    expect(mayGoUnseen(3, { approved: 12, rejected: 0 })).toBe(false);
+    expect(mayGoUnseen(3, { approved: 19, rejected: 1 })).toBe(true);
+    expect(mayGoUnseen(4, { approved: 18, rejected: 2 })).toBe(false);
   });
 });

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { leadsContract } from '@modules/leads/contract';
 import { agentsContract } from './contract';
-import { cooldownMinutes, flattenToolHistory, retryAfterSeconds, stripThinking, unsupportedLinks } from './runner';
+import { clientOnlyEngine, cooldownMinutes, flattenToolHistory, pinLead, retryAfterSeconds, stripThinking, unsupportedLinks } from './runner';
+import { setMailerFactory } from './outbox';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,7 +17,18 @@ import { FOLLOW_UP_TASKS, INITIAL_TASKS, ROSTER } from './roster';
 
 let app: TestApp;
 const api0 = (a: TestApp) => a.client(agentsContract);
-afterEach(() => app?.close());
+afterEach(() => {
+  setMailerFactory(null);
+  app?.close();
+});
+
+/** A verified mailbox for the region: without one the letter writers rest. */
+async function mailbox(api: unknown, region: 'us' | 'pl'): Promise<void> {
+  setMailerFactory(() => ({ verify: async () => {}, sendMail: async () => {} }));
+  const a = api as unknown as { mailboxSave: (x: unknown) => Promise<unknown>; mailboxVerify: (x: unknown) => Promise<unknown> };
+  await a.mailboxSave({ region, preset: 'proton', host: '127.0.0.1', port: 1025, secure: false, user: 'me@proton.me', fromName: 'Lulu', fromEmail: 'me@proton.me', perDay: 5, enabled: true, password: 'p' });
+  await a.mailboxVerify({ region });
+}
 
 describe('agents module', () => {
   it('seeds the roster once, one department per agent', async () => {
@@ -238,15 +250,26 @@ describe('agents module', () => {
     const lead = await app.client(leadsContract).create({ name: 'Barber Nowak', channel: 'email', contact: 'nowak@example.com', city: 'Boston', niche: 'barber', language: 'en' });
     await app.client(leadsContract).enqueue({ ids: [lead.id] });
     await api.engineSave({ slot: 1, name: 'One', baseUrl: 'https://one.test/v1', model: 'm', priority: 10, enabled: true, apiKey: 'key-one-1' });
-    let prompt = '';
+    await mailbox(api, 'us');
+    const second = await app.client(leadsContract).create({ name: 'Cafe Second', channel: 'email', contact: 'second@example.com', city: 'Boston', niche: 'cafe', language: 'en' });
+    await app.client(leadsContract).enqueue({ ids: [second.id] });
+    const prompts: string[] = [];
     app.http.handler = (_url, init) => {
-      prompt = String(init?.body ?? '');
-      return Response.json({ model: 'm', choices: [{ message: { content: 'Temat: Hej, Tekst' } }] });
+      prompts.push(String(init?.body ?? ''));
+      return Response.json({ model: 'm', choices: [{ message: { content: '## Лид #999: Wrong\n**Тема:** Hi\n**Текст:** Hello' } }] });
     };
     const letters = (await api.overview()).find((a) => a.slug === 'letters')!;
     const task = await api.taskCreate({ agentId: letters.id, title: 'Письма лидам', brief: '' });
     const done = await api.run({ id: task.id });
-    expect(prompt).toContain('Barber Nowak');
+    // one call per lead, and each call sees only its own lead
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toContain('Barber Nowak');
+    expect(prompts[0]).not.toContain('Cafe Second');
+    expect(prompts[1]).toContain('Cafe Second');
+    expect(prompts[1]).not.toContain('Barber Nowak');
+    // the heading carries the real lead, whatever the model typed
+    expect(done.result).toContain(`## Лид #${lead.id}: Barber Nowak`);
+    expect(done.result).not.toContain('#999');
     expect(done.status).toBe('waiting');
     expect((await api.feed({})).some((e) => e.kind === 'tool' && e.text.includes('следующий лид'))).toBe(true);
     expect((await app.client(leadsContract).get({ id: lead.id })).lead.status).not.toBe('contacted');
@@ -266,12 +289,17 @@ describe('agents module', () => {
       return Response.json({ model: 'm', choices: [{ message: { content: 'Temat: Hej' } }] });
     };
     const pl = (await api.overview()).find((a) => a.slug === 'letters-pl')!;
+    // no Polish mailbox yet: the writer rests and calls no model
+    const rest = await api.run({ id: (await api.taskCreate({ agentId: pl.id, title: 'Письма лидам Польши', brief: '' })).id });
+    expect(rest.result).toMatch(/писем не готовлю: ящик/);
+    expect(prompt).toBe('');
+    await mailbox(api, 'pl');
     const task = await api.taskCreate({ agentId: pl.id, title: 'Письма лидам Польши', brief: '' });
     const done = await api.run({ id: task.id });
     expect(done.status).toBe('waiting');
     expect(prompt).toContain('Otwarta Pracownia');
-    expect(prompt).toContain('Cicha Pracownia: нет приглашения');
-    expect(prompt).not.toContain('## Лид #' + quiet.id);
+    expect(prompt).not.toContain('Cicha Pracownia');
+    expect(done.result).toContain('Cicha Pracownia: нет приглашения');
   });
 
   it('keeps a daily leash on its own starts, writes every refusal to the ledger, and runs different agents side by side', async () => {
@@ -410,9 +438,9 @@ describe('agents module', () => {
     const before = (await api.tasks({})).length;
     expect(svc.dailyRoutines()).toBe(0); // autorun is off
     await api.autorunSet({ on: true });
-    expect(svc.dailyRoutines()).toBe(9);
+    expect(svc.dailyRoutines()).toBe(8); // a Thursday: the demo review is weekly now (Sunday)
     expect(svc.dailyRoutines()).toBe(0); // once per day
-    expect((await api.tasks({})).length).toBe(before + 9);
+    expect((await api.tasks({})).length).toBe(before + 8);
 
     // no engine has a key: the model tasks wait, the code-only ones still run
     app.http.handler = () => {
@@ -446,6 +474,31 @@ describe('agents module', () => {
     const answer = await createProvider(app.ctx).chat({ messages: [{ role: 'user', content: 'ping' }] });
     expect(answer.message.content).toBe('> ok');
     expect((await api.engines()).find((e) => e.slot === 1)?.cooldownUntil).not.toBeNull();
+  });
+
+  it('lets the chat ask its chosen engine first, with the usual order as fallback', async () => {
+    app = createTestApp({ modules: ['agents'] });
+    const api = app.client(agentsContract);
+    await api.engineSave({ slot: 1, name: 'One', baseUrl: 'https://one.test/v1', model: 'm', priority: 10, enabled: true, apiKey: 'key-one-1' });
+    await api.engineSave({ slot: 2, name: 'Two', baseUrl: 'https://two.test/v1', model: 'm', priority: 20, enabled: true, apiKey: 'key-two-2' });
+    const asked: string[] = [];
+    let twoDown = false;
+    app.http.handler = (url) => {
+      asked.push(url.slice(0, 20));
+      if (twoDown && url.startsWith('https://two.test')) return new Response('quota exceeded per day', { status: 429 });
+      return Response.json({ model: 'm', choices: [{ message: { content: url.startsWith('https://two.test') ? '> two' : '> one' } }] });
+    };
+    const ping = () => createProvider(app.ctx).chat({ messages: [{ role: 'user', content: 'ping' }] });
+    expect(app.ctx.settings.get().assistant.engineSlot).toBe(6); // by default the chat goes to the Eye's own slot
+    app.ctx.settings.update('assistant', { provider: 'office', engineSlot: 2 });
+    expect((await ping()).message.content).toBe('> two'); // the chosen engine answers although it is later in the queue
+    app.ctx.settings.update('assistant', { engineSlot: 0 });
+    expect((await ping()).message.content).toBe('> one'); // 0 = the usual order
+    app.ctx.settings.update('assistant', { engineSlot: 2 });
+    twoDown = true;
+    asked.length = 0;
+    expect((await ping()).message.content).toBe('> one'); // the chosen one is out of quota: the next takes over
+    expect(asked[0]).toContain('two.test');
   });
 
   it('keeps only the answer of a reasoning model', () => {
@@ -670,5 +723,19 @@ describe('agents module', () => {
     const task = await api.taskCreate({ agentId: us.id, title: 'Письмо на отмену', brief: '' });
     expect((await api.taskRemove({ id: task.id })).removed).toBe(true);
     expect((await api.tasks({})).some((t) => t.id === task.id)).toBe(false);
+  });
+
+  it('engines that may train on requests are client-only', () => {
+    expect(clientOnlyEngine('https://api.mistral.ai/v1')).toBe(true);
+    expect(clientOnlyEngine('https://api.groq.com/openai/v1')).toBe(false);
+    expect(clientOnlyEngine('claude-cli://local?config=D:\claude-eye')).toBe(false);
+    expect(clientOnlyEngine('nonsense')).toBe(false);
+  });
+});
+
+describe('pinLead', () => {
+  it('puts the real lead into the heading and drops what the model wrote before it', () => {
+    expect(pinLead('Sure!\n### 1. Лид #5: Other\n**Тема:** x', 7, 'Cafe')).toBe('## Лид #7: Cafe\n**Тема:** x');
+    expect(pinLead('⚠ проверить: сайт ведёт на other.com', 7, 'Cafe')).toBe('## Лид #7: Cafe\n⚠ проверить: сайт ведёт на other.com');
   });
 });

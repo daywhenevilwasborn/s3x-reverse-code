@@ -654,7 +654,8 @@ export class LeadsService {
   private recordScreen(id: number, report: SiteReport): void {
     const row = this.db.prepare('SELECT screen_detail, screen_checked_at FROM leads WHERE id = ?').get(id) as { screen_detail: string; screen_checked_at: string | null };
     const wasReachable = row.screen_checked_at ? (parseDetail(row.screen_detail)?.reachable ?? null) : null;
-    const screen = screenOf(report, wasReachable);
+    const niche = (this.db.prepare('SELECT niche FROM leads WHERE id = ?').get(id) as { niche: string } | undefined)?.niche ?? '';
+    const screen = screenOf(report, wasReachable, niche);
     this.db
       .prepare('UPDATE leads SET screen_state = ?, screen_score = ?, screen_checked_at = ?, screen_detail = ? WHERE id = ?')
       .run(screen.state, screen.score, nowIso(this.deps.clock), JSON.stringify(screen.detail), id);
@@ -663,7 +664,7 @@ export class LeadsService {
   }
 
   private static readonly NO_SITE_SQL =
-    "(url = '' OR url LIKE '%instagram.%' OR url LIKE '%facebook.%' OR url LIKE '%tiktok.%' OR url LIKE '%linktr%' OR url LIKE '%yelp.%')";
+    "(url = '' OR url LIKE '%instagram.%' OR url LIKE '%facebook.%' OR url LIKE '%tiktok.%' OR url LIKE '%linktr%' OR url LIKE '%yelp.%' OR url LIKE '%booksy.%' OR url LIKE '%fresha.%' OR url LIKE '%fitssey.%' OR url LIKE '%znanylekarz.%' OR url LIKE '%mindbodyonline.%' OR url LIKE '%vagaro.%' OR url LIKE '%google.com/maps%' OR url LIKE '%business.site%' OR url LIKE '%simplybook.%' OR url LIKE '%setmore.%' OR url LIKE '%squareup.com/appointments%' OR url LIKE '%glossgenius.%' OR url LIKE '%styleseat.%')";
 
   /**
    * Looks at every lead still in play that nobody has looked at yet, a few at a time: the strong ones go to the queue (best first),

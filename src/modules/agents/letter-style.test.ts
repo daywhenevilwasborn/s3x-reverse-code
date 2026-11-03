@@ -62,3 +62,24 @@ ${FOOTER}`;
     expect(demoForNiche('coś innego')).toContain('madetobetouched');
   });
 });
+
+describe('fix offer (2026-11-03)', () => {
+  it('picks the most visible fixable problem with its list price', async () => {
+    const { fixOffer } = await import('./letter-style');
+    expect(fixOffer(['no_booking'], 'us', 'dentist')).toMatchObject({ problem: 'no_booking', price: '$129' });
+    expect(fixOffer(['no_booking'], 'us', 'bakery')?.what).toMatch(/ordering/);
+    expect(fixOffer(['dated', 'no_booking', 'cert'], 'pl', 'salon')).toMatchObject({ problem: 'cert', price: '149 zł' });
+    expect(fixOffer(['legacy', 'no_mobile'], 'us')).toBeNull();
+    expect(fixOffer(['dated'], 'us')).toBeNull();
+    expect(fixOffer([], 'us')).toBeNull();
+  });
+
+  it('lint lets one list price through and stops any other', async () => {
+    const { lintDraft } = await import('./letter-style');
+    const foot = '\n\nLulu, madetobetouched / https://madetobetouched.pages.dev / ul. Przykładowa 1, 00-001 Wrocław, Poland / If you\'d rather not hear from me, reply "no" and I won\'t write again.';
+    const mk = (t: string) => ({ heading: 'Лид #1: X', body: `**Тема:** Booking on x.com\n**Текст:** Hi, I'm Lulu. ${t}${foot}` });
+    expect(lintDraft(mk('I can set up online booking for $129. Want me to do it?'), 'us')).toEqual([]);
+    expect(lintDraft(mk('I can do it for $300.'), 'us').join()).toMatch(/не из прайса/);
+    expect(lintDraft(mk('For $129 or $49.'), 'us').join()).toMatch(/больше одной цены/);
+  });
+});

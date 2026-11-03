@@ -249,3 +249,48 @@ describe('screening: how strong a reason to write is', () => {
     expect(o.perDay[13]).toMatchObject({ day: '2026-10-27', sent: 2 });
   });
 });
+
+describe('site check: what the 2026-11-03 sample showed', () => {
+  const vp = '<meta name="viewport" content="width=device-width">';
+  const body = (s: string) => `<html><head>${vp}</head><body>${s}${' Fresh bread and coffee every morning.'.repeat(20)}</body></html>`;
+
+  it('a Facebook link or an "Appointment Policy" link is not a way to book', () => {
+    const r = analyzeHtml(body('<a href="https://facebook.com/x">Facebook</a> <a href="/info#appointmentcancellationpolicy">Appointment Policy</a> <a href="/contact">Contact Us</a>'), 2026);
+    expect(r.problems).toContain('no_booking');
+  });
+
+  it('a real booking or order link counts', () => {
+    expect(analyzeHtml(body('<a href="https://booksy.com/pl-pl/123">Rezerwuj</a>'), 2026).problems).not.toContain('no_booking');
+    expect(analyzeHtml(body('<a class="btn" href="/x">Order Online</a>'), 2026).problems).not.toContain('no_booking');
+    expect(analyzeHtml(body('<button>Book a class now!</button>'), 2026).problems).not.toContain('no_booking');
+  });
+
+  it('a broken comment shown as text is found', () => {
+    expect(analyzeHtml(body('!-- Event snippet for Purchase conversion page --> <a href="/shop">Shop</a>'), 2026).problems).toContain('raw_code');
+    expect(analyzeHtml(body('<!-- a normal comment --> <a href="/shop">Shop</a>'), 2026).problems).not.toContain('raw_code');
+  });
+
+  it('a business that says it is closed is marked', () => {
+    expect(analyzeHtml(body('We are temporarily closed. <a href="/shop">Shop</a>'), 2026).problems).toContain('closed');
+  });
+});
+
+describe('screen: booking niches and closed businesses', () => {
+  const rep = (problems: SiteReport['problems']): SiteReport => ({ url: 'x', problems, builder: null, year: null, finding: '' });
+  it('no booking is a strong reason for a dentist, a weak one for a brewery', async () => {
+    const { screenOf } = await import('./screen');
+    expect(screenOf(rep(['no_booking']), null, 'dentist').state).toBe('strong');
+    expect(screenOf(rep(['no_booking']), null, 'brewery').state).toBe('weak');
+    expect(screenOf(rep(['closed']), null, 'cafe').state).toBe('gone');
+  });
+});
+
+describe('site check: florist shops and error pages (2026-11-03 review)', () => {
+  const vp = '<meta name="viewport" content="width=device-width">';
+  const body = (s: string) => `<html><head>${vp}</head><body>${s}${' Fresh flowers delivered daily.'.repeat(20)}</body></html>`;
+  it('a cart or product pages are a way to order', () => {
+    expect(analyzeHtml(body('<a href="/cart">View Cart (0)</a>'), 2026).problems).not.toContain('no_booking');
+    expect(analyzeHtml(body('<a href="/flower/x/1">Breezy</a><a href="/products/rose">Rose</a>'), 2026).problems).not.toContain('no_booking');
+    expect(analyzeHtml(body('<a href="#">Our Shop</a>'), 2026).problems).not.toContain('no_booking');
+  });
+});

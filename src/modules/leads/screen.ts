@@ -26,7 +26,13 @@ const WEIGHT: Record<SiteProblem, number> = {
   no_mobile: 3,
   dated: 2,
   no_booking: 1,
+  raw_code: 4,
+  closed: 0,
+  blocked: 0,
 };
+
+/** niches where people expect to book or order online: there a missing way to do it is a reason on its own */
+const BOOKING_NICHE = /dent|stomat|salon|fryz|hair|barber|nail|paznok|beauty|kosmet|spa|massage|masaż|yoga|joga|pilates|fitness|gym|tattoo|tatua|bak|piekar|cake|tort|florist|kwiac|restaurant|restaur|pizza|sushi/i;
 
 export const STRONG_FROM = 4;
 /** a result older than this is looked at again before the lead is offered */
@@ -51,12 +57,16 @@ export interface ScreenResult {
 const DEAD: readonly SiteProblem[] = ['unreachable', 'parked'];
 
 /** `wasReachable`: what the last look said (null = never looked), to tell a site that went down from one that never worked. */
-export function screenOf(report: SiteReport, wasReachable: boolean | null): ScreenResult {
+export function screenOf(report: SiteReport, wasReachable: boolean | null, niche = ''): ScreenResult {
   const problems = report.problems;
+  const weight = (p: SiteProblem): number => (p === 'no_booking' && BOOKING_NICHE.test(niche) ? 4 : WEIGHT[p]);
   const reachable = !problems.includes('unreachable');
   const dead = problems.some((p) => DEAD.includes(p));
-  const score = Math.min(10, problems.reduce((sum, p) => sum + WEIGHT[p], 0));
+  const score = Math.min(10, problems.reduce((sum, p) => sum + weight(p), 0));
   const detail: ScreenDetail = { problems: [...problems], builder: report.builder, year: report.year, reachable, checkAlive: dead };
+  // an error page to our check: look again later, claim nothing
+  if (problems.includes('blocked')) return { state: 'error', score: 0, detail };
+  if (problems.includes('closed')) return { state: 'gone', score, detail: { ...detail, checkAlive: true } };
   if (wasReachable === true && dead) return { state: 'gone', score, detail };
   return { state: score >= STRONG_FROM ? 'strong' : 'weak', score, detail };
 }

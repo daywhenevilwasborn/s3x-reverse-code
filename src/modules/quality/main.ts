@@ -19,7 +19,7 @@ export default defineModule({
     const svc = qualityService(ctx);
     return [
       implement(qualityContract, {
-        run: ({ target }) => svc.run(target),
+        run: ({ target, deep }) => svc.run(target, deep),
         history: () => svc.history(),
         rules: () => RULES,
         pitch: ({ id, language }) => svc.pitch(id, language),

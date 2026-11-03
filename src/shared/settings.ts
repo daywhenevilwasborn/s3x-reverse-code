@@ -8,7 +8,23 @@ import { isHttpUrl } from './text';
  */
 const dailyLimit = (fallback: number) => z.number().int().min(0).max(200).default(fallback);
 
+const price = (n: number) => z.number().min(0).max(100_000).default(n);
+
+/**
+ * Fixed prices of the fixes offered in the first letter (checked against the market on 2026-11-03: Fiverr SSL gigs $15–30,
+ * US freelancers ~$75/h, booking embed "a few hundred dollars"; Poland: SSL install 99–250 zł (avg ~183), ready booking
+ * integration 300–800 zł at freelancers, 1 500–4 000 zł at agencies). US in dollars, Poland in złoty.
+ */
+export const FixPricesSchema = z.object({
+  us: z.object({ cert: price(49), no_https: price(49), raw_code: price(39), no_booking: price(129), no_mobile: price(199) }).prefault({}),
+  pl: z.object({ cert: price(149), no_https: price(149), raw_code: price(119), no_booking: price(399), no_mobile: price(599) }).prefault({}),
+});
+export type FixPrices = z.infer<typeof FixPricesSchema>;
+export const FIX_PROBLEMS = ['no_booking', 'cert', 'no_https', 'raw_code', 'no_mobile'] as const;
+
 export const OutreachSettingsSchema = z.object({
+  /** Prices of the fixes the letter writers offer (see FixPricesSchema). */
+  fixPrices: FixPricesSchema.prefault({}),
   /** Messages per channel per local calendar day (initial messages + follow-ups). */
   limits: z
     .object({
@@ -78,6 +94,8 @@ export const AssistantSettingsSchema = z.object({
   /** llivel = Лливель, the working voice for now; system = the voice of S3X SYSTEM (kept for when it gets its own voice). */
   voice: z.enum(ASSISTANT_VOICES).default('llivel'),
   provider: z.enum(ASSISTANT_PROVIDERS).default('mock'),
+  /** provider 'office': the engine slot the chat asks first (0 = the usual order; 6 = Claude · Глаз on the Pro subscription); the rest stay as fallback. */
+  engineSlot: z.number().int().min(0).max(12).default(6),
   /** OpenAI-compatible base URL, e.g. https://openrouter.ai/api/v1 or http://127.0.0.1:4000/v1 */
   baseUrl: zUrlOrEmpty.default(''),
   model: z.string().trim().max(200).default(''),

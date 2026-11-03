@@ -60,8 +60,25 @@ export interface RenderedPage {
   cls: number;
   domNodes: number;
   images: { total: number; broken: number; oversized: number };
-  /** at a phone width (390 px) */
-  mobile: { overflowX: boolean; smallTargets: number };
+  /** as an iPhone 12 sees it: 390 × 844, touch, 3× pixels */
+  mobile: MobileCheck;
+}
+
+export interface MobileCheck {
+  overflowX: boolean;
+  smallTargets: number;
+  /** photos drawn in another shape than they are (object-fit: fill), with an example address */
+  stretched?: { count: number; example: string };
+  /** photos with fewer pixels than a phone screen needs (blurry or blocky) */
+  lowRes?: { count: number; example: string };
+  /** visible text smaller than 12 px */
+  smallText?: number;
+  /** scrolling the page: frames that took over 50 ms, out of all, and the worst one */
+  scroll?: { frames: number; slow: number; worstMs: number };
+  /** main-thread blocks over 50 ms while the page loaded and scrolled */
+  longTasksMs?: number;
+  /** full-screen fixed layers that the phone recomposes on every scroll step (canvas, video, blend or blur) */
+  heavyFixed?: { count: number; example: string };
 }
 
 export interface Notifier {

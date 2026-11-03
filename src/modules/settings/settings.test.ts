@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
-import { applyPendingRestore, autoBackup, inspectBackup, snapshotBefore } from '@main/core/backup';
+import { applyPendingRestore, autoBackup, defaultMirrorDir, inspectBackup, mirrorBackups, snapshotBefore } from '@main/core/backup';
 import { schemaVersions } from '@main/db/migrate';
 import { silentLogger } from '@main/core/logger';
 import { readDataDirOverride } from '@main/paths';
@@ -114,6 +114,20 @@ describe('auto backup', () => {
     expect(names[0]).toBe('auto-2026-10-03.zip');
     const known = schemaVersions(app.ctx.db);
     expect(inspectBackup(new Uint8Array(readFileSync(join(dir, names[13]!))), known).manifest.app).toBeTruthy();
+  });
+
+  it('mirrors the daily copies to a second place, once, and keeps thirty there', () => {
+    app = createTestApp({ modules: ['settings'] });
+    const mirror = join(app.paths.dataDir, 'mirror-disk');
+    const days = Array.from({ length: 3 }, (_, i) => new Date(2026, 9, 1 + i, 12));
+    for (const day of days) autoBackup(app.ctx.db, app.paths, '0.1.0', day, silentLogger);
+    expect(mirrorBackups(app.paths, mirror, silentLogger)).toBe(3);
+    expect(mirrorBackups(app.paths, mirror, silentLogger)).toBe(0);
+    expect(readdirSync(mirror).sort()).toEqual(['auto-2026-10-01.zip', 'auto-2026-10-02.zip', 'auto-2026-10-03.zip']);
+    expect(mirrorBackups(app.paths, null, silentLogger)).toBe(0);
+    expect(defaultMirrorDir({ S3X_BACKUP_MIRROR: 'E:/x' }, 'win32', () => true)).toBe('E:/x');
+    expect(defaultMirrorDir({}, 'win32', () => true)).toBe('D:/S3X_Backups/REVERSE');
+    expect(defaultMirrorDir({}, 'win32', () => false)).toBeNull();
   });
 
   it('takes a safety copy before a risky step, separate from the daily ones, and keeps the last twelve', () => {

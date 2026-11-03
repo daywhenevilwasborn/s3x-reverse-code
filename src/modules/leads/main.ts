@@ -296,8 +296,13 @@ export default defineModule({
       recordType: 'lead',
       description:
         'The queue of leads worth writing to, best reason first, for ONE language (en = USA, pl = Poland). Only leads that may be contacted: not "do not contact", e-mail not known to be bad, status new or queued, strong or not yet screened. Returns id, name, channel, contact, url, niche, city, language, screen state/score and the notes.',
-      args: z.object({ language: z.enum(LANGUAGES), limit: z.number().int().min(1).max(10).default(3) }),
-      run: (args, t) => {
+      // loose on purpose: a strict schema makes some engines refuse the whole call («limit» sent as "3", language forgotten), and the task hops engines for nothing
+      args: z.object({ language: z.string().optional(), limit: z.union([z.number(), z.string()]).optional() }),
+      run: (raw, t) => {
+        const language = (raw.language ?? '').trim().toLowerCase();
+        if (!(LANGUAGES as readonly string[]).includes(language)) return { error: 'language is required: "en" for the USA, "pl" for Poland', count: 0, leads: [] };
+        const n = Math.round(Number(raw.limit ?? 3));
+        const args = { language, limit: Number.isFinite(n) ? Math.min(10, Math.max(1, n)) : 3 };
         const rows = t.db.all<Record<string, unknown>>(
           `SELECT id, name, channel, status, contact, url, niche, city, language, screen_state, screen_score, email_state, substr(notes, 1, 700) AS notes
            FROM leads

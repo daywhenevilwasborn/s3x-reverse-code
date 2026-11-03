@@ -292,6 +292,16 @@ export function auditRendered(page: RenderedPage, where: string): Finding[] {
   if (page.transferBytes > 3 * 1024 * 1024) add(out, 'run.weight', where, 1, `${(page.transferBytes / 1024 / 1024).toFixed(1)} МБ, запросов: ${page.requestCount}`);
   if (page.mobile.overflowX) add(out, 'run.mobile.overflow', where);
   add(out, 'run.tap.small', where, page.mobile.smallTargets);
+  const m = page.mobile;
+  if (m.stretched?.count) add(out, 'run.mobile.img.stretched', where, m.stretched.count, m.stretched.example);
+  if (m.lowRes?.count) add(out, 'run.mobile.img.lowres', where, m.lowRes.count, m.lowRes.example);
+  if ((m.smallText ?? 0) >= 5) add(out, 'run.mobile.text.small', where, m.smallText ?? 0);
+  if (m.scroll && m.scroll.frames >= 20) {
+    const share = m.scroll.slow / m.scroll.frames;
+    if (share > 0.15 || m.scroll.worstMs > 400) add(out, 'run.mobile.jank', where, 1, `${Math.round(share * 100)}% кадров дольше 50 мс, худший ${m.scroll.worstMs} мс`);
+  }
+  if ((m.longTasksMs ?? 0) > 600) add(out, 'run.mobile.blocking', where, 1, `${m.longTasksMs} мс`);
+  if (m.heavyFixed?.count) add(out, 'run.mobile.fixed.heavy', where, m.heavyFixed.count, m.heavyFixed.example);
   add(out, 'run.img.broken', where, page.images.broken);
   add(out, 'run.img.oversized', where, page.images.oversized);
   if (page.domNodes > 1500) add(out, 'perf.dom.size', where, 1, `${page.domNodes} элементов`);

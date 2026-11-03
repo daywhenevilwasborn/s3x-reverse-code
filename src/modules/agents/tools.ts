@@ -1,3 +1,4 @@
+import type { SourcePage } from './fact-check';
 import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -10,8 +11,9 @@ import { leadsService } from '../leads/main';
 import { qualityService } from '../quality/main';
 import type { AgentInfo } from './contract';
 import type { AgentsService } from './service';
+import { fixOffer } from './letter-style';
 import { studySite } from './site-study';
-import { webRead, webSearch } from './web-research';
+import { assertPublicUrl, PAGE_CHARS, readableText, webRead, webSearch } from './web-research';
 
 /** Vault notes that belong to the S.3.X. world: agents of client work never read them (the boundary is enforced here, not only asked for). */
 const BRAND_PATH = /(projects\/s3x-|br3nd|s3x-lore|тенеллия|sigil|collection1|brand-direction|clothing-refs|office-props|hero-video|\/memory\/)/i;
@@ -46,6 +48,8 @@ export function resolveCode(agent: Pick<AgentInfo, 'scope'>, virtual: string): {
 export interface AgentToolbox {
   specs: { name: string; description: string; parameters: Record<string, unknown> }[];
   call(name: string, rawArgs: string): Promise<{ ok: boolean; result: unknown } | null>;
+  /** The pages read in this task with their source numbers and full text: the report's figures are checked against them. */
+  pages?(): SourcePage[];
 }
 
 const jsonSchema = (schema: z.ZodType): Record<string, unknown> => {
@@ -64,7 +68,7 @@ interface Entry<A> {
 export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentInfo, taskId: number, allowQuality = false, allowCode = false, allowChecks = false, allowStudy = false, allowLeadSite = false, allowWeb = false): AgentToolbox {
   let handoffs = 0;
   // every page read in this task gets a number for good: the report cites [n], the list of sources is built from here
-  const sources = new Map<string, { n: number; title: string }>();
+  const sources = new Map<string, { n: number; title: string; text: string }>();
   let searches = 0;
   let reads = 0;
   const vault = () => vaultService(ctx);
@@ -93,20 +97,30 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
         if (!allowWeb) throw new Error('web_read is not available for this agent');
         if (reads >= 25) throw new Error('at most 25 pages per task: write the report from what you have read');
         reads += 1;
-        let page;
+        let page: Awaited<ReturnType<typeof webRead>>;
+        // the app's own Chromium: sees pages that refuse a plain request (403) or are drawn by scripts. Public addresses only.
+        const viaBrowser = async (): Promise<Awaited<ReturnType<typeof webRead>> | null> => {
+          if (!ctx.platform.renderPage) return null;
+          const safe = await assertPublicUrl(a.url);
+          const r = await ctx.platform.renderPage(safe.toString());
+          const { title, text } = readableText(r.html);
+          return text.length >= 200 ? { url: r.finalUrl, title, text: text.slice(0, PAGE_CHARS), cut: text.length > PAGE_CHARS } : null;
+        };
         try {
           page = await webRead((u, i) => fetch(u, i), a.url);
         } catch (e) {
           const m = e instanceof Error ? e.message : String(e);
-          // a closed or script-only page: the real browser (study_site) may still see it
-          throw new Error(/HTTP 40[13]|HTTP 429|not a text page/.test(m) && allowStudy ? `${m}; open it in the real browser with study_site` : m);
+          const real = /HTTP 40[13]|HTTP 429|not a text page/.test(m) ? await viaBrowser().catch(() => null) : null;
+          if (!real) throw new Error(/HTTP 40[13]|HTTP 429|not a text page/.test(m) && allowStudy ? `${m}; open it in the real browser with study_site` : m);
+          page = real;
         }
+        if (page.text.length < 200) page = (await viaBrowser().catch(() => null)) ?? page;
         if (allowStudy && page.text.length < 200) {
           return { source: null, url: page.url, title: page.title, text: page.text, hint: 'almost no text: the page is drawn by scripts; open it with study_site (a real Chrome)' };
         }
         let src = sources.get(page.url);
         if (!src) {
-          src = { n: sources.size + 1, title: page.title || page.url };
+          src = { n: sources.size + 1, title: page.title || page.url, text: page.text };
           sources.set(page.url, src);
         }
         return { source: src.n, cite_as: `[${src.n}]`, url: page.url, title: page.title, text: page.text, cut: page.cut, all_sources: [...sources].map(([u, s]) => `[${s.n}] ${s.title} — ${u}`) };
@@ -213,12 +227,14 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
     tool({
       name: 'lead_site',
       description:
-        'Check the website of one lead by its id (the same check as the «Проверить сайты» button): returns the problems found (cert, no_https, unreachable, parked, flash, no_mobile, legacy, dated, no_booking), the site builder, the copyright year and a ready one-sentence finding in English. A lead without a site of its own returns an error: then the reason to write is "no website". Takes up to a minute.',
+        'Check the website of one lead by its id (the same check as the «Проверить сайты» button): returns the problems found (cert, no_https, unreachable, parked, flash, no_mobile, legacy, dated, no_booking, raw_code = code shows as text on the page, closed = the business says it is closed: do not write), the site builder, the copyright year a ready one-sentence finding in English and `offer` = the one fix to sell with its price from the price list (use it as is; "none" = one line about a simple new site and a short question). A lead without a site of its own returns an error: then the reason to write is "no website". Takes up to a minute.',
       args: z.object({ lead_id: z.number().int().min(1) }),
       run: async (a: { lead_id: number }) => {
         if (!allowLeadSite) throw new Error('lead_site is not available for this agent');
         const r = await leadsService(ctx).analyzeSite(a.lead_id);
-        return { lead_id: a.lead_id, name: r.lead.name, url: r.lead.url, problems: r.problems, finding: r.finding, builder: r.builder, year: r.year };
+        const region = r.lead.language === 'pl' ? 'pl' : 'us';
+        const offer = fixOffer(r.problems, region, r.lead.niche, ctx.settings.get().outreach.fixPrices);
+        return { lead_id: a.lead_id, name: r.lead.name, url: r.lead.url, problems: r.problems, finding: r.finding, builder: r.builder, year: r.year, offer: offer ?? 'none: no fix from the price list, offer a simple new site in one line and ask a short question, no preview promise' };
       },
     }),
     tool({
@@ -316,6 +332,7 @@ ${stderr}`.trim();
 
   const byName = new Map(entries.map((e) => [e.name, e]));
   return {
+    pages: () => [...sources].map(([url, s]) => ({ n: s.n, url, text: s.text })),
     specs: entries.map((e) => ({ name: e.name, description: e.description, parameters: jsonSchema(e.args as z.ZodType) })),
     call: async (name, raw) => {
       const entry = byName.get(name);

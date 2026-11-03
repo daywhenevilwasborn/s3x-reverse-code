@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { finderContract, type FinderJob } from '@modules/finder/contract';
 import { leadsContract, type LeadWork } from '@modules/leads/contract';
+import { agentsContract, type AgentTask } from '@modules/agents/contract';
 import { ru } from '../i18n/ru';
 import { api } from '../lib/api';
 import { cx } from '../lib/cx';
@@ -9,6 +10,7 @@ import { Button } from './ui';
 
 const finder = api(finderContract);
 const leads = api(leadsContract);
+const office = api(agentsContract);
 
 const isActive = (j: FinderJob) => j.status === 'running' || j.status === 'queued';
 
@@ -62,19 +64,43 @@ function WorkRow({ work }: { work: LeadWork }) {
   );
 }
 
+/** The agents' office: who works now and how many tasks wait their turn. */
+function OfficeRow({ running, queued }: { running: AgentTask[]; queued: number }) {
+  const now = running[0];
+  return (
+    <div className="job job--running">
+      <div className="job__head">
+        <span className="job__label">{now ? `Офис агентов: ${now.agentName}` : 'Офис агентов: очередь'}</span>
+        <span className="mono dim">{running.length ? `работают ${running.length}` : ''}{queued ? ` · в очереди ${queued}` : ''}</span>
+      </div>
+      <div className="job__bar">
+        <div className="job__fill job__fill--unknown" />
+      </div>
+      <div className="job__foot mono dim">
+        <span>{now ? now.title.slice(0, 70) : 'следующая задача стартует в течение минуты'}</span>
+      </div>
+    </div>
+  );
+}
+
 /** Background tasks in the corner of every screen: collapse it and keep working, the task goes on. */
 export function JobsTray() {
   const jobs = useQuery(() => finder.jobs(), [], ['finder']);
   const work = useQuery(() => leads.activity(), [], ['leads-work']);
+  const agentsRunning = useQuery(() => office.tasks({ status: 'running' }), [], ['agents']);
+  const agentsQueued = useQuery(() => office.tasks({ status: 'queued' }), [], ['agents']);
   const [open, setOpen] = useState(true);
   const running = (jobs.data ?? []).filter(isActive);
   const looking = work.data ?? [];
-  const count = running.length + looking.length;
+  const busyAgents = agentsRunning.data ?? [];
+  const queuedAgents = (agentsQueued.data ?? []).length;
+  const officeOn = busyAgents.length + queuedAgents > 0;
+  const count = running.length + looking.length + (officeOn ? 1 : 0);
   if (count === 0) return null;
   const first = running[0];
-  const firstWork = looking[0]!;
-  const pct = first ? (first.cellsTotal > 0 ? Math.round((first.cellsDone / first.cellsTotal) * 100) : 0) : workPct(firstWork);
-  const title = first ? first.label : workLabel(firstWork);
+  const firstWork = looking[0];
+  const pct = first ? (first.cellsTotal > 0 ? Math.round((first.cellsDone / first.cellsTotal) * 100) : 0) : firstWork ? workPct(firstWork) : 0;
+  const title = first ? first.label : firstWork ? workLabel(firstWork) : 'Офис агентов';
   return (
     <div className={cx('jobs-tray', !open && 'jobs-tray--min')}>
       {open ? (
@@ -91,6 +117,7 @@ export function JobsTray() {
           {looking.map((w) => (
             <WorkRow key={w.key} work={w} />
           ))}
+          {officeOn && <OfficeRow running={busyAgents} queued={queuedAgents} />}
         </>
       ) : (
         <button type="button" className="jobs-tray__pill" onClick={() => setOpen(true)} title={title}>

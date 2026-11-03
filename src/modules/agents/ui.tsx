@@ -81,6 +81,9 @@ const wrapRole = (text: string): string[] => {
 };
 
 const isLocalUrl = (url: string): boolean => /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])/.test(url);
+/** the Claude Code subscription: signs in by its own account, no API key */
+const isCliUrl = (url: string): boolean => url.startsWith('claude-cli://');
+const keyFree = (url: string): boolean => isLocalUrl(url) || isCliUrl(url);
 
 const mark = (name: string): string => [...name][0]?.toUpperCase() ?? '·';
 
@@ -136,7 +139,7 @@ function EngineMeters() {
         const resting = e.cooldownUntil && new Date(e.cooldownUntil).getTime() > Date.now();
         const used = e.reqCap ? e.dayReq / e.reqCap : e.tokenCap ? e.dayTokens / e.tokenCap : 0;
         const full = (e.reqCap && e.dayReq >= e.reqCap) || (e.tokenCap && e.dayTokens >= e.tokenCap);
-        const keyless = !e.hasKey && !isLocalUrl(e.baseUrl);
+        const keyless = !e.hasKey && !keyFree(e.baseUrl);
         return (
           <div key={e.slot} className={cx('meter', (resting || full || keyless) && 'meter--off')} title={`${e.model}\n${e.dayReq} запросов · ${e.dayTokens} токенов сегодня${e.lastError ? `\n${e.lastError.slice(0, 160)}` : ''}`}>
             <span className="meter__name">{e.name}</span>
@@ -165,14 +168,24 @@ function taskFacts(taskId: number, feed: AgentEvent[]): { steps: number; tools: 
 /** The «what I am doing now» card: one per running task, in the style of the inner layer: a frame, a progress line, three counters. */
 function LiveStrip({ list, feed, onPick }: { list: AgentInfo[]; feed: AgentEvent[]; onPick: (id: number) => void }) {
   const running = useQuery(() => agents.tasks({ status: 'running' }), [], ['agents']);
+  const queued = useQuery(() => agents.tasks({ status: 'queued' }), [], ['agents']);
+  const waiting = useQuery(() => agents.tasks({ status: 'waiting' }), [], ['agents']);
   const tasks = running.data ?? [];
-  if (tasks.length === 0)
+  if (tasks.length === 0) {
+    const q = queued.data ?? [];
+    const w = (waiting.data ?? []).length;
     return (
       <div className="live live--idle mono">
         <LlivelOrb size={38} showLabel />
-        <span>сейчас никто не работает</span>
+        <span>
+          {q.length > 0
+            ? `в очереди ${q.length}: ${q.slice(0, 3).map((t) => `${t.agentName} · ${truncateText(t.title, 40)}`).join(' / ')}${q.length > 3 ? ' …' : ''} — запустятся в течение минуты`
+            : 'сейчас никто не работает, очередь пуста'}
+          {w > 0 ? ` · ждут тебя: ${w}` : ''}
+        </span>
       </div>
     );
+  }
   return (
     <div className="live">
       <LlivelOrb size={38} showLabel />
@@ -393,7 +406,8 @@ function FeedTab({ list }: { list: AgentInfo[] }) {
 }
 
 function AgentDot({ agent, x, y, selected, onPick, doing }: { agent: AgentInfo; x: number; y: number; selected: boolean; onPick: () => void; doing?: AgentEvent | undefined }) {
-  const state = agent.waiting > 0 ? 'waiting' : agent.running > 0 ? 'running' : 'idle';
+  const queued = agent.open - agent.waiting - agent.running;
+  const state = agent.running > 0 ? 'running' : agent.waiting > 0 ? 'waiting' : queued > 0 ? 'queued' : 'idle';
   const lv = levelOf(agent);
   return (
     <g className={cx('agent', `agent--${state}`, selected && 'agent--selected')} transform={`translate(${x} ${y})`} onClick={onPick}>
@@ -1030,7 +1044,7 @@ function EngineRow({ e }: { e: AgentEngine }) {
     >
       <p className="dim" style={{ margin: '0 0 6px' }}>{e.model} · приоритет {e.priority}</p>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
-        <Badge tone={e.hasKey || isLocalUrl(e.baseUrl) ? 'ok' : 'warn'}>{isLocalUrl(e.baseUrl) ? 'локально, ключ не нужен' : e.hasKey ? 'ключ есть' : 'нет ключа'}</Badge>
+        <Badge tone={e.hasKey || keyFree(e.baseUrl) ? 'ok' : 'warn'}>{isLocalUrl(e.baseUrl) ? 'локально, ключ не нужен' : isCliUrl(e.baseUrl) ? 'подписка Claude, ключ не нужен' : e.hasKey ? 'ключ есть' : 'нет ключа'}</Badge>
         {resting && <Badge tone="warn">{`отдыхает до ${formatDateTime(e.cooldownUntil!)}`}</Badge>}
         <Badge>{`сегодня: ${e.dayReq} запр. · ${e.dayTokens} ток.`}</Badge>
         <Badge>{`всего ок ${e.ok} · сбой ${e.fail}`}</Badge>
@@ -1186,6 +1200,9 @@ function OutboxRow({ it }: { it: OutboxItem }) {
       {it.error && <div className="dim" style={{ color: 'var(--glitch)' }}>{it.error}</div>}
       <div className="tagrow">
         <Button small variant="ghost" onClick={() => setOpen((v) => !v)}>{open ? 'скрыть' : 'прочитать'}</Button>
+        <Button small variant="ghost" onClick={() => void navigator.clipboard.writeText(`${it.subject}
+
+${it.body}`).then(() => notify('> скопировано: тема и текст', 'ok'))}>копировать</Button>
         {open_ && <Button small variant="primary" busy={busy} onClick={() => void send()}>отправить сейчас</Button>}
         {(it.status === 'held' || it.status === 'failed') && <Button small variant="ghost" onClick={() => void run(() => agents.outboxRelease({ id: it.id }), '> разрешила автоотправку этого письма')}>разрешить автоотправку</Button>}
         {open_ && <Button small variant="ghost" onClick={() => void run(() => agents.outboxSkip({ id: it.id }), '> письмо снято с очереди')}>не отправлять</Button>}
@@ -1218,7 +1235,7 @@ function Engines() {
   const engines = useQuery(() => agents.engines(), [], ['agents']);
   const autorun = useQuery(() => agents.autorun(), [], ['agents']);
   const list = engines.data ?? [];
-  const free = [1, 2, 3, 4, 5, 6].find((s) => !list.some((e) => e.slot === s));
+  const free = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].find((s) => !list.some((e) => e.slot === s));
   const add = (p: (typeof PRESETS)[number]) => {
     if (!free) return;
     void run(() => agents.engineSave({ slot: free, name: p.name, baseUrl: p.baseUrl, model: p.model, priority: p.priority ?? free * 10, enabled: true, reqCap: p.reqCap ?? 100, tokenCap: 0 }), `> ${p.name} добавлен — вставь ключ`);

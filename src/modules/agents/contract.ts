@@ -190,7 +190,7 @@ export const agentsContract = defineContract('agents', {
   engines: query(NoInput).returns<AgentEngine[]>(),
   engineSave: mutation(
     z.object({
-      slot: z.number().int().min(1).max(6),
+      slot: z.number().int().min(1).max(12),
       name: z.string().trim().min(1).max(60),
       baseUrl: z.string().trim().min(8).max(300),
       model: z.string().trim().min(1).max(120),
@@ -202,9 +202,9 @@ export const agentsContract = defineContract('agents', {
       apiKey: z.string().trim().max(4000).optional(),
     }),
   ).returns<AgentEngine[]>(),
-  engineRemove: mutation(z.object({ slot: z.number().int().min(1).max(6) })).returns<AgentEngine[]>(),
+  engineRemove: mutation(z.object({ slot: z.number().int().min(1).max(12) })).returns<AgentEngine[]>(),
   /** Models the engine's service offers (asked with the stored key; the key never leaves the main process). */
-  engineModels: query(z.object({ slot: z.number().int().min(1).max(6) })).returns<string[]>(),
+  engineModels: query(z.object({ slot: z.number().int().min(1).max(12) })).returns<string[]>(),
   /** Runs the task through the engines in priority order; on a limit or an error the next engine takes over. */
   run: mutation(z.object({ id: zId })).returns<AgentTask>(),
   /** Conveyors: chains of agents, each stage handing its result to the next. */
@@ -227,7 +227,7 @@ export const agentsContract = defineContract('agents', {
   decisions: query(z.object({ limit: z.number().int().min(1).max(200).prefault(40) }).prefault({})).returns<AgentDecision[]>(),
   /** Hand-edit an agent's goal and rules (hot: used from its next run); reset restores the built-in text. */
   agentTune: mutation(z.object({ id: zId, goal: z.string().max(1000).prefault(''), rules: z.string().max(2000).prefault(''), reset: z.boolean().prefault(false) })).returns<AgentInfo>(),
-  agentPrefer: mutation(z.object({ id: zId, slot: z.number().int().min(0).max(6) })).returns<AgentInfo>(),
+  agentPrefer: mutation(z.object({ id: zId, slot: z.number().int().min(0).max(12) })).returns<AgentInfo>(),
   proposals: query(NoInput).returns<AgentProposal[]>(),
   routines: query(NoInput).returns<{ id: number; agent: string; title: string }[]>(),
   routineOff: mutation(z.object({ id: zId })).returns<{ ok: true }>(),

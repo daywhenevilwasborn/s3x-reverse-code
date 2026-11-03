@@ -12,8 +12,9 @@ import { truncate } from '@shared/text';
 import type { AppContext } from '@main/core/context';
 import { leadsService } from '../leads/main';
 import type { AgentsService } from './service';
-import { lintDraft, splitDrafts } from './letter-style';
-import { levelOf, XP_EVENTS } from './levels';
+import { imapOf } from './inbox';
+import { lintDraft, splitDrafts, withUsFooter } from './letter-style';
+import { levelOf, mayGoUnseen, TRUST_WINDOW, XP_EVENTS } from './levels';
 import type { Region } from './outbox-types';
 
 export type { Region };
@@ -78,6 +79,23 @@ export function setMailerFactory(f: MailerFactory | null): void {
 const passKey = (region: Region) => `mail.pass.${region}` as SecretKey;
 const MAX_FAILS = 3;
 const MIN_GAP_MIN = 5;
+
+/**
+ * Warm-up of a mailbox (decided 2026-11-03): days since the first letter it sent → letters a day. A free proton.me address
+ * stays at 25 at most; more needs an own domain. The owner's cap and the brake on bounces still apply on top.
+ */
+export const WARMUP: readonly [number, number][] = [
+  [0, 6],
+  [3, 10],
+  [7, 15],
+  [14, 20],
+  [21, 25],
+];
+export function warmupCap(days: number): number {
+  let cap = WARMUP[0]![1];
+  for (const [from, n] of WARMUP) if (days >= from) cap = n;
+  return cap;
+}
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/;
 
 /** Weekday and hour in Warsaw (the owner's clock), whatever the machine's own zone. */
@@ -101,29 +119,72 @@ export function inWindow(region: Region, now: Date): boolean {
 export function tidyBody(text: string): string {
   return text
     .replace(/(Lulu, madetobetouched) \/ (https:\/\/madetobetouched\.pages\.dev) \/ (ul\. Przykładowa 1, 00-001 Wrocław, Poland) \/ (If you'd rather not hear from me, reply "no" and I won't write again\.)/g, '$1\n$2\n$3\n\n$4')
-    .replace(/\n-{3,}\s*$/g, '')
+    // a writer's report after the letter («---», «**Что сделано:**») is not part of it
+    .replace(/\n\s*(?:-{3,}|\*{3,}|_{3,})[\s\S]*$/, '')
+    .replace(/\n\s*\*\*(?:Итог|Сделано|Что сделано|Осталось|Что осталось|Ждёт решения)[\s\S]*$/, '')
     .replace(/[ \t]+\n/g, '\n')
     .trim();
 }
 
 export interface ParsedDraft {
   leadId: number;
+  name: string;
   subject: string;
   body: string;
   channel: string;
 }
 
+/** Pre-review: what the reviewer must check with own eyes, because the site check cannot know it. */
+export function reviewFlags(screenDetail: string, notes: string): string[] {
+  let problems: string[] = [];
+  try {
+    problems = (JSON.parse(screenDetail || '{}') as { problems?: string[] }).problems ?? [];
+  } catch {
+    problems = [];
+  }
+  const out: string[] = [];
+  if (problems.some((p) => p === 'parked' || p === 'unreachable')) out.push('ПРОВЕРИТЬ В КАРТАХ: сайт не открывается или домен припаркован — работает ли бизнес, не сменил ли название');
+  if (/\bclosed\b|закрыт/i.test(notes)) out.push('ПРОВЕРИТЬ В КАРТАХ: в заметках лида есть «closed»');
+  if (problems.includes('no_booking')) out.push('ПРОВЕРИТЬ НА САЙТЕ: правда ли нет записи/заказа (магазин или запись может быть на внешней платформе)');
+  return out;
+}
+
+/**
+ * Facts the letter states that the site check contradicts. A writer working on three leads at once mixes them up
+ * («your website does not load» to a site that opens); such a letter must never go out as it is.
+ */
+export function factFlags(screenDetail: string, text: string): string[] {
+  let d: { problems?: string[]; reachable?: boolean } = {};
+  try {
+    d = JSON.parse(screenDetail || '{}') as typeof d;
+  } catch {
+    d = {};
+  }
+  const problems = d.problems ?? [];
+  const out: string[] = [];
+  const down = problems.includes('unreachable') || problems.includes('parked');
+  if (d.reachable && !down && /(?:does ?n[o']t|did ?n[o']t|won'?t|is ?n[o']t|not) load|not loading|inaccessible|can'?t be reached|(?:site|website) (?:is )?down\b/i.test(text))
+    out.push('ЛОЖЬ: письмо говорит, что сайт не открывается, а проверка его открыла');
+  if (!problems.includes('no_booking') && /(?:could ?n[o']t|can'?t|cannot|no way to)(?: find a way to)? (?:book|order)|no (?:online )?(?:booking|ordering)\b/i.test(text))
+    out.push('ЛОЖЬ: письмо говорит, что нет записи/заказа, а проверка их нашла');
+  if (!problems.includes('cert') && !problems.includes('no_https') && /certificate|security warning|not secure/i.test(text))
+    out.push('ЛОЖЬ: письмо говорит о предупреждении безопасности, а проверка его не нашла');
+  if (/\*\*(?:Итог|Сделано|Осталось)|Ждёт решения|черновик|Lelouch/i.test(text)) out.push('в письмо попал отчёт агента');
+  return out;
+}
+
 /** One block of a writer's answer → the structured letter, or null when it is not a sendable e-mail. */
 export function parseDraft(block: { heading: string; body: string }): ParsedDraft | null {
-  const id = /Лид\s*#(\d+)/.exec(block.heading)?.[1];
-  if (!id) return null;
+  const id = /#(\d+)/.exec(block.heading)?.[1] ?? '0';
+  // without an id the lead is found by its name in the heading («3. Peony Lake (email)»)
+  const name = block.heading.replace(/^Лид\s*#\d+\s*:?\s*/, '').replace(/^\d+\.\s*/, '').replace(/\s*\((?:email|e-mail|instagram|facebook)\)\s*$/i, '').trim();
   const channel = (/\*\*Канал:\*\*\s*([^\n*]+)/i.exec(block.body)?.[1] ?? '').trim().toLowerCase();
   const subject = (/\*\*Тема:\*\*\s*([^\n]+)/i.exec(block.body)?.[1] ?? '').trim();
-  const at = block.body.search(/\*\*Текст:\*\*/i);
+  const at = block.body.search(/\*\*(?:Текст|Черновик|Письмо):\*\*/i);
   if (at < 0) return null;
-  const body = tidyBody(block.body.slice(at).replace(/^\*\*Текст:\*\*\s*/i, ''));
+  const body = tidyBody(block.body.slice(at).replace(/^\*\*(?:Текст|Черновик|Письмо):\*\*\s*/i, ''));
   if (!subject || /^не нужна|^\(?не нужн/i.test(subject) || !body) return null;
-  return { leadId: Number(id), subject, body, channel };
+  return { leadId: Number(id), name, subject, body, channel };
 }
 
 interface MailboxRow {
@@ -187,7 +248,21 @@ export class OutboxService {
     return (this.db.prepare("SELECT COUNT(*) AS n FROM agent_outbox WHERE region = ? AND status = 'sent' AND substr(sent_at, 1, 10) = ?").get(region, day) as { n: number }).n;
   }
 
-  /** Warm-up: 2 letters on the first day, one more every two days, never above the owner's own cap. */
+  /** The last letters of the region the owner decided on: released or sent = approved, skipped = rejected. */
+  reviewed(region: Region): { approved: number; rejected: number } {
+    // a letter the reviewer had to rewrite is neither the writer's success nor its failure: it does not count
+    const rows = this.db.prepare("SELECT status FROM agent_outbox WHERE region = ? AND status IN ('sent', 'ready', 'skipped') AND issues NOT LIKE '%[правка Глаза]%' AND error NOT LIKE '%[правка Глаза]%' ORDER BY id DESC LIMIT ?").all(region, TRUST_WINDOW) as { status: string }[];
+    const rejected = rows.filter((r) => r.status === 'skipped').length;
+    return { approved: rows.length - rejected, rejected };
+  }
+
+  /** May this region's writer send without the owner's look? */
+  trusted(region: Region): boolean {
+    const slug = region === 'us' ? 'letters' : 'letters-pl';
+    const agent = this.svc.overview().find((a) => a.slug === slug);
+    return agent ? mayGoUnseen(levelOf(agent).layer.index, this.reviewed(region)) : false;
+  }
+
   /** The writer of this region: its layer is a ceiling over the owner's own cap. */
   private writerLayerCap(region: Region): number {
     const slug = region === 'us' ? 'letters' : 'letters-pl';
@@ -201,8 +276,30 @@ export class OutboxService {
 
   private capToday(region: Region, perDay: number): number {
     const first = this.db.prepare("SELECT MIN(sent_at) AS t FROM agent_outbox WHERE region = ? AND status = 'sent'").get(region) as { t: string | null };
-    const days = first.t ? Math.floor((this.ctx.clock.now().getTime() - new Date(first.t).getTime()) / 86_400_000) : 0;
-    return Math.min(perDay, 2 + Math.floor(days / 2), this.writerLayerCap(region));
+    const now = this.ctx.clock.now().getTime();
+    const days = first.t ? Math.floor((now - new Date(first.t).getTime()) / 86_400_000) : 0;
+    let base = warmupCap(days);
+    // brake: bounces of OUR letters (sent by this mailbox) — more than 5% in a week, or any spam-filter bounce in two days, halves the day
+    const since = (d: number): string => new Date(now - d * 86_400_000).toISOString();
+    const sent7 = (this.db.prepare("SELECT COUNT(*) AS n FROM agent_outbox WHERE region = ? AND status = 'sent' AND sent_at > ?").get(region, since(7)) as { n: number }).n;
+    const ours = "ref_id IN (SELECT lead_id FROM agent_outbox WHERE region = ? AND status = 'sent')";
+    const bounced7 = (this.db.prepare(`SELECT COUNT(*) AS n FROM activity WHERE kind = 'lead.bounced' AND at > ? AND ${ours}`).get(since(7), region) as { n: number }).n;
+    const spam2 = (this.db.prepare(`SELECT COUNT(*) AS n FROM activity WHERE kind = 'lead.bounced' AND at > ? AND params LIKE '%spam_filter%' AND ${ours}`).get(since(2), region) as { n: number }).n;
+    if (spam2 > 0 || (sent7 >= 10 && bounced7 / sent7 > 0.05)) base = Math.max(2, Math.floor(base / 2));
+    return Math.min(perDay, base, this.writerLayerCap(region));
+  }
+
+  /**
+   * How many new drafts the writer may prepare now: one day of sending, minus the letters already waiting (ready or held).
+   * A mailbox that is off or not verified takes nothing, so its writer rests instead of writing letters nobody can send.
+   */
+  draftRoom(region: Region): { room: number; cap: number; open: number; reason: string } {
+    const r = this.row(region);
+    const open = (this.db.prepare("SELECT COUNT(*) AS n FROM agent_outbox WHERE region = ? AND status IN ('ready', 'held')").get(region) as { n: number }).n;
+    if (!r.enabled || !r.verified_at) return { room: 0, cap: 0, open, reason: 'ящик для этого региона не подключён или не проверен' };
+    const cap = this.capToday(region, r.per_day);
+    const room = Math.max(0, cap - open);
+    return { room, cap, open, reason: room ? '' : `уже ждут отправки ${open} писем, а ящик сейчас берёт ${cap} в день` };
   }
 
   mailboxes(): MailboxInfo[] {
@@ -258,6 +355,15 @@ export class OutboxService {
     this.db.prepare('UPDATE agent_mailboxes SET auto = ?, fails = 0 WHERE region = ?').run(on ? 1 : 0, region);
     this.note(on ? `автоотправка ${region === 'us' ? 'США' : 'Польши'} включена` : `автоотправка ${region === 'us' ? 'США' : 'Польши'} выключена`);
     return this.mailboxes();
+  }
+
+  /** Login for reading replies (IMAP) of an enabled, checked mailbox; null when it cannot be read. */
+  imapAccess(region: Region): { host: string; port: number; secure: boolean; user: string; pass: string } | null {
+    const row = this.row(region);
+    const pass = this.ctx.secrets.get(passKey(region));
+    const imap = imapOf(row.preset);
+    if (!row.verified_at || !row.user || !pass || !imap) return null;
+    return { ...imap, user: row.user, pass };
   }
 
   private mailer(region: Region): { mailer: Mailer; row: MailboxRow } {
@@ -317,21 +423,31 @@ export class OutboxService {
     for (const block of splitDrafts(text)) {
       const d = parseDraft(block);
       if (!d) continue;
+      let leadId = d.leadId;
+      if (!leadId && d.name) {
+        const hits = this.db.prepare('SELECT id FROM leads WHERE lower(name) = lower(?)').all(d.name) as { id: number }[];
+        if (hits.length === 1) leadId = hits[0]!.id;
+      }
       let lead;
       try {
-        lead = leads.get(d.leadId);
+        lead = leads.get(leadId);
       } catch {
         continue;
       }
-      if (lead.channel !== 'email' || lead.doNotContact || lead.emailState === 'bad') continue;
+      if (region === 'us') d.body = withUsFooter(d.body);
+      // «blocked» = this address already bounced a letter for a reason other than «no such user»: writing again hurts the mailbox
+      if (lead.channel !== 'email' || lead.doNotContact || lead.emailState === 'bad' || lead.emailState === 'blocked') continue;
       if ((region === 'pl') !== (lead.language === 'pl')) continue;
       const to = EMAIL.exec(lead.contact)?.[0];
       if (!to) continue;
-      const issues = lintDraft({ heading: block.heading, body: `**Канал:** email\n**Тема:** ${d.subject}\n**Текст:**\n${d.body}` }, region);
+      const issues = lintDraft({ heading: block.heading, body: `**Канал:** email\n**Тема:** ${d.subject}\n**Текст:**\n${d.body}` }, region, this.ctx.settings.get().outreach.fixPrices);
       if (brandHit(`${d.subject}\n${d.body}`)) issues.push('в письме слова из мира бренда');
+      const detail = (this.db.prepare('SELECT screen_detail FROM leads WHERE id = ?').get(lead.id) as { screen_detail: string } | undefined)?.screen_detail ?? '';
+      issues.push(...reviewFlags(detail, lead.notes), ...factFlags(detail, `${d.subject}\n${d.body}`));
       const existing = this.db.prepare('SELECT id, status FROM agent_outbox WHERE lead_id = ?').get(lead.id) as { id: number; status: string } | undefined;
       if (existing && (existing.status === 'sent' || existing.status === 'skipped')) continue;
-      const status = issues.length ? 'held' : 'ready';
+      // a draft waits for the owner's eyes unless the writer has earned trust (⟡03 FLOW and the owner keeps approving)
+      const status = !issues.length && this.trusted(region) ? 'ready' : 'held';
       if (existing) {
         this.db.prepare('UPDATE agent_outbox SET region = ?, task_id = ?, to_addr = ?, subject = ?, body = ?, status = ?, issues = ?, error = ?, created_at = ? WHERE id = ?').run(region, taskId, to, d.subject, d.body, status, issues.join('\n'), '', this.now(), existing.id);
       } else {
@@ -355,6 +471,31 @@ export class OutboxService {
     return this.items();
   }
 
+  /**
+   * A letters task waits for the owner only while it has a letter to decide on. One whose drafts were all sent, skipped
+   * or deleted, or that wrote none at all («no leads today»), is finished: after two quiet hours it is closed, so the
+   * «waiting» list shows only what really needs a «yes».
+   */
+  closeSettled(now: Date): number {
+    const before = new Date(now.getTime() - 2 * 3_600_000).toISOString();
+    const rows = this.db
+      .prepare(
+        `SELECT t.id FROM agent_tasks t JOIN agents a ON a.id = t.agent_id
+         WHERE t.status = 'waiting' AND a.slug IN ('letters', 'letters-pl') AND t.updated_at < ?
+           AND NOT EXISTS (SELECT 1 FROM agent_outbox o WHERE o.task_id = t.id AND o.status IN ('ready', 'held', 'failed'))`,
+      )
+      .all(before) as { id: number }[];
+    for (const r of rows) {
+      try {
+        this.svc.appendLog(r.id, 'закрыта: открытых писем у задачи нет (отправлены, отклонены или не было лидов)', 'result');
+        this.svc.setTask(r.id, 'done');
+      } catch {
+        // gone meanwhile
+      }
+    }
+    return rows.length;
+  }
+
   private closeTask(outboxId: number): void {
     const t = this.db.prepare('SELECT task_id FROM agent_outbox WHERE id = ?').get(outboxId) as { task_id: number | null } | undefined;
     if (!t?.task_id) return;
@@ -374,8 +515,8 @@ export class OutboxService {
     if (item.status === 'sent') throw new DeskError('CONFLICT', 'письмо уже отправлено');
     const leads = leadsService(this.ctx);
     const lead = leads.get(item.lead_id);
-    if (lead.doNotContact || lead.emailState === 'bad' || !['new', 'queued', 'paused', 'lost'].includes(lead.status)) {
-      this.db.prepare("UPDATE agent_outbox SET status = 'skipped', error = ? WHERE id = ?").run(lead.doNotContact ? 'лид просил не писать' : lead.emailState === 'bad' ? 'адрес не существует' : `лид уже ${lead.status}`, id);
+    if (lead.doNotContact || lead.emailState === 'bad' || lead.emailState === 'blocked' || !['new', 'queued', 'paused', 'lost'].includes(lead.status)) {
+      this.db.prepare("UPDATE agent_outbox SET status = 'skipped', error = ? WHERE id = ?").run(lead.doNotContact ? 'лид просил не писать' : lead.emailState === 'bad' ? 'адрес не существует' : lead.emailState === 'blocked' ? 'адрес уже отбивал письмо' : `лид уже ${lead.status}`, id);
       this.closeTask(id);
       throw new DeskError('CONFLICT', 'этому лиду писать нельзя: письмо снято с очереди');
     }
@@ -435,6 +576,7 @@ export class OutboxService {
     let sent = 0;
     const now = this.ctx.clock.now();
     this.awardOutcomes();
+    this.closeSettled(now);
     for (const region of REGIONS) {
       const r = this.row(region);
       if (!r.auto || !r.enabled || !r.verified_at) continue;

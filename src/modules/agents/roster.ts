@@ -1,5 +1,5 @@
 import type { Department } from './contract';
-import { PL_STYLE, US_STYLE } from './letter-style';
+import { DRAFT_FORMAT, PL_STYLE, US_STYLE } from './letter-style';
 
 export interface RosterEntry {
   slug: string;
@@ -321,7 +321,7 @@ export const ROSTER: RosterEntry[] = [
     department: 'clients',
     role: 'Письма американским лидам (EN): сам находит проблему сайта, пишет тему, текст, подпись и подвал CAN-SPAM. Только черновик.',
     goal: 'Каждое письмо про реальную проблему именно этого сайта (или про его отсутствие), честная тема, цена и срок понятны, подвал на месте.',
-    rules: DRAFT_ONLY + ' Работаешь ТОЛЬКО с лидами language=en. Порядок на каждого лида: (1) queue_leads с language=en даёт очередь; (2) lead_site даёт свежую проверку его сайта (проблемы и находка); у лида без своего сайта причина: «I couldn\'t find a website for <Name>»; пиши только то, что вернул lead_site, ничего не выдумывай; (3) пиши письмо по стилю ниже. ' + US_STYLE,
+    rules: DRAFT_ONLY + ' Работаешь ТОЛЬКО с лидами language=en. Порядок на каждого лида: (1) queue_leads с language=en даёт очередь; (2) lead_site даёт свежую проверку его сайта (проблемы и находка); у лида без своего сайта причина: «I couldn\'t find a website for <Name>»; пиши только то, что вернул lead_site, ничего не выдумывай; (3) пиши письмо по стилю ниже. ' + US_STYLE + '\n' + DRAFT_FORMAT,
     tools: ['REVERSE: Лиды', 'Шаблоны', 'проверка сайта лида'],
     skills: [],
     feeds: ['border', 'ledger'],
@@ -340,7 +340,7 @@ export const ROSTER: RosterEntry[] = [
     department: 'clients',
     role: 'Письма польским лидам (PL): сам находит проблему сайта и пишет короткое письмо по-польски. Только черновик.',
     goal: 'Тёплое, короткое, конкретное письмо на хорошем польском про реальную проблему сайта; пишем только тем, кто сам приглашает предложения.',
-    rules: DRAFT_ONLY + ' Работаешь ТОЛЬКО с лидами language=pl. Порядок на каждого лида: (1) queue_leads с language=pl даёт очередь; (2) читай заметки лида: пиши только тем, кто сам приглашает предложения («współpraca», «DM po ofertę», «zapraszam do kontaktu», раздел для партнёров); без такого сигнала письма нет, верни строку «нет приглашения, пропускаю»; (3) lead_site даёт свежую проверку сайта; у лида без своего сайта причина: «własnej strony nie ma»; пиши только то, что вернул lead_site. Потом пиши по стилю ниже. ' + PL_STYLE,
+    rules: DRAFT_ONLY + ' Работаешь ТОЛЬКО с лидами language=pl. Порядок на каждого лида: (1) queue_leads с language=pl даёт очередь; (2) читай заметки лида: пиши только тем, кто сам приглашает предложения («współpraca», «DM po ofertę», «zapraszam do kontaktu», раздел для партнёров); без такого сигнала письма нет, верни строку «нет приглашения, пропускаю»; (3) lead_site даёт свежую проверку сайта; у лида без своего сайта причина: «własnej strony nie ma»; пиши только то, что вернул lead_site. Потом пиши по стилю ниже. ' + PL_STYLE + '\n' + DRAFT_FORMAT,
     tools: ['REVERSE: Лиды', 'Шаблоны', 'проверка сайта лида'],
     skills: [],
     feeds: ['border', 'ledger'],

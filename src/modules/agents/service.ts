@@ -1,3 +1,4 @@
+import { FixPricesSchema } from '@shared/settings';
 import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
 import { toDayKey } from '@shared/dates';
@@ -204,6 +205,23 @@ export class AgentsService {
    * The factory's own day: once a day (from 08:00, only while autorun is on) the routine jobs are queued by themselves —
    * morning summary, engine report, the project checks and letters for the next leads.
    */
+  /** The brief of the weekly market check: our current prices and where to compare them. */
+  marketBrief(): string {
+    let prices = FixPricesSchema.parse({});
+    try {
+      const raw = (this.db.prepare("SELECT value FROM settings WHERE key = 'outreach'").get() as { value: string } | undefined)?.value;
+      if (raw) prices = FixPricesSchema.parse((JSON.parse(raw) as { fixPrices?: unknown }).fixPrices ?? {});
+    } catch {
+      /* defaults */
+    }
+    const line = (r: 'us' | 'pl', cur: string) => Object.entries(prices[r]).map(([k, v]) => `${k} ${r === 'us' ? '$' : ''}${v}${cur}`).join(', ');
+    return [
+      `Наш прайс починок. США: ${line('us', '')}. Польша: ${line('pl', ' zł')}.`,
+      'Сверь с открытым рынком: Fiverr (поиск гигов «fix SSL», «add booking to website», «online ordering setup», «mobile responsive fix»), Upwork, Useme/Oferia (Польша), прайсы агентств и фрилансеров. На каждую позицию: 3–5 реальных цен со ссылками [n], медиана, где мы относительно рынка.',
+      'Итог: таблица «позиция → рынок (мин/медиана/макс) → наша цена → совет (оставить / поднять / снизить, на сколько и почему)». Только то, что прочитано; чего не нашёл — «не проверено». Цены сам не меняй: решает Lelouch.',
+    ].join('\n');
+  }
+
   dailyRoutines(): number {
     const now = this.deps.clock.now();
     const day = toDayKey(now);
@@ -215,8 +233,11 @@ export class AgentsService {
       ['letters-pl', 'Письма трём следующим лидам Польши (ежедневно)', 'queue_leads language=pl, только приглашающие предложения. Ничего не отправлять.'],
       ['ledger', 'Учёт отправок (ежедневно)', 'Сколько отправлено, лимиты, follow-up к сроку.'],
       ['hunter', 'Свежие заказы (ежедневно)', 'Новые заказы за сутки по оценке модуля «Заказы».'],
-      ['demo-reviewer', 'Разобрать следующие три демо-сайта (ежедневно)', 'Следующие демо по кругу: проверка качества и метрики кода.'],
     ];
+    // demos change rarely: their review is weekly (Sunday), the tokens of the week go to letters and offers
+    if (now.getDay() === 0) jobs.push(['demo-reviewer', 'Разобрать следующие три демо-сайта (еженедельно)', 'Следующие демо по кругу: проверка качества и метрики кода.']);
+    // the market agent (decided 2026-11-03): every Monday our fix prices against the open market
+    if (now.getDay() === 1) jobs.push(['scout', 'Рынок цен: сверка прайса починок (еженедельно)', this.marketBrief()]);
     if (now.getDay() === 0) {
       jobs.push(['memory', 'Память за неделю (еженедельно)', 'Что изменилось в хранилище за неделю.']);
       jobs.push(['scriptwriter', 'Идеи постов на неделю (еженедельно)', 'Три идеи для ТГК или рилс: одна строка хука и один смысл на каждую. Только черновик, без публикации.']);
@@ -621,6 +642,9 @@ ${outcome}`;
         'UPDATE agent_engines SET day_req = CASE WHEN day_key = ? THEN day_req + 1 ELSE 1 END, day_tokens = CASE WHEN day_key = ? THEN day_tokens + ? ELSE ? END, day_key = ? WHERE slot = ?',
       )
       .run(day, day, tokens, tokens, day, slot);
+    this.db
+      .prepare('INSERT INTO agent_engine_days (day, slot, req, tokens) VALUES (?, ?, 1, ?) ON CONFLICT (day, slot) DO UPDATE SET req = req + 1, tokens = tokens + excluded.tokens')
+      .run(day, slot, tokens);
   }
 
   /** First start: Gemini and Groq are waiting for their keys, with budgets that keep both inside the free tier. */

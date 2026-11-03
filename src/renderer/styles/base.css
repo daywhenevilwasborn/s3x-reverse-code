@@ -144,6 +144,22 @@ pre,
   font-size: var(--font-size-sm);
 }
 
+/* text on the screens can be selected and copied (results, letters, tables); controls stay unselectable */
+.screen,
+.drawer,
+.modal,
+pre {
+  user-select: text;
+}
+.screen button,
+.screen .btn,
+.screen .badge,
+.screen svg,
+.drawer button,
+.modal button {
+  user-select: none;
+}
+
 .selectable {
   user-select: text;
 }

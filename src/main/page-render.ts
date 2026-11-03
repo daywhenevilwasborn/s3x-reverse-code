@@ -1,9 +1,10 @@
 import { BrowserWindow, session } from 'electron';
 import { isHttpUrl } from '@shared/text';
-import type { RenderedPage } from './core/context';
+import type { MobileCheck, RenderedPage } from './core/context';
 import type { Logger } from './core/logger';
 
 const LOAD_TIMEOUT_MS = 30_000;
+const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1';
 const SETTLE_MS = 3_500;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -39,15 +40,85 @@ const MEASURE = `(async () => {
   });
 })()`;
 
-/** Runs in the page at a phone width. */
+/** Runs in the page as a phone: what a visitor with an iPhone would run into. */
 const MOBILE = `(async () => {
-  await new Promise((r) => setTimeout(r, 600));
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  let longMs = 0;
+  try { new PerformanceObserver((l) => { for (const e of l.getEntries()) longMs += e.duration - 50; }).observe({ type: 'longtask', buffered: true }); } catch (e) {}
+  await wait(600);
+  const vw = window.innerWidth, vh = window.innerHeight, dpr = window.devicePixelRatio || 1;
+  const shown = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity) > 0.05; };
   const small = Array.from(document.querySelectorAll('button, input:not([type=hidden]), select, [role=button]')).filter((el) => {
     const r = el.getBoundingClientRect();
-    const st = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && (r.width < 24 || r.height < 24);
+    return shown(el) && (r.width < 24 || r.height < 24);
   }).length;
-  return JSON.stringify({ overflowX: document.documentElement.scrollWidth > window.innerWidth + 2, smallTargets: small });
+  // photos: wrong shape, too few pixels
+  let stretched = 0, stretchedEx = '', lowRes = 0, lowResEx = '';
+  for (const img of Array.from(document.images)) {
+    if (!img.complete || !img.naturalWidth || !shown(img)) continue;
+    const w = img.clientWidth, h = img.clientHeight;
+    if (w < 60 || h < 60) continue;
+    const st = getComputedStyle(img);
+    const src = (img.currentSrc || img.src || '').split('/').pop().slice(0, 60);
+    if (/svg/.test(src)) continue;
+    const natural = img.naturalWidth / img.naturalHeight, drawn = w / h;
+    if (st.objectFit === 'fill' && Math.abs(drawn / natural - 1) > 0.08) { stretched++; if (!stretchedEx) stretchedEx = src; }
+    // how many real image pixels land on one CSS pixel of the drawn box
+    const scale = st.objectFit === 'cover' ? Math.max(w / img.naturalWidth, h / img.naturalHeight) : Math.min(w / img.naturalWidth, h / img.naturalHeight);
+    const pxPerCss = 1 / Math.max(scale, 1e-6);
+    if (w >= 160 && pxPerCss < Math.min(dpr, 2) * 0.6) { lowRes++; if (!lowResEx) lowResEx = src + ' (' + img.naturalWidth + ' px на ' + w + ' px экрана)'; }
+  }
+  // text below 12 px that someone is meant to read
+  let tiny = 0, seen = 0;
+  const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode() && seen < 4000) {
+    const t = walker.currentNode; const el = t.parentElement;
+    if (!el || !t.textContent || t.textContent.trim().length < 3) continue;
+    seen++;
+    if (parseFloat(getComputedStyle(el).fontSize) < 12 && shown(el)) tiny++;
+  }
+  // full-screen fixed layers the phone has to recompose while scrolling
+  let heavy = 0, heavyEx = '';
+  for (const el of Array.from(document.querySelectorAll('body *'))) {
+    const st = getComputedStyle(el);
+    if (st.position !== 'fixed' || !shown(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width * r.height < vw * vh * 0.5) continue;
+    const tag = el.tagName.toLowerCase();
+    const costly = tag === 'canvas' || tag === 'video' || st.mixBlendMode !== 'normal' || (st.backdropFilter && st.backdropFilter !== 'none') || (st.filter && st.filter !== 'none') || el.querySelector('canvas, video');
+    if (costly) { heavy++; if (!heavyEx) heavyEx = tag + (typeof el.className === 'string' && el.className ? '.' + el.className.split(' ')[0] : ''); }
+  }
+  // scroll the page the way a thumb does and time every frame
+  const frames = [];
+  const full = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
+  const end = Math.min(full - vh, 9000);
+  if (end > 200) {
+    window.scrollTo(0, 0);
+    await wait(200);
+    await new Promise((done) => {
+      setTimeout(done, 12000); // frames that never come must not hold the check
+      let y = 0, last = performance.now();
+      const step = (now) => {
+        frames.push(now - last); last = now;
+        y += 28; window.scrollTo(0, y);
+        if (y < end && frames.length < 400) requestAnimationFrame(step); else done();
+      };
+      requestAnimationFrame(step);
+    });
+    window.scrollTo(0, 0);
+  }
+  frames.shift();
+  const slow = frames.filter((f) => f > 50).length;
+  return JSON.stringify({
+    overflowX: document.documentElement.scrollWidth > window.innerWidth + 2,
+    smallTargets: small,
+    stretched: { count: stretched, example: stretchedEx },
+    lowRes: { count: lowRes, example: lowResEx },
+    smallText: tiny,
+    scroll: { frames: frames.length, slow, worstMs: Math.round(frames.reduce((m, f) => Math.max(m, f), 0)) },
+    longTasksMs: Math.round(longMs),
+    heavyFixed: { count: heavy, example: heavyEx },
+  });
 })()`;
 
 /**
@@ -61,6 +132,8 @@ export async function renderPage(url: string, log: Logger): Promise<RenderedPage
   ses.setPermissionCheckHandler(() => false);
   const win = new BrowserWindow({
     show: false,
+    skipTaskbar: true,
+    focusable: false,
     width: 1366,
     height: 900,
     webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, webSecurity: true },
@@ -105,15 +178,36 @@ export async function renderPage(url: string, log: Logger): Promise<RenderedPage
     const failedFirst = [...failed];
 
     // the same page at a phone width
-    let mobile = { overflowX: false, smallTargets: 0 };
+    let mobile: MobileCheck = { overflowX: false, smallTargets: 0 };
     try {
-      win.webContents.enableDeviceEmulation({ screenPosition: 'mobile', screenSize: { width: 390, height: 844 }, viewPosition: { x: 0, y: 0 }, viewSize: { width: 390, height: 844 }, deviceScaleFactor: 2, scale: 1 });
+      // an iPhone 12: its screen, its pixel density, touch instead of a mouse, its browser name. Sites switch their
+      // phone behaviour on (pointer: coarse) or on the user agent, so a narrow desktop window is not enough.
+      const dbg = win.webContents.debugger;
+      dbg.attach('1.3');
+      await dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
+      await dbg.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      await dbg.sendCommand('Emulation.setEmitTouchEventsForMouse', { enabled: true, configuration: 'mobile' });
+      await dbg.sendCommand('Network.setUserAgentOverride', { userAgent: IPHONE_UA, platform: 'iPhone' });
       win.setContentSize(390, 844);
       win.webContents.reloadIgnoringCache();
-      await sleep(SETTLE_MS);
-      mobile = JSON.parse((await win.webContents.executeJavaScript(MOBILE)) as string) as typeof mobile;
+      await sleep(SETTLE_MS + 1500);
+      // a hidden window draws no frames, and the scroll test counts frames: the phone window is shown far off-screen,
+      // fully transparent and outside the taskbar, so it really paints like a phone would
+      win.setOpacity(0);
+      win.setPosition(-30000, -30000);
+      win.showInactive();
+      const answer = await Promise.race([
+        win.webContents.executeJavaScript(MOBILE) as Promise<string>,
+        sleep(25_000).then(() => Promise.reject(new Error('phone check took over 25 s'))),
+      ]);
+      mobile = JSON.parse(answer) as MobileCheck;
+      try {
+        dbg.detach();
+      } catch {
+        // already gone with the window
+      }
     } catch (error) {
-      log.warn('quality: phone-width check failed', error);
+      log.warn('quality: phone check failed', error);
     }
     const unique = new Map(failedFirst.map((f) => [f.url, f]));
     return {

@@ -17,6 +17,7 @@ export const MODULES = [
   'finder',
   'templates',
   'projects',
+  'money',
   'tasks',
   'content',
   'notes',

@@ -62,6 +62,8 @@ export interface QualityReport {
 export const QualityRunSchema = z.object({
   /** a web address (https://…) or a folder with a built site or source code */
   target: z.string().min(3).max(500),
+  /** the whole site: sitemap + links of every page (up to 40), duplicates across pages, Google PageSpeed */
+  deep: z.boolean().default(false),
 });
 export type QualityRun = z.output<typeof QualityRunSchema>;
 

@@ -3,7 +3,9 @@ import { shellContract } from '@shared/contracts/core';
 import { LEAD_CHANNELS } from '@shared/domain';
 import { DeskError } from '@shared/ipc';
 import { SECRET_KEYS, type SecretKey } from '@shared/secrets';
-import { ASSISTANT_PROVIDERS, type Settings, type SettingsSection } from '@shared/settings';
+import { ASSISTANT_PROVIDERS, FIX_PROBLEMS, type Settings, type SettingsSection } from '@shared/settings';
+
+const FIX_LABELS: Record<(typeof FIX_PROBLEMS)[number], string> = { no_booking: 'нет записи / заказа', cert: 'сломан сертификат', no_https: 'нет HTTPS', raw_code: 'код виден как текст', no_mobile: 'не под телефон' };
 import { THEME_COLOR_TOKENS, THEME_SIZE_TOKENS, type ThemeOverrides } from '@shared/theme';
 import { Badge, Button, ConfirmButton, Empty, Field, Input, NumberInput, Panel, ScreenHeader, Select, Textarea, Toggle } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
@@ -16,6 +18,7 @@ import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { useApp } from '@renderer/store/app';
 import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
+import { agentsContract } from '@modules/agents/contract';
 import { notesContract } from '@modules/notes/contract';
 import { systemContract } from '@modules/system/contract';
 import { settingsContract } from './contract';
@@ -23,6 +26,7 @@ import { ZonePicker } from './ZonePicker';
 
 const settingsApi = api(settingsContract);
 const systemApi = api(systemContract);
+const agentsApi = api(agentsContract);
 const notesApi = api(notesContract);
 const shell = api(shellContract);
 
@@ -170,6 +174,23 @@ function OutreachSection() {
         </div>
         <div className="dim" style={{ marginTop: 'var(--space-2)' }}>
           {ru.settings.outreach.limitsHint}
+        </div>
+      </Panel>
+      <Panel title="Цены починок (подставляются в письма)">
+        {(['us', 'pl'] as const).map((region) => (
+          <div key={region} className="stack" style={{ gap: 6, marginBottom: 'var(--space-3)' }}>
+            <span className="dim">{region === 'us' ? 'США, $' : 'Польша, zł'}</span>
+            <div className="grid-3">
+              {FIX_PROBLEMS.map((p) => (
+                <Field key={p} label={FIX_LABELS[p]} error={s.errors[`fixPrices.${region}.${p}`]}>
+                  <NumberInput value={v.fixPrices[region][p]} min={0} onChange={(n) => s.set('fixPrices', { ...v.fixPrices, [region]: { ...v.fixPrices[region], [p]: n ?? 0 } })} />
+                </Field>
+              ))}
+            </div>
+          </div>
+        ))}
+        <div className="dim mono" style={{ fontSize: 11 }}>
+          &gt; рынок 03.11.2026: SSL на Fiverr $15–30, в Польше 99–250 zł; подключение готовой записи у фрилансеров PL 300–800 zł, агентства 1 500–4 000 zł; поправки под телефон в США от $100. Агенты берут цену только отсюда.
         </div>
       </Panel>
       <div className="grid-3">
@@ -393,6 +414,7 @@ function SecretsSection() {
 function AssistantSection() {
   const s = useSection('assistant');
   const tools = useQuery(() => systemApi.tools(), [], []);
+  const engines = useQuery(() => agentsApi.engines(), [], ['agents']);
   const [test, setTest] = useState<string | null>(null);
   if (!s.values) return null;
   const v = s.values;
@@ -419,6 +441,15 @@ function AssistantSection() {
           <div className="dim mono">&gt; {ru.settings.assistant.keyNote}</div>
           <div className="warn mono">&gt; {ru.settings.assistant.privacy}</div>
         </>
+      )}
+      {v.provider === 'office' && (
+        <Field label={ru.settings.assistant.engineSlot} hint={ru.settings.assistant.engineSlotHint}>
+          <Select
+            value={String(v.engineSlot)}
+            options={[{ value: '0', label: ru.settings.assistant.engineAuto }, ...(engines.data ?? []).map((e) => ({ value: String(e.slot), label: `${e.slot} · ${e.name}${e.enabled ? '' : ` (${ru.settings.assistant.engineOff})`}` }))]}
+            onChange={(slot) => s.set('engineSlot', Number(slot))}
+          />
+        </Field>
       )}
       <div className="grid-3">
         <Field label={ru.settings.assistant.temperature} error={s.errors['temperature']}>

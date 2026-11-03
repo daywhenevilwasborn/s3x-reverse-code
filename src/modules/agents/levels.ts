@@ -24,13 +24,19 @@ export interface Layer {
   gives: string;
 }
 
+/**
+ * Reworked 2026-11-03 (Eye, with Lelouch): a layer is depth of ACCESS, not a speed limit. How often an agent runs is
+ * held by the engines' own daily budgets, so the run allowance is generous at every layer. What a layer really opens
+ * is the outside world: from ⟡03 FLOW an agent's letters may go without the owner's eyes, and only while the owner
+ * keeps approving them (see mayGoUnseen). Letters a day are held by the mailbox warm-up and the owner's cap.
+ */
 export const LAYERS: Layer[] = [
-  { index: 0, code: '00', name: 'AWAKEN', ru: 'Пробуждение', steps: 4, dayRuns: 4, letters: 2, gives: 'Только черновики и чтение; каждый результат смотрит человек. 4 шага за запуск, до 4 самостоятельных запусков в день.' },
-  { index: 1, code: '01', name: 'CODE', ru: 'Структура', steps: 5, dayRuns: 6, letters: 2, gives: 'Дело может стать ежедневной рутиной. 5 шагов, до 6 запусков в день.' },
-  { index: 2, code: '02', name: 'SIGNAL', ru: 'Сигнал', steps: 6, dayRuns: 8, letters: 3, gives: 'Задачи длиннее (6 шагов), до 8 запусков в день, до 3 писем в день с ящика.' },
-  { index: 3, code: '03', name: 'FLOW', ru: 'Поток', steps: 7, dayRuns: 12, letters: 5, gives: 'Идёт в конвейерах без присмотра: 7 шагов, до 12 запусков в день, до 5 писем в день.' },
-  { index: 4, code: '04', name: 'ECHO', ru: 'Эхо', steps: 8, dayRuns: 16, letters: 8, gives: '8 шагов, до 16 запусков в день, до 8 писем в день: его работа уже приносила отклик.' },
-  { index: 5, code: '05', name: 'VOID', ru: 'Пустота', steps: 9, dayRuns: 24, letters: 12, gives: 'Наибольшая самостоятельность: 9 шагов, до 24 запусков и 12 писем в день. Правила и лимиты отправки остаются.' },
+  { index: 0, code: '00', name: 'AWAKEN', ru: 'Пробуждение', steps: 4, dayRuns: 10, letters: 10, gives: 'Только черновики; каждый результат, который уходит наружу, смотрит человек. До 10 самостоятельных запусков в день.' },
+  { index: 1, code: '01', name: 'CODE', ru: 'Структура', steps: 5, dayRuns: 20, letters: 20, gives: 'Дело может стать ежедневной рутиной. До 20 запусков в день; наружу по-прежнему только через человека.' },
+  { index: 2, code: '02', name: 'SIGNAL', ru: 'Сигнал', steps: 6, dayRuns: 30, letters: 30, gives: 'Задачи длиннее (6 шагов), до 30 запусков в день. Наружу только через человека.' },
+  { index: 3, code: '03', name: 'FLOW', ru: 'Поток', steps: 7, dayRuns: 40, letters: 40, gives: 'Доверие: результаты могут уходить без просмотра, пока человек одобряет их работу (из последних 20 отклонено не больше одного). 40 запусков в день.' },
+  { index: 4, code: '04', name: 'ECHO', ru: 'Эхо', steps: 8, dayRuns: 60, letters: 50, gives: 'Его работа уже приносила отклик в мире. 8 шагов, 60 запусков в день; доверие то же, что у FLOW.' },
+  { index: 5, code: '05', name: 'VOID', ru: 'Пустота', steps: 9, dayRuns: 80, letters: 60, gives: 'Наибольшая самостоятельность: 9 шагов, 80 запусков. Правила, прогрев ящика и лимиты отправки остаются.' },
 ];
 
 export interface AgentLevel {
@@ -74,7 +80,8 @@ type Source = Pick<AgentInfo, 'done' | 'good' | 'bad' | 'failed' | 'waiting'> & 
 
 /** The level is counted from what the agent has really done; the owner may open a layer by hand (a permit), never close one that was earned. */
 export function levelOf(a: Source): AgentLevel {
-  const xp = Math.max(0, a.done * 10 + a.waiting * 4 + a.good * 15 - a.bad * 6 - a.failed * 2 + (a.bonus ?? 0));
+  // volume counts little, the owner's verdicts and real results in the world count a lot («movement is not required, direction is»)
+  const xp = Math.max(0, a.done * 3 + a.waiting * 1 + a.good * 15 - a.bad * 10 - a.failed * 2 + (a.bonus ?? 0));
   let level = 1;
   while (level < LAYERS.length && xp >= need(level + 1)) level += 1;
   const earned = level - 1;
@@ -84,6 +91,13 @@ export function levelOf(a: Source): AgentLevel {
   const nextLayer = LAYERS[earned + 1];
   const span = nextLayer ? need(level + 1) - need(level) : 1;
   return { level: index + 1, title: layer.name, layer, permit, xp, into: nextLayer ? xp - need(level) : span, span, next: nextLayer ? { layer: nextLayer, need: need(level + 1) } : null };
+}
+
+/** The trust gate: from ⟡03 FLOW, and only while the owner approved at least 19 of the last 20 results he looked at. */
+export const TRUST_LAYER = 3;
+export const TRUST_WINDOW = 20;
+export function mayGoUnseen(layerIndex: number, lastReviewed: { approved: number; rejected: number }): boolean {
+  return layerIndex >= TRUST_LAYER && lastReviewed.approved + lastReviewed.rejected >= TRUST_WINDOW && lastReviewed.rejected <= 1;
 }
 
 /** What each real result of the world is worth (a reply decides more than any amount of drafts). */

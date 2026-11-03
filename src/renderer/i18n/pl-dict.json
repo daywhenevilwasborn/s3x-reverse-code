@@ -1405,5 +1405,8 @@
 "⚜ акцент: Контент, Шаблоны": "⚜ akcent: Treści, Szablony",
 "⟡ акцент: Память, Задачи": "⟡ akcent: Pamięć, Zadania",
 "ключ: platform.claude.com → API keys; платный, по балансу консоли; первый в очереди, 40 запросов в день": "klucz: platform.claude.com → API keys; płatny, z salda konsoli; pierwszy w kolejce, 40 zapytań dziennie",
-"без ключа и денег: тратит лимиты подписки Claude, в которую вошёл Claude Code на этом ПК; модели sonnet / opus / haiku": "bez klucza i pieniędzy: zużywa limity subskrypcji Claude, na którą zalogowany jest Claude Code na tym PC; modele sonnet / opus / haiku"
+"без ключа и денег: тратит лимиты подписки Claude, в которую вошёл Claude Code на этом ПК; модели sonnet / opus / haiku": "bez klucza i pieniędzy: zużywa limity subskrypcji Claude, na którą zalogowany jest Claude Code na tym PC; modele sonnet / opus / haiku",
+"Движок чата": "Silnik czatu",
+"Кого чат спрашивает первым; если он отдыхает или упёрся в лимит, ответит следующий по очереди": "Kogo czat pyta najpierw; jeśli odpoczywa lub wyczerpał limit, odpowie następny w kolejce",
+"авто (общая очередь)": "auto (wspólna kolejka)"
 }

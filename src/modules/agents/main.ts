@@ -15,6 +15,7 @@ import { OfficeProvider } from './office-provider';
 import { AgentRunner } from './runner';
 import { AgentsService } from './service';
 import { sharedVoice, stopSharedVoice, VoiceService } from './voice';
+import { InboxService } from './inbox';
 import { OutboxService } from './outbox';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
@@ -31,6 +32,7 @@ const reader = (ctx: AppContext) => (rel: string): string | null => {
 };
 
 export const outboxService = perContext((ctx: AppContext) => new OutboxService(ctx, agentsService(ctx)));
+export const inboxService = perContext((ctx: AppContext) => new InboxService(ctx, agentsService(ctx), (region) => outboxService(ctx).imapAccess(region)));
 
 export const voiceService = perContext((ctx: AppContext) => new VoiceService(ctx, agentsService(ctx), undefined, sharedVoice(ctx.log)));
 
@@ -45,7 +47,7 @@ export default defineModule({
   init: (ctx) => {
     agentsService(ctx).seed();
     registerProvider('office', {
-      make: (c) => new OfficeProvider(agentRunner(c)),
+      make: (c) => new OfficeProvider(agentRunner(c), () => c.settings.get().assistant.engineSlot),
       problem: () => null,
     });
   },
@@ -230,6 +232,7 @@ export default defineModule({
     const svc = agentsService(ctx);
     svc.dailyRoutines();
     void outboxService(ctx).tick().catch((error: unknown) => ctx.log.warn('agents: autosend failed', error));
+    void inboxService(ctx).tick().catch((error: unknown) => ctx.log.warn('agents: reading replies failed', error));
     if (svc.meta('autorun') !== '1') return;
     // up to a few tasks in a row: a conveyor then runs through at once instead of one stage per minute
     void (async () => {

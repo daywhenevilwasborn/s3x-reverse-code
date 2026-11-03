@@ -7,6 +7,7 @@ import { nowIso } from '@main/core/clock';
 import type { AppContext, RenderedPage } from '@main/core/context';
 import { auditCode, auditCookies, auditHeaders, auditHtml, auditNpm, auditRendered, scoreOf } from './audit';
 import type { Finding, QualityChange, QualityReport } from './contract';
+import { crossPage, pageMeta, psiFindings, psiUrl, sitemapLocs, sitemapProblems, type PageMeta } from './crawl';
 import { buildPitch, type PitchLanguage } from './pitch';
 import { RULE_BY_ID } from './rules';
 
@@ -31,6 +32,9 @@ const KEEP = 60;
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125 Safari/537.36 S3X-REVERSE-quality-check';
 const MAX_PAGES = 6;
+/** the deep check walks the sitemap and the links of every page it opens, up to this many pages */
+const MAX_DEEP_PAGES = 40;
+const MAX_SITEMAP_URLS = 200;
 const MAX_FILES = 600;
 const MAX_CODE_BYTES = 300_000;
 const MAX_PAGE_BYTES = 2_000_000;
@@ -73,11 +77,11 @@ export class QualityService {
     return (this.db.prepare('SELECT * FROM quality_reports ORDER BY id DESC LIMIT ?').all(KEEP) as Row[]).map(toReport);
   }
 
-  async run(rawTarget: string): Promise<QualityReport> {
+  async run(rawTarget: string, deep = false): Promise<QualityReport> {
     const target = rawTarget.trim();
     const startedAt = nowIso(this.deps.clock);
     const isUrl = /^https?:\/\//i.test(target);
-    const result: { findings: Finding[]; pages: number; files: number; rendered: boolean } = isUrl ? await this.runUrl(target) : await this.runFolder(target);
+    const result: { findings: Finding[]; pages: number; files: number; rendered: boolean } = isUrl ? await this.runUrl(target, deep) : await this.runFolder(target);
     const { score, counts } = scoreOf(result.findings);
 
     // what changed since the last check of the same address
@@ -104,7 +108,7 @@ export class QualityService {
     return { html: text, headers: lower(response.headers), cookies, final: response.url || url, status: response.status, contentType: response.headers.get('content-type') ?? '' };
   }
 
-  private async runUrl(target: string): Promise<{ findings: Finding[]; pages: number; files: number; rendered: boolean }> {
+  private async runUrl(target: string, deep = false): Promise<{ findings: Finding[]; pages: number; files: number; rendered: boolean }> {
     let first;
     try {
       first = await this.fetchPage(target);
@@ -135,30 +139,99 @@ export class QualityService {
       findings.push(...plain);
     }
 
-    // a few internal pages, so the check is not only about the front page
-    const seen = new Set<string>([new URL(first.final).pathname]);
-    const links: string[] = [];
-    for (const m of first.html.matchAll(/<a\b[^>]*\shref\s*=\s*["']([^"'#]+)["']/gi)) {
+    // robots.txt and the sitemap first: the deep check walks the pages the sitemap lists
+    let robotsText = '';
+    try {
+      const robots = await this.fetchPage(`${origin}/robots.txt`);
+      if (robots.status < 400 && !/html/i.test(robots.contentType)) robotsText = robots.html;
+    } catch {
+      // treated as missing
+    }
+    const mapUrls = [...robotsText.matchAll(/^\s*sitemap:\s*(\S+)/gim)].map((m) => m[1]!).concat([`${origin}/sitemap.xml`, `${origin}/wp-sitemap.xml`]);
+    let hasMap = false;
+    const listed: string[] = [];
+    for (const url of mapUrls.slice(0, 3)) {
       try {
-        const u = new URL(m[1]!, first.final);
-        if (u.origin !== origin || SKIP_LINKS.test(u.pathname) || seen.has(u.pathname)) continue;
-        seen.add(u.pathname);
-        links.push(u.href);
+        const map = await this.fetchPage(url);
+        if (map.status >= 400 || !/<\?xml|<urlset|<sitemapindex/i.test(map.html.slice(0, 400))) continue;
+        hasMap = true;
+        if (deep) {
+          const locs = sitemapLocs(map.html);
+          listed.push(...locs.pages);
+          for (const child of locs.nested.slice(0, 5)) {
+            if (listed.length >= MAX_SITEMAP_URLS) break;
+            try {
+              const sub = await this.fetchPage(child);
+              if (sub.status < 400) listed.push(...sitemapLocs(sub.html).pages);
+            } catch {
+              // one broken child map does not stop the check
+            }
+          }
+        }
+        break;
+      } catch {
+        // try the next one
+      }
+    }
+    listed.splice(MAX_SITEMAP_URLS);
+
+    // internal pages: a few for a quick check, the whole site (sitemap + links of every page) for a deep one
+    const limit = deep ? MAX_DEEP_PAGES : MAX_PAGES;
+    const seen = new Set<string>([new URL(first.final).pathname]);
+    const queue: string[] = [];
+    const enqueue = (href: string, base: string) => {
+      try {
+        const u = new URL(href, base);
+        u.hash = '';
+        if (u.origin !== origin || SKIP_LINKS.test(u.pathname) || seen.has(u.pathname + u.search)) return;
+        seen.add(u.pathname + u.search);
+        queue.push(u.href);
       } catch {
         // a link that is not an address
       }
-      if (links.length >= MAX_PAGES - 1) break;
-    }
+    };
+    const linksOf = (html: string, base: string) => {
+      for (const m of html.matchAll(/<a\b[^>]*\shref\s*=\s*["']([^"'#]+)["']/gi)) {
+        if (queue.length >= limit * 3) break;
+        enqueue(m[1]!, base);
+      }
+    };
+    for (const url of listed) enqueue(url, first.final);
+    linksOf(rendered?.html ?? first.html, first.final);
+    const metas: PageMeta[] = [pageMeta(rendered?.html ?? first.html, first.final, first.headers['x-robots-tag'] ?? '')];
     let pages = 1;
-    for (const link of links) {
-      try {
-        const page = await this.fetchPage(link);
-        if (page.status >= 400 || !/html/i.test(page.contentType)) continue;
+    const failed: { url: string; status: number }[] = [];
+    while (queue.length && pages < limit) {
+      const batch = queue.splice(0, Math.min(deep ? 4 : 1, limit - pages));
+      const got = await Promise.all(
+        batch.map(async (link) => {
+          try {
+            return { link, page: await this.fetchPage(link) };
+          } catch (error) {
+            this.deps.log.warn(`quality: ${link} failed`, error);
+            return { link, page: null };
+          }
+        }),
+      );
+      for (const { link, page } of got) {
+        if (!page || page.status >= 400) {
+          failed.push({ url: link, status: page?.status ?? 0 });
+          continue;
+        }
+        if (!/html/i.test(page.contentType)) continue;
         pages += 1;
         findings.push(...auditHtml(page.html, page.final, { https, host }));
-      } catch (error) {
-        this.deps.log.warn(`quality: ${link} failed`, error);
+        metas.push(pageMeta(page.html, page.final, page.headers['x-robots-tag'] ?? ''));
+        if (deep) linksOf(page.html, page.final);
       }
+    }
+    if (deep) {
+      findings.push(...crossPage(metas));
+      // the sitemap entries that were not opened yet still get a status check
+      const opened = new Set(metas.map((m) => m.url.replace(/\/+$/, '')).concat(failed.map((f) => f.url.replace(/\/+$/, ''))));
+      const rest = listed.filter((u) => !opened.has(u.replace(/\/+$/, ''))).slice(0, MAX_LINK_CHECKS);
+      findings.push(...sitemapProblems(listed, metas, [...failed, ...(await this.brokenLinks(rest))]));
+      findings.push(...(await this.pageSpeed(first.final)));
     }
 
     // links of the main page: do they answer
@@ -179,30 +252,25 @@ export class QualityService {
     // how the address behaves: the http version, the www twin, a made-up page
     findings.push(...(await this.liveChecks(first.final, origin, host)));
 
-    // robots.txt and a sitemap
-    let robotsText = '';
-    try {
-      const robots = await this.fetchPage(`${origin}/robots.txt`);
-      if (robots.status < 400 && !/html/i.test(robots.contentType)) robotsText = robots.html;
-    } catch {
-      // treated as missing
-    }
     if (!robotsText.trim()) findings.push({ ruleId: 'seo.robotstxt.missing', where: origin, count: 1 });
-    const mapUrls = [...robotsText.matchAll(/^\s*sitemap:\s*(\S+)/gim)].map((m) => m[1]!).concat([`${origin}/sitemap.xml`, `${origin}/wp-sitemap.xml`]);
-    let hasMap = false;
-    for (const url of mapUrls.slice(0, 3)) {
-      try {
-        const map = await this.fetchPage(url);
-        if (map.status < 400 && /<\?xml|<urlset|<sitemapindex/i.test(map.html.slice(0, 400))) {
-          hasMap = true;
-          break;
-        }
-      } catch {
-        // try the next one
-      }
-    }
     if (!hasMap) findings.push({ ruleId: 'seo.sitemap.missing', where: origin, count: 1 });
     return { findings, pages, files: 0, rendered: rendered !== null };
+  }
+
+  /** Google PageSpeed Insights for the main page (mobile). Free without a key; a refusal or a timeout only skips it. */
+  private async pageSpeed(url: string): Promise<Finding[]> {
+    if (process.env['VITEST']) return [];
+    try {
+      const r = await this.deps.http(psiUrl(url), { signal: AbortSignal.timeout(90_000) });
+      if (!r.ok) {
+        this.deps.log.warn(`quality: PageSpeed answered ${r.status}`);
+        return [];
+      }
+      return psiFindings(await r.json(), url);
+    } catch (error) {
+      this.deps.log.warn('quality: PageSpeed failed', error);
+      return [];
+    }
   }
 
   /** One request that never follows redirects, so the first answer is judged. A site that does not answer gives null. */
@@ -312,7 +380,9 @@ export class QualityService {
         const where = path.relative(root, full).replace(/\\/g, '/');
         if (kind === 'html') {
           pages += 1;
-          findings.push(...auditHtml(text, where, { https: true, host: '' }));
+          // an error page (404.html, 500.html) is a service page: search rules (title, description, canonical, indexing) do not apply
+          const servicePage = /^(?:404|50\d)\.html?$/i.test(entry.name);
+          findings.push(...auditHtml(text, where, { https: true, host: '' }).filter((f) => !(servicePage && f.ruleId.startsWith('seo.'))));
         } else if (kind === 'php' && /\.test\./.test(entry.name)) {
           continue;
         } else if (!/\.(?:test|spec)\./.test(entry.name)) {
@@ -324,9 +394,11 @@ export class QualityService {
 
     // a built site: robots.txt and a sitemap next to index.html
     const exists = async (name: string) => fs.stat(path.join(root, name)).then(() => true, () => false);
+    // in a Vite/Next/Astro project robots.txt and the sitemap live in public/ (or static/) and are copied to the build
+    const shipped = async (name: string) => (await exists(name)) || (await exists(path.join('public', name))) || (await exists(path.join('static', name)));
     if (await exists('index.html')) {
-      if (!(await exists('robots.txt'))) findings.push({ ruleId: 'seo.robotstxt.missing', where: '.', count: 1 });
-      if (!(await exists('sitemap.xml'))) findings.push({ ruleId: 'seo.sitemap.missing', where: '.', count: 1 });
+      if (!(await shipped('robots.txt'))) findings.push({ ruleId: 'seo.robotstxt.missing', where: '.', count: 1 });
+      if (!(await shipped('sitemap.xml')) && !(await shipped('sitemap-index.xml'))) findings.push({ ruleId: 'seo.sitemap.missing', where: '.', count: 1 });
     }
     if (await exists('package.json')) {
       // npm workspaces keep one lock file in the root, so look upwards too

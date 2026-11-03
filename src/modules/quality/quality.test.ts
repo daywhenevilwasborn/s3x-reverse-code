@@ -6,6 +6,7 @@ import { createTestApp, type TestApp } from '@main/testing/harness';
 import type { RenderedPage } from '@main/core/context';
 import { auditCode, auditCookies, auditHeaders, auditHtml, auditNpm, auditRendered, scoreOf } from './audit';
 import { qualityContract } from './contract';
+import { crossPage, pageMeta, psiFindings, sitemapLocs, sitemapProblems } from './crawl';
 import { RULES, RULE_BY_ID } from './rules';
 
 const ids = (list: { ruleId: string }[]) => new Set(list.map((f) => f.ruleId));
@@ -146,6 +147,20 @@ describe('quality: service', () => {
     expect((await quality.history())[0]?.id).toBe(report.id);
   });
 
+  it('robots.txt and the sitemap in public/ count, and a 404.html is not judged as a page for search', async () => {
+    dir = mkdtempSync(path.join(tmpdir(), 'q-'));
+    writeFileSync(path.join(dir, 'index.html'), GOOD);
+    writeFileSync(path.join(dir, '404.html'), '<!doctype html><html><head><meta charset="utf-8"><title>Not found</title></head><body>Not found</body></html>');
+    mkdirSync(path.join(dir, 'public'));
+    writeFileSync(path.join(dir, 'public', 'robots.txt'), 'User-agent: *\nAllow: /');
+    writeFileSync(path.join(dir, 'public', 'sitemap.xml'), '<urlset></urlset>');
+    app = createTestApp({ modules: ['quality'] });
+    const report = await app.client(qualityContract).run({ target: dir });
+    expect(ids(report.findings).has('seo.robotstxt.missing')).toBe(false);
+    expect(ids(report.findings).has('seo.sitemap.missing')).toBe(false);
+    expect(report.findings.some((f) => f.where === '404.html' && f.ruleId.startsWith('seo.'))).toBe(false);
+  });
+
   it('checks a web address through the http layer', async () => {
     app = createTestApp({ modules: ['quality'] });
     app.http.handler = (url) => {
@@ -191,6 +206,27 @@ describe('quality: measurements of a real browser', () => {
     const bad: RenderedPage = { ...PAGE_OK, consoleErrors: ['Uncaught TypeError: x is undefined'], failedRequests: [{ url: 'https://example.com/a.png', status: 404 }], lcpMs: 4200, cls: 0.31, transferBytes: 9 * 1024 * 1024, domNodes: 4000, images: { total: 5, broken: 2, oversized: 1 }, mobile: { overflowX: true, smallTargets: 3 } };
     const found = ids(auditRendered(bad, 'p'));
     for (const id of ['run.console', 'run.requests', 'run.lcp', 'run.cls', 'run.weight', 'perf.dom.size', 'run.img.broken', 'run.img.oversized', 'run.mobile.overflow', 'run.tap.small']) expect(found.has(id), id).toBe(true);
+  });
+
+  it('catches what an iPhone visitor runs into: stretched or blocky photos, stutter, heavy fixed layers, tiny text', () => {
+    const phone: RenderedPage = {
+      ...PAGE_OK,
+      mobile: {
+        overflowX: false,
+        smallTargets: 0,
+        stretched: { count: 2, example: 'detail-corset.jpg' },
+        lowRes: { count: 1, example: 'look1.jpg (300 px на 343 px экрана)' },
+        smallText: 9,
+        scroll: { frames: 200, slow: 60, worstMs: 220 },
+        longTasksMs: 1400,
+        heavyFixed: { count: 1, example: 'canvas.veil-canvas' },
+      },
+    };
+    const got = ids(auditRendered(phone, 'p'));
+    for (const id of ['run.mobile.img.stretched', 'run.mobile.img.lowres', 'run.mobile.text.small', 'run.mobile.jank', 'run.mobile.blocking', 'run.mobile.fixed.heavy']) expect(got.has(id), id).toBe(true);
+    // a smooth phone page with a couple of small captions stays clean
+    const calm: RenderedPage = { ...PAGE_OK, mobile: { overflowX: false, smallTargets: 0, stretched: { count: 0, example: '' }, lowRes: { count: 0, example: '' }, smallText: 3, scroll: { frames: 200, slow: 4, worstMs: 90 }, longTasksMs: 120, heavyFixed: { count: 0, example: '' } } };
+    expect(auditRendered(calm, 'p')).toEqual([]);
   });
 
   it('flags cookies without protection and accepts good ones', () => {
@@ -311,3 +347,67 @@ describe('quality: history, comparison and live checks', () => {
   });
 });
 
+describe('deep SEO check', () => {
+  let app: TestApp | null = null;
+  afterEach(() => {
+    app?.close?.();
+    app = null;
+  });
+
+  it('reads what a page says about itself', () => {
+    const m = pageMeta('<head><title> Shop &amp; Co </title><meta name="description" content="Buty i torby"><meta name="robots" content="noindex,follow"></head>', 'https://a.pl/x');
+    expect(m).toEqual({ url: 'https://a.pl/x', title: 'Shop & Co', desc: 'Buty i torby', noindex: true });
+    expect(pageMeta('<title>a</title>', 'u', 'noindex').noindex).toBe(true);
+  });
+
+  it('reads a sitemap and a sitemap index', () => {
+    expect(sitemapLocs('<urlset><url><loc>https://a.pl/</loc></url><url><loc> https://a.pl/b </loc></url></urlset>').pages).toEqual(['https://a.pl/', 'https://a.pl/b']);
+    expect(sitemapLocs('<sitemapindex><sitemap><loc>https://a.pl/s1.xml</loc></sitemap></sitemapindex>')).toEqual({ pages: [], nested: ['https://a.pl/s1.xml'] });
+  });
+
+  it('finds the same title and description on several pages, ignoring noindex pages', () => {
+    const f = crossPage([
+      { url: 'https://a.pl/', title: 'Sklep', desc: 'Opis', noindex: false },
+      { url: 'https://a.pl/b', title: 'sklep', desc: 'Opis', noindex: false },
+      { url: 'https://a.pl/c', title: 'Inny', desc: 'Opis', noindex: true },
+    ]);
+    expect(f.map((x) => [x.ruleId, x.count])).toEqual([['seo.title.duplicate', 2], ['seo.desc.duplicate', 2]]);
+  });
+
+  it('flags sitemap entries that fail or are noindex', () => {
+    const f = sitemapProblems(['https://a.pl/', 'https://a.pl/old/', 'https://a.pl/hidden'], [{ url: 'https://a.pl/hidden', title: 't', desc: '', noindex: true }], [{ url: 'https://a.pl/old', status: 404 }]);
+    expect(f.map((x) => x.ruleId)).toEqual(['seo.sitemap.broken', 'seo.sitemap.noindex']);
+  });
+
+  it('turns a PageSpeed answer into findings with the web.dev thresholds', () => {
+    const json = { lighthouseResult: { categories: { performance: { score: 0.42 }, seo: { score: 0.85 }, accessibility: { score: 0.95 } }, audits: { 'largest-contentful-paint': { numericValue: 4100 }, 'cumulative-layout-shift': { numericValue: 0.02 }, 'total-blocking-time': { numericValue: 350 } } } };
+    expect(psiFindings(json, 'https://a.pl/').map((x) => x.ruleId)).toEqual(['perf.psi.low', 'perf.psi.lcp', 'perf.psi.tbt', 'seo.psi.low']);
+    expect(psiFindings({}, 'x')).toEqual([]);
+  });
+
+  it('every finding of the deep check has a rule', () => {
+    for (const id of ['seo.title.duplicate', 'seo.desc.duplicate', 'seo.sitemap.broken', 'seo.sitemap.noindex', 'seo.psi.low', 'perf.psi.low', 'perf.psi.mid', 'perf.psi.lcp', 'perf.psi.cls', 'perf.psi.tbt', 'a11y.psi.low']) expect(RULE_BY_ID.has(id)).toBe(true);
+  });
+
+  it('walks the sitemap and the links of every page on a deep run', async () => {
+    app = createTestApp({ modules: ['quality'] });
+    const opened: string[] = [];
+    const html = (title: string, links = '') => `<!doctype html><html lang="pl"><head><title>${title}</title><meta name="description" content="Opis strony testowej, wystarczająco długi, żeby nie było uwag o długości opisu w wynikach."></head><body><h1>x</h1>${links}</body></html>`;
+    app.http.handler = (url) => {
+      opened.push(url);
+      if (url.endsWith('/robots.txt')) return new Response('Sitemap: https://example.com/sitemap.xml', { headers: { 'content-type': 'text/plain' } });
+      if (url.endsWith('/sitemap.xml')) return new Response('<?xml version="1.0"?><urlset><url><loc>https://example.com/a</loc></url><url><loc>https://example.com/gone</loc></url></urlset>', { headers: { 'content-type': 'application/xml' } });
+      if (url.endsWith('/gone')) return new Response('nie ma', { status: 404, headers: { 'content-type': 'text/html' } });
+      if (url.endsWith('/a')) return new Response(html('Ta sama strona testowa sklepu', '<a href="/deep">d</a>'), { headers: { 'content-type': 'text/html' } });
+      if (url.endsWith('/deep')) return new Response(html('Ta sama strona testowa sklepu'), { headers: { 'content-type': 'text/html' } });
+      if (url.includes('/reverse-check-')) return new Response('', { status: 404 });
+      return new Response(html('Strona główna sklepu testowego'), { headers: { 'content-type': 'text/html' } });
+    };
+    const report = await app.client(qualityContract).run({ target: 'https://example.com/', deep: true });
+    const found = ids(report.findings);
+    expect(opened.some((u) => u.endsWith('/deep'))).toBe(true);
+    expect(report.pages).toBe(3);
+    expect(found.has('seo.title.duplicate')).toBe(true);
+    expect(found.has('seo.sitemap.broken')).toBe(true);
+  });
+});

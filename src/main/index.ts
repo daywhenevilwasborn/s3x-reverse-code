@@ -5,7 +5,7 @@ import { BRAND, DATA_DIR_NAME } from '@shared/brand';
 import { DESK_EVENT_CHANNEL, type DeskEvent } from '@shared/events';
 import type { NavTarget } from '@shared/types';
 import { ru } from '@renderer/i18n/ru';
-import { applyPendingRestore, autoBackup, snapshotBefore } from './core/backup';
+import { applyPendingRestore, autoBackup, defaultMirrorDir, mirrorBackups, snapshotBefore } from './core/backup';
 import { boot, type Booted } from './core/bootstrap';
 import { systemClock } from './core/clock';
 import { createLogger, type Logger } from './core/logger';
@@ -76,8 +76,37 @@ function openWindow(show: boolean): BrowserWindow {
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
   });
+  // a frozen or crashed page heals itself: the window reloads instead of staying blank (at most 3 times in 10 minutes)
+  const recover = (why: string): void => {
+    if (quitting || win.isDestroyed()) return;
+    const now = Date.now();
+    recoveries.splice(0, recoveries.length, ...recoveries.filter((t) => now - t < 600_000));
+    if (recoveries.length >= 3) {
+      log.error(`window not reloaded after ${why}: three reloads in ten minutes already`);
+      return;
+    }
+    recoveries.push(now);
+    log.warn(`window reloads after ${why}`);
+    setTimeout(() => {
+      if (!win.isDestroyed()) win.webContents.reload();
+    }, 800);
+  };
+  win.webContents.on('render-process-gone', (_e, details) => {
+    log.error(`renderer gone: ${details.reason} (exit ${details.exitCode})`);
+    if (details.reason !== 'clean-exit') recover(`renderer ${details.reason}`);
+  });
+  let frozen: ReturnType<typeof setTimeout> | null = null;
+  win.on('unresponsive', () => {
+    log.warn('window unresponsive');
+    frozen = setTimeout(() => recover('a freeze of 15 s'), 15_000);
+  });
+  win.on('responsive', () => {
+    if (frozen) clearTimeout(frozen);
+    frozen = null;
+  });
   return win;
 }
+const recoveries: number[] = [];
 
 function refreshTray(): void {
   if (!booted || !tray) return;
@@ -156,14 +185,24 @@ async function start(): Promise<void> {
   }
   scheduler = new Scheduler(ctx);
   scheduler.start();
-  const backup = () => autoBackup(db, paths, app.getVersion(), new Date(), log);
+  const mirror = defaultMirrorDir();
+  const backup = () => {
+    autoBackup(db, paths, app.getVersion(), new Date(), log);
+    mirrorBackups(paths, mirror, log);
+  };
   backup();
   backupTimer = setInterval(backup, 6 * 3_600_000);
   powerMonitor.on('resume', () => scheduler?.tick());
+  powerMonitor.on('shutdown', () => log.info('windows is shutting down'));
 }
 
 async function shutdown(): Promise<void> {
+  log.info('shutting down');
   if (backupTimer) clearInterval(backupTimer);
+  // windows go first: a page that keeps asking for data after the database is closed only fills the log with errors
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed()) w.destroy();
+  }
   scheduler?.stop();
   for (const module of booted?.ctx.modules ?? []) {
     try {
@@ -195,6 +234,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('second-instance', () => showWindow());
   app.on('before-quit', () => {
+    if (!quitting) log.info('quit requested');
     quitting = true;
   });
   app.on('window-all-closed', () => {
@@ -206,7 +246,7 @@ if (!app.requestSingleInstanceLock()) {
     event.preventDefault();
     void shutdown().finally(() => app.quit());
   });
-  app.on('render-process-gone', (_event, _contents, details) => log.error(`renderer gone: ${details.reason}`));
+  app.on('child-process-gone', (_event, details) => log.warn(`child process gone: ${details.type} ${details.reason}`));
 
   app
     .whenReady()

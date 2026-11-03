@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Badge, Button, Chip, Empty, Input, ScreenHeader } from '@renderer/components/ui';
+import { Badge, Button, Chip, Empty, Input, ScreenHeader, Toggle } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
@@ -151,6 +151,7 @@ function QualityScreen() {
   const ruleList = useQuery(() => quality.rules(), []);
   const [target, setTarget] = useState('');
   const [busy, setBusy] = useState(false);
+  const [deep, setDeep] = useState(false);
   const [tab, setTab] = useState<'report' | 'rules'>('report');
   const [current, setCurrent] = useState<QualityReport | null>(null);
   const rules = useMemo(() => new Map((ruleList.data ?? []).map((r) => [r.id, r])), [ruleList.data]);
@@ -159,7 +160,7 @@ function QualityScreen() {
     if (target.trim().length < 3) return;
     setBusy(true);
     quality
-      .run({ target })
+      .run({ target, deep: deep && /^https?:\/\//i.test(target.trim()) })
       .then((report) => {
         setCurrent(report);
         setTab('report');
@@ -179,9 +180,10 @@ function QualityScreen() {
           <div className="row" style={{ gap: 10, maxWidth: 900 }}>
             <Input mono style={{ flex: 1 }} value={target} placeholder={z.placeholder} onChange={(e) => setTarget(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && run()} />
             <Button variant="primary" busy={busy} disabled={target.trim().length < 3} onClick={run}>
-              {busy ? z.running : z.run}
+              {busy ? (deep ? z.runningDeep : z.running) : z.run}
             </Button>
           </div>
+          <Toggle checked={deep} onChange={setDeep} label={z.deep} disabled={busy} />
           <div className="mono dim" style={{ fontSize: 11, maxWidth: 760 }}>
             {z.note}
           </div>

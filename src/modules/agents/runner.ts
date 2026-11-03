@@ -1,3 +1,4 @@
+import { checkFacts, factBlock } from './fact-check';
 import { DeskError } from '@shared/ipc';
 import { truncate } from '@shared/text';
 import type { SecretKey } from '@shared/secrets';
@@ -17,7 +18,7 @@ import { BRAND_TERMS, isCodeOnly, parsePlan, pickRecipe } from './recipes';
 import { OutboxService } from './outbox';
 import { agentToolbox } from './tools';
 import { CLI_MODELS, ClaudeCliProvider, isCli } from './claude-cli';
-import { KeyPool, splitKeys } from './keypool';
+import { KeyPool, resolveKey, splitKeys } from './keypool';
 import { LoopBreaker, isContextOverflow, isTransient, looksLikeToolMarkup, retryDelayMs, shrinkMessages, textToolCalls, type TurnCall } from './guards';
 
 const keyOf = (slot: number): SecretKey => `agents.key.${slot}` as SecretKey;
@@ -68,6 +69,20 @@ export const COMMON_RULES = [
 ].join('\n- ');
 
 /** Links in an answer that nothing the agent read or was given contains: the cheapest sign of an invented source. */
+/**
+ * Providers whose free plan may train on what we send. They only ever see client work (letters, public site
+ * screening): never the brand, its lore and plans, and never the owner's chat.
+ */
+const TRAINING_HOSTS = ['api.mistral.ai'];
+
+export function clientOnlyEngine(baseUrl: string): boolean {
+  try {
+    return TRAINING_HOSTS.includes(new URL(baseUrl).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export function unsupportedLinks(answer: string, evidence: string): string[] {
   const seen = new Set<string>();
   for (const m of answer.matchAll(/https?:\/\/[^\s)>\]"'«»]+/g)) {
@@ -75,6 +90,21 @@ export function unsupportedLinks(answer: string, evidence: string): string[] {
     if (!evidence.includes(url) && !evidence.includes(url.replace(/\/+$/, ''))) seen.add(url);
   }
   return [...seen];
+}
+
+/**
+ * A letter written for one lead carries that lead's id and name in its heading, whatever the model typed there: the
+ * outbox finds the address by this id, so a wrong number would send the letter to someone else.
+ */
+export function pinLead(text: string, leadId: number, name: string): string {
+  const heading = `## Лид #${leadId}: ${name}`;
+  const lines = text.replace(/Лид\s*#\s*\d+/g, `Лид #${leadId}`).split('\n');
+  const at = lines.findIndex((l) => /^\s*#{1,6}\s*(?:\*\*)?\s*(?:\d+\.\s*)?Лид\s*#/i.test(l));
+  if (at >= 0) {
+    lines[at] = heading;
+    return lines.slice(at).join('\n').trim();
+  }
+  return `${heading}\n${lines.join('\n').trim()}`;
 }
 
 /** Gemini wants a "thought signature" on every replayed function call, which other engines never produce: for it, tool steps are retold as plain text. */
@@ -126,13 +156,21 @@ export class AgentRunner {
     return this.ready().length > 0;
   }
 
+  /** The slot's own secret, or the one of another slot of the same provider (see resolveKey). */
+  private rawKey(slot: number): string | null {
+    return resolveKey(slot, this.svc.engineRows(), (s) => this.deps.secrets.get(keyOf(s)));
+  }
+
+  /** A local engine and the Claude Code subscription need no key: for them «has a key» is always true. */
   hasKey(slot: number): boolean {
-    return this.deps.secrets.get(keyOf(slot)) !== null;
+    const e = this.svc.engineRows().find((x) => x.slot === slot);
+    if (e && (isLocal(e.base_url) || isCli(e.base_url))) return true;
+    return this.rawKey(slot) !== null;
   }
 
   /** The keys of one engine (several may be stored, separated by a comma). */
   private keysOf(slot: number): string[] {
-    return splitKeys(this.deps.secrets.get(keyOf(slot)));
+    return splitKeys(this.rawKey(slot));
   }
 
   /** Model ids the engine's service lists (OpenAI-style GET /models with the stored key). */
@@ -172,13 +210,15 @@ export class AgentRunner {
   }
 
   /** One model call; if the first engine refuses, the next takes the very same conversation. Returns null when nobody can answer. */
-  async chat(taskId: number | null, messages: ChatMessage[], tools: ToolSpec[], heavy = false, signal?: AbortSignal): Promise<ChatResponse | null> {
+  async chat(taskId: number | null, messages: ChatMessage[], tools: ToolSpec[], heavy = false, signal?: AbortSignal, preferSlot = 0): Promise<ChatResponse | null> {
     const note = (text: string, kind: string): void => {
       if (taskId !== null) this.svc.appendLog(taskId, text, kind);
     };
-    // the agent's own favourite engine goes first; the rest keep their order as fallback
-    const favourite = taskId !== null ? this.svc.agent(this.svc.task(taskId).agentId).preferSlot : 0;
-    const order = this.ready(heavy);
+    // the agent's own favourite engine (or, outside a task, the caller's) goes first; the rest keep their order as fallback
+    const agent = taskId !== null ? this.svc.agent(this.svc.task(taskId).agentId) : null;
+    const favourite = agent ? agent.preferSlot : preferSlot;
+    // an engine that may train on our requests takes client work only
+    const order = this.ready(heavy).filter((e) => agent?.scope === 'client' || !clientOnlyEngine(e.base_url));
     if (favourite) order.sort((x, y) => Number(y.slot === favourite) - Number(x.slot === favourite));
     const nowMs = (): number => this.deps.clock.now().getTime();
     for (const e of order) {
@@ -444,8 +484,42 @@ ${truth}${langLine}` },
       };
 
       let answer: string | null = null;
+      if (recipe?.parts?.length) {
+        // one call per piece, each seeing only its own data: nothing can move from one lead's letter into another's
+        const written: string[] = [];
+        const left: string[] = [];
+        for (const part of recipe.parts) {
+          if (left.length) {
+            left.push(`#${part.leadId} ${part.name}`);
+            continue;
+          }
+          const one = await this.chat(
+            taskId,
+            [
+              { role: 'system', content: `${system}\n\n${truth}${langLine}` },
+              { role: 'user', content: `${task.title}\n\n${recipe.ask}\n\nДАННЫЕ (только этот лид):\n${part.evidence}` },
+            ],
+            [],
+            stock?.heavy === true,
+          );
+          const text = one?.message.content.trim() ?? '';
+          if (!one) left.push(`#${part.leadId} ${part.name}`);
+          else if (!text) written.push(`Пропущены: #${part.leadId} — движок вернул пустой ответ`);
+          else {
+            written.push(pinLead(text, part.leadId, part.name));
+            this.svc.appendLog(taskId, `черновик для лида #${part.leadId} (${part.name}) написан отдельно`, 'step');
+          }
+        }
+        if (written.length === 0) {
+          this.svc.appendLog(taskId, 'все движки заняты или отказали — задача вернулась в очередь', 'wait');
+          this.svc.setTaskState(taskId, 'queued', task.result);
+          return this.svc.task(taskId);
+        }
+        if (left.length) written.push(`Пропущены: ${left.join(', ')} — нет свободного движка, уйдут в следующую партию`);
+        answer = [...written, recipe.final ?? ''].filter(Boolean).join('\n\n');
+      }
       const breaker = new LoopBreaker();
-      const steps = recipe ? 1 : levelOf(this.svc.agent(agent.id)).layer.steps;
+      const steps = recipe?.parts?.length ? 0 : recipe ? 1 : levelOf(this.svc.agent(agent.id)).layer.steps;
       for (let step = 0; step < steps; step += 1) {
         const response = await this.chat(taskId, messages, specs, stock?.heavy === true);
         if (!response) {
@@ -525,6 +599,16 @@ ${truth}${langLine}` },
       if (invented.length) {
         answer += `\n\n⚠ Не подтверждено прочитанным (проверь вручную): ${invented.join(', ')}`;
         this.svc.appendLog(taskId, `проверка: ${invented.length} ссылок без источника`, 'error');
+      }
+      const pages = box.pages?.() ?? [];
+      if (pages.length) {
+        const doubts = checkFacts(answer, pages);
+        if (doubts.length) {
+          answer += `
+
+${factBlock(doubts)}`;
+          this.svc.appendLog(taskId, `сверка цифр: ${doubts.length} расхождений с источниками`, 'error');
+        } else this.svc.appendLog(taskId, `сверка цифр: всё совпало с ${pages.length} источниками`, 'result');
       }
       if (agent.slug === 'llivel' && /^цель[:\s]/i.test(task.title.trim())) answer = this.launchPlan(taskId, task.title, task.brief, answer);
       this.svc.appendLog(taskId, truncate(answer, 300), 'result');

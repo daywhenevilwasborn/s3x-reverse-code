@@ -77,6 +77,10 @@ describe('outbox', () => {
 
     agentsService(app.ctx).setTaskState(task.id, 'waiting', 'drafts');
     expect(svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false)).toBe(1);
+    // every draft waits for the owner first; nothing goes out by itself
+    expect((await api.outbox())[0]!.status).toBe('held');
+    expect(await svc.tick()).toBe(0);
+    await api.outboxRelease({ id: (await api.outbox())[0]!.id });
     expect((await api.outbox())[0]!.status).toBe('ready');
     expect(await svc.tick()).toBe(1);
     expect(sent).toHaveLength(1);
@@ -133,5 +137,70 @@ describe('outbox', () => {
     expect(before.verifiedAt).not.toBeNull();
     const after = await api.mailboxSave({ region: 'us', preset: 'proton', host: '127.0.0.1', port: 1025, secure: false, user: 'me@proton.me', fromName: 'Lulu', fromEmail: 'me@proton.me', perDay: 5, enabled: true, password: 'new-one' });
     expect(after.find((m) => m.region === 'us')!.verifiedAt).toBeNull();
+  });
+});
+
+describe('drafts from a careless writer (2026-11-03)', () => {
+  it('reads «#### **1. Name (email)**» with «Черновик:» and finds the lead by name', async () => {
+    const { splitDrafts, withUsFooter, US_FOOTER } = await import('./letter-style');
+    const { parseDraft } = await import('./outbox');
+    const text = '### Черновики\n\n#### **1. Peony Lake (email)**\n**Тема:** Broken code on peonylake.com\n**Черновик:**\nHi, I\'m Lulu. Your homepage shows code. Want me to do it?\n\n---\n';
+    const blocks = splitDrafts(text);
+    expect(blocks).toHaveLength(1);
+    const d = parseDraft(blocks[0]!);
+    expect(d).toMatchObject({ leadId: 0, name: 'Peony Lake', subject: 'Broken code on peonylake.com' });
+    expect(withUsFooter(d!.body).endsWith(US_FOOTER)).toBe(true);
+    // a footer the writer typed itself is replaced, not doubled
+    const twice = withUsFooter(withUsFooter('Hi.\n\nLulu, madetobetouched / x / ul. Przykładowa 1'));
+    expect(twice.match(/Przykładowa 1/g)).toHaveLength(1);
+  });
+});
+
+describe('warm-up of the mailbox (2026-11-03)', () => {
+  it('ramps 6 → 25 a day', async () => {
+    const { warmupCap } = await import('./outbox');
+    expect([0, 2, 3, 7, 14, 21, 60].map(warmupCap)).toEqual([6, 6, 10, 15, 20, 25, 25]);
+  });
+});
+
+describe('pre-review flags', () => {
+  it('asks to look at Maps for a parked site and at the site for «no booking»', async () => {
+    const { reviewFlags } = await import('./outbox');
+    expect(reviewFlags('{"problems":["parked"]}', '').join()).toMatch(/КАРТАХ/);
+    expect(reviewFlags('{"problems":["no_booking"]}', '').join()).toMatch(/НА САЙТЕ/);
+    expect(reviewFlags('{"problems":["cert"]}', '')).toEqual([]);
+  });
+
+  it('catches facts the site check contradicts and a leaked writer report', async () => {
+    const { factFlags } = await import('./outbox');
+    const open = '{"problems":["no_booking"],"reachable":true}';
+    expect(factFlags(open, 'Bakery website not loading\nI noticed that your website does not load right now').join()).toMatch(/не открывается/);
+    expect(factFlags('{"problems":["unreachable"],"reachable":false}', 'your website does not load right now')).toEqual([]);
+    expect(factFlags('{"problems":[],"reachable":true}', "I couldn't find a way to book or order online").join()).toMatch(/записи\/заказа/);
+    expect(factFlags(open, "I couldn't find a way to book or order online")).toEqual([]);
+    expect(factFlags(open, 'Your site shows a security warning').join()).toMatch(/безопасности/);
+    expect(factFlags('{"problems":["cert"],"reachable":true}', 'Your site shows a security warning')).toEqual([]);
+    expect(factFlags('{"problems":["cert"],"reachable":true}', 'text\n\n**Итог:**\n- Сделано: 3 черновика').join()).toMatch(/отчёт агента/);
+  });
+
+  it('cuts a writer report that starts with *** off the letter', () => {
+    expect(tidyBody('Hi, I can fix it. Want me to?\n\n***\n\n**Итог:**\n- **Сделано:** 3 черновика')).toBe('Hi, I can fix it. Want me to?');
+  });
+});
+
+describe('settled letter tasks', () => {
+  it('closes a waiting task with no open letters after two quiet hours, keeps one with a held draft', async () => {
+    const { svc, lead, task, api } = await setup();
+    const letters = (await api.overview()).find((a) => a.slug === 'letters')!;
+    const empty = await api.taskCreate({ agentId: letters.id, title: 'Письма США · пусто', brief: '' });
+    const s = agentsService(app.ctx);
+    s.setTaskState(task.id, 'waiting', 'drafts');
+    s.setTaskState(empty.id, 'waiting', 'Сегодня писем не готовлю');
+    svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false);
+    expect(svc.closeSettled(new Date('2026-10-15T15:00:00Z'))).toBe(0); // too fresh
+    expect(svc.closeSettled(new Date('2026-10-15T17:00:00Z'))).toBe(1);
+    const all = await api.tasks({});
+    expect(all.find((t) => t.id === empty.id)!.status).toBe('done');
+    expect(all.find((t) => t.id === task.id)!.status).toBe('waiting');
   });
 });
