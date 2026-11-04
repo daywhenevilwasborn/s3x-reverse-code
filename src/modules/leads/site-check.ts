@@ -15,6 +15,8 @@ export interface SiteReport {
   year: number | null;
   /** one clause that continues "I came across {name} and …"; empty when nothing worth saying was found */
   finding: string;
+  /** what the check saw: where booking was found, or which pages it read before saying there is none */
+  evidence?: string;
 }
 
 interface Fetched {
@@ -124,27 +126,103 @@ export function visibleText(html: string): string {
 
 /** booking / ordering services a link may lead to */
 const BOOKING_HOSTS =
-  /calendly|opentable|resy\.com|toasttab|squareup\.com\/appointments|square\.site|clover\.com|chownow|doordash|ubereats|grubhub|mindbodyonline|vagaro|booksy|fresha|zenoti|acuityscheduling|setmore|simplybook|schedulicity|glossgenius|styleseat|wellnessliving|momence|fitssey|znanylekarz|docplanner|zocdoc|localmed|nexhealth|flexbook|tock\.com|sevenrooms|pyszne|glovo|wolt|bolt\.eu|order\.online|shopify|etsy\.com|\/cart\b|\/checkout\b|\/shop\b|\/order\b|\/book(?:ing)?\b|\/reserv|\/appointment/i;
+  /calendly|opentable|resy\.com|toasttab|squareup\.com\/appointments|square\.site|clover\.com|chownow|doordash|ubereats|grubhub|mindbodyonline|vagaro|booksy|fresha|zenoti|acuityscheduling|setmore|simplybook|schedulicity|schedulista|punchpass|walla\.app|hellowalla|marianatek|arketa|offeringstree|bsport|eversports|genbook|getsquire|thecut\.co|booker\.com|joinblvd|glossgenius|styleseat|wellnessliving|momence|fitssey|znanylekarz|docplanner|zocdoc|localmed|nexhealth|flexbook|carestack|modento|yapiapp|opencare|getweave|solutionreach|lighthouse360|patientpop|denticon|tock\.com|sevenrooms|pyszne|glovo|wolt|bolt\.eu|order\.online|shopify|etsy\.com|\/cart\b|\/checkout\b|\/shop\b|\/order\b|\/book(?:ing)?\b|\/reserv|\/appointment/i;
 /** a button or link text that books, reserves, orders or sells */
 const BOOKING_TEXT =
-  /\b(?:book(?: now| online| a| an| your| appointment)|booking|schedule (?:an? |your )?(?:appointment|visit|consult)|request an? appointment|make an? appointment|reserve|reservations?|order (?:online|now|ahead|pickup|delivery|here)|start (?:an? )?order|pre-?order|shop now|shop online|buy now|add to cart|gift cards?|umów(?: się| wizytę)?|zarezerwuj|rezerwacj|zamów|zapisz się|zapisy|kup teraz|sklep)\b/i;
+  /\b(?:book(?: now| online| a| an| your| appointment)|booking|schedule (?:an? |your )?(?:appointment|visit|consult)|schedule (?:now|online)|request an? appointment|(?:get an? |book an? )?free consult(?:ation)?|order (?:inquiry|request|form)|request an? consult(?:ation)?|make an? appointment|reserve|reservations?|order (?:online|now|ahead|pickup|delivery|here)|start (?:an? )?order|pre-?order|shop now|shop online|buy now|add to cart|gift cards?|umów(?: się| wizytę)?|zarezerwuj|rezerwacj|zamów|zapisz się|zapisy|kup teraz|sklep)\b/i;
 const NOT_BOOKING = /polic(?:y|ies)|cancel|regulamin|privacy|faq/i;
 
-/** True when some link or button lets a visitor book, reserve, order or buy. */
-export function hasBookingLink(html: string): boolean {
+/** Apps of a site builder that ARE the booking or the shop: their buttons are drawn by script, no link shows them. */
+const BUILDER_APPS: [RegExp, string][] = [
+  [/13d21c63-b5ec-5912-8397-c3a5ddb27a97/, 'Wix Bookings'],
+  [/1380b703-ce81-ff05-f115-39571d94dfcd/, 'Wix Stores'],
+  [/9a5d83fd-8570-482e-81ab-cfa88942ee60|restaurants-orders-(?:ooi|bob)|restaurants-menu-olo/, 'Wix Restaurants (заказ)'],
+  // Duda puts the Ecwid script address on every site as a setting: only a script with a store number is a shop (Hair by Ada, 04.11)
+  [/(?:app\.ecwid\.com|multiscreenstore\.com)\/script\.js\?\d+|ecwid-productBrowser/, 'магазин Ecwid'],
+  [/static\.squarespace\.com\/[^"']*commerce|"isCommerceEnabled"\s*:\s*true|squarespace-commerce/, 'магазин Squarespace'],
+  [/cdn\.shopify\.com|Shopify\.shop\s*=/, 'магазин Shopify'],
+  [/squareup\.com\/online-store|square-marketplace|weebly-commerce|editmysite\.com\/[^"']*commerce/, 'магазин Square'],
+  [/assets\.calendly\.com|calendly\.com\/assets\/external/, 'Calendly'],
+  [/widgets\.mindbodyonline\.com|brandedweb\.mindbodyonline|healcode/, 'Mindbody'],
+  [/momence\.com\/(?:plugin|embed|widget)|momence-plugin/, 'Momence'],
+  [/vagaro\.com\/(?:resources|widget)|booksy\.com\/widget|widget\.fresha|setmore\.com\/webapp|embed\.acuityscheduling|squareup\.com\/appointments\/(?:buyer|widget)|joinblvd|glossgenius|zenoti\.com|phorest|timely(?:app)?\.com\/(?:book|widget)/, 'встроенная запись'],
+  [/getbento\.com|popmenu|olo\.com\/|toasttab\.com\/(?:online|order)|chownow\.com\/(?:order|widget)|spoton\.com\/order|menufy|slicelife/, 'онлайн-заказ ресторана'],
+];
+
+/** An appointment or order request form: a date or time field, or fields that ask for the day of a visit or a pick-up. */
+const REQUEST_FORM = /<input[^>]+type=["'](?:date|time|datetime-local)["']|(?:name|placeholder|aria-label|id)=["'][^"']*(?:appointment|preferred[ _-]?(?:date|time|day)|pick-?up[ _-]?(?:date|time)|desired[ _-]?date|date[ _-]?needed|event[ _-]?date|reservation)[^"']*["']/i;
+
+const hostOf = (u: string, base?: string): string => {
+  try {
+    return new URL(u, base).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * What lets a visitor book, reserve, order or buy, said in a few words (for the review and the writer), or null.
+ * `site` is the page's own address: a link to another host whose name says booking/ordering/portal counts too.
+ */
+export function bookingEvidence(html: string, site?: string): string | null {
+  const own = site ? hostOf(site) : '';
   for (const m of html.matchAll(/<(a|button)\b([^>]*)>([\s\S]*?)<\/\1>/gi)) {
     const attrs = m[2] ?? '';
-    const label = visibleText(m[3] ?? '') + ' ' + (attrs.match(/aria-label=["']([^"']+)/i)?.[1] ?? '');
+    const label = (visibleText(m[3] ?? '') + ' ' + (attrs.match(/aria-label=["']([^"']+)/i)?.[1] ?? '')).trim();
     const href = attrs.match(/href=["']([^"']+)/i)?.[1] ?? '';
     if (NOT_BOOKING.test(label) || NOT_BOOKING.test(href)) continue;
-    if (BOOKING_TEXT.test(label) || /^\s*(?:shop|store|order|menu & order)\s*$/i.test(label) || /\b(?:view |my |shopping )?cart\b|\bour (?:shop|store)\b|\bshop (?:all|online|flowers|cakes|now)\b/i.test(label) || (href && (BOOKING_HOSTS.test(href) || /\/(?:cart|checkout|products?|collections|product-category)(?:[/?#]|$)/i.test(href)))) return true;
+    // a printed form (PDF) is not ordering online (Blythe Bagels catering form, re-screen 04.11)
+    if (/\.pdf(?:[?#]|$)/i.test(href)) continue;
+    const say = () => `ссылка «${label.slice(0, 40) || '—'}»${href ? ` → ${href.slice(0, 90)}` : ''}`;
+    if (BOOKING_TEXT.test(label) || /^\s*(?:shop|store|order|menu & order)\s*$/i.test(label) || /\b(?:view |my |shopping )?cart\b|\bour (?:shop|store)\b|\bshop (?:all|online|flowers|cakes|now)\b/i.test(label)) return say();
+    if (href && (BOOKING_HOSTS.test(href) || /\/(?:cart|checkout|products?|collections|product-category)(?:[/?#]|$)/i.test(href))) return say();
+    // a booking or ordering service we do not know by name: another host whose name says so (patientportal-cs5.carestack.com)
+    const h = href && /^https?:/i.test(href) ? hostOf(href) : '';
+    if (h && own && h !== own && !h.endsWith(`.${own}`) && /(?:^|[.-])(?:book(?:ing|ings)?|appointments?|schedul\w*|reserv\w*|orders?|ordering|online-?order\w*|patient-?portal\w*|portal|shop|store)(?:[.-])/i.test(h) && !/facebook|instagram|google|yelp|apple|amazon/i.test(h)) return say();
   }
-  // embedded booking widgets and shop carts
-  return /<iframe[^>]+src=["'][^"']*(?:calendly|opentable|resy|booksy|fresha|vagaro|mindbody|acuity|zocdoc|simplybook|setmore|tock)/i.test(html);
+  for (const [re, name] of BUILDER_APPS) if (re.test(html)) return `на странице ${name}`;
+  const frame = /<iframe[^>]+src=["']([^"']*(?:calendly|opentable|resy|booksy|fresha|vagaro|mindbody|acuity|zocdoc|simplybook|setmore|tock|schedulista|genbook|squareup|square\.site|getsquire|momence|punchpass|walla|marianatek|arketa|healcode|carestack|nexhealth|localmed|modento|jotform|typeform|cognitoforms)[^"']*)/i.exec(html);
+  if (frame) return `встроенная форма/запись ${frame[1]!.slice(0, 90)}`;
+  if (REQUEST_FORM.test(html)) return 'форма заявки на запись или заказ (с датой/временем)';
+  return null;
+}
+
+/** True when some link or button lets a visitor book, reserve, order or buy. */
+export function hasBookingLink(html: string, site?: string): boolean {
+  return bookingEvidence(html, site) !== null;
+}
+
+/** Inner pages worth a second look before saying «no booking»: their link says book, order, menu, services, contact… */
+const SECOND_LOOK = /book|appoint|schedul|reserv|order|shop|store|menu|class|service|pric|rate|consult|cater|cake|contact|visit|new-?patient|request/i;
+
+export function secondLookPages(html: string, base: string, max = 5): string[] {
+  const own = hostOf(base);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const href = m[1]!.match(/href=["']([^"'#]+)/i)?.[1];
+    if (!href || /^(?:mailto|tel|javascript):/i.test(href) || /\.(?:pdf|jpe?g|png|gif|webp|svg|mp4|zip)(?:\?|$)/i.test(href)) continue;
+    let url: URL;
+    try {
+      url = new URL(href, base);
+    } catch {
+      continue;
+    }
+    if (url.hostname.replace(/^www\./, '') !== own || url.pathname.length < 2) continue;
+    const label = visibleText(m[2] ?? '');
+    if (NOT_BOOKING.test(label) || NOT_BOOKING.test(url.pathname)) continue;
+    if (!SECOND_LOOK.test(`${url.pathname} ${label}`)) continue;
+    const key = url.origin + url.pathname.replace(/\/$/, '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(url.toString());
+    if (out.length >= max) break;
+  }
+  return out;
 }
 
 /** Pure part: what the page itself says. */
-export function analyzeHtml(html: string, nowYear: number): { problems: SiteProblem[]; builder: string | null; year: number | null } {
+export function analyzeHtml(html: string, nowYear: number, site?: string): { problems: SiteProblem[]; builder: string | null; year: number | null; evidence: string } {
   const problems: SiteProblem[] = [];
   const text = html.slice(0, 300_000);
   if (/\.swf\b|<embed[^>]+shockwave|<object[^>]+flash/i.test(text)) problems.push('flash');
@@ -162,11 +240,14 @@ export function analyzeHtml(html: string, nowYear: number): { problems: SiteProb
   const year = years.length ? Math.max(...years) : null;
   if (year !== null && year <= nowYear - 7) problems.push('dated');
   const visible = visibleText(text);
+  // a builder's "Launching Soon" page: big in bytes (GoDaddy's is 85 KB of scripts) but only a few words for a visitor (Pemberly Barbers, 04.11)
+  if (!problems.includes('parked') && visible.length < 1500 && /launching soon|coming soon|under construction|site is being built|website is on its way/i.test(visible)) problems.push('parked');
   // code a visitor can see as text: a broken comment or template tag at the top of the page
   if (/(?:^|\s)!--\s|<!--|(?:^|\s)-->|\{\{\s*[\w.]+\s*\}\}|<\?php|\[\/?(?:vc_|et_pb_)/i.test(visible.slice(0, 4000))) problems.push('raw_code');
   if (/temporarily closed|permanently closed|closed permanently|we are (?:now )?closed for good|went underground|has closed its doors|zamknięte na stałe|lokal zamknięty/i.test(visible)) problems.push('closed');
-  if (visible.length > 300 && !hasBookingLink(html.slice(0, 2_000_000))) problems.push('no_booking');
-  return { problems, builder, year };
+  const found = bookingEvidence(html.slice(0, 2_000_000), site);
+  if (!problems.includes('parked') && visible.length > 300 && !found) problems.push('no_booking');
+  return { problems, builder, year, evidence: found ? `запись/заказ: ${found}` : '' };
 }
 
 export function findingFor(problems: readonly SiteProblem[], builder: string | null, year: number | null): string {
@@ -204,9 +285,31 @@ export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear
   }
   // the server answered our check with an error page (403 from a firewall, 5xx): nothing on it says anything about the site
   if (fetched.status >= 400) return { url: rawUrl, problems: ['blocked'], builder: null, year: null, finding: '' };
-  const page = analyzeHtml(fetched.html, nowYear);
+  const page = analyzeHtml(fetched.html, nowYear, fetched.finalUrl);
   const problems: SiteProblem[] = [...page.problems];
+  let evidence = page.evidence;
+  // «no booking» is the finding the letters lean on most, and the home page often hides it (a «Book» page, a menu with an
+  // order button, a consult form): read up to five inner pages before saying it (04.11: 5 of 8 practice drafts were wrong here)
+  if (problems.includes('no_booking')) {
+    const pages = secondLookPages(fetched.html, fetched.finalUrl);
+    const looks = await Promise.all(
+      pages.map(async (u) => {
+        try {
+          const r = await request(u, false);
+          return r.status < 400 ? { u, ev: bookingEvidence(r.html, u) } : { u, ev: null };
+        } catch {
+          return { u, ev: null };
+        }
+      }),
+    );
+    const hit = looks.find((l) => l.ev);
+    const path = (u: string) => new URL(u).pathname;
+    if (hit) {
+      problems.splice(problems.indexOf('no_booking'), 1);
+      evidence = `запись/заказ на ${path(hit.u)}: ${hit.ev}`;
+    } else evidence = `записи/заказа нет: смотрел главную${pages.length ? ` и ${pages.map(path).join(', ')}` : ''}`;
+  }
   if (fetched.certProblem) problems.unshift('cert');
   if (fetched.httpsFailed) problems.unshift('no_https');
-  return { url: rawUrl, problems, builder: page.builder, year: page.year, finding: findingFor(problems, page.builder, page.year) };
+  return { url: rawUrl, problems, builder: page.builder, year: page.year, finding: findingFor(problems, page.builder, page.year), evidence };
 }

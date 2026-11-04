@@ -45,6 +45,13 @@ export interface Lead {
   screenCheckedAt: string | null;
   /** the site is dead: the business may have closed, find out it is open before writing */
   checkAlive: boolean;
+  /** our letter got an automatic reply (nobody read it); the lead stays open */
+  autoReplyAt: string | null;
+  /** another channel to write to, found in the auto-reply: '' | facebook | instagram | email */
+  altChannel: '' | 'facebook' | 'instagram' | 'email';
+  altContact: string;
+  /** when the message on the second channel was sent by hand */
+  altSentAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -130,6 +137,8 @@ export interface SiteAnalysis {
   finding: string;
   builder: string | null;
   year: number | null;
+  /** what the check saw: where booking was found, or which pages it read before saying there is none */
+  evidence?: string;
 }
 
 /** A look at sites that is going on right now (one lead, or the background pass); `total` 0 = the length is not known. */
@@ -276,6 +285,8 @@ export const leadsContract = defineContract('leads', {
   outcomes: query(NoInput).returns<Outcomes>(),
   /** The lead answered "no" (or asked to stop): never write again. */
   optOut: mutation(z.object({ id: zId })).returns<Lead>(),
+  /** the message on the second channel (after an auto-reply) was sent by hand; counts against that channel's limit */
+  secondSent: mutation(z.object({ id: zId })).returns<Lead>(),
   importCsv: mutation(NoInput).returns<ImportReport | null>(),
   /** Step 1: pick a CSV/JSON file; returns its columns and a guessed mapping. */
   importOpen: command(NoInput).returns<ImportSession | null>(),

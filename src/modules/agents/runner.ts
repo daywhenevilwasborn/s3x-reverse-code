@@ -1,3 +1,4 @@
+import { runsAgent } from '@main/core/team';
 import { checkFacts, factBlock } from './fact-check';
 import { DeskError } from '@shared/ipc';
 import { truncate } from '@shared/text';
@@ -634,7 +635,11 @@ ${factBlock(doubts)}`;
       return null;
     }
     const first = this.svc.pipelineTaskIds();
-    const queued = this.svc.tasks('queued').sort((x, y) => Number(first.has(y.id)) - Number(first.has(x.id)) || x.id - y.id);
+    // in the shared team this computer runs only its own agents (see core/team.ts)
+    const queued = this.svc
+      .tasks('queued')
+      .filter((t) => runsAgent(this.ctx.team, this.svc.ownerOf(t.agentId)))
+      .sort((x, y) => Number(first.has(y.id)) - Number(first.has(x.id)) || x.id - y.id);
     if (queued.length === 0) return null;
     if (this.working.size >= this.svc.parallel() && !queued.some((t) => this.working.has(t.agentId))) {
       this.svc.decide('autorun', 'defer', null, null, `уже работают ${this.working.size} из ${this.svc.parallel()}: жду свободное место`);
@@ -661,6 +666,11 @@ ${factBlock(doubts)}`;
     if (this.working.size >= this.svc.parallel()) return null;
     if (!this.svc.takeBeat()) {
       this.svc.decide('leash', 'defer', pick.agentId, pick.id, `суточный предел самостоятельных запусков (${this.svc.leash().cap}) исчерпан: «${pick.title}» подождёт до завтра или до твоего запуска`);
+      return null;
+    }
+    const me = this.ctx.team.member || 'main';
+    if (this.ctx.team.mode === 'shared' && !this.svc.claim(pick.id, me)) {
+      this.svc.decide('autorun', 'skip', pick.agentId, pick.id, `«${pick.title}» уже взял другой компьютер`);
       return null;
     }
     this.working.add(pick.agentId);

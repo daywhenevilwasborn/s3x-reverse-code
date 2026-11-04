@@ -95,6 +95,7 @@ export default defineModule({
         verifyQueue: () => svc.verifyQueue(),
         bounce: ({ text, leadId, reason }) => svc.bounce({ text, leadId, reason }),
         optOut: ({ id }) => svc.optOut(id),
+        secondSent: ({ id }) => svc.secondSent(id),
         analyzeSite: ({ id, force }) => svc.checkOne(id, force === true),
         analyzeBatch: () => svc.analyzeBatch(),
         screenStats: () => svc.screenStats(),

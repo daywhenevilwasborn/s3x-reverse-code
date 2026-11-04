@@ -54,3 +54,66 @@ export const activityContract = defineContract('activity', {
       .prefault({}),
   ).returns<ActivityEntry[]>(),
 });
+
+/** Automatic updates of the installed app (electron-updater over the team's update feed). */
+export interface UpdateStatus {
+  status: 'off' | 'idle' | 'checking' | 'downloading' | 'ready' | 'error';
+  /** the version that is being downloaded or is ready to install */
+  version: string | null;
+  percent: number;
+  error: string | null;
+  checkedAt: string | null;
+}
+
+/** The builder of updates on the main computer and the free R2 tier (see src/main/release-watch.ts). */
+export interface ReleaseStatus {
+  state: 'off' | 'idle' | 'building' | 'error';
+  reason: string | null;
+  /** the version being built right now */
+  building: string | null;
+  mainVersion: string | null;
+  feedVersion: string | null;
+  lastCheckAt: string | null;
+  lastBuiltVersion: string | null;
+  lastBuildAt: string | null;
+  lastError: string | null;
+  r2: { bytes: number; objects: number; checkedAt: string; freeBytes: number } | null;
+  publishesThisMonth: number;
+}
+
+/** The shared team as this computer sees it. The database token is never sent to the screens, only whether it is set. */
+export interface TeamStateDto {
+  mode: 'solo' | 'shared';
+  role: 'main' | 'member';
+  member: string;
+  url: string;
+  tokenSet: boolean;
+  /** the shared database is open right now */
+  shared: boolean;
+  problem: string | null;
+  version: string;
+  /** this app is older than the shared database allows */
+  required: string | null;
+  presence: { member: string; role: string; version: string; seenAt: string; online: boolean }[];
+  latest: { version: string; summary: string } | null;
+  update: UpdateStatus;
+  /** the team.json differs from what is running: a restart applies it */
+  restartNeeded: boolean;
+  /** only on the main computer with release.env */
+  release: ReleaseStatus | null;
+}
+
+export const teamContract = defineContract('team', {
+  state: query(NoInput).returns<TeamStateDto>(),
+  save: command(
+    z.object({
+      mode: z.enum(['solo', 'shared']),
+      role: z.enum(['main', 'member']),
+      member: z.string().trim().toLowerCase().regex(/^[a-z0-9_-]{0,24}$/),
+      url: z.string().trim().max(300),
+    }),
+  ).returns<TeamStateDto>(),
+  checkUpdate: command(NoInput).returns<void>(),
+  installUpdate: command(NoInput).returns<void>(),
+  restart: command(NoInput).returns<void>(),
+});

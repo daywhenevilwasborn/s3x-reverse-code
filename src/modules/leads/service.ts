@@ -41,6 +41,10 @@ export interface LeadRow {
   screen_score: number;
   screen_checked_at: string | null;
   screen_detail: string;
+  auto_reply_at?: string | null;
+  alt_channel?: string;
+  alt_contact?: string;
+  alt_sent_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -69,6 +73,10 @@ export const toLead = (r: LeadRow): Lead => ({
   screenScore: r.screen_score,
   screenCheckedAt: r.screen_checked_at,
   checkAlive: parseDetail(r.screen_detail)?.checkAlive === true,
+  autoReplyAt: r.auto_reply_at ?? null,
+  altChannel: r.alt_channel === 'facebook' || r.alt_channel === 'instagram' || r.alt_channel === 'email' ? r.alt_channel : '',
+  altContact: r.alt_contact ?? '',
+  altSentAt: r.alt_sent_at ?? null,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -625,6 +633,62 @@ export class LeadsService {
     return this.get(id);
   }
 
+  /**
+   * Our letter got an automatic reply. Nobody read it, so the lead is not «replied» and not closed: it stays «sent»
+   * (follow-ups as before) and keeps the other channel the auto-reply named, unless that channel is already a lead
+   * of its own (then we would write to the same business twice).
+   */
+  autoReply(id: number, input: { snippet: string; second: { channel: 'facebook' | 'instagram' | 'email'; value: string } | null; phones: string[]; links?: string[] }): { lead: Lead; second: Lead['altChannel']; duplicateOf: number | null } {
+    const lead = this.get(id);
+    const now = nowIso(this.deps.clock);
+    const day = this.today();
+    let second = input.second;
+    let duplicateOf: number | null = null;
+    // the page itself, without scheme, www/m. and query: facebook.com/morfeyscake matches any spelling of it
+    const bare = second ? second.value.toLowerCase().replace(/^https?:\/\/(?:www\.|m\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '') : '';
+    // a bare domain ("facebook.com") would match every lead with a Facebook page
+    if (second && /[/@]/.test(bare)) {
+      const other = this.db
+        .prepare("SELECT id FROM leads WHERE id != ? AND (lower(url) LIKE ? OR lower(contact) LIKE ?) ORDER BY id LIMIT 1")
+        .get(id, `%${bare}%`, `%${bare}%`) as { id: number } | undefined;
+      if (other) {
+        duplicateOf = other.id;
+        second = null;
+      }
+    }
+    // the whole auto-reply is kept (not a 220-character snippet): the link we need is often at its very end
+    const lines = [`автоответ [${day}]: ${input.snippet.replace(/\s+/g, ' ').trim().slice(0, 1500)}`];
+    if (input.links && input.links.length > 0) lines.push(`ссылки из автоответа: ${input.links.join('  ')}`);
+    if (input.second && duplicateOf) lines.push(`второй канал ${input.second.channel} уже есть отдельным лидом #${duplicateOf}`);
+    else if (second) lines.push(`второй канал: ${second.channel} ${second.value}`);
+    if (input.phones.length > 0) lines.push(`телефон из автоответа: ${input.phones.join(', ')}`);
+    const notes = [lead.notes, ...lines].filter(Boolean).join('\n');
+    this.db
+      .prepare('UPDATE leads SET auto_reply_at = ?, alt_channel = ?, alt_contact = ?, notes = ?, updated_at = ? WHERE id = ?')
+      .run(now, second && !lead.altSentAt ? second.channel : lead.altChannel, second && !lead.altSentAt ? second.value : lead.altContact, notes.slice(0, 5000), now, id);
+    this.deps.activity.add('leads', 'lead.auto_reply', { name: lead.name, second: second?.channel ?? '' }, id);
+    return { lead: this.get(id), second: second?.channel ?? '', duplicateOf };
+  }
+
+  /** The second-channel message went out by hand: logged like any other send, so the channel's daily limit holds. */
+  secondSent(id: number): Lead {
+    const lead = this.get(id);
+    if (lead.doNotContact) throw new DeskError('CONFLICT', 'this lead asked not to be contacted (or its address bounced)');
+    if (!lead.altChannel) throw new DeskError('CONFLICT', 'this lead has no second channel');
+    if (lead.altSentAt) throw new DeskError('CONFLICT', 'the second-channel message was already sent');
+    const today = this.today();
+    if (!canSend(lead.altChannel, this.limits(), this.sentOn(today))) throw new DeskError('LIMIT', `daily limit for ${lead.altChannel} reached`);
+    const now = nowIso(this.deps.clock);
+    this.db.transaction(() => {
+      this.db
+        .prepare('INSERT INTO outreach_log (lead_id, channel, kind, followup_number, template_id, variant_id, sent_at, day) VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?)')
+        .run(id, lead.altChannel, 'followup', now, today);
+      this.db.prepare('UPDATE leads SET alt_sent_at = ?, last_contact_at = ?, last_contact_on = ?, notes = ?, updated_at = ? WHERE id = ?').run(now, now, today, this.appendNote(lead, `написали во второй канал (${lead.altChannel})`), now, id);
+    })();
+    this.deps.activity.add('leads', 'lead.second_sent', { name: lead.name, channel: lead.altChannel }, id);
+    return this.get(id);
+  }
+
   /* ---------- the lead's own website ---------- */
 
   private static readonly SOCIAL = /\b(?:instagram|facebook|tiktok|linktr|linktree|yelp)\./i;
@@ -641,13 +705,13 @@ export class LeadsService {
     const auto = lines.some((l) => /^site-check\b/i.test(l));
     const manualFinding = !auto && lines.some((l) => /^\s*finding\s*:/i.test(l));
     const kept = lines.filter((l) => !/^site-check\b/i.test(l) && !(auto && /^\s*finding\s*:/i.test(l)) && !(force && /^\s*finding\s*:/i.test(l)));
-    const add = [`site-check [${this.today()}]: ${report.problems.length ? report.problems.join(', ') : 'no problems found'}`];
+    const add = [`site-check [${this.today()}]: ${report.problems.length ? report.problems.join(', ') : 'no problems found'}${report.evidence ? ` (${report.evidence})` : ''}`];
     if (report.finding && (!manualFinding || force)) add.push(`finding: ${report.finding}`);
     const notes = [...kept.filter((l) => l.trim() !== ''), ...add].join('\n').slice(0, 5000);
     this.update(id, { notes });
     this.recordScreen(id, report);
     this.deps.activity.add('leads', 'lead.site_checked', { name: lead.name, problems: report.problems.length }, id);
-    return { lead: this.get(id), problems: report.problems, finding: report.finding, builder: report.builder, year: report.year };
+    return { lead: this.get(id), problems: report.problems, finding: report.finding, builder: report.builder, year: report.year, ...(report.evidence ? { evidence: report.evidence } : {}) };
   }
 
   /** Writes what the look at the site said (how strong a reason to write it is); a strong lead that is still "new" goes to the queue. */
@@ -661,6 +725,9 @@ export class LeadsService {
       .run(screen.state, screen.score, nowIso(this.deps.clock), JSON.stringify(screen.detail), id);
     const lead = this.get(id);
     if (screen.state === 'strong' && lead.status === 'new' && !lead.doNotContact && lead.emailState !== 'bad') this.update(id, { status: 'queued' });
+    // the queue follows the latest look both ways: a lead whose reason fell apart (booking found after all, the business
+    // closed, the site gone) leaves it again instead of waiting for a letter that would not be true (04.11: 43 of 71)
+    else if (lead.status === 'queued' && (screen.state === 'weak' || screen.state === 'gone')) this.update(id, { status: 'new' });
   }
 
   private static readonly NO_SITE_SQL =

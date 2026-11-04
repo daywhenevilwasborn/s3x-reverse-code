@@ -1,3 +1,4 @@
+import type { TeamRuntime } from './core/context';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BRAND } from '@shared/brand';
@@ -12,6 +13,9 @@ export const LINK_FLAG = 'llivel-link';
 
 /** Electron implementation of the platform services used by modules. */
 export class ElectronPlatform implements Platform {
+  /** set by main/index.ts once the database (team or own) is open */
+  teamRuntime?: () => TeamRuntime;
+
   constructor(
     private readonly getWindow: () => BrowserWindow | null,
     private readonly log: Logger,

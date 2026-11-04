@@ -1,3 +1,4 @@
+import type { Team } from '../core/team';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ import { ManualClock } from '../core/clock';
 import type { AppPaths, FileFilter, HttpFetch, Notifier, Platform } from '../core/context';
 import { silentLogger } from '../core/logger';
 import { fakeCipher } from '../core/secrets';
-import { openMemoryDatabase } from '../db/connection';
+import { openMemoryDatabase, type Db } from '../db/connection';
 import { routerClient, type RouterClient } from '../ipc/client';
 import { loadMainModules } from '../modules';
 
@@ -109,7 +110,7 @@ export interface TestApp extends Booted {
  * Boots the real core + modules against an in-memory SQLite database.
  * `now` is interpreted in local time (no `Z`), like the app's clock. `plainSettings` keeps every setting at the app's default.
  */
-export function createTestApp(options: { now?: string; modules?: readonly string[]; plainSettings?: boolean } = {}): TestApp {
+export function createTestApp(options: { now?: string; modules?: readonly string[]; plainSettings?: boolean; team?: Team; db?: Db } = {}): TestApp {
   const dir = mkdtempSync(join(tmpdir(), 's3x-reverse-test-'));
   const paths: AppPaths = {
     userData: dir,
@@ -120,7 +121,8 @@ export function createTestApp(options: { now?: string; modules?: readonly string
     secretsFile: join(dir, 'secrets.json'),
     logFile: join(dir, 'desk.log'),
   };
-  const db = openMemoryDatabase();
+  // two test apps on one database = two computers of the shared team
+  const db = options.db ?? openMemoryDatabase();
   const clock = new ManualClock(options.now ?? '2026-10-15T10:00:00');
   const platform = new StubPlatform();
   const notifier = new RecordingNotifier();
@@ -135,6 +137,7 @@ export function createTestApp(options: { now?: string; modules?: readonly string
     http: http.fetch,
     platform,
     modules: loadMainModules(options.modules),
+    ...(options.team ? { team: options.team } : {}),
   });
   // the app's own default is one message per lead and no reminders; most tests exercise follow-ups, so they get +4 / +9 unless asked for the plain defaults
   if (!options.plainSettings) booted.ctx.settings.update('outreach', { followUpOffsets: [4, 9] });

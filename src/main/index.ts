@@ -9,12 +9,19 @@ import { applyPendingRestore, autoBackup, defaultMirrorDir, mirrorBackups, snaps
 import { boot, type Booted } from './core/bootstrap';
 import { systemClock } from './core/clock';
 import { createLogger, type Logger } from './core/logger';
-import type { Cipher } from './core/secrets';
+import { type Cipher } from './core/secrets';
 import { openDatabase, type Db } from './db/connection';
+import { EventBus } from './core/events';
+import { SecretStore } from './core/secrets';
+import { readTeam, SOLO, TEAM_TOKEN_SECRET } from './core/team';
+import { nodeRunners, ReleaseWatch } from './release-watch';
+import { checkVersionFloor, deviceFile, openForTeam, startTeamLoops, teamFile } from './team-runtime';
+import { createUpdater, type Updater } from './updater';
 import { readOnlyView } from './db/readonly';
 import { bridgeIpc } from './ipc/bridge';
 import { loadMainModules } from './modules';
 import { ElectronNotifier } from './notifier';
+import { AgentSignalInbox } from './agent-signals';
 import { ToastNotifier } from './toast';
 import { resolveAppPaths } from './paths';
 import { ElectronPlatform, LINK_FLAG } from './platform';
@@ -36,6 +43,9 @@ let scheduler: Scheduler | null = null;
 let backupTimer: ReturnType<typeof setInterval> | null = null;
 let log: Logger = createLogger();
 let quitting = false;
+let updater: Updater | null = null;
+let stopTeam: (() => void) | null = null;
+let releaseWatch: ReleaseWatch | null = null;
 let trayNoticeShown = false;
 const connections: Db[] = [];
 
@@ -129,31 +139,59 @@ async function start(): Promise<void> {
   applyPendingRestore(paths, log);
   hardenApp(isAppUrl, log);
 
-  const db = openDatabase(paths.dbFile);
+  // which database: this computer's own, or the replica of the team's shared one (team.json, Settings → Команда)
+  const team = readTeam(teamFile(paths));
+  const token = team.mode === 'shared' ? new SecretStore(paths.secretsFile, safeStorageCipher, log, new EventBus()).get(TEAM_TOKEN_SECRET) : null;
+  const opened = openForTeam(paths, team, token, log);
+  const db = opened.db;
   connections.push(db);
+  let required: string | null = null;
+  updater = createUpdater(log, () => send({ type: 'data:changed', namespace: 'core' }));
+  const platform = new ElectronPlatform(() => mainWindow, log);
+  platform.teamRuntime = () => ({
+    shared: opened.shared,
+    problem: opened.problem,
+    required,
+    started: team,
+    update: () => updater!.status(),
+    checkUpdate: () => updater!.check(),
+    installUpdate: () => updater!.install(),
+    release: () => releaseWatch?.status() ?? null,
+  });
+  const notifier = new ToastNotifier(
+    { devUrl: RENDERER_DEV_URL, rendererDir: join(__dirname, '../renderer'), preload: join(__dirname, '../preload/toast.js') },
+    (target) => showWindow(target),
+    new ElectronNotifier((target) => showWindow(target), log),
+    log,
+  );
   booted = boot({
     db,
     clock: systemClock,
     paths,
     cipher: safeStorageCipher,
     log,
-    notifier: new ToastNotifier(
-      { devUrl: RENDERER_DEV_URL, rendererDir: join(__dirname, '../renderer'), preload: join(__dirname, '../preload/toast.js') },
-      (target) => showWindow(target),
-      new ElectronNotifier((target) => showWindow(target), log),
-      log,
-    ),
+    notifier,
     http: (url, init) => net.fetch(url, init),
-    platform: new ElectronPlatform(() => mainWindow, log),
+    platform,
     modules: loadMainModules(),
+    // a computer that could not reach the team database works on nothing but a read-only view (see team-runtime)
+    team: opened.shared ? team : opened.problem ? { ...SOLO, role: 'member' } : SOLO,
+    ...(opened.shared ? { deviceSettings: { file: deviceFile(paths), inherit: team.role === 'main' } } : {}),
     beforeMigrate: () => snapshotBefore(db, paths, app.getVersion(), new Date(), 'update', log),
     openReadDb: () => {
+      // the replica is one file with one connection; the read-only checks still apply to every agent query
+      if (opened.shared || opened.problem) return readOnlyView(db);
       const readonly = openDatabase(paths.dbFile, { readonly: true });
       connections.push(readonly);
       return readOnlyView(readonly);
     },
   });
   const { ctx, router } = booted;
+
+  // Claude Code sessions on this computer say here when they finish or need an answer
+  const agentSignals = new AgentSignalInbox(join(app.getPath('userData'), 'agent-signals'), notifier, log);
+  agentSignals.start();
+  app.once('will-quit', () => agentSignals.stop());
 
   bridgeIpc(router, isAppUrl, log);
   ctx.events.addSink((event) => {
@@ -162,6 +200,35 @@ async function start(): Promise<void> {
       refreshTray();
     }
   });
+
+  // updates: the feed address is a team setting; the release signal in the shared database checks at once
+  const configureUpdates = (): void => {
+    const t = ctx.settings.section('team');
+    updater?.configure(t.updateFeedUrl, t.updateEveryMin);
+  };
+  configureUpdates();
+  ctx.events.on('settings:changed', ({ section }) => {
+    if (section === 'team') configureUpdates();
+  });
+  required = checkVersionFloor(ctx, opened, app.getVersion());
+  stopTeam = startTeamLoops(ctx, opened, app.getVersion(), (version) => {
+    log.info(`team: version ${version} was published, checking for the update now`);
+    updater?.check();
+  });
+  // the main computer builds every new main and publishes it (no release.env = stays off)
+  if (!opened.problem && team.role === 'main') {
+    releaseWatch = new ReleaseWatch({
+      envFile: join(paths.dataDir, 'release.env'),
+      stateFile: join(paths.dataDir, 'release-watch.json'),
+      logFile: join(paths.dataDir, 'release-build.log'),
+      now: () => new Date(),
+      fetch: (url, init) => net.fetch(url, init),
+      ...nodeRunners(),
+      log: { info: (m) => log.info(m), warn: (m, e) => log.warn(m, e) },
+      notify: (title, body) => ctx.notifier.show({ title, body, kind: 'signals', tone: 'new' }),
+    });
+    releaseWatch.start();
+  }
 
   const hidden = process.argv.includes('--hidden') || ctx.settings.section('app').startHidden;
   mainWindow = openWindow(!hidden);
@@ -176,6 +243,13 @@ async function start(): Promise<void> {
   });
   refreshTray();
 
+  if (required || opened.problem) {
+    // too old for the shared data, or no shared data at all: look, but do not work (no agents, no mail, no routines)
+    log.warn(required ? `team: this app is older than the shared database allows (needs ${required}); waiting for the update` : `team: ${opened.problem}`);
+    booted.ctx.notifier.show({ title: 'REVERSE', body: required ? `Нужна версия ${required}: обновление скачивается, потом перезапуск` : String(opened.problem) });
+    if (required) updater?.check();
+    return;
+  }
   for (const module of ctx.modules) {
     try {
       module.start?.(ctx);
@@ -199,6 +273,9 @@ async function start(): Promise<void> {
 async function shutdown(): Promise<void> {
   log.info('shutting down');
   if (backupTimer) clearInterval(backupTimer);
+  stopTeam?.();
+  releaseWatch?.stop();
+  updater?.stop();
   // windows go first: a page that keeps asking for data after the database is closed only fills the log with errors
   for (const w of BrowserWindow.getAllWindows()) {
     if (!w.isDestroyed()) w.destroy();

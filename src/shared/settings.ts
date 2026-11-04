@@ -159,6 +159,19 @@ export const ReverseSettingsSchema = z.object({
     .default(''),
 });
 
+/** The team: what every computer of the shared REVERSE agrees on. */
+export const TeamSettingsSchema = z.object({
+  /** public address of the update feed (the R2 bucket with latest.yml); empty = no automatic updates */
+  updateFeedUrl: z
+    .string()
+    .trim()
+    .max(300)
+    .refine((v) => v === '' || /^https:\/\/[^\s]+$/.test(v), { message: 'httpsUrl' })
+    .default(''),
+  /** minutes between checks for a new version (the release signal in the shared database is instant anyway) */
+  updateEveryMin: z.number().int().min(1).max(60).default(2),
+});
+
 export const SettingsSchema = z.object({
   outreach: OutreachSettingsSchema.prefault({}),
   notifications: NotificationSettingsSchema.prefault({}),
@@ -166,6 +179,7 @@ export const SettingsSchema = z.object({
   feeds: FeedSettingsSchema.prefault({}),
   assistant: AssistantSettingsSchema.prefault({}),
   reverse: ReverseSettingsSchema.prefault({}),
+  team: TeamSettingsSchema.prefault({}),
 });
 
 export type Settings = z.infer<typeof SettingsSchema>;
@@ -174,7 +188,19 @@ export type OutreachSettings = Settings['outreach'];
 export type AssistantSettings = Settings['assistant'];
 export type ReverseSettings = Settings['reverse'];
 
-export const SETTINGS_SECTIONS = ['outreach', 'notifications', 'app', 'feeds', 'assistant', 'reverse'] as const satisfies readonly SettingsSection[];
+export const SETTINGS_SECTIONS = ['outreach', 'notifications', 'app', 'feeds', 'assistant', 'reverse', 'team'] as const satisfies readonly SettingsSection[];
+
+/**
+ * Settings that belong to one computer, not to the team: folders on its disks, its own chat engine, start-up
+ * behaviour, what its owner hides or lets the Eye do. In the shared mode they live in a file next to the replica;
+ * everything else is shared through the database. `'*'` = the whole section.
+ */
+export const DEVICE_KEYS: Partial<Record<SettingsSection, '*' | readonly string[]>> = {
+  app: '*',
+  notifications: '*',
+  assistant: '*',
+  reverse: ['vaultPath', 'vaultShared', 'vaultClosed', 'vaultSystem', 'siteDir', 'siteUrl', 'listView', 'hiddenModules', 'autonomy', 'direction'],
+};
 
 export const SECTION_SCHEMAS = {
   outreach: OutreachSettingsSchema,
@@ -183,6 +209,7 @@ export const SECTION_SCHEMAS = {
   feeds: FeedSettingsSchema,
   assistant: AssistantSettingsSchema,
   reverse: ReverseSettingsSchema,
+  team: TeamSettingsSchema,
 } as const satisfies Record<SettingsSection, z.ZodType>;
 
 export function defaultSettings(): Settings {

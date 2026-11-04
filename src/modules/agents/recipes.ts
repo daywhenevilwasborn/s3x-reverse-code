@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { truncate } from '@shared/text';
+import { siblingOf, type SiblingLead } from '@shared/siblings';
 import { RULE_BY_ID } from '../quality/rules';
 import type { AppContext } from '@main/core/context';
 import { demoForNiche, fixOffer, lintDraft, splitDrafts } from './letter-style';
@@ -320,15 +321,32 @@ export function recentlyDrafted(tasks: { agentName: string; status: string; resu
   return ids;
 }
 
-async function lettersBatch(c: Ctx, lang: 'en' | 'pl'): Promise<Recipe> {
+/** Leads of the same city we already wrote to, or that have a letter waiting: the candidates for «same business». */
+function contactedNear(c: Ctx, city: string, exceptId: number): SiblingLead[] {
+  const town = city.split(',')[0]!.trim();
+  if (!town) return [];
+  return c.ctx.db
+    .prepare(
+      `SELECT id, name, url, city FROM leads
+        WHERE id != ? AND city LIKE ? AND (status IN ('sent', 'replied', 'call', 'won')
+          OR id IN (SELECT lead_id FROM agent_outbox WHERE status IN ('ready', 'held', 'sent')))`,
+    )
+    .all(exceptId, `${town}%`) as SiblingLead[];
+}
+
+/** A practice run of the letter writer: drafts on real leads that never go out by themselves (see OutboxService.ingest). */
+export const PRACTICE = /учебн\S*\s+письм|тренировк\S*\s+пис/i;
+
+async function lettersBatch(c: Ctx, lang: 'en' | 'pl', practice = false): Promise<Recipe> {
   const region = lang === 'en' ? 'США' : 'Польши';
-  // write only what the mailbox can send: no mailbox, no letters; a full queue, no new drafts
+  // write only what the mailbox can send: no mailbox, no letters; a full queue, no new drafts.
+  // A practice run writes regardless: its drafts wait as held «[учебный]» and are not counted against the mailbox
   const room = new OutboxService(c.ctx, c.svc).draftRoom(lang === 'en' ? 'us' : 'pl');
-  if (room.room === 0) {
+  if (room.room === 0 && !practice) {
     c.emit('tool', `черновики не нужны: ${room.reason}`);
     return { ask: null, evidence: room.reason, final: `**Письма ${region}**\n\nСегодня писем не готовлю: ${room.reason}.` };
   }
-  const want = Math.min(3, room.room);
+  const want = practice ? 3 : Math.min(3, room.room);
   const leads = leadsService(c.ctx);
   const drafted = recentlyDrafted(c.svc.tasks(), new Date());
   const skip: number[] = [...drafted];
@@ -337,6 +355,7 @@ async function lettersBatch(c: Ctx, lang: 'en' | 'pl'): Promise<Recipe> {
   const parts: { leadId: number; name: string; evidence: string }[] = [];
   const skipped: string[] = [];
   let state = 'ok';
+  let dms = 0;
   for (let guard = 0; guard < 80 && blocks.length < want; guard += 1) {
     const next = leads.next(skip);
     state = next.status;
@@ -344,6 +363,18 @@ async function lettersBatch(c: Ctx, lang: 'en' | 'pl'): Promise<Recipe> {
     skip.push(next.lead.id);
     const l = next.lead;
     if (l.language !== lang) continue;
+    // the writer feeds the mailbox: an Instagram or Facebook lead cannot go out by email, it waits for a DM by hand (04.11:
+    // a batch of two Instagram drafts gave the outbox nothing while 85 strong email leads waited behind them)
+    if (l.channel !== 'email') {
+      dms += 1;
+      continue;
+    }
+    // one business, one letter: a sister shop that already got our offer (or has one waiting) keeps this lead waiting too
+    const sister = siblingOf(l, contactedNear(c, l.city, l.id));
+    if (sister) {
+      skipped.push(`${l.name}: та же сеть, что ${sister.name} (#${sister.id}), которой уже писали; жду ответа оттуда`);
+      continue;
+    }
     if (lang === 'pl' && !INVITES_OFFERS.test(`${l.notes} ${l.url}`)) {
       skipped.push(`${l.name}: нет приглашения предложений, пропускаю`);
       continue;
@@ -354,9 +385,16 @@ async function lettersBatch(c: Ctx, lang: 'en' | 'pl'): Promise<Recipe> {
     if (leads.hasOwnSite(l)) {
       try {
         const r = await leads.analyzeSite(l.id);
-        site = `проверка сайта ${l.url}: проблемы [${r.problems.join(', ') || 'не найдено'}]${r.builder ? `; сборщик ${r.builder}` : ''}${r.year ? `; © ${r.year}` : ''}; находка: ${r.finding || 'явной проблемы нет, не выдумывай'}`;
+        site = `проверка сайта ${l.url}: проблемы [${r.problems.join(', ') || 'не найдено'}]${r.builder ? `; сборщик ${r.builder}` : ''}${r.year ? `; © ${r.year}` : ''}; находка: ${r.finding || 'явной проблемы нет, не выдумывай'}${r.evidence ? `; что видела проверка: ${r.evidence}` : ''}`;
         if (r.problems.includes('closed') || r.problems.includes('blocked')) {
           skipped.push(`${l.name}: ${r.problems.includes('closed') ? 'на сайте написано, что бизнес закрыт' : 'сайт отвечает ошибкой (403/5xx), проверить нечего'}`);
+          continue;
+        }
+        // nothing provable to write about: the free writers then invent «no booking» anyway (04.11: 5 of 15 drafts), so no letter;
+        // the lead leaves the queue (the check has just re-screened it as weak)
+        if (r.problems.length === 0) {
+          skipped.push(`${l.name}: на сайте нет проверяемой проблемы, писать не о чем; убран из очереди`);
+          if (l.status === 'queued') leads.update(l.id, { status: 'new' });
           continue;
         }
         const offer = fixOffer(r.problems, lang === 'pl' ? 'pl' : 'us', l.niche, c.ctx.settings.get().outreach.fixPrices);
@@ -391,6 +429,7 @@ async function lettersBatch(c: Ctx, lang: 'en' | 'pl'): Promise<Recipe> {
     blocks.push(block);
     parts.push({ leadId: l.id, name: l.name, evidence: block });
   }
+  if (dms) skipped.push(`лидов для личных сообщений (Instagram/Facebook) пропущено: ${dms}, почтой их не отправить`);
   if (blocks.length === 0) {
     const why = state === 'limit' ? 'дневной лимит отправок исчерпан' : state === 'empty' ? 'в очереди нет подходящих лидов' : 'лиды не выбраны';
     const extra = skipped.length ? `\n\nПропущено:\n${skipped.map((x) => `- ${x}`).join('\n')}` : '';
@@ -770,6 +809,8 @@ export async function pickRecipe(slug: string, c: Ctx): Promise<Recipe | null> {
   if (slug === 'border') return draftBorderCheck(c, c.taskBrief) ?? leakScan(c);
   if (slug === 'llivel' && /Итог конвейера/.test(c.taskTitle)) return pipelineSummary(c, c.taskBrief);
   if (slug === 'llivel' && /^цель[:\s]/i.test(c.taskTitle.trim())) return goalPlan(c);
+  if (slug === 'letters' && PRACTICE.test(text)) return lettersBatch(c, 'en', true);
+  if (slug === 'letters-pl' && PRACTICE.test(text)) return lettersBatch(c, 'pl', true);
   if (slug === 'letters' && /письма\s+(?:тр\S*\s+)?(?:следующ\S*\s+)?лид|следующ\S* лид/.test(text)) return lettersBatch(c, 'en');
   if (slug === 'letters-pl' && /письма\s+(?:тр\S*\s+)?(?:следующ\S*\s+)?лид|следующ\S* лид/.test(text)) return lettersBatch(c, 'pl');
   if (slug === 'llivel' && /сводк/.test(text)) return morningSummary(c);

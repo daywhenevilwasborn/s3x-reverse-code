@@ -8,10 +8,12 @@ import { useQuery } from '@renderer/lib/use-query';
 import { defineUi } from '@renderer/module-types';
 import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
+import { leadsContract } from '@modules/leads/contract';
 import { todayContract } from './contract';
 
 const today = api(todayContract);
 const shell = api(shellContract);
+const leads = api(leadsContract);
 const go = (screen: string, params: Record<string, unknown> = {}) => useNav.getState().go(screen, params as never);
 
 function Row({ children, onClick, hint }: { children: React.ReactNode; onClick: () => void; hint?: React.ReactNode }) {
@@ -100,6 +102,33 @@ function TodayScreen() {
                 ))
               )}
             </Panel>
+
+            {d.secondChannel.length > 0 && (
+              <Panel title={z.second(d.secondChannel.length)}>
+                <div className="dim" style={{ marginBottom: 8 }}>{z.secondHint}</div>
+                {d.secondChannel.map((l) => {
+                  const meter = d.meters.find((m) => m.channel === l.channel);
+                  const left = meter ? Math.max(0, meter.limit - meter.sent) : 0;
+                  return (
+                    <div key={l.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--hair-color, #222)' }}>
+                      <div className="row row--wrap" style={{ justifyContent: 'space-between' }}>
+                        <span style={{ cursor: 'pointer' }} onClick={() => go('leads', { id: l.id })}>
+                          {l.name} <span className="dim">· {ru.enums.leadChannel[l.channel]}</span>
+                        </span>
+                        <span className="mono dim">{z.secondLeft(left)}</span>
+                      </div>
+                      <pre className="mono dim" style={{ whiteSpace: 'pre-wrap', margin: '6px 0', fontSize: 12 }}>{l.text}</pre>
+                      <div className="row" style={{ gap: 8 }}>
+                        {/* an e-mail second channel has no page to open: the address is in the lead */}
+                        {l.channel !== 'email' && <Button small onClick={() => void shell.openExternal({ url: l.contact }).catch((e: unknown) => notify(errorText(e), 'warn'))}>{z.secondOpen}</Button>}
+                        <Button small onClick={() => void shell.copyText({ text: l.text }).catch((e: unknown) => notify(errorText(e), 'warn'))}>{z.secondCopy}</Button>
+                        <Button small variant="primary" disabled={left === 0} onClick={() => void leads.secondSent({ id: l.id }).then(() => q.reload()).catch((e: unknown) => notify(errorText(e), 'warn'))}>{z.secondSent}</Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </Panel>
+            )}
 
             <Panel title={z.bids(d.silentBids.length)} actions={<Button small onClick={() => go('bids')}>{z.open}</Button>}>
               {d.silentBids.length === 0 ? (

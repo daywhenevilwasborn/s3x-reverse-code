@@ -1,0 +1,72 @@
+# Every push and pull request: typecheck + all tests on both database engines (Linux minutes are the cheap ones).
+# The installer is NOT built here on every merge: Windows minutes count double and the free 2000 a month would last
+# about six merges a day. The main computer builds and publishes it (npm run release:local, see AGENTS.md);
+# this Windows job is the spare, started by hand (Actions → ci → Run workflow).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [better-sqlite3, libsql]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx vitest run
+        env:
+          DESK_DB_DRIVER: ${{ matrix.driver }}
+
+  release:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # the version is the number of commits on main: every merge is a new, higher version
+      - run: node scripts/release/stamp-version.mjs
+      - run: npm run build
+      - run: npx electron-builder --win nsis --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: |
+            release/**/*.exe
+            release/**/latest.yml
+            release/**/*.blockmap
+          retention-days: 7
+      - name: publish the update
+        if: env.UPDATE_FEED_TOKEN != ''
+        env:
+          UPDATE_FEED_TOKEN: ${{ secrets.UPDATE_FEED_TOKEN }}
+          UPDATE_FEED_ACCOUNT: ${{ secrets.UPDATE_FEED_ACCOUNT }}
+          UPDATE_FEED_PROJECT: ${{ secrets.UPDATE_FEED_PROJECT }}
+          RELEASE_SIGNAL_URL: ${{ secrets.RELEASE_SIGNAL_URL }}
+          RELEASE_SIGNAL_TOKEN: ${{ secrets.RELEASE_SIGNAL_TOKEN }}
+        run: node scripts/release/publish.mjs

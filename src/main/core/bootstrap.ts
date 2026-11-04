@@ -13,7 +13,8 @@ import { EventBus } from './events';
 import type { Logger } from './logger';
 import { NotificationLog } from './notification-log';
 import { SecretStore, type Cipher } from './secrets';
-import { SettingsStore } from './settings-store';
+import { SettingsStore, type DeviceSettings } from './settings-store';
+import { SOLO, type Team } from './team';
 import { AppState } from './state';
 
 export interface BootOptions {
@@ -29,6 +30,10 @@ export interface BootOptions {
   modules: readonly MainModule[];
   /** Opens the read-only connection for assistant tools; defaults to a guarded view of `db`. */
   openReadDb?: () => ReadOnlyDb;
+  /** solo unless the computer was set up for the shared team */
+  team?: Team;
+  /** this computer's own settings file (shared mode) */
+  deviceSettings?: DeviceSettings;
   /** Called once before pending migrations change a database that already has data (a safety copy goes here). */
   beforeMigrate?: () => void;
 }
@@ -60,10 +65,11 @@ export function boot(options: BootOptions): Booted {
   const events = new EventBus();
   const state = new AppState(db);
   const activity = new ActivityLog(db, clock, events);
-  const settings = new SettingsStore(db, events, clock);
+  const settings = new SettingsStore(db, events, clock, options.deviceSettings ?? null);
   const ctx: AppContext = {
     db,
     readDb: options.openReadDb ? options.openReadDb() : readOnlyView(db),
+    team: options.team ?? SOLO,
     clock,
     paths: options.paths,
     state,

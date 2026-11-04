@@ -184,3 +184,46 @@ describe('lead finder', () => {
     await expect(app.client(finderContract).start({ cities: ['Nowhere, ZZ'], niches: ['tattoo'], perCell: 5 })).rejects.toThrow();
   });
 });
+
+describe('lead finder: whose contacts these are', () => {
+  it('ignores font-licence e-mails in styles and widget addresses, keeps structured data and the own Instagram/Facebook', async () => {
+    const page = `<html><head><style>@font-face{font-family:Raleway}
+/* Copyright (c) 2010, Matt McInerney (matt@pixelspread.example), Pablo Impallari (sky@gmail.com) */</style>
+<script type="application/ld+json">{"@type":"LocalBusiness","email":"orders@oldink.test"}</script>
+<script>var cfg={support:"help@widget.example"}</script></head>
+<body>Copyright 2019 <a href="mailto:tracy@booksy.com">Booksy</a>
+<a href="https://instagram.com/wix">wix</a> <a href="https://instagram.com/oldink_austin">ig</a>
+<a href="https://facebook.com/sharer/sharer.php?u=x">share</a> <a href="https://www.facebook.com/OldInkTattoo">fb</a></body></html>`;
+    app = createTestApp({ modules: ['leads', 'finder'] });
+    app.http.handler = (url) => (url.includes('overpass') ? Response.json({ elements: [OVERPASS.elements[0]] }) : new Response(page));
+    const finder = app.client(finderContract);
+    await finder.start({ cities: ['Austin, TX'], niches: ['tattoo'], perCell: 10 });
+    for (let i = 0; i < 100; i++) {
+      if ((await finder.jobs())[0]?.status === 'done') break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const [lead] = (await app.client(leadsContract).list({})).items;
+    expect(lead?.contact).toContain('orders@oldink.test');
+    expect(lead?.contact).toContain('instagram.com/oldink_austin');
+    expect(lead?.contact).toContain('facebook.com/OldInkTattoo');
+    expect(lead?.contact).not.toMatch(/impallari|pixelspread|booksy|widget\.example|instagram\.com\/wix\b/);
+  });
+});
+
+describe('finder keeps the US letter queue fed (2026-11-04)', () => {
+  it('searches the next city for booking niches when the queue is low, each pair once, never two jobs at a time', async () => {
+    app = createTestApp({ modules: ['leads', 'finder'] });
+    app.http.handler = (url) => (url.includes('overpass') ? Response.json({ elements: [] }) : new Response(''));
+    const { finderService } = await import('./main');
+    const svc = finderService(app.ctx);
+    const first = svc.autoFill();
+    expect(first).not.toBeNull();
+    expect(svc.autoFill()).toBeNull(); // one job at a time
+    for (let i = 0; i < 400 && svc.list()[0]?.status !== 'done'; i++) await new Promise((r) => setTimeout(r, 50));
+    const second = svc.autoFill();
+    expect(second).not.toBeNull();
+    expect(second!.id).not.toBe(first!.id); // the same city, the next three niches
+    const cells = (app.ctx.db.prepare('SELECT COUNT(*) AS n FROM finder_auto').get() as { n: number }).n;
+    expect(cells).toBe(6);
+  }, 30_000);
+});

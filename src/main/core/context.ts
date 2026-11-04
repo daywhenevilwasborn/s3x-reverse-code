@@ -1,3 +1,5 @@
+import type { UpdateStatus, ReleaseStatus } from '@shared/contracts/core';
+import type { Team } from './team';
 import type { ToastInput } from '@shared/toast';
 import type { AppInfo } from '@shared/types';
 import type { Db } from '../db/connection';
@@ -41,6 +43,22 @@ export interface Platform {
   relaunch(): void;
   /** Opens a page in a hidden browser window and measures it (absent in tests). */
   renderPage?(url: string): Promise<RenderedPage>;
+  /** The running shared mode and the updater (absent in tests and in development). */
+  teamRuntime?(): TeamRuntime;
+}
+
+/** What only the running app knows about the team: whether the shared database opened, and the updater. */
+export interface TeamRuntime {
+  shared: boolean;
+  problem: string | null;
+  required: string | null;
+  /** the team.json this process was started with */
+  started: Team;
+  update(): UpdateStatus;
+  checkUpdate(): void;
+  installUpdate(): void;
+  /** the builder of updates (main computer only) */
+  release?(): ReleaseStatus | null;
 }
 
 /** What a real browser saw when it opened a page: the drawn HTML and a few measurements. */
@@ -104,6 +122,8 @@ export interface AppPaths {
 export interface AppContext {
   readonly db: Db;
   readonly readDb: ReadOnlyDb;
+  /** how this computer takes part: solo, or main/member of the shared team (see core/team.ts) */
+  readonly team: Team;
   readonly clock: Clock;
   readonly paths: AppPaths;
   readonly state: AppState;

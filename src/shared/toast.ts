@@ -5,7 +5,7 @@ import type { NavTarget } from './types';
  * `S3X://SIGNAL · <kind>`), a title and a mono meta line.
  */
 export type ToastTone = 'new' | 'info' | 'neutral' | 'ok';
-export type ToastKind = 'signals' | 'followUps' | 'deadlines' | 'tasks' | 'system';
+export type ToastKind = 'signals' | 'followUps' | 'deadlines' | 'tasks' | 'system' | 'agents';
 
 export interface ToastInput {
   title: string;
@@ -23,8 +23,8 @@ export interface ToastSpec {
   meta: string;
 }
 
-const LABELS: Record<ToastKind, string> = { signals: 'signal', followUps: 'follow-up', deadlines: 'deadline', tasks: 'task', system: 'system' };
-const TONES: Record<ToastKind, ToastTone> = { signals: 'new', followUps: 'info', deadlines: 'info', tasks: 'neutral', system: 'neutral' };
+const LABELS: Record<ToastKind, string> = { signals: 'signal', followUps: 'follow-up', deadlines: 'deadline', tasks: 'task', system: 'system', agents: 'agent' };
+const TONES: Record<ToastKind, ToastTone> = { signals: 'new', followUps: 'info', deadlines: 'info', tasks: 'neutral', system: 'neutral', agents: 'ok' };
 
 /** Dot colours of the notification palette (also the toast window's CSS). */
 export const TOAST_DOT: Record<ToastTone, string> = { new: '#b0424a', info: '#9060cc', neutral: '#99a2ad', ok: '#5f9e88' };

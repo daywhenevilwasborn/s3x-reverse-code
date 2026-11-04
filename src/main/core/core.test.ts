@@ -10,6 +10,10 @@ import { implement, Router } from '../ipc/router';
 import { defineAction } from './actions';
 import { fakeCipher, SecretStore } from './secrets';
 import { EventBus } from './events';
+import { SettingsStore } from './settings-store';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { silentLogger } from './logger';
 
 describe('migrations', () => {
@@ -120,6 +124,28 @@ describe('settings store', () => {
     expect(settings.section('outreach').limits).toEqual({ facebook: 4, instagram: 3, email: 10, useme: 5, other: 5 });
     expect(() => settings.update('outreach', { limits: { email: -1 } })).toThrow(DeskError);
     expect(settings.section('outreach').limits.email).toBe(10);
+    app.close();
+  });
+
+  it('in the shared mode keeps each computer’s own settings in its file and shares the rest', () => {
+    const app = createTestApp({ modules: [] });
+    const { db } = app.ctx;
+    // the first computer had its own folder in the database before the team was set up
+    app.ctx.settings.update('reverse', { vaultPath: 'D:\\Vault', direction: 'x' });
+    app.ctx.settings.update('outreach', { limits: { email: 20 } });
+    const dir = mkdtempSync(join(tmpdir(), 'dev-'));
+    const clock = { now: () => new Date('2026-11-04T10:00:00Z') };
+    const first = new SettingsStore(db, new EventBus(), clock, { file: join(dir, 'first.json'), inherit: true });
+    const second = new SettingsStore(db, new EventBus(), clock, { file: join(dir, 'second.json'), inherit: false });
+    expect(first.section('reverse').vaultPath).toBe('D:\\Vault');
+    expect(second.section('reverse').vaultPath).toBe(''); // never someone else's folder
+    expect(second.section('outreach').limits.email).toBe(20); // shared
+    second.update('reverse', { vaultPath: 'C:\\Notes', siteHolders: ['S3X-000001'] });
+    first.invalidate();
+    expect(first.section('reverse').vaultPath).toBe('D:\\Vault');
+    expect(first.section('reverse').siteHolders).toEqual(['S3X-000001']); // the shared key travelled
+    const row = JSON.parse((db.prepare("SELECT value FROM settings WHERE key = 'reverse'").get() as { value: string }).value) as Record<string, unknown>;
+    expect(row['vaultPath']).toBeUndefined(); // own keys never land in the shared row
     app.close();
   });
 

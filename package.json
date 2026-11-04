@@ -19,10 +19,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "evals": "node evals/run.mjs",
+    "eval:sites": "node evals/site-check/run.mjs",
     "preview:web": "node scripts/preview.mjs",
     "build": "npm run typecheck && electron-vite build",
     "dist:win": "npm run build && electron-builder --win --x64",
-    "dist:dir": "npm run build && electron-builder --dir"
+    "dist:dir": "npm run build && electron-builder --dir",
+    "release:local": "node scripts/release/local.mjs"
   },
   "dependencies": {
     "@fontsource/cormorant-garamond": "^5.3.0",
@@ -31,8 +33,10 @@
     "@fontsource/reenie-beanie": "^5.3.0",
     "@fontsource/special-elite": "^5.3.0",
     "better-sqlite3": "^13.0.3",
+    "electron-updater": "6.8.11",
     "framer-motion": "^12.43.0",
     "imapflow": "2.4.2",
+    "libsql": "0.5.29",
     "nodemailer": "^10.3.1",
     "qrcode": "^1.5.4"
   },

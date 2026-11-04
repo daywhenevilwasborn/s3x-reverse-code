@@ -728,6 +728,25 @@ ${outcome}`;
     return (this.db.prepare(`${AGENT_SQL} ORDER BY a.sort, a.id`).all() as AgentRow[]).map(toAgent);
   }
 
+  /** Who runs this agent in the shared team ('' = the main computer). */
+  ownerOf(agentId: number): string {
+    const row = this.db.prepare('SELECT owner FROM agents WHERE id = ?').get(agentId) as { owner: string } | undefined;
+    return row?.owner ?? '';
+  }
+
+  setOwner(agentId: number, owner: string): void {
+    this.db.prepare('UPDATE agents SET owner = ? WHERE id = ?').run(owner.trim().toLowerCase(), agentId);
+  }
+
+  /**
+   * Takes a queued task for this computer. The update succeeds for one computer only, so in the shared team two
+   * Claude never start the same task; a computer may take back a task it claimed before (after a restart).
+   */
+  claim(taskId: number, by: string): boolean {
+    const r = this.db.prepare("UPDATE agent_tasks SET claimed_by = ? WHERE id = ? AND status = 'queued' AND (claimed_by = '' OR claimed_by = ?)").run(by, taskId, by);
+    return r.changes === 1;
+  }
+
   agent(id: number): AgentInfo {
     const row = this.db.prepare(`${AGENT_SQL} WHERE a.id = ?`).get(id) as AgentRow | undefined;
     if (!row) throw new DeskError('NOT_FOUND', `agent #${id} not found`);

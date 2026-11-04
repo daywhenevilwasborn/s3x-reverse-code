@@ -6,6 +6,7 @@ import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { bidsService } from '@modules/bids/main';
 import { gigsService } from '@modules/gigs/main';
+import { offerLine, secondChannelMessage } from '@modules/agents/autoreply';
 import { leadsService } from '@modules/leads/main';
 import { todayContract, type TodayData } from './contract';
 
@@ -24,6 +25,7 @@ export function buildToday(ctx: AppContext): TodayData {
     followUpsOn: ctx.settings.section('outreach').followUpOffsets.length > 0,
     screening: { strong: 0, checkAlive: 0, pending: 0, nosite: 0, top: [] },
     replies: [],
+    secondChannel: [],
     silentBids: [],
     gigs: { fresh: 0, top: [] },
     tasks: [],
@@ -54,6 +56,26 @@ export function buildToday(ctx: AppContext): TodayData {
       .prepare("SELECT id, name, status, last_contact_on FROM leads WHERE status IN ('replied', 'call') ORDER BY updated_at DESC LIMIT 20")
       .all() as { id: number; name: string; status: LeadStatus; last_contact_on: DayKey | null }[];
     data.replies = replies.map((r) => ({ id: r.id, name: r.name, status: r.status, lastContactOn: r.last_contact_on }));
+    const cols = (db.prepare('PRAGMA table_info(leads)').all() as { name: string }[]).map((c) => c.name);
+    if (cols.includes('alt_channel')) {
+      const outbox = hasTable(db, 'agent_outbox');
+      const rows = db
+        .prepare(
+          `SELECT l.id, l.name, l.language, l.alt_channel AS channel, l.alt_contact AS contact, l.last_contact_on AS sentOn,
+             ${outbox ? 'o.subject, o.body' : "'' AS subject, '' AS body"}
+           FROM leads l ${outbox ? "LEFT JOIN agent_outbox o ON o.lead_id = l.id AND o.status = 'sent'" : ''}
+           WHERE l.alt_channel != '' AND l.alt_sent_at IS NULL AND l.do_not_contact = 0 AND l.status NOT IN ('replied', 'call', 'won', 'lost')
+           ORDER BY l.auto_reply_at, l.id LIMIT 10`,
+        )
+        .all() as { id: number; name: string; language: 'en' | 'pl' | 'ru'; channel: 'facebook' | 'instagram' | 'email'; contact: string; sentOn: string | null; subject: string | null; body: string | null }[];
+      data.secondChannel = rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        channel: r.channel,
+        contact: r.contact,
+        text: secondChannelMessage({ language: r.language, name: r.name, channel: r.channel, offer: offerLine(r.subject ?? '', r.body ?? ''), sentOn: r.sentOn }),
+      }));
+    }
   }
 
   if (hasTable(db, 'bids')) {

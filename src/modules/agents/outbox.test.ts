@@ -163,6 +163,52 @@ describe('warm-up of the mailbox (2026-11-03)', () => {
   });
 });
 
+describe('skipped-leads list in a draft (2026-11-04)', () => {
+  it('cuts «Пропущено без письма» out of the letter and keeps the footer', () => {
+    const body = tidyBody(`Hi, I'm Lulu. Would that help?
+
+Пропущено без письма:
+- лидов для личных сообщений (Instagram/Facebook) пропущено: 1, почтой их не отправить
+
+${FOOTER}`);
+    expect(body).not.toContain('Пропущено');
+    expect(body).toContain('Would that help?');
+    expect(body).toContain('Przykładowa 1');
+  });
+});
+
+describe('practice run of the letter writer (2026-11-04)', () => {
+  it('holds a practice draft even when clean and does not count it against the mailbox day', async () => {
+    const { api, svc, lead } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    const letters = (await api.overview()).find((a) => a.slug === 'letters')!;
+    const task = await api.taskCreate({ agentId: letters.id, title: 'Учебные письма США', brief: '' });
+    expect(svc.draftRoom('us').room).toBe(5);
+    expect(svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false)).toBe(1);
+    const [row] = svc.items();
+    expect(row!.status).toBe('held');
+    expect(row!.issues[0]).toContain('[учебный]');
+    expect(svc.draftRoom('us').room).toBe(5);
+    svc.release(row!.id);
+    expect(svc.draftRoom('us').room).toBe(4);
+  });
+});
+
+describe('brake on bounces (2026-11-04)', () => {
+  it('halves the day for a spam-filter bounce, but not for one from an address that was never the business', async () => {
+    const { api, svc, lead } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    const db = app.ctx.db;
+    db.prepare("INSERT INTO agent_outbox (region, lead_id, to_addr, subject, body, status, issues, error, created_at, sent_at) VALUES ('us', ?, 'x@example.com', 's', 'b', 'sent', '', '', ?, ?)").run(lead.id, IN_WINDOW, IN_WINDOW);
+    const cap = () => svc.draftRoom('us').cap;
+    expect(cap()).toBe(5);
+    db.prepare("INSERT INTO activity (at, module, kind, params, ref_id) VALUES (?, 'leads', 'lead.bounced', ?, ?)").run(IN_WINDOW, JSON.stringify({ name: 'Cafe One', reason: 'spam_filter' }), lead.id);
+    expect(cap()).toBe(3);
+    db.prepare("UPDATE activity SET params = ? WHERE kind = 'lead.bounced'").run(JSON.stringify({ name: 'Cafe One', reason: 'spam_filter', misaddressed: true }));
+    expect(cap()).toBe(5);
+  });
+});
+
 describe('pre-review flags', () => {
   it('asks to look at Maps for a parked site and at the site for «no booking»', async () => {
     const { reviewFlags } = await import('./outbox');

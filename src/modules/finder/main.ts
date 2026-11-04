@@ -27,4 +27,24 @@ export default defineModule({
       }),
     ];
   },
+
+  /** Every 20 minutes: if the US letter queue runs low, the finder looks for new places by itself (see autoFill). */
+  start: (ctx) => {
+    const tick = () => {
+      try {
+        finderService(ctx).autoFill();
+      } catch (error) {
+        ctx.log.warn('finder auto-fill failed', error);
+      }
+    };
+    timers.add(setTimeout(tick, 3 * 60_000));
+    timers.add(setInterval(tick, 20 * 60_000));
+  },
+
+  stop: () => {
+    for (const t of timers) clearTimeout(t);
+    timers.clear();
+  },
 });
+
+const timers = new Set<ReturnType<typeof setTimeout>>();

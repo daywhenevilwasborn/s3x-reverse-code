@@ -1,4 +1,5 @@
-import { activityContract, actionsContract, appContract, shellContract, windowContract } from '@shared/contracts/core';
+import { activityContract, actionsContract, appContract, shellContract, teamContract, windowContract, type TeamStateDto, type UpdateStatus } from '@shared/contracts/core';
+import { join } from 'node:path';
 import { DeskError } from '@shared/ipc';
 import { isHttpUrl } from '@shared/text';
 import type { SearchHit } from '@shared/types';
@@ -6,6 +7,7 @@ import { migrationsFromFiles } from '../db/migrate';
 import { implement } from '../ipc/router';
 import { defineModule } from '../module-types';
 import type { AppContext } from './context';
+import { latestRelease, readTeam, TEAM_TOKEN_SECRET, writeTeam } from './team';
 
 const migrations = migrationsFromFiles(
   import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }),
@@ -46,6 +48,18 @@ export const coreModule = defineModule({
       modules: () => ctx.modules.filter((m) => m.id !== 'core').map((m) => m.id),
       search: ({ q, limit }) => globalSearch(ctx, q, limit),
     }),
+    implement(teamContract, {
+      state: () => teamState(ctx),
+      save: (input) => {
+        if (input.mode === 'shared' && input.url && !/^libsql:\/\/[a-z0-9.-]+$/i.test(input.url)) throw new DeskError('VALIDATION', 'адрес общей базы вида libsql://имя.turso.io');
+        if (input.mode === 'shared' && !input.member) throw new DeskError('VALIDATION', 'нужно короткое имя этого человека (латиницей)');
+        writeTeam(join(ctx.paths.dataDir, 'team.json'), input);
+        return teamState(ctx);
+      },
+      checkUpdate: () => ctx.platform.teamRuntime?.().checkUpdate(),
+      installUpdate: () => ctx.platform.teamRuntime?.().installUpdate(),
+      restart: () => ctx.platform.relaunch(),
+    }),
     implement(windowContract, {
       minimize: () => ctx.platform.windowControl('minimize'),
       toggleMaximize: () => {
@@ -77,3 +91,40 @@ export const coreModule = defineModule({
     }),
   ],
 });
+
+const OFF: UpdateStatus = { status: 'off', version: null, percent: 0, error: null, checkedAt: null };
+
+/** The team screen: team.json, whether the token is set, who is online, the newest release and the updater. */
+function teamState(ctx: AppContext): TeamStateDto {
+  const saved = readTeam(join(ctx.paths.dataDir, 'team.json'));
+  const rt = ctx.platform.teamRuntime?.();
+  let presence: TeamStateDto['presence'] = [];
+  let latest: TeamStateDto['latest'] = null;
+  try {
+    const now = ctx.clock.now().getTime();
+    presence = (ctx.db.prepare('SELECT member, role, version, seen_at FROM team_presence ORDER BY member').all() as { member: string; role: string; version: string; seen_at: string }[]).map((r) => ({
+      member: r.member,
+      role: r.role,
+      version: r.version,
+      seenAt: r.seen_at,
+      online: now - Date.parse(r.seen_at) < 90_000,
+    }));
+    latest = latestRelease(ctx.db);
+  } catch {
+    // the tables come with the shared mode; an old database has none yet
+  }
+  const started = rt?.started ?? ctx.team;
+  return {
+    ...saved,
+    tokenSet: ctx.secrets.status()[TEAM_TOKEN_SECRET] === true,
+    shared: rt?.shared ?? false,
+    problem: rt?.problem ?? null,
+    version: ctx.platform.appInfo().version,
+    required: rt?.required ?? null,
+    presence,
+    latest,
+    update: rt?.update() ?? OFF,
+    restartNeeded: JSON.stringify(started) !== JSON.stringify(saved),
+    release: rt?.release?.() ?? null,
+  };
+}

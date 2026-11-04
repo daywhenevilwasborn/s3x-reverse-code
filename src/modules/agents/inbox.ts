@@ -6,10 +6,11 @@
 import { ImapFlow } from 'imapflow';
 import type { AppContext } from '@main/core/context';
 import { leadsService } from '../leads/main';
+import { contactsIn, isAutoReply, pickSecond } from './autoreply';
 import type { Region } from './outbox-types';
 import type { AgentsService } from './service';
 
-export type InboxKind = 'bounce' | 'optout' | 'reply' | 'ignore';
+export type InboxKind = 'bounce' | 'optout' | 'autoreply' | 'reply' | 'ignore';
 
 const EMAIL = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/;
 
@@ -31,10 +32,11 @@ export function ownText(raw: string): string {
 }
 
 /** What kind of message it is, from the sender, the subject and the reader's own words. */
-export function classify(msg: { from: string; subject: string; text: string }): InboxKind {
+export function classify(msg: { from: string; subject: string; text: string; raw?: string }): InboxKind {
   const from = msg.from.toLowerCase();
   if (/mailer-daemon|postmaster|mail delivery/.test(from) || /undeliver|delivery status notification|returned mail|delivery failure|niedostarcz/i.test(msg.subject)) return 'bounce';
-  if (/^(?:auto(?:matic)?[ -]?reply|out of (?:the )?office|automatyczna odpowied)/i.test(msg.subject)) return 'ignore';
+  // an auto-reply is not an answer, but it is not nothing: the lead keeps the other channel it names (autoreply.ts)
+  if (isAutoReply(msg)) return 'autoreply';
   const own = msg.text.trim().split(/\n/).slice(0, 3).join(' ').trim();
   if (/^(?:no\b|nope\b|nie\b|stop\b|unsubscribe\b|remove me\b|not interested\b|no thanks?\b|nie,? dzi[eę]kuj|nie jeste[sś]my zainteresowan|please (?:remove|stop))/i.test(own)) return 'optout';
   return 'reply';
@@ -124,7 +126,7 @@ export class InboxService {
   async handle(region: Region, m: { from: string; subject: string; raw: string }): Promise<boolean> {
     const leads = leadsService(this.ctx);
     const text = ownText(m.raw);
-    const kind = classify({ from: m.from, subject: m.subject, text });
+    const kind = classify({ from: m.from, subject: m.subject, text, raw: m.raw });
     if (kind === 'ignore') return false;
     if (kind === 'bounce') {
       try {
@@ -143,6 +145,19 @@ export class InboxService {
     if (!row) return false;
     const lead = leads.get(row.id);
     const snippet = text.replace(/\s+/g, ' ').slice(0, 220);
+    if (kind === 'autoreply') {
+      // a real answer that came before stays the real answer
+      if (lead.status === 'replied' || lead.status === 'call' || lead.status === 'won' || lead.autoReplyAt) return false;
+      const found = contactsIn(text, { emails: [addr] });
+      const second = pickSecond(found);
+      const phones = found.filter((f) => f.channel === 'phone').map((f) => f.value);
+      const links = found.filter((f) => f.channel !== 'phone').map((f) => f.value);
+      const r = leads.autoReply(lead.id, { snippet: text, links, second: second && second.channel !== 'phone' ? { channel: second.channel, value: second.value } : null, phones });
+      const where = r.second ? `, есть второй канал: ${r.second}` : r.duplicateOf ? `, их ${second?.channel} уже есть лидом #${r.duplicateOf}` : ', другого канала в нём нет';
+      if (r.second) this.ctx.notifier.show({ title: `Автоответ: ${lead.name}`, body: `Письмо не прочитали. Можно написать в ${r.second}: текст на экране «Сегодня»`, kind: 'signals', tone: 'new' });
+      this.note(`автоответ от лида ${lead.name}${where}`);
+      return true;
+    }
     if (kind === 'optout') {
       if (!lead.doNotContact) leads.optOut(lead.id);
       this.note(`отписка: ${lead.name} ответил «${snippet.slice(0, 60)}», больше не пишем`);

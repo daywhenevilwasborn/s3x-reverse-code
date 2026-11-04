@@ -17,14 +17,15 @@ asarUnpack:
   - '**/*.node'
 # better-sqlite3 ships Node-API prebuilds that load in Electron as-is: never rebuild from source.
 npmRebuild: false
-# No auto-update, no telemetry, nothing is published anywhere.
-publish: null
+# Updates: electron-updater reads latest.yml from the team's update feed (an R2 bucket). The address is set in the app
+# (Settings → Обновления) and written into the build by scripts/release; electron-builder itself publishes nothing.
+publish:
+  provider: generic
+  url: https://updates.invalid/s3x-reverse
 win:
   icon: resources/icon.ico
   target:
     - target: nsis
-      arch: [x64]
-    - target: portable
       arch: [x64]
 nsis:
   oneClick: false

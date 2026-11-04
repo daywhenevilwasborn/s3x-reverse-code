@@ -119,6 +119,8 @@ export function inWindow(region: Region, now: Date): boolean {
 export function tidyBody(text: string): string {
   return text
     .replace(/(Lulu, madetobetouched) \/ (https:\/\/madetobetouched\.pages\.dev) \/ (ul\. Przykładowa 1, 00-001 Wrocław, Poland) \/ (If you'd rather not hear from me, reply "no" and I won't write again\.)/g, '$1\n$2\n$3\n\n$4')
+    // the recipe's own list of skipped leads («Пропущено без письма:») can land between the text and the footer (04.11)
+    .replace(/\n\s*Пропущено(?: без письма)?:[\s\S]*?(?=\n\s*Lulu, madetobetouched|$)/, '')
     // a writer's report after the letter («---», «**Что сделано:**») is not part of it
     .replace(/\n\s*(?:-{3,}|\*{3,}|_{3,})[\s\S]*$/, '')
     .replace(/\n\s*\*\*(?:Итог|Сделано|Что сделано|Осталось|Что осталось|Ждёт решения)[\s\S]*$/, '')
@@ -219,6 +221,9 @@ interface OutboxRow {
   sent_at: string | null;
 }
 
+/** The issue line of a practice draft: held for review, not counted against the mailbox's day. */
+export const PRACTICE_MARK = '[учебный] черновик тренировки: сам не уйдёт, только после проверки';
+
 export class OutboxService {
   constructor(
     private readonly ctx: AppContext,
@@ -282,7 +287,9 @@ export class OutboxService {
     // brake: bounces of OUR letters (sent by this mailbox) — more than 5% in a week, or any spam-filter bounce in two days, halves the day
     const since = (d: number): string => new Date(now - d * 86_400_000).toISOString();
     const sent7 = (this.db.prepare("SELECT COUNT(*) AS n FROM agent_outbox WHERE region = ? AND status = 'sent' AND sent_at > ?").get(region, since(7)) as { n: number }).n;
-    const ours = "ref_id IN (SELECT lead_id FROM agent_outbox WHERE region = ? AND status = 'sent')";
+    // a bounce from an address that was never the business's own (a font author's mail scraped from the site's CSS, 04.11)
+    // says nothing about how mailboxes treat us: the reviewer marks it misaddressed and the brake ignores it
+    const ours = "ref_id IN (SELECT lead_id FROM agent_outbox WHERE region = ? AND status = 'sent') AND params NOT LIKE '%\"misaddressed\":true%'";
     const bounced7 = (this.db.prepare(`SELECT COUNT(*) AS n FROM activity WHERE kind = 'lead.bounced' AND at > ? AND ${ours}`).get(since(7), region) as { n: number }).n;
     const spam2 = (this.db.prepare(`SELECT COUNT(*) AS n FROM activity WHERE kind = 'lead.bounced' AND at > ? AND params LIKE '%spam_filter%' AND ${ours}`).get(since(2), region) as { n: number }).n;
     if (spam2 > 0 || (sent7 >= 10 && bounced7 / sent7 > 0.05)) base = Math.max(2, Math.floor(base / 2));
@@ -295,7 +302,7 @@ export class OutboxService {
    */
   draftRoom(region: Region): { room: number; cap: number; open: number; reason: string } {
     const r = this.row(region);
-    const open = (this.db.prepare("SELECT COUNT(*) AS n FROM agent_outbox WHERE region = ? AND status IN ('ready', 'held')").get(region) as { n: number }).n;
+    const open = (this.db.prepare(`SELECT COUNT(*) AS n FROM agent_outbox WHERE region = ? AND status IN ('ready', 'held') AND issues NOT LIKE '%${PRACTICE_MARK}%'`).get(region) as { n: number }).n;
     if (!r.enabled || !r.verified_at) return { room: 0, cap: 0, open, reason: 'ящик для этого региона не подключён или не проверен' };
     const cap = this.capToday(region, r.per_day);
     const room = Math.max(0, cap - open);
@@ -419,6 +426,12 @@ export class OutboxService {
   /** The finished drafts of a letter writer's task go into the queue (e-mail only; the rest stay as text for hand work). */
   ingest(taskId: number, region: Region, text: string, brandHit: (t: string) => boolean): number {
     const leads = leadsService(this.ctx);
+    let practice = false;
+    try {
+      practice = /учебн|тренировк/i.test(this.svc.task(taskId).title);
+    } catch {
+      // the task is gone: an ordinary draft
+    }
     let added = 0;
     for (const block of splitDrafts(text)) {
       const d = parseDraft(block);
@@ -447,6 +460,8 @@ export class OutboxService {
       const existing = this.db.prepare('SELECT id, status FROM agent_outbox WHERE lead_id = ?').get(lead.id) as { id: number; status: string } | undefined;
       if (existing && (existing.status === 'sent' || existing.status === 'skipped')) continue;
       // a draft waits for the owner's eyes unless the writer has earned trust (⟡03 FLOW and the owner keeps approving)
+      // a practice draft never goes out by itself, even from a trusted writer: the reviewer releases it or rejects it
+      if (practice) issues.unshift(PRACTICE_MARK);
       const status = !issues.length && this.trusted(region) ? 'ready' : 'held';
       if (existing) {
         this.db.prepare('UPDATE agent_outbox SET region = ?, task_id = ?, to_addr = ?, subject = ?, body = ?, status = ?, issues = ?, error = ?, created_at = ? WHERE id = ?').run(region, taskId, to, d.subject, d.body, status, issues.join('\n'), '', this.now(), existing.id);

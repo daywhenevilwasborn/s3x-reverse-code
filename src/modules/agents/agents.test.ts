@@ -583,7 +583,7 @@ describe('agents module', () => {
     const t3 = await api.taskCreate({ agentId: hunter.id, title: 'Передать не туда', brief: '' });
     const done = await api.run({ id: t3.id });
     expect(done.log).toContain('no hand-off lane');
-  });
+  }, 20_000); // several timed steps: on a busy computer (the local release build) 5 s is not enough
 
   it('audits the office against its own database without a model', async () => {
     app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents'] });

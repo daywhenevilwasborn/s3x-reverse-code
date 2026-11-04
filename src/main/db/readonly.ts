@@ -13,10 +13,26 @@ export interface ReadOnlyDb {
   get<T>(sql: string, params?: SqlParams): T | undefined;
 }
 
+/**
+ * better-sqlite3 asks SQLite itself (`sqlite3_stmt_readonly`); libsql does not expose that flag, so for it the
+ * statement must be one SELECT (or WITH … SELECT) with no writing keyword anywhere and nothing after it.
+ */
+function isReadOnly(statement: { readonly?: boolean }, sql: string): boolean {
+  if (typeof statement.readonly === 'boolean') return statement.readonly;
+  const text = sql
+    .replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/'(?:[^']|'')*'/g, "''")
+    .trim()
+    .replace(/;\s*$/, '');
+  if (text.includes(';')) return false;
+  if (!/^(select|with)\b/i.test(text)) return false;
+  return !/\b(insert|update|delete|replace|create|drop|alter|attach|detach|pragma|vacuum|reindex|analyze)\b/i.test(text);
+}
+
 export function readOnlyView(db: Db): ReadOnlyDb {
   const prepare = (sql: string) => {
     const statement = db.prepare(sql);
-    if (!statement.reader || !statement.readonly) {
+    if (!statement.reader || !isReadOnly(statement, sql)) {
       throw new DeskError('FORBIDDEN', 'only read-only statements are allowed here');
     }
     return statement;

@@ -1,8 +1,9 @@
 import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
+import { instagramHandle, pickSocial } from '@shared/social';
 import type { AppContext } from '@main/core/context';
 import type { LeadCreate } from '../leads/contract';
-import { cityBox, countryOf, findCity, NICHES, STATES, type Country, type FinderNiche } from './catalog';
+import { cityBox, cityKey, countryOf, findCity, NICHES, STATES, type Country, type FinderNiche } from './catalog';
 import type { FinderJob, FinderStart } from './contract';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'events'>;
@@ -19,11 +20,17 @@ const PAUSE_MS = 2_000;
 const SEARCH_CAP = 25;
 const SEARCH_PAUSE_MS = process.env['VITEST'] ? 0 : 2_500;
 const SEARCH_OFF_MS = 30 * 60_000;
+/** below this many strong US e-mail leads in the queue, the finder searches on its own (10 letters a day = 3 days) */
+export const AUTO_FLOOR = 30;
+/** where a missing online booking or ordering is the reason to write, best first */
+/** big local markets first (the catalog is ordered like the tile map, Alaska first) */
+const AUTO_STATES = ['TX', 'CA', 'FL', 'NY', 'IL', 'GA', 'AZ', 'CO', 'WA', 'NC', 'TN', 'OR', 'MN', 'MA', 'PA', 'OH', 'MI', 'NV', 'UT', 'MO', 'VA', 'NJ', 'MD', 'WI'];
+export const AUTO_NICHES = ['barber', 'salon', 'beauty', 'yoga', 'grooming', 'tattoo', 'physio', 'dentist', 'bakery', 'florist'];
 const NO_SITE = 'нет сайта в данных карты, по домену почты и в поиске (проверить вручную)';
 const NO_SITE_MAIL = 'нет сайта в данных карты и по домену почты (проверить вручную)';
 
 const CHAINS =
-  /\b(starbucks|dunkin|supercuts|great clips|sport clips|aspen dental|pearle|jiffy|midas|monro|firestone|petco|petsmart|panera|tim hortons|peet|caribou|jersey mike|subway|mcdonald|chick-fil|crumbl|nothing bundt|club pilates|orangetheory|planet fitness|anytime|lifetime|ymca|pure barre|yoga ?works|y7|corepower|f45|barry|solidcore|massage envy|european wax|drybar|regis|fantastic sams|smile direct|western union|coldwell|re\/max|remax|keller williams|century 21|compass|redfin|exp realty|berkshire hathaway|howard hanna|allstate|state farm|farmers insurance)\b/i;
+  /\b(starbucks|dunkin|supercuts|great clips|sport clips|aspen dental|pearle|jiffy|midas|monro|firestone|petco|petsmart|panera|tim hortons|peet|caribou|jersey mike|subway|mcdonald|chick-fil|crumbl|nothing bundt|club pilates|orangetheory|planet fitness|anytime|lifetime|ymca|pure barre|yoga ?works|y7|corepower|f45|barry|solidcore|massage envy|european wax|drybar|regis|fantastic sams|smile direct|western union|coldwell|re\/max|remax|keller williams|century 21|compass|redfin|exp realty|berkshire hathaway|howard hanna|allstate|state farm|farmers insurance|yoga ?six|barre3|phenix salon|sola salon|salons by js|my salon suite|stretchlab|cyclebar|rumble boxing|hand & stone|elements massage|the joint chiropractic|heartland dental|western dental|great harvest|einstein bros|bruegger|insomnia cookies|edible arrangements|kumon|waxing the city|hello sugar|amazing lash)\b/i;
 
 /** Polish chains and big networks: not a pitch for a small studio */
 const CHAINS_PL =
@@ -45,7 +52,7 @@ const BUILDERS: [string, RegExp][] = [
 ];
 const BOOKING =
   /versum|noona|znanylekarz|docplanner|bookero|reservio|planfi|ubook|booksy|squareup\.com|square\.site|getporter|vagaro|acuity|calendly|fresha|mindbody|glossgenius|opentable|resy\.com|toasttab|tock|zenoti|schedulicity|simplybook|setmore|appointy|jane\.app|zocdoc|mangomint|boulevard|clover\.com|order\.online/i;
-const JUNK_MAIL = /(mystore|company\.com|yourdomain|domain\.com|youremail|sentry|wixpress|example|domain|email@|your@|name@|user@|@2x|\.png|\.jpg|\.webp|\.svg|godaddy|squarespace|wix\.com|schema\.org|cloudflare)/i;
+const JUNK_MAIL = /(mystore|company\.com|yourdomain|domain\.com|youremail|sentry|wixpress|example|domain|email@|your@|name@|user@|@2x|\.png|\.jpg|\.webp|\.svg|godaddy|squarespace|wix\.com|schema\.org|cloudflare|booksy\.com|fonts?\b|latofonts|pixelspread)/i;
 const FREE_MAIL = ['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'aol.com', 'proton.me', 'protonmail.com', 'me.com', 'comcast.net', 'live.com', 'msn.com', 'att.net', 'sbcglobal.net', 'verizon.net'];
 /** pages that mean "there is no real site here": parked, expired, hosting placeholder, builder error */
 const DEAD_PAGE =
@@ -126,6 +133,10 @@ interface Place {
   phone: string;
   email: string;
   instagram: string;
+  /** Facebook page name from the business's own site (facebook.com/<this>) */
+  facebook?: string;
+  /** social links on the site that do not look like this business: kept in the notes to check, never a contact */
+  unsure?: string[];
   address: string;
   /** the website was not in the map data: it is a guess from the e-mail domain */
   guessed?: boolean;
@@ -141,6 +152,8 @@ interface Signals {
   booking: boolean;
   emails: string[];
   instagram: string;
+  facebook: string;
+  unsure: string[];
   bytes: number;
   /** the page is a parked / expired / placeholder page, not a real site */
   dead: boolean;
@@ -197,7 +210,7 @@ async function readPage(http: Deps['http'], url: string): Promise<{ html: string
 }
 
 /** Reads a public homepage (first ~600 KB) and notes what a web designer would care about. */
-async function analyze(http: Deps['http'], url: string): Promise<Signals> {
+async function analyze(http: Deps['http'], url: string, name = ''): Promise<Signals> {
   let certBroken = false;
   let page: { html: string; final: string } | null;
   try {
@@ -209,7 +222,7 @@ async function analyze(http: Deps['http'], url: string): Promise<Signals> {
     page = await readPage(http, url.replace(/^https:/, 'http:')).catch(() => null);
   }
   if (!page) {
-    return { https: false, viewport: true, builder: 'custom/unknown', copyrightYear: null, booking: false, emails: [], instagram: '', bytes: 0, dead: false, certBroken: true, unreadable: true, legacy: false, invites: false };
+    return { https: false, viewport: true, builder: 'custom/unknown', copyrightYear: null, booking: false, emails: [], instagram: '', facebook: '', unsure: [], bytes: 0, dead: false, certBroken: true, unreadable: true, legacy: false, invites: false };
   }
   const { html, final } = page;
   // the plain address redirected to a working secure one: the problem is only the other spelling, not worth a pitch
@@ -217,14 +230,25 @@ async function analyze(http: Deps['http'], url: string): Promise<Signals> {
   const low = html.toLowerCase();
   const builder = BUILDERS.find(([, re]) => re.test(html))?.[0] ?? 'custom/unknown';
   const years = [...html.matchAll(/(?:©|&copy;|copyright)[^0-9<]{0,30}((?:19|20)\d{2})/gi)].map((m) => Number(m[1]));
-  const text = decode(html.replace(/<[^>]+>/g, ' '));
-  const candidates = [...[...html.matchAll(/mailto:([^"'?>\s]+)/gi)].map((m) => m[1]!), ...(text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) ?? [])];
+  // what a visitor can read: styles, scripts and comments go first. Site builders inline web fonts whose licence
+  // comment names the font authors with their e-mails (impallari@…, team@juniperhouse.com): those are never the business
+  const visible = html
+    .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
+    // structured data (ld+json) stays: it often holds the business's real address
+    .replace(/<script\b(?![^>]*ld\+json)[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ');
+  const text = decode(visible.replace(/<[^>]+>/g, ' '));
+  const candidates = [...[...visible.matchAll(/mailto:([^"'?>\s]+)/gi)].map((m) => m[1]!), ...(text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) ?? [])];
   const emails: string[] = [];
   for (const raw of candidates) {
     const m = raw.trim().toLowerCase().replace(/[.,;]+$/, '');
     if (/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(m) && !/\d+\.\d+\.\d+@|@\d/.test(m) && !JUNK_MAIL.test(m) && !emails.includes(m)) emails.push(m);
   }
-  const ig = [...html.matchAll(/instagram\.com\/([A-Za-z0-9_.]{2,30})/g)].map((m) => m[1]!).filter((h) => !['p', 'explore', 'reel', 'accounts', 'about', 'tv', 'stories'].includes(h.toLowerCase()));
+  // the account that looks like this business, not the first link on the page (builder, designer, widget): see social.ts
+  const who = { name, domain: final };
+  const ig = pickSocial(html, 'instagram', who);
+  const fb = pickSocial(html, 'facebook', who);
   const viewport = low.includes('name="viewport"') || low.includes("name='viewport'");
   return {
     https: final.startsWith('https://'),
@@ -233,7 +257,9 @@ async function analyze(http: Deps['http'], url: string): Promise<Signals> {
     copyrightYear: years.length ? Math.max(...years) : null,
     booking: BOOKING.test(html),
     emails: emails.filter((m) => ownMail(m, final)).slice(0, 3),
-    instagram: ig[0] ?? '',
+    instagram: ig.handle,
+    facebook: fb.handle,
+    unsure: [...ig.unsure.map((h) => `instagram.com/${h}`), ...fb.unsure.map((h) => `facebook.com/${h}`)],
     bytes: html.length,
     // parked, expired and placeholder pages are small; a big page that merely mentions "domain for sale" (a widget, an artwork) is a real site
     dead: html.length < 60_000 && DEAD_PAGE.test(html),
@@ -326,6 +352,39 @@ export class FinderService {
     this.changed();
     void this.pump();
     return this.list().find((j) => j.id === job.id)!;
+  }
+
+  /**
+   * Keeps the US letter queue fed: when fewer than AUTO_FLOOR strong e-mail leads wait, searches the next city for niches
+   * where people book or order online (the letters' best reason), each (city, niche) once. Nothing is sent; the new leads
+   * go through the usual site check before any letter. Returns the started job, or null when nothing was needed.
+   */
+  autoFill(): FinderJob | null {
+    if (this.jobs.some((j) => j.status === 'queued' || j.status === 'running')) return null;
+    const waiting = (this.deps.db
+      .prepare("SELECT COUNT(*) AS n FROM leads WHERE status = 'queued' AND channel = 'email' AND language = 'en' AND do_not_contact = 0 AND screen_state = 'strong'")
+      .get() as { n: number }).n;
+    if (waiting >= AUTO_FLOOR) return null;
+    const done = new Set((this.deps.db.prepare('SELECT cell FROM finder_auto').all() as { cell: string }[]).map((r) => r.cell));
+    const known = this.deps.db.prepare('SELECT COUNT(*) AS n FROM leads WHERE city = ? AND (niche = ? OR niche = ?)');
+    const rank = (code: string) => { const i = AUTO_STATES.indexOf(code); return i < 0 ? AUTO_STATES.length : i; };
+    const states = STATES.filter((st) => countryOf(st) === 'US').sort((a, b) => rank(a.code) - rank(b.code));
+    for (const state of states) {
+      for (const city of state.cities) {
+        const key = cityKey(city, state);
+        const niches = AUTO_NICHES.filter((id) => {
+          const n = NICHES.find((x) => x.id === id)!;
+          return !done.has(`${key}|${id}`) && (known.get(key, n.id, n.lead) as { n: number }).n === 0;
+        }).slice(0, 3);
+        if (niches.length === 0) continue;
+        const at = nowIso(this.deps.clock);
+        const mark = this.deps.db.prepare('INSERT OR IGNORE INTO finder_auto (cell, at) VALUES (?, ?)');
+        for (const id of niches) mark.run(`${key}|${id}`, at);
+        this.deps.log.info(`finder: ${waiting} strong US leads wait, searching ${key} for ${niches.join(', ')}`);
+        return this.start({ cities: [key], niches, perCell: 10 });
+      }
+    }
+    return null;
   }
 
   cancel(id: number): void {
@@ -466,7 +525,8 @@ export class FinderService {
         website,
         phone: tag(t, 'phone', 'contact:phone'),
         email: tag(t, 'email', 'contact:email'),
-        instagram: tag(t, 'contact:instagram', 'instagram').replace('https://www.instagram.com/', '').replace(/^\/+|\/+$/g, '').replace(/^@/, ''),
+        // any spelling of the link; a platform's account or a broken link is no contact (see social.ts)
+        instagram: instagramHandle(tag(t, 'contact:instagram', 'instagram')),
         address: [tag(t, 'addr:housenumber'), tag(t, 'addr:street')].filter(Boolean).join(' '),
       };
       const have = places.get(name.toLowerCase());
@@ -503,9 +563,9 @@ export class FinderService {
       const tries = p.guessed ? [p.website, p.website.replace('://www.', '://')] : [p.website];
       for (const url of tries) {
         try {
-          const sig = await analyze(this.deps.http, url);
+          const sig = await analyze(this.deps.http, url, p.name);
           const { score, why } = pitchScore(sig, niche);
-          return { ...p, website: url, email: p.email || sig.emails[0] || '', instagram: p.instagram || sig.instagram, score, why };
+          return { ...p, website: url, email: p.email || sig.emails[0] || '', instagram: p.instagram || sig.instagram, facebook: sig.facebook, unsure: sig.unsure, score, why };
         } catch {
           // try the next spelling
         }
@@ -540,12 +600,12 @@ export class FinderService {
         name: p.name.slice(0, 200),
         channel: p.email ? 'email' : 'instagram',
         url,
-        contact: [p.email, p.instagram ? `instagram.com/${p.instagram}` : '', p.phone].filter(Boolean).join('  '),
+        contact: [p.email, p.instagram ? `instagram.com/${p.instagram}` : '', p.facebook ? `facebook.com/${p.facebook}` : '', p.phone].filter(Boolean).join('  '),
         niche: pl ? niche.pl : niche.lead,
         city,
         language: pl ? 'pl' : 'en',
         status: 'new',
-        notes: `[finder ${today}] score ${p.score}: ${p.why.join('; ') || '—'}${p.address ? `\n${p.address}` : ''}`,
+        notes: `[finder ${today}] score ${p.score}: ${p.why.join('; ') || '—'}${p.address ? `\n${p.address}` : ''}${p.unsure?.length ? `\nсоцсети на сайте не похожи на этот бизнес (проверить, в контакты не взяты): ${p.unsure.join('  ')}` : ''}`,
       });
       added += 1;
     }

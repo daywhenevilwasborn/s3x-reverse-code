@@ -9,13 +9,13 @@ describe('inbox: reading replies', () => {
     expect(t).toBe('Sounds good, how does it work?');
   });
 
-  it('a "no" opts out, a question is a reply, an out-of-office is ignored, a daemon is a bounce', () => {
+  it('a "no" opts out, a question is a reply, an out-of-office is an auto-reply, a daemon is a bounce', () => {
     expect(classify({ from: 'owner@cafe.com', subject: 'Re: x', text: 'No' })).toBe('optout');
     expect(classify({ from: 'owner@cafe.com', subject: 'Re: x', text: 'Not interested, thanks' })).toBe('optout');
     expect(classify({ from: 'kontakt@salon.pl', subject: 'Re: x', text: 'Nie, dziękujemy' })).toBe('optout');
     expect(classify({ from: 'owner@cafe.com', subject: 'Re: x', text: 'How much would the whole site cost?' })).toBe('reply');
     expect(classify({ from: 'owner@cafe.com', subject: 'Re: x', text: 'Nobody told me about this, tell me more' })).toBe('reply');
-    expect(classify({ from: 'owner@cafe.com', subject: 'Automatic reply: x', text: 'I am away' })).toBe('ignore');
+    expect(classify({ from: 'owner@cafe.com', subject: 'Automatic reply: x', text: 'I am away' })).toBe('autoreply');
     expect(classify({ from: 'MAILER-DAEMON@proton.me', subject: 'Undelivered Mail Returned to Sender', text: '' })).toBe('bounce');
   });
 

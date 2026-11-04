@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { LeadsService } from './service';
-import { analyzeHtml, findingFor, type SiteReport } from './site-check';
+import { analyzeHtml, bookingEvidence, findingFor, hasBookingLink, secondLookPages, type SiteReport } from './site-check';
 
 describe('analyzeHtml', () => {
   const page = (head: string, body: string) => `<html><head>${head}${'<!-- pad -->'.repeat(60)}</head><body>${body}</body></html>`;
@@ -292,5 +292,77 @@ describe('site check: florist shops and error pages (2026-11-03 review)', () => 
     expect(analyzeHtml(body('<a href="/cart">View Cart (0)</a>'), 2026).problems).not.toContain('no_booking');
     expect(analyzeHtml(body('<a href="/flower/x/1">Breezy</a><a href="/products/rose">Rose</a>'), 2026).problems).not.toContain('no_booking');
     expect(analyzeHtml(body('<a href="#">Our Shop</a>'), 2026).problems).not.toContain('no_booking');
+  });
+});
+
+describe('site check: barber sites of the 2026-11-04 review', () => {
+  const pad = '<p>' + 'Traditional barber, hot towel shaves and beard trims in a historic house. '.repeat(8) + '</p>';
+  it('sees a «Schedule Now» link and a Schedulista widget as booking (Garrow Barbering)', () => {
+    expect(hasBookingLink('<nav><a href="/services/">Schedule Now</a></nav>')).toBe(true);
+    expect(hasBookingLink('<iframe src="https://www.schedulista.com/schedule/shop1?mode=widget"></iframe>')).toBe(true);
+    expect(analyzeHtml(`<html><meta name="viewport"><body>${pad}<a href="/services/">Schedule Now</a></body></html>`, 2026).problems).not.toContain('no_booking');
+  });
+  it('reads a big builder page that only says «Launching Soon» as no site at all (Pemberly Barbers)', () => {
+    const scripts = '<script>' + 'x'.repeat(80_000) + '</script>';
+    const r = analyzeHtml(`<html><meta name="viewport"><body>${scripts}<h1>Launching Soon</h1><p>Contact Us. Drop us a line! Sign up for our email list.</p></body></html>`, 2026);
+    expect(r.problems).toContain('parked');
+    expect(r.problems).not.toContain('no_booking');
+  });
+});
+
+describe('site check: yoga studios book through Momence and Mindbody (2026-11-04)', () => {
+  it('sees a Momence schedule embed as booking', () => {
+    expect(hasBookingLink('<iframe src="https://momence.com/plugin/host-schedule/123"></iframe>')).toBe(true);
+    expect(hasBookingLink('<a href="https://momence.com/s/123">Classes</a>')).toBe(true);
+  });
+});
+
+describe('dental booking (2026-11-04 practice run)', () => {
+  it('sees CareStack online appointments and a «Get a FREE Consult» button', () => {
+    expect(hasBookingLink('<a href="https://patientportal-cs5.carestack.com/?dn=x#/online-appointments/select-reason">Request</a>')).toBe(true);
+    expect(hasBookingLink('<a href="/free-consult" class="btn cta-btn">Get a FREE Consult</a>')).toBe(true);
+    expect(hasBookingLink('<a href="/patient-information/#appointmentcancellationpolicy">Appointment Policy</a>')).toBe(false);
+  });
+});
+
+describe('shops drawn by script (2026-11-04 practice run 2)', () => {
+  it('sees Ecwid, Wix Restaurants ordering and an «order inquiry» page', () => {
+    expect(hasBookingLink('<script src="https://app.multiscreenstore.com/script.js?100378832"></script>')).toBe(true);
+    expect(hasBookingLink('{"url":"https://static.parastorage.com/services/restaurants-orders-ooi/1.391.0/CheckoutDeliveryOptionsViewerWidget.bundle.min.js"}')).toBe(true);
+    expect(hasBookingLink('<a href="/orderinquiry">Order Inquiry</a>')).toBe(true);
+    expect(hasBookingLink('<a href="/menu">Menu</a>')).toBe(false);
+  });
+});
+
+describe('deeper booking check (2026-11-04, eval 19/19)', () => {
+  it('names what it found, knows Wix Bookings and unknown portals, and does not take a Duda setting for a shop', () => {
+    expect(bookingEvidence('<link href="https://siteassets.parastorage.com/x?appDefinitionIdToSiteRevision=%7B%2213d21c63-b5ec-5912-8397-c3a5ddb27a97%22">')).toBe('на странице Wix Bookings');
+    expect(bookingEvidence(`rtCommonProps["ecommerce.ecwid.script"] = 'https://app.multiscreenstore.com/script.js';`)).toBeNull();
+    expect(bookingEvidence('<a href="https://patientportal-cs5.carestack.com/?dn=x">Patient Portal</a>', 'https://redmereplace.com/')).toContain('carestack');
+    expect(bookingEvidence('<a href="https://www.facebook.com/x">Facebook</a>', 'https://a.com/')).toBeNull();
+    expect(bookingEvidence('<form><input type="text" name="preferred_date"></form>')).toContain('форма');
+  });
+  it('picks inner pages worth a second look, own host only, no policies or files', () => {
+    const html = '<a href="/services/">Services</a><a href="/about">About</a><a href="https://other.com/book">Book</a><a href="/cancellation-policy">Book policy</a><a href="/menu.pdf">Menu</a><a href="/contact-us">Contact</a>';
+    expect(secondLookPages(html, 'https://www.x.com/').map((u) => new URL(u).pathname)).toEqual(['/services/', '/contact-us']);
+  });
+});
+
+describe('not a booking (2026-11-04 re-screen of the queue)', () => {
+  it('a PDF order form does not count', () => {
+    expect(bookingEvidence('<a href="/s/catering-order-form.pdf">catering order form</a>')).toBeNull();
+    expect(bookingEvidence('<button>Book Now</button>')).not.toBeNull();
+  });
+});
+
+describe('the queue follows the latest look (2026-11-04)', () => {
+  let app: TestApp;
+  afterEach(() => app?.close());
+  it('a strong lead joins the queue and leaves it when booking is found after all', async () => {
+    app = createTestApp({ now: '2026-11-04T10:00:00', modules: ['leads', 'templates'] });
+    const fakeOf = (problems: SiteReport['problems']) => async (url: string): Promise<SiteReport> => ({ url, problems, builder: null, year: null, finding: problems.length ? 'noticed that x.' : '' });
+    const lead = new LeadsService(app.ctx, undefined, fakeOf(['no_https'])).create({ name: 'Salon', channel: 'email', url: 'https://salon.example', contact: 'a@salon.example', niche: 'hair salon' });
+    expect((await new LeadsService(app.ctx, undefined, fakeOf(['no_https'])).analyzeSite(lead.id)).lead.status).toBe('queued');
+    expect((await new LeadsService(app.ctx, undefined, fakeOf([])).analyzeSite(lead.id)).lead.status).toBe('new');
   });
 });

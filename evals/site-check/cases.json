@@ -1,0 +1,100 @@
+{
+  "_about": "Sites the Eye checked by hand (04.11). booking = a visitor CAN book or order online, so «no_booking» there is a false finding; none = really no way, the letter was true; parked = not a real site.",
+  "cases": [
+    {
+      "url": "https://www.merrowshop.org",
+      "truth": "booking",
+      "how": "Schedulista behind «Schedule Now»"
+    },
+    {
+      "url": "https://sheldonplace.com/",
+      "truth": "booking",
+      "how": "Book Now buttons"
+    },
+    {
+      "url": "https://www.millbrookworks.com/",
+      "truth": "booking",
+      "how": "Mindbody, Book a class"
+    },
+    {
+      "url": "https://www.paxtonshop.com/",
+      "truth": "booking",
+      "how": "Mindbody, Book a Class"
+    },
+    {
+      "url": "https://www.kellanlane.com/",
+      "truth": "booking",
+      "how": "Momence"
+    },
+    {
+      "url": "https://www.juniperlane.com/",
+      "truth": "booking",
+      "how": "booking found by the check"
+    },
+    {
+      "url": "https://www.dorranworks.com",
+      "truth": "booking",
+      "how": "booking found by the check"
+    },
+    {
+      "url": "https://alderhouse.com/",
+      "truth": "booking",
+      "how": "Get a FREE Consult → form"
+    },
+    {
+      "url": "https://redmereplace.com/",
+      "truth": "booking",
+      "how": "CareStack online appointments"
+    },
+    {
+      "url": "https://www.ridleyhouse.com/",
+      "truth": "booking",
+      "how": "Ecwid shop"
+    },
+    {
+      "url": "https://www.umbershop.com/",
+      "truth": "booking",
+      "how": "Order Inquiry form"
+    },
+    {
+      "url": "https://garrowworks.com/",
+      "truth": "booking",
+      "how": "Wix Restaurants ordering"
+    },
+    {
+      "url": "https://www.maddoxstudio.com/",
+      "truth": "parked",
+      "how": "GoDaddy Launching Soon"
+    },
+    {
+      "url": "http://www.yarrowshop.com/",
+      "truth": "other",
+      "how": "broken certificate is the finding; booking not judged"
+    },
+    {
+      "url": "https://rushtonhouse.com/",
+      "truth": "none",
+      "how": "sent"
+    },
+    {
+      "url": "https://www.bellamyco.net/",
+      "truth": "booking",
+      "how": "Mindbody REGISTER on /services (our 04.11 letter was wrong; found by the deeper check)"
+    },
+    {
+      "url": "https://www.vanceworks.com/",
+      "truth": "none",
+      "how": "sent"
+    },
+    {
+      "url": "https://www.ashbyhub.com/",
+      "truth": "none",
+      "how": "phone only, checked by hand"
+    },
+    {
+      "url": "https://quillworks.com/",
+      "truth": "none",
+      "how": "email or phone only, checked by hand"
+    }
+  ]
+}

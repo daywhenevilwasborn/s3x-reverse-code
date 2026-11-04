@@ -16,6 +16,8 @@ export interface TodayData {
   screening: { strong: number; checkAlive: number; pending: number; nosite: number; top: { id: number; name: string; city: string; score: number; checkAlive: boolean }[] };
   /** leads that answered: the ball is on our side */
   replies: { id: number; name: string; status: LeadStatus; lastContactOn: DayKey | null }[];
+  /** our letter got an automatic reply: write once on the channel it named, the text is ready (sent by hand) */
+  secondChannel: { id: number; name: string; channel: 'facebook' | 'instagram' | 'email'; contact: string; text: string }[];
   /** offers on freelance platforms that have been waiting too long */
   silentBids: { id: number; title: string; platform: string; price: number; currency: string; waitingDays: number }[];
   gigs: { fresh: number; top: { id: number; title: string; source: string; budget: string; score: number; url: string }[] };

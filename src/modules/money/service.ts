@@ -35,7 +35,7 @@ export const localDay = (d: Date): string => d.toLocaleDateString('sv-SE');
 
 /** First start: the subscriptions known on 2026-11-03 (amounts to be checked against the bank). */
 const SEED: MoneyItemInput[] = [
-  { kind: 'expense', name: 'Claude Pro · Глаз', amount: 20, currency: 'USD', period: 'month', startOn: '2026-11-03', priceChangeOn: null, after: null, endOn: null, category: 'ai', notes: 'сумму сверить по чеку' },
+  { kind: 'expense', name: 'Claude Pro · Глаз', amount: 20, currency: 'USD', period: 'month', startOn: '2026-11-03', priceChangeOn: null, after: null, endOn: null, category: 'ai', notes: 'второй аккаунт (Глаз); сумму сверить по чеку' },
   { kind: 'expense', name: 'Claude Pro · Лливель', amount: 20, currency: 'USD', period: 'month', startOn: '2026-11-19', priceChangeOn: null, after: null, endOn: null, category: 'ai', notes: 'списание 19-го; сумму сверить по чеку' },
   { kind: 'expense', name: 'Proton Mail Plus', amount: 12, currency: 'PLN', period: 'month', startOn: '2026-11-03', priceChangeOn: null, after: null, endOn: null, category: 'mail', notes: 'Bridge для автоотправки писем (ящик США)' },
   { kind: 'expense', name: 'Google AI Plus', amount: 6, currency: 'PLN', period: 'month', startOn: '2026-11-03', priceChangeOn: '2027-01-03', after: 23.99, endOn: null, category: 'ai', notes: 'вводная цена 3 месяца; с января обычная (23,99 zł с июня 2026)' },

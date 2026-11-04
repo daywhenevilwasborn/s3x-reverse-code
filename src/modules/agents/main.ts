@@ -1,3 +1,4 @@
+import { sendsOutside } from '@main/core/team';
 import { z } from 'zod';
 import type { SecretKey } from '@shared/secrets';
 import { truncate } from '@shared/text';
@@ -230,9 +231,13 @@ export default defineModule({
 
   tick: (ctx) => {
     const svc = agentsService(ctx);
-    svc.dailyRoutines();
-    void outboxService(ctx).tick().catch((error: unknown) => ctx.log.warn('agents: autosend failed', error));
-    void inboxService(ctx).tick().catch((error: unknown) => ctx.log.warn('agents: reading replies failed', error));
+    // in the shared team only the main computer makes the daily tasks, sends mail and reads the replies:
+    // two computers doing it would write every letter twice
+    if (sendsOutside(ctx.team)) {
+      svc.dailyRoutines();
+      void outboxService(ctx).tick().catch((error: unknown) => ctx.log.warn('agents: autosend failed', error));
+      void inboxService(ctx).tick().catch((error: unknown) => ctx.log.warn('agents: reading replies failed', error));
+    }
     if (svc.meta('autorun') !== '1') return;
     // up to a few tasks in a row: a conveyor then runs through at once instead of one stage per minute
     void (async () => {
