@@ -10,7 +10,7 @@ import { TemplatesService } from '@modules/templates/service';
 import { chooseTemplate, pickVariant, renderTemplate } from '@modules/templates/render';
 import { extractEmail, parseBounce, type BounceReason, type EmailState } from '@shared/email';
 import { checkEmail } from './email-check';
-import { checkSite, type SiteReport } from './site-check';
+import { checkSite, type SiteReport, findingFor, isSlow, type SiteSpeed } from './site-check';
 import { parseDetail, screenOf, STALE_DAYS, type ScreenState } from './screen';
 import type { BounceResult, Outcomes, OutcomeRow, ScreenStats, SiteAnalysis, ComposeResult, LeadWork, ImportPreview, ImportReport, Lead, LeadCreate, LeadPatch, LeadQuery, NextLeadResult, OutreachLogEntry, OutreachSnapshot, SendKindValue, VerifyQueueResult } from './contract';
 import { leadIdentity, type LeadImportRow, type ParsedLeads } from './csv';
@@ -140,7 +140,18 @@ export function snapshotOf(candidates: LeadCandidate[], sent: ChannelCounts, tod
   };
 }
 
-type Deps = Pick<AppContext, 'db' | 'clock' | 'settings' | 'activity' | 'http'>;
+/** The human part of a Google API error body ({ error: { message } }), short. */
+function googleMessage(body: string): string {
+  try {
+    const m = (JSON.parse(body) as { error?: { message?: string } }).error?.message;
+    if (m) return m.slice(0, 140);
+  } catch {
+    // not JSON
+  }
+  return body.replace(/\s+/g, ' ').slice(0, 140);
+}
+
+type Deps = Pick<AppContext, 'db' | 'clock' | 'settings' | 'activity' | 'http'> & Partial<Pick<AppContext, 'secrets' | 'health'>>;
 
 interface LeadFields {
   name: string;
@@ -701,6 +712,16 @@ export class LeadsService {
     const lead = this.get(id);
     if (!this.hasOwnSite(lead)) throw new DeskError('VALIDATION', 'this lead has no website of its own to look at');
     const report = await this.siteChecker(lead.url);
+    // the speed is measured by a separate, slower look (speedBatch): a fresh check of the page keeps what it found
+    const before = parseDetail((this.db.prepare('SELECT screen_detail FROM leads WHERE id = ?').get(id) as { screen_detail: string } | undefined)?.screen_detail ?? '');
+    if (before?.speed) {
+      report.speed = before.speed;
+      const alive = !report.problems.some((p) => ['unreachable', 'parked', 'blocked', 'closed'].includes(p));
+      if (alive && isSlow(before.speed) && !report.problems.includes('slow')) {
+        report.problems = [...report.problems, 'slow'];
+        report.finding = findingFor(report.problems, report.builder, report.year, report.speed);
+      }
+    }
     const lines = lead.notes.split('\n');
     const auto = lines.some((l) => /^site-check\b/i.test(l));
     const manualFinding = !auto && lines.some((l) => /^\s*finding\s*:/i.test(l));
@@ -712,6 +733,94 @@ export class LeadsService {
     this.recordScreen(id, report);
     this.deps.activity.add('leads', 'lead.site_checked', { name: lead.name, problems: report.problems.length }, id);
     return { lead: this.get(id), problems: report.problems, finding: report.finding, builder: report.builder, year: report.year, ...(report.evidence ? { evidence: report.evidence } : {}) };
+  }
+
+  /** An agent's Instagram/Facebook draft for this lead (one at a time); «Следующий лид» starts from it. */
+  saveDmDraft(id: number, text: string): void {
+    const lead = this.get(id);
+    const kept = lead.notes.split('\n').filter((l) => !/^dm-draft\b/i.test(l) && l.trim() !== '');
+    this.update(id, { notes: [...kept, `dm-draft [${this.today()}]: ${text.replace(/\s+/g, ' ').trim()}`].join('\n').slice(0, 5000) });
+  }
+
+  /**
+   * Google PageSpeed (mobile) for weak leads with a site of their own, one look per lead: a site that needs 5+ seconds
+   * to show its main content and scores under 40 becomes a strong lead, with a reason the owner can check on Google
+   * himself. Needs the free key (Settings → secrets); without it nothing is asked, the shared quota is always used up.
+   * A refusal (quota, outage) ends the batch; the next pass tries again.
+   */
+  async speedBatch(limit = 3): Promise<{ checked: number; slow: number }> {
+    const key = this.deps.secrets?.get('pagespeed.key');
+    if (!key) return { checked: 0, slow: 0 };
+    const rows = this.db
+      .prepare(
+        `SELECT id, url FROM leads WHERE status = 'new' AND channel = 'email' AND do_not_contact = 0 AND screen_state = 'weak'
+           AND screen_detail NOT LIKE '%"speed"%' AND NOT ${LeadsService.NO_SITE_SQL} ORDER BY id LIMIT ?`,
+      )
+      .all(limit) as { id: number; url: string }[];
+    let checked = 0;
+    let slow = 0;
+    for (const row of rows) {
+      const url = /^https?:\/\//i.test(row.url) ? row.url : `https://${row.url}`;
+      let speed: SiteSpeed;
+      try {
+        const res = await this.deps.http(`https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=mobile&category=performance&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90_000) });
+        if (!res.ok) {
+          const why = await res.text().catch(() => '');
+          // Lighthouse could not open this lead's page (dead site, endless redirect, blank page): a fact about the page,
+          // not a broken job. Remember «could not measure» so the queue moves on instead of asking about it every minute.
+          // (Google answers 400 OR 500 for that, so the words decide, not the code; a bad key says «API key»)
+          const keyProblem = res.status === 403 || /API[_ ]?key|API_KEY|PERMISSION_DENIED|SERVICE_DISABLED/i.test(why);
+          if (!keyProblem && res.status !== 429 && /lighthouse|document|NO_FCP|PAGE_HUNG|DNS|ERR_|unable to (reliably )?load|invalid value/i.test(why)) {
+            this.deps.health?.ok('pagespeed', 'замер скорости сайтов (PageSpeed)');
+            speed = { score: -1, lcp: 0 };
+          } else {
+            const quota = res.status === 429 || /quota|rate limit/i.test(why);
+            const google = res.status >= 500 && !keyProblem;
+            this.deps.health?.fail('pagespeed', 'замер скорости сайтов (PageSpeed)', {
+              error: `${quota ? 'Google: суточный лимит ключа исчерпан' : google ? 'Google PageSpeed не отвечает' : keyProblem ? 'Google не принял ключ' : 'Google отказал'} (${res.status}): ${googleMessage(why)}`,
+              hint: quota ? 'продолжит сам после сброса лимита' : google ? 'это у Google, продолжит сам' : !keyProblem ? 'сообщи Глазу, текст ошибки выше' : 'проверь ключ: Настройки → секреты → Ключ Google PageSpeed (и что PageSpeed Insights API включён в Google Cloud)',
+              ...(google ? { after: 3 } : {}),
+            });
+            break;
+          }
+        } else {
+          this.deps.health?.ok('pagespeed', 'замер скорости сайтов (PageSpeed)');
+          const j = (await res.json()) as { lighthouseResult?: { categories?: { performance?: { score?: number | null } }; audits?: Record<string, { numericValue?: number }> } };
+          const score = j.lighthouseResult?.categories?.performance?.score;
+          const lcp = j.lighthouseResult?.audits?.['largest-contentful-paint']?.numericValue;
+          if (typeof score !== 'number' || typeof lcp !== 'number') {
+            speed = { score: -1, lcp: 0 }; // the page could not be measured: do not ask again
+          } else speed = { score: Math.round(score * 100), lcp: Math.round(lcp / 100) / 10 };
+        }
+      } catch (error) {
+        // one page that Google could not finish in 90 s is a fact about that page: remember it, move on
+        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+          this.db.prepare('UPDATE leads SET screen_detail = ? WHERE id = ?').run(JSON.stringify({ ...(parseDetail((this.db.prepare('SELECT screen_detail FROM leads WHERE id = ?').get(row.id) as { screen_detail: string }).screen_detail) ?? { problems: [], builder: null, year: null, reachable: true, checkAlive: false }), speed: { score: -1, lcp: 0 } }), row.id);
+          checked += 1;
+          continue;
+        }
+        // no answer at all (network down, DNS): three passes in a row before it counts as broken
+        this.deps.health?.fail('pagespeed', 'замер скорости сайтов (PageSpeed)', { error: `нет ответа от Google: ${String(error instanceof Error ? error.message : error).slice(0, 100)}`, hint: 'проверь интернет; если не пройдёт, сообщи Глазу', after: 3 });
+        break;
+      }
+      checked += 1;
+      const row2 = this.db.prepare('SELECT screen_detail FROM leads WHERE id = ?').get(row.id) as { screen_detail: string };
+      const detail = parseDetail(row2.screen_detail) ?? { problems: [], builder: null, year: null, reachable: true, checkAlive: false };
+      if (speed.score >= 0 && isSlow(speed)) {
+        slow += 1;
+        const problems = [...detail.problems.filter((p) => p !== 'slow'), 'slow' as const];
+        const report: SiteReport = { url, problems, builder: detail.builder, year: detail.year, speed, finding: findingFor(problems, detail.builder, detail.year, speed) };
+        const lead = this.get(row.id);
+        const lines = lead.notes.split('\n').filter((l) => !/^pagespeed\b/i.test(l));
+        const manual = lines.some((l) => /^\s*finding\s*:/i.test(l)) && !lines.some((l) => /^site-check\b/i.test(l));
+        const kept = manual ? lines : lines.filter((l) => !/^\s*finding\s*:/i.test(l));
+        this.update(row.id, { notes: [...kept.filter((l) => l.trim() !== ''), `pagespeed [${this.today()}]: ${speed.score}/100, main content after ${speed.lcp} s (phone)`, ...(manual ? [] : [`finding: ${report.finding}`])].join('\n').slice(0, 5000) });
+        this.recordScreen(row.id, report);
+      } else {
+        this.db.prepare('UPDATE leads SET screen_detail = ? WHERE id = ?').run(JSON.stringify({ ...detail, speed }), row.id);
+      }
+    }
+    return { checked, slow };
   }
 
   /** Writes what the look at the site said (how strong a reason to write it is); a strong lead that is still "new" goes to the queue. */

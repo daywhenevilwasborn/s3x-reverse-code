@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { defineContract, mutation, NoInput, query } from '@shared/ipc';
 import { zId } from '@shared/schemas';
 
-export const DEPARTMENTS = ['research', 'content', 'creative', 'build', 'clients', 'analytics', 'guard', 'core'] as const;
+export const DEPARTMENTS = ['research', 'content', 'creative', 'build', 'clients', 'analytics', 'guard', 'core', 'mail-us', 'mail-pl'] as const;
 export type Department = (typeof DEPARTMENTS)[number];
 
 export const TASK_STATUSES = ['queued', 'running', 'waiting', 'done', 'failed'] as const;
@@ -128,10 +128,13 @@ export interface AgentDecision {
 
 /** An idea the office staged by itself, with the reason; it waits for a «да». */
 export type { MailboxInfo, OutboxItem } from './outbox-types';
-import type { MailboxInfo, OutboxItem } from './outbox-types';
+import { MAILBOX_IDS, type MailboxInfo, type OutboxItem } from './outbox-types';
+
+/** A mailbox by its id ('us', 'us.2', …); older callers name only the region = the region's first mailbox. */
+const zBox = { id: z.enum(MAILBOX_IDS).optional(), region: z.enum(['us', 'pl']).optional() };
 
 export const MailboxSaveSchema = z.object({
-  region: z.enum(['us', 'pl']),
+  ...zBox,
   preset: z.string().max(20).optional(),
   host: z.string().max(200),
   port: z.number().int().min(1).max(65535),
@@ -173,14 +176,20 @@ export const agentsContract = defineContract('agents', {
   ).returns<AgentTask>(),
   mailboxes: query(NoInput).returns<MailboxInfo[]>(),
   mailboxSave: mutation(MailboxSaveSchema).returns<MailboxInfo[]>(),
-  mailboxClearPassword: mutation(z.object({ region: z.enum(['us', 'pl']) })).returns<MailboxInfo[]>(),
-  mailboxVerify: mutation(z.object({ region: z.enum(['us', 'pl']) })).returns<MailboxInfo[]>(),
-  mailboxTest: mutation(z.object({ region: z.enum(['us', 'pl']), to: z.string().min(5).max(200) })).returns<{ ok: true }>(),
-  mailboxAuto: mutation(z.object({ region: z.enum(['us', 'pl']), on: z.boolean() })).returns<MailboxInfo[]>(),
+  mailboxClearPassword: mutation(z.object(zBox)).returns<MailboxInfo[]>(),
+  mailboxVerify: mutation(z.object(zBox)).returns<MailboxInfo[]>(),
+  mailboxTest: mutation(z.object({ ...zBox, to: z.string().min(5).max(200) })).returns<{ ok: true }>(),
+  mailboxAuto: mutation(z.object({ ...zBox, on: z.boolean() })).returns<MailboxInfo[]>(),
+  /** One more mailbox for the region (up to four); it starts off and empty. */
+  mailboxAdd: mutation(z.object({ region: z.enum(['us', 'pl']) })).returns<MailboxInfo[]>(),
+  /** Removes an extra mailbox and its password (the region's first one stays). */
+  mailboxRemove: mutation(z.object({ id: z.enum(MAILBOX_IDS) })).returns<MailboxInfo[]>(),
   outbox: query(NoInput).returns<OutboxItem[]>(),
   outboxSend: mutation(z.object({ id: zId })).returns<OutboxItem[]>(),
   outboxSkip: mutation(z.object({ id: zId })).returns<OutboxItem[]>(),
   outboxRelease: mutation(z.object({ id: zId })).returns<OutboxItem[]>(),
+  /** Lets go every held draft without remarks. */
+  outboxReleaseClean: mutation(NoInput).returns<OutboxItem[]>(),
   layerGrant: mutation(z.object({ id: zId, layer: z.number().int().min(0).max(5).nullable() })).returns<AgentInfo>(),
   taskRemove: mutation(z.object({ id: zId })).returns<{ removed: boolean }>(),
   taskSet: mutation(z.object({ id: zId, status: z.enum(TASK_STATUSES), result: z.string().max(50_000).optional() })).returns<AgentTask>(),

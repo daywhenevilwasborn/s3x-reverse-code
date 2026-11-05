@@ -186,6 +186,51 @@ export function parseUseme(body: string): RawGig[] {
   });
 }
 
+/**
+ * Baza Konkurencyjności: the public register of «zapytania ofertowe» (firms spending EU grants must ask for offers in
+ * public). Every listing is an invitation to send an offer, so in Poland it is the lawful way in (no cold e-mail).
+ * Read through the site's own JSON search, no login; offers are sent the way each listing says (often on the platform).
+ */
+export function parseBaza(body: string): RawGig[] {
+  let items: unknown;
+  try {
+    items = (JSON.parse(body) as { data?: { advertisements?: unknown } }).data?.advertisements;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((raw) => {
+    const r = raw as Record<string, unknown>;
+    // fields can come as null, numbers or lists (a place with several voivodeships): take text only
+    const text = (v: unknown): string => (typeof v === 'string' ? v : Array.isArray(v) ? v.filter((x) => typeof x === 'string').join(', ') : '');
+    const a = { id: typeof r['id'] === 'number' ? r['id'] : 0, title: text(r['title']), content: text(r['content']), advertiser_name: text(r['advertiser_name']), publication_date: text(r['publication_date']), submission_deadline: text(r['submission_deadline']), fulfillment_place: text(r['fulfillment_place']) };
+    if (!a.id || !a.title) return [];
+    // the search matches any «strona internetowa», even the firm's own address in its contact line: keep only listings
+    // that order the work (a site, a shop, a landing page, a logo or a visual identity)
+    const said = plain(`${a.title} ${a.content}`, 2000).replace(/strona internetowa\s*:\s*\S+/gi, ' ');
+    if (!BAZA_WORK.test(said)) return [];
+    const deadline = a.submission_deadline ? `oferty do ${a.submission_deadline.slice(0, 16)}` : '';
+    return [
+      {
+        extId: String(a.id),
+        title: plain(a.title, 200),
+        company: plain(a.advertiser_name, 80),
+        url: `https://bazakonkurencyjnosci.funduszeeuropejskie.gov.pl/ogloszenia/${a.id}`,
+        budget: '',
+        summary: [deadline, plain(a.fulfillment_place, 60), plain(a.content, 360)].filter(Boolean).join(' · ').slice(0, 480),
+        kind: 'request' as const,
+        postedAt: a.publication_date ? `${a.publication_date}T00:00:00.000Z` : null,
+        offers: null,
+        category: 'zapytanie ofertowe',
+      },
+    ];
+  });
+}
+
+const BAZA_WORK =
+  /(stron(?:a|y|ę|ie|ą)\s+(?:internetow|www|sprzeda)|serwis(?:u)?\s+(?:internetow|www)|portal(?:u)?\s+internetow|sklep(?:u|em)?\s+internetow|platform\w*\s+e-?commerce|e-?commerce|landing\s*page|witryn|identyfikacj\w*\s+wizualn|logotyp|logo|księg\w*\s+znaku|brand\s*book)/i;
+const BAZA = (q: string) => `https://bazakonkurencyjnosci.funduszeeuropejskie.gov.pl/api/announcements/search?page=1&limit=50&sort=default&query=${encodeURIComponent(q)}&status%5B0%5D=PUBLISHED`;
+
 export const GIG_SOURCES: readonly GigSource[] = [
   {
     id: 'useme',
@@ -194,6 +239,9 @@ export const GIG_SOURCES: readonly GigSource[] = [
     parse: parseUseme,
     pages: { count: 3, url: (n) => (n === 1 ? 'https://useme.com/pl/jobs/' : `https://useme.com/pl/jobs/?page=${n}`), pauseMs: process.env['VITEST'] ? 0 : 10_500 },
   },
+  { id: 'baza-strona', label: 'Baza Konkurencyjności · strona www', url: BAZA('strona internetowa'), parse: parseBaza },
+  { id: 'baza-sklep', label: 'Baza Konkurencyjności · sklep internetowy', url: BAZA('sklep internetowy'), parse: parseBaza },
+  { id: 'baza-identyfikacja', label: 'Baza Konkurencyjności · identyfikacja wizualna', url: BAZA('identyfikacja wizualna'), parse: parseBaza },
   { id: 'wwr-programming', label: 'We Work Remotely · код', url: 'https://weworkremotely.com/categories/remote-programming-jobs.rss', parse: parseWwr },
   { id: 'wwr-design', label: 'We Work Remotely · дизайн', url: 'https://weworkremotely.com/categories/remote-design-jobs.rss', parse: parseWwr },
   { id: 'remoteok', label: 'Remote OK', url: 'https://remoteok.com/api', parse: parseRemoteOk },

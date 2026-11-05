@@ -46,7 +46,7 @@ const FETCH_TIMEOUT_MS = 20_000;
 const KEEP_DAYS = 45;
 const MAX_BODY = 6_000_000;
 
-type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log'>;
+type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log'> & Partial<Pick<AppContext, 'health'>>;
 
 export class GigsService {
   constructor(private readonly deps: Deps) {}
@@ -182,11 +182,14 @@ export class GigsService {
         });
         tx();
         mark.run(source.id, now, null);
+        this.deps.health?.ok(`gigs.${source.id}`, `лента заказов ${source.id}`);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         errors.push({ source: source.id, message });
         mark.run(source.id, null, message.slice(0, 200));
         this.deps.log.warn(`gig feed ${source.id} failed`, error);
+        // a feed that is down for a day is a lost source of orders: three fetches in a row before it counts
+        this.deps.health?.fail(`gigs.${source.id}`, `лента заказов ${source.id}`, { error: message.slice(0, 160), hint: 'источник мог сменить адрес или формат; сообщи Глазу', after: 3 });
       }
     }
     this.rescore();

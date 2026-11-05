@@ -6,7 +6,9 @@ import { RULE_BY_ID } from '../quality/rules';
 import type { AppContext } from '@main/core/context';
 import { demoForNiche, fixOffer, lintDraft, splitDrafts } from './letter-style';
 import { leadsService } from '../leads/main';
+import { countryOfCity } from '../finder/catalog';
 import { OutboxService } from './outbox';
+import { mailboxOfWriter, regionOf, type MailboxId } from './outbox-types';
 import { vaultService } from '../notes/main';
 import type { AgentsService } from './service';
 import type { AgentToolbox } from './tools';
@@ -336,17 +338,57 @@ function contactedNear(c: Ctx, city: string, exceptId: number): SiblingLead[] {
 
 /** A practice run of the letter writer: drafts on real leads that never go out by themselves (see OutboxService.ingest). */
 export const PRACTICE = /учебн\S*\s+письм|тренировк\S*\s+пис/i;
+/** «Ответ лиду #12: Name»: a draft answer to a lead who wrote back (made by the inbox when the reply arrives). */
+export const REPLY_TASK = /^Ответ лиду #(\d+)/;
 
-async function lettersBatch(c: Ctx, lang: 'en' | 'pl', practice = false): Promise<Recipe> {
+/** A batch of Instagram/Facebook messages: drafts go into the lead's notes for «Следующий лид»; nothing is sent by the app. */
+export const DM_TASK = /сообщени\S*\s+(?:в\s+)?(?:instagram|инстаграм|соцсет)|личн\S*\s+сообщени|\bdm\b/i;
+
+/**
+ * The context for answering a lead who wrote back: their words, the letter we sent, what the site check found and the
+ * price of the fix. The writer drafts the answer; nothing is sent (the owner answers from the mailbox).
+ */
+function replyDraft(c: Ctx, leadId: number): Recipe {
+  const leads = leadsService(c.ctx);
+  let lead;
+  try {
+    lead = leads.get(leadId);
+  } catch {
+    return { ask: null, evidence: 'лида нет', final: `Лида #${leadId} больше нет.` };
+  }
+  const sent = c.ctx.db.prepare("SELECT subject, body, region FROM agent_outbox WHERE lead_id = ? AND status = 'sent' ORDER BY id DESC LIMIT 1").get(leadId) as { subject: string; body: string; region: 'us' | 'pl' } | undefined;
+  const pl = lead.language === 'pl';
+  const replies = lead.notes.split('\n').filter((l) => /^ответ \[/.test(l));
+  const site = lead.notes.split('\n').filter((l) => /^(?:site-check|finding|pagespeed)\b/i.test(l));
+  const s = c.ctx.settings.get().outreach;
+  const prices = s.fixPrices[pl ? 'pl' : 'us'];
+  const evidence = [
+    `## Лид #${lead.id}: ${lead.name}`,
+    `город: ${lead.city || '—'}; ниша: ${lead.niche || '—'}; сайт: ${lead.url || '—'}; почта: ${lead.contact || '—'}`,
+    sent ? `НАШЕ ПИСЬМО (тема «${sent.subject}»):\n${sent.body}` : 'нашего письма в очереди отправки нет (писали вручную): смотри заметки',
+    replies.length ? `ИХ ОТВЕТ:\n${replies.join('\n')}` : 'текста ответа в заметках нет',
+    site.length ? `ПРОВЕРКА САЙТА:\n${site.join('\n')}` : '',
+    `ПРАЙС ПОЧИНОК (${pl ? 'zł' : '$'}): ${Object.entries(prices).map(([k, v]) => `${k} ${v}`).join(', ')}`,
+    s.portfolioUrl ? `портфолио: ${s.portfolioUrl}` : '',
+  ].filter(Boolean).join('\n\n');
+  const ask = pl
+    ? 'Лид Польши ответил на наше письмо (ниже наше письмо, их ответ, проверка сайта, прайс). Напиши ОДИН черновик ответа по-польски: «Dzień dobry,», ответь прямо на их слова; если интересно — предложи следующий шаг (что нужно от них: доступ к сайту или материалы, срок 1–2 dni, цена ровно из прайса для этой проблемы); если отказ — коротко поблагодари. Глаголы без рода, 3–6 предложений, подпись «Lulu». Ничего не выдумывай про их бизнес. Ничего не отправляй. Формат: «## Ответ лиду #id: имя», «**Тема:** Re: …», «**Текст:**».'
+    : 'Лид США ответил на наше письмо (ниже наше письмо, их ответ, проверка сайта, прайс). Напиши ОДИН черновик ответа на английском: ответь прямо на их слова; если им интересно — следующий шаг одной-двумя фразами (что нужно от них: доступ к сайту/конструктору или материалы, срок 1–2 days, цена ровно из прайса для этой проблемы, оплата после того как увидят результат или 50/50 — выбери одно), можно ссылку на портфолио; если вопрос — ответь по делу; если отказ — коротко поблагодари и всё. 3–6 предложений, тёплый деловой тон, без давления, без новых обещаний превью, подпись «Lulu». Ничего не выдумывай про их бизнес. Ничего не отправляй. Формат: «## Ответ лиду #id: имя», «**Тема:** Re: …», «**Текст:**».';
+  return { ask, evidence };
+}
+
+async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false): Promise<Recipe> {
+  const lang = regionOf(box) === 'us' ? 'en' : 'pl';
   const region = lang === 'en' ? 'США' : 'Польши';
-  // write only what the mailbox can send: no mailbox, no letters; a full queue, no new drafts.
+  // write only what this writer's own mailbox can send: no mailbox, no letters; a full queue, no new drafts.
   // A practice run writes regardless: its drafts wait as held «[учебный]» and are not counted against the mailbox
-  const room = new OutboxService(c.ctx, c.svc).draftRoom(lang === 'en' ? 'us' : 'pl');
-  if (room.room === 0 && !practice) {
+  const outbox = new OutboxService(c.ctx, c.svc);
+  const room = outbox.draftRoom(box);
+  if (room.room === 0 && !practice && !dm) {
     c.emit('tool', `черновики не нужны: ${room.reason}`);
     return { ask: null, evidence: room.reason, final: `**Письма ${region}**\n\nСегодня писем не готовлю: ${room.reason}.` };
   }
-  const want = practice ? 3 : Math.min(3, room.room);
+  const want = practice || dm ? 3 : Math.min(3, room.room);
   const leads = leadsService(c.ctx);
   const drafted = recentlyDrafted(c.svc.tasks(), new Date());
   const skip: number[] = [...drafted];
@@ -363,9 +405,19 @@ async function lettersBatch(c: Ctx, lang: 'en' | 'pl', practice = false): Promis
     skip.push(next.lead.id);
     const l = next.lead;
     if (l.language !== lang) continue;
+    // writers of a country work at the same time: the lead is reserved now (before any wait), another writer skips it
+    if (!practice && !outbox.holdLead(l.id, box)) {
+      skipped.push(`${l.name}: его уже взял другой автор`);
+      continue;
+    }
+    // English is spoken in the UK too: the US writer (US style, CAN-SPAM footer, US mailbox) takes US leads only
+    if (lang === 'en' && countryOfCity(l.city) === 'GB') {
+      skipped.push(`${l.name}: лид Великобритании, ему пишет британский автор (когда будет ящик)`);
+      continue;
+    }
     // the writer feeds the mailbox: an Instagram or Facebook lead cannot go out by email, it waits for a DM by hand (04.11:
     // a batch of two Instagram drafts gave the outbox nothing while 85 strong email leads waited behind them)
-    if (l.channel !== 'email') {
+    if (dm ? l.channel !== 'instagram' && l.channel !== 'facebook' : l.channel !== 'email') {
       dms += 1;
       continue;
     }
@@ -375,7 +427,7 @@ async function lettersBatch(c: Ctx, lang: 'en' | 'pl', practice = false): Promis
       skipped.push(`${l.name}: та же сеть, что ${sister.name} (#${sister.id}), которой уже писали; жду ответа оттуда`);
       continue;
     }
-    if (lang === 'pl' && !INVITES_OFFERS.test(`${l.notes} ${l.url}`)) {
+    if (lang === 'pl' && !c.ctx.settings.get().outreach.plCold && !INVITES_OFFERS.test(`${l.notes} ${l.url}`)) {
       skipped.push(`${l.name}: нет приглашения предложений, пропускаю`);
       continue;
     }
@@ -386,6 +438,11 @@ async function lettersBatch(c: Ctx, lang: 'en' | 'pl', practice = false): Promis
       try {
         const r = await leads.analyzeSite(l.id);
         site = `проверка сайта ${l.url}: проблемы [${r.problems.join(', ') || 'не найдено'}]${r.builder ? `; сборщик ${r.builder}` : ''}${r.year ? `; © ${r.year}` : ''}; находка: ${r.finding || 'явной проблемы нет, не выдумывай'}${r.evidence ? `; что видела проверка: ${r.evidence}` : ''}`;
+        if (r.problems.includes('chain')) {
+          skipped.push(`${l.name}: сайт продаёт франшизу, это сеть; убран из очереди`);
+          if (l.status === 'queued') leads.update(l.id, { status: 'new' });
+          continue;
+        }
         if (r.problems.includes('closed') || r.problems.includes('blocked')) {
           skipped.push(`${l.name}: ${r.problems.includes('closed') ? 'на сайте написано, что бизнес закрыт' : 'сайт отвечает ошибкой (403/5xx), проверить нечего'}`);
           continue;
@@ -429,17 +486,25 @@ async function lettersBatch(c: Ctx, lang: 'en' | 'pl', practice = false): Promis
     blocks.push(block);
     parts.push({ leadId: l.id, name: l.name, evidence: block });
   }
-  if (dms) skipped.push(`лидов для личных сообщений (Instagram/Facebook) пропущено: ${dms}, почтой их не отправить`);
+  if (dms) skipped.push(dm ? `лидов с почтой пропущено: ${dms}, им пишет почтовый автор` : `лидов для личных сообщений (Instagram/Facebook) пропущено: ${dms}, почтой их не отправить`);
   if (blocks.length === 0) {
     const why = state === 'limit' ? 'дневной лимит отправок исчерпан' : state === 'empty' ? 'в очереди нет подходящих лидов' : 'лиды не выбраны';
     const extra = skipped.length ? `\n\nПропущено:\n${skipped.map((x) => `- ${x}`).join('\n')}` : '';
     return { ask: null, evidence: why, final: `**Письма ${region}**\n\nСегодня писем не готовлю: ${why}.${extra}` };
   }
   const tail = skipped.length ? `\n\nПропущено без письма:\n${skipped.map((x) => `- ${x}`).join('\n')}` : '';
+  const plCold = c.ctx.settings.get().outreach.plCold;
+  if (dm) {
+    const dmAsk =
+      lang === 'en'
+        ? 'Ниже ОДИН лид США из Instagram/Facebook с проверкой его сайта (если сайт есть). Напиши ОДНО личное сообщение на английском СТРОГО по стилю США для Instagram из своих правил: 3–4 предложения, начало «Hi! Lulu here, an independent web designer working from Europe.», одна проверенная причина из «проверки сайта» (или «нет своего сайта, только Instagram»), что могу сделать одной фразой, в конце короткий вопрос. Без темы, без подвала, без цены, без ссылок, без комплиментов, без обещания превью. Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:** instagram», «**Причина (из проверки):**», «**Текст:**».'
+        : 'Ниже ОДИН лид Польши из Instagram/Facebook с проверкой его сайта (если сайт есть). Напиши ОДНО короткое личное сообщение по-польски: «Dzień dobry!», 3–4 предложения, одна проверенная причина, что могу сделать одной фразой, короткий вопрос в конце, глаголы без рода, без цены и ссылок. Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:** instagram», «**Причина (из проверки):**», «**Текст:**».';
+    return { ask: dmAsk, evidence: blocks.join('\n\n') + tail, parts, ...(tail ? { final: tail.trim() } : {}) };
+  }
   const ask =
     lang === 'en'
       ? 'Ниже ОДИН лид США с проверкой его сайта и строкой ПРЕДЛОЖЕНИЕ. Напиши для него ОДИН готовый черновик на английском СТРОГО по стилю США из своих правил: путь А = починка на их текущем сайте за цену из строки ПРЕДЛОЖЕНИЕ (ровно эта цена) и одна строка про full refresh; путь Б = одна фраза, что могу сделать, и короткий вопрос, без цены и без превью. Без ссылок на демо, без комплиментов. Подвал НЕ пиши: система добавит его сама. Причина письма только из «проверки сайта» ЭТОГО лида: не переноси фразы и проблемы с одного лида на другой (если сайт открывается, нельзя писать «does not load»; если заказ/запись найдены, нельзя писать, что их нет). После последнего письма ничего не пиши: ни итогов, ни отчёта. Шаблон REVERSE ниже только справочный: его цены и демо НЕ переноси. Если у лида нет e-mail для письма, так и напиши. Если проверка показала, что сайт перекидывает на другой домен или в заметках есть признак смены названия, добавь «⚠ проверить: возможно, бизнес сменил название/домен» и письмо не пиши. Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».'
-      : 'Ниже ОДИН лид Польши, который сам приглашает предложения, с проверкой его сайта, строкой ПРЕДЛОЖЕНИЕ и «демо для ниши». Напиши для него ОДИН черновик по-польски СТРОГО по стилю Польши из своих правил: если есть путь А, предлагай починку за цену из ПРЕДЛОЖЕНИЯ и одной строкой новые strony (без демо); иначе одна причина, одно демо, цена стron одной строкой. Dzień dobry!, подпись, без американского подвала, глаголы без рода. Оценку в Google называй только если она есть в заметках. Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».';
+      : `Ниже ОДИН лид Польши${plCold ? ' (холодное письмо: лид предложений не приглашал; одно короткое письмо без давления, не ссылайся на «zaproszenie do współpracy»)' : ', который сам приглашает предложения,'} с проверкой его сайта, строкой ПРЕДЛОЖЕНИЕ и «демо для ниши». Напиши для него ОДИН черновик по-польски СТРОГО по стилю Польши из своих правил: если есть путь А, предлагай починку за цену из ПРЕДЛОЖЕНИЯ и одной строкой новые strony (без демо); иначе одна причина, одно демо, цена стron одной строкой. Dzień dobry!, подпись, без американского подвала, глаголы без рода. Оценку в Google называй только если она есть в заметках. Последняя строка текста: «Jeśli nie chcą Państwo otrzymywać ode mnie wiadomości, wystarczy odpisać „nie”.» Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».`;
   return { ask, evidence: blocks.join('\n\n') + tail, parts, ...(tail ? { final: tail.trim() } : {}) };
 }
 
@@ -680,7 +745,19 @@ function dogfoodRun(c: Ctx): Recipe {
     }
   }
   c.emit('step', `запросов: ${checks.length}, падают: ${bad}, медленные: ${slow}`);
-  return { ask: null, evidence: lines.join('\n'), final: `**Испытание офиса как пользователем**\n\n${lines.join('\n')}\n\nИтого: падает ${bad}, медленнее 300 мс ${slow} из ${checks.length}. Меряла в главном процессе, без окна.` };
+  // the background jobs (speed checks, lead screening, mail): what broke silently is red here too
+  const jobs = c.ctx.health.list();
+  const broken = jobs.filter((j) => !j.ok);
+  const when = (iso: string | null): string => iso?.slice(0, 16).replace('T', ' ') ?? '—';
+  const pulse = jobs.length
+    ? jobs.map((j) => `- ${j.label}: ${j.ok ? `ок (последний раз ${when(j.lastOkAt)})` : `НЕ РАБОТАЕТ с ${when(j.failingSince)}: ${j.lastError}${j.hint ? ` → ${j.hint}` : ''}`}`)
+    : ['- фоновые работы ещё ни разу не отчитались (после запуска нужно пару минут)'];
+  const body = `${lines.join('\n')}\n\n**Фоновые работы**\n${pulse.join('\n')}`;
+  return {
+    ask: null,
+    evidence: body,
+    final: `**Испытание офиса как пользователем**\n\n${body}\n\nИтого: падает ${bad}, медленнее 300 мс ${slow} из ${checks.length}; фоновых работ сломано ${broken.length} из ${jobs.length}. Меряла в главном процессе, без окна.`,
+  };
 }
 
 /** Weekly tidy-up report: what grows silently. */
@@ -809,10 +886,13 @@ export async function pickRecipe(slug: string, c: Ctx): Promise<Recipe | null> {
   if (slug === 'border') return draftBorderCheck(c, c.taskBrief) ?? leakScan(c);
   if (slug === 'llivel' && /Итог конвейера/.test(c.taskTitle)) return pipelineSummary(c, c.taskBrief);
   if (slug === 'llivel' && /^цель[:\s]/i.test(c.taskTitle.trim())) return goalPlan(c);
-  if (slug === 'letters' && PRACTICE.test(text)) return lettersBatch(c, 'en', true);
-  if (slug === 'letters-pl' && PRACTICE.test(text)) return lettersBatch(c, 'pl', true);
-  if (slug === 'letters' && /письма\s+(?:тр\S*\s+)?(?:следующ\S*\s+)?лид|следующ\S* лид/.test(text)) return lettersBatch(c, 'en');
-  if (slug === 'letters-pl' && /письма\s+(?:тр\S*\s+)?(?:следующ\S*\s+)?лид|следующ\S* лид/.test(text)) return lettersBatch(c, 'pl');
+  const reply = REPLY_TASK.exec(c.taskTitle.trim());
+  // every mailbox has its own writer (05.11): the recipe works for that writer's mailbox only
+  const box = mailboxOfWriter(slug);
+  if (box && reply) return replyDraft(c, Number(reply[1]));
+  if (box && DM_TASK.test(text)) return lettersBatch(c, box, false, true);
+  if (box && PRACTICE.test(text)) return lettersBatch(c, box, true);
+  if (box && /письма\s+(?:тр\S*\s+)?(?:следующ\S*\s+)?лид|следующ\S* лид/.test(text)) return lettersBatch(c, box);
   if (slug === 'llivel' && /сводк/.test(text)) return morningSummary(c);
   return null;
 }

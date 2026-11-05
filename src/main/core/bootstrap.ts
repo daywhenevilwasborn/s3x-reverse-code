@@ -5,6 +5,7 @@ import { Router } from '../ipc/router';
 import type { MainModule } from '../module-types';
 import { ActionQueue } from './actions';
 import { ActivityLog } from './activity';
+import { JobHealth } from './health';
 import { nowIso, type Clock } from './clock';
 import type { AppContext, AppPaths, HttpFetch, Notifier, Platform } from './context';
 import { coreModule } from './core-module';
@@ -80,6 +81,7 @@ export function boot(options: BootOptions): Booted {
     events,
     notifications: new NotificationLog(db, clock),
     notifier: options.notifier,
+    health: new JobHealth(db, clock, events, activity, options.notifier),
     demo: new DemoRegistry(db, state),
     log,
     http: options.http,

@@ -6,7 +6,7 @@ import https from 'node:https';
  * letter that says so. Only things that can be shown are reported: a broken certificate, a site that does not load, Flash,
  * no phone layout, an old copyright year, no way to book or order.
  */
-export type SiteProblem = 'cert' | 'no_https' | 'unreachable' | 'parked' | 'flash' | 'no_mobile' | 'legacy' | 'dated' | 'no_booking' | 'raw_code' | 'closed' | 'blocked';
+export type SiteProblem = 'cert' | 'no_https' | 'unreachable' | 'parked' | 'flash' | 'no_mobile' | 'legacy' | 'dated' | 'no_booking' | 'raw_code' | 'slow' | 'chain' | 'closed' | 'blocked';
 
 export interface SiteReport {
   url: string;
@@ -17,6 +17,8 @@ export interface SiteReport {
   finding: string;
   /** what the check saw: where booking was found, or which pages it read before saying there is none */
   evidence?: string;
+  /** Google PageSpeed on a phone, when it was measured (a separate, slower look: see LeadsService.speedBatch) */
+  speed?: SiteSpeed;
 }
 
 interface Fetched {
@@ -245,18 +247,30 @@ export function analyzeHtml(html: string, nowYear: number, site?: string): { pro
   // code a visitor can see as text: a broken comment or template tag at the top of the page
   if (/(?:^|\s)!--\s|<!--|(?:^|\s)-->|\{\{\s*[\w.]+\s*\}\}|<\?php|\[\/?(?:vc_|et_pb_)/i.test(visible.slice(0, 4000))) problems.push('raw_code');
   if (/temporarily closed|permanently closed|closed permanently|we are (?:now )?closed for good|went underground|has closed its doors|zamknięte na stałe|lokal zamknięty/i.test(visible)) problems.push('closed');
+  // a site that sells its own franchise is a chain: a letter to one studio goes to a head office's template site (Mila Stretch, 05.11)
+  if (/href=["'][^"']*\/(?:[\w-]*-)?franchis\w*\/?["'#?]|>\s*(?:own a franchise|franchise opportunit\w*|franchising|become a franchisee)\s*</i.test(html)) problems.push('chain');
   const found = bookingEvidence(html.slice(0, 2_000_000), site);
   if (!problems.includes('parked') && visible.length > 300 && !found) problems.push('no_booking');
   return { problems, builder, year, evidence: found ? `запись/заказ: ${found}` : '' };
 }
 
-export function findingFor(problems: readonly SiteProblem[], builder: string | null, year: number | null): string {
+/** Google PageSpeed (mobile): the performance score 0–100 and when the main content appears, in seconds. */
+export interface SiteSpeed {
+  score: number;
+  lcp: number;
+}
+
+/** Slow enough to be a reason on its own: a visitor on a phone waits and leaves, and the owner can check it on Google. */
+export const isSlow = (s: SiteSpeed): boolean => s.score < 40 && s.lcp >= 5;
+
+export function findingFor(problems: readonly SiteProblem[], builder: string | null, year: number | null, speed?: SiteSpeed): string {
   const has = (p: SiteProblem) => problems.includes(p);
   let main = '';
-  if (has('closed') || has('blocked')) return '';
+  if (has('closed') || has('blocked') || has('chain')) return '';
   if (has('cert')) main = 'noticed that your website shows a browser security warning (the HTTPS certificate does not match the domain or has expired), so some visitors may leave before they see anything.';
   else if (has('unreachable') || has('parked')) main = 'noticed that your website does not load right now, so people who search for you cannot find your hours, menu or location.';
   else if (has('raw_code')) main = 'noticed that a piece of website code shows up as plain text on your homepage, so the first thing visitors see looks broken.';
+  else if (has('slow') && speed) main = `noticed that on a phone your website takes about ${speed.lcp.toFixed(1).replace(/\.0$/, '')} seconds to show its main content (Google PageSpeed gives it ${speed.score} out of 100), so many visitors leave before it loads.`;
   else if (has('flash')) main = 'noticed that your website is built on Flash, which modern browsers no longer show, so it appears blank.';
   else if (has('no_https')) main = 'noticed that your website opens without HTTPS, so browsers label it "Not secure".';
   else if (has('legacy')) main = 'noticed that your website looks like it was built many years ago and is not set up for phones (it does not fit a small screen), and most local customers look on their phone.';

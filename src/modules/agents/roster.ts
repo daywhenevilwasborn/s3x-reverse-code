@@ -1,8 +1,11 @@
 import type { Department } from './contract';
 import { DRAFT_FORMAT, PL_STYLE, US_STYLE } from './letter-style';
+import { writerSlug, type MailboxId } from './outbox-types';
 
 export interface RosterEntry {
   slug: string;
+  /** a letter writer bound to one mailbox; an extra mailbox's writer exists only while that mailbox does */
+  mailbox?: MailboxId;
   name: string;
   department: Department;
   role: string;
@@ -46,7 +49,9 @@ export const DEPARTMENT_INFO: Record<Department, { title: string; about: string 
   content: { title: 'Контент', about: 'Тексты и сценарии в голосе S3X' },
   creative: { title: 'Креатив', about: 'Идея → визуал; стиль и ревью' },
   build: { title: 'Мастерская', about: 'Сайты, 3D, разбор демо' },
-  clients: { title: 'Клиенты', about: 'Письма и оферты, только с твоим «да»' },
+  clients: { title: 'Клиенты', about: 'Оферты и учёт, только с твоим «да»' },
+  'mail-us': { title: 'Рассылка США', about: 'Автор на каждый ящик; пишут и отправляют по очереди' },
+  'mail-pl': { title: 'Рассылка Польша', about: 'Автор на каждый ящик; своё расписание, не ждёт США' },
   analytics: { title: 'Аналитика', about: 'Что сработало → в Разведку' },
   guard: { title: 'Охрана', about: 'Границы бренда, безопасность, качество' },
   core: { title: 'Штаб', about: 'Лливель, Глаз, память, движки' },
@@ -317,8 +322,9 @@ export const ROSTER: RosterEntry[] = [
   },
   {
     slug: 'letters',
+    mailbox: 'us',
     name: 'Автор писем · США',
-    department: 'clients',
+    department: 'mail-us',
     role: 'Письма американским лидам (EN): сам находит проблему сайта, пишет тему, текст, подпись и подвал CAN-SPAM. Только черновик.',
     goal: 'Каждое письмо про реальную проблему именно этого сайта (или про его отсутствие), честная тема, цена и срок понятны, подвал на месте.',
     rules: DRAFT_ONLY + ' Работаешь ТОЛЬКО с лидами language=en. Порядок на каждого лида: (1) queue_leads с language=en даёт очередь; (2) lead_site даёт свежую проверку его сайта (проблемы и находка); у лида без своего сайта причина: «I couldn\'t find a website for <Name>»; пиши только то, что вернул lead_site, ничего не выдумывай; (3) пиши письмо по стилю ниже. ' + US_STYLE + '\n' + DRAFT_FORMAT,
@@ -336,8 +342,9 @@ export const ROSTER: RosterEntry[] = [
   },
   {
     slug: 'letters-pl',
+    mailbox: 'pl',
     name: 'Автор писем · Польша',
-    department: 'clients',
+    department: 'mail-pl',
     role: 'Письма польским лидам (PL): сам находит проблему сайта и пишет короткое письмо по-польски. Только черновик.',
     goal: 'Тёплое, короткое, конкретное письмо на хорошем польском про реальную проблему сайта; пишем только тем, кто сам приглашает предложения.',
     rules: DRAFT_ONLY + ' Работаешь ТОЛЬКО с лидами language=pl. Порядок на каждого лида: (1) queue_leads с language=pl даёт очередь; (2) читай заметки лида: пиши только тем, кто сам приглашает предложения («współpraca», «DM po ofertę», «zapraszam do kontaktu», раздел для партнёров); без такого сигнала письма нет, верни строку «нет приглашения, пропускаю»; (3) lead_site даёт свежую проверку сайта; у лида без своего сайта причина: «własnej strony nie ma»; пиши только то, что вернул lead_site. Потом пиши по стилю ниже. ' + PL_STYLE + '\n' + DRAFT_FORMAT,
@@ -492,6 +499,15 @@ export const ROSTER: RosterEntry[] = [
     files: [],
   },
 ];
+
+/** Writers of the extra mailboxes (05.11): the same craft as the region's first writer, each bound to its own mailbox. */
+for (const [base, ids] of [['letters', ['us.2', 'us.3', 'us.4']], ['letters-pl', ['pl.2', 'pl.3', 'pl.4']]] as const) {
+  const src = ROSTER.find((a) => a.slug === base)!;
+  const at = ROSTER.indexOf(src);
+  ids.forEach((id, k) => {
+    ROSTER.splice(at + 1 + k, 0, { ...src, slug: writerSlug(id), mailbox: id, name: `${src.name} ${id.split('.')[1]}` });
+  });
+}
 
 /** Queued once, on first start with the new roster: the first real jobs for the office. */
 export const INITIAL_TASKS: { agent: string; title: string; brief: string }[] = [

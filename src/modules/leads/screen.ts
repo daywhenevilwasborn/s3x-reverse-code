@@ -1,4 +1,4 @@
-import type { SiteProblem, SiteReport } from './site-check';
+import type { SiteProblem, SiteReport, SiteSpeed } from './site-check';
 
 /**
  * How strong a reason there is to write to a lead, from what its site really looks like. The aim is not to throw leads away:
@@ -24,6 +24,8 @@ const WEIGHT: Record<SiteProblem, number> = {
   no_https: 4,
   legacy: 4,
   no_mobile: 3,
+  slow: 4,
+  chain: 0,
   dated: 2,
   no_booking: 1,
   raw_code: 4,
@@ -32,7 +34,7 @@ const WEIGHT: Record<SiteProblem, number> = {
 };
 
 /** niches where people expect to book or order online: there a missing way to do it is a reason on its own */
-const BOOKING_NICHE = /dent|stomat|salon|fryz|hair|barber|nail|paznok|beauty|kosmet|spa|massage|masaż|yoga|joga|pilates|fitness|gym|tattoo|tatua|bak|piekar|cake|tort|florist|kwiac|restaurant|restaur|pizza|sushi/i;
+const BOOKING_NICHE = /dent|stomat|salon|fryz|hair|barber|nail|paznok|beauty|kosmet|spa|massage|masaż|yoga|joga|pilates|fitness|gym|tattoo|tatua|bak|piekar|cake|tort|florist|kwiac|restaurant|restaur|pizza|sushi|chiro|dance|tańc|martial|karate|judo|taekwondo|sztuk walki|music school|muzyczn|escape|optic|optyk|groom/i;
 
 export const STRONG_FROM = 4;
 /** a result older than this is looked at again before the lead is offered */
@@ -46,6 +48,8 @@ export interface ScreenDetail {
   reachable: boolean;
   /** the business may be closed (the site is dead): find out it is open before writing */
   checkAlive: boolean;
+  /** Google PageSpeed on a phone, once measured */
+  speed?: SiteSpeed;
 }
 
 export interface ScreenResult {
@@ -63,9 +67,11 @@ export function screenOf(report: SiteReport, wasReachable: boolean | null, niche
   const reachable = !problems.includes('unreachable');
   const dead = problems.some((p) => DEAD.includes(p));
   const score = Math.min(10, problems.reduce((sum, p) => sum + weight(p), 0));
-  const detail: ScreenDetail = { problems: [...problems], builder: report.builder, year: report.year, reachable, checkAlive: dead };
+  const detail: ScreenDetail = { problems: [...problems], builder: report.builder, year: report.year, reachable, checkAlive: dead, ...(report.speed ? { speed: report.speed } : {}) };
   // an error page to our check: look again later, claim nothing
   if (problems.includes('blocked')) return { state: 'error', score: 0, detail };
+  // a franchise: nothing to write to a single studio about its head office's site
+  if (problems.includes('chain')) return { state: 'weak', score: 0, detail };
   if (problems.includes('closed')) return { state: 'gone', score, detail: { ...detail, checkAlive: true } };
   if (wasReachable === true && dead) return { state: 'gone', score, detail };
   return { state: score >= STRONG_FROM ? 'strong' : 'weak', score, detail };
@@ -74,7 +80,7 @@ export function screenOf(report: SiteReport, wasReachable: boolean | null, niche
 export function parseDetail(json: string): ScreenDetail | null {
   try {
     const raw = JSON.parse(json) as Partial<ScreenDetail>;
-    return Array.isArray(raw.problems) ? { problems: raw.problems, builder: raw.builder ?? null, year: raw.year ?? null, reachable: raw.reachable !== false, checkAlive: raw.checkAlive === true } : null;
+    return Array.isArray(raw.problems) ? { problems: raw.problems, builder: raw.builder ?? null, year: raw.year ?? null, reachable: raw.reachable !== false, checkAlive: raw.checkAlive === true, ...(raw.speed && typeof raw.speed.score === 'number' ? { speed: raw.speed } : {}) } : null;
   } catch {
     return null;
   }

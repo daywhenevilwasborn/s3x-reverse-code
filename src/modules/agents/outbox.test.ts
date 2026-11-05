@@ -194,18 +194,94 @@ describe('practice run of the letter writer (2026-11-04)', () => {
   });
 });
 
+describe('a letter that can never go gives its place back (2026-11-05)', () => {
+  it('drops a waiting letter to an address that bounced before, and the region writer is refilled during the day', async () => {
+    const { api, svc, lead, task } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    const s = agentsService(app.ctx);
+    s.setTaskState(task.id, 'waiting', 'drafts');
+    expect(svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false)).toBe(1);
+    svc.release(svc.items()[0]!.id);
+    expect(svc.draftRoom('us').room).toBe(4);
+    // the address bounced on another letter: this one is taken off at once, not at the moment of sending
+    app.ctx.db.prepare("UPDATE leads SET email_state = 'blocked' WHERE id = ?").run(lead.id);
+    expect(svc.draftRoom('us').room).toBe(5);
+    const [row] = svc.items();
+    expect(row!.status).toBe('skipped');
+    expect(row!.error).toBe('адрес уже отбивал письмо');
+    // the day's circle has run (a letters task exists today) and the writer is free: the freed place is refilled
+    s.setMeta('autorun', '1');
+    app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done' WHERE agent_id = (SELECT agent_id FROM agent_tasks WHERE id = ?)").run(task.id);
+    expect(svc.nudge()).toBe(1);
+    expect(svc.nudge()).toBe(0);
+  });
+});
+
 describe('brake on bounces (2026-11-04)', () => {
   it('halves the day for a spam-filter bounce, but not for one from an address that was never the business', async () => {
     const { api, svc, lead } = await setup();
     await api.mailboxVerify({ region: 'us' });
     const db = app.ctx.db;
-    db.prepare("INSERT INTO agent_outbox (region, lead_id, to_addr, subject, body, status, issues, error, created_at, sent_at) VALUES ('us', ?, 'x@example.com', 's', 'b', 'sent', '', '', ?, ?)").run(lead.id, IN_WINDOW, IN_WINDOW);
+    db.prepare("INSERT INTO agent_outbox (region, mailbox, lead_id, to_addr, subject, body, status, issues, error, created_at, sent_at) VALUES ('us', 'us', ?, 'x@example.com', 's', 'b', 'sent', '', '', ?, ?)").run(lead.id, IN_WINDOW, IN_WINDOW);
     const cap = () => svc.draftRoom('us').cap;
     expect(cap()).toBe(5);
     db.prepare("INSERT INTO activity (at, module, kind, params, ref_id) VALUES (?, 'leads', 'lead.bounced', ?, ?)").run(IN_WINDOW, JSON.stringify({ name: 'Cafe One', reason: 'spam_filter' }), lead.id);
     expect(cap()).toBe(3);
     db.prepare("UPDATE activity SET params = ? WHERE kind = 'lead.bounced'").run(JSON.stringify({ name: 'Cafe One', reason: 'spam_filter', misaddressed: true }));
     expect(cap()).toBe(5);
+  });
+});
+
+describe('several mailboxes per region (2026-11-05)', () => {
+  it('gives every mailbox its own writer; the mailboxes of a country send at the same time, each with its own pause', async () => {
+    const { api, svc, lead, leads, sent } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    const added = await api.mailboxAdd({ region: 'us' });
+    expect(added.filter((b) => b.region === 'us').map((b) => b.id)).toEqual(['us', 'us.2']);
+    expect((await api.overview()).find((a) => a.slug === 'letters-us2')?.department).toBe('mail-us');
+    await api.mailboxSave({ id: 'us.2', preset: 'gmx', host: 'mail.gmx.com', port: 587, secure: false, user: 'lulu@gmx.com', fromName: 'Lulu', fromEmail: 'lulu@gmx.com', perDay: 5, enabled: true, password: 'p2' });
+    await api.mailboxVerify({ id: 'us.2' });
+    // both writers may write at once, each for its own mailbox
+    expect(svc.draftRoom('us').room).toBe(5);
+    expect(svc.draftRoom('us.2').room).toBe(5);
+    // a lead taken by one writer is not given to the other
+    expect(svc.holdLead(lead.id, 'us')).toBe(true);
+    expect(svc.holdLead(lead.id, 'us.2')).toBe(false);
+    expect(svc.holdLead(lead.id, 'us')).toBe(true);
+
+    const mk = async (name: string, mail: string) => {
+      const l = await leads.create({ name, channel: 'email', contact: mail, city: 'Austin, TX', niche: 'cafe', language: 'en', url: '' });
+      await leads.enqueue({ ids: [l.id] });
+      return l;
+    };
+    const two = await mk('Cafe Two', 'two@example.com');
+    const three = await mk('Cafe Three', 'three@example.com');
+    const db = app.ctx.db;
+    const put = db.prepare("INSERT INTO agent_outbox (region, mailbox, lead_id, to_addr, subject, body, status, issues, created_at) VALUES ('us', ?, ?, ?, 's', 'b', 'ready', '', ?)");
+    put.run('us', lead.id, 'owner@example.com', IN_WINDOW);
+    put.run('us', three.id, 'three@example.com', IN_WINDOW);
+    put.run('us.2', two.id, 'two@example.com', IN_WINDOW);
+    await api.mailboxAuto({ id: 'us', on: true });
+    await api.mailboxAuto({ id: 'us.2', on: true });
+    expect(await svc.tick()).toBe(2); // both mailboxes send in the same minute
+    expect(await svc.tick()).toBe(0); // each one rests after its letter
+    app.clock.set('2026-10-15T14:03:00Z');
+    expect(await svc.tick()).toBe(0); // 3 minutes + 1 after the first letter of the day
+    app.clock.set('2026-10-15T14:04:00Z');
+    expect(await svc.tick()).toBe(1);
+    expect(sent.map((m) => m.to)).toEqual(['owner@example.com', 'two@example.com', 'three@example.com']);
+    // a letter goes only from the mailbox its writer wrote it for
+    expect((db.prepare("SELECT mailbox FROM agent_outbox WHERE status = 'sent' ORDER BY sent_at, id").all() as { mailbox: string }[]).map((r) => r.mailbox)).toEqual(['us', 'us.2', 'us']);
+    const boxes = await api.mailboxes();
+    expect(boxes.find((b) => b.id === 'us.2')!.sentToday).toBe(1);
+    const other = two;
+
+    await expect(api.mailboxRemove({ id: 'us' })).rejects.toThrow();
+    const left = await api.mailboxRemove({ id: 'us.2' });
+    expect(left.some((b) => b.id === 'us.2')).toBe(false);
+    // its letters stay in the history, but a new mailbox in that slot starts its warm-up from zero
+    expect((db.prepare('SELECT mailbox FROM agent_outbox WHERE lead_id = ?').get(other.id) as { mailbox: string }).mailbox).toMatch(/^us\.2~/);
+    expect(app.ctx.secrets.get('mail.pass.us.2')).toBeNull();
   });
 });
 
@@ -248,5 +324,42 @@ describe('settled letter tasks', () => {
     const all = await api.tasks({});
     expect(all.find((t) => t.id === empty.id)!.status).toBe('done');
     expect(all.find((t) => t.id === task.id)!.status).toBe('waiting');
+  });
+});
+
+describe('a reply gets a draft answer (2026-11-05)', () => {
+  it('the inbox asks the region writer for an answer; the recipe gives it our letter, their words and the prices', async () => {
+    const { lead } = await setup();
+    const db = app.ctx.db;
+    db.prepare("INSERT INTO agent_outbox (region, lead_id, to_addr, subject, body, status, issues, error, created_at, sent_at) VALUES ('us', ?, 'owner@example.com', 'Booking on cafe.example', 'Hi, I''m Lulu. No booking online. $129. Want me to do it?', 'sent', '', '', ?, ?)").run(lead.id, IN_WINDOW, IN_WINDOW);
+    const svc = agentsService(app.ctx);
+    const { InboxService } = await import('./inbox');
+    const inbox = new InboxService(app.ctx, svc, () => []);
+    await inbox.handle('us', { from: 'Owner <owner@example.com>', subject: 'Re: Booking on cafe.example', raw: 'From: Owner <owner@example.com>\r\nSubject: Re: Booking on cafe.example\r\n\r\nHow long would it take?' });
+    const task = svc.tasks().find((t) => t.title.startsWith(`Ответ лиду #${lead.id}`));
+    expect(task).toBeDefined();
+    const { pickRecipe } = await import('./recipes');
+    const recipe = await pickRecipe('letters', { ctx: app.ctx, svc, hasKey: () => false, taskTitle: task!.title, taskBrief: task!.brief, box: {} as never, emit: () => {} });
+    expect(recipe?.ask).toContain('ответил на наше письмо');
+    expect(recipe?.evidence).toContain('How long would it take?');
+    expect(recipe?.evidence).toContain('Booking on cafe.example');
+    expect(recipe?.evidence).toContain('no_booking 129');
+  });
+});
+
+describe('clean drafts go faster (2026-11-05)', () => {
+  it('no «check the site» remark when the deeper check read the inner pages; only clean held drafts are released at once', async () => {
+    const { reviewFlags } = await import('./outbox');
+    const detail = JSON.stringify({ problems: ['no_booking'] });
+    expect(reviewFlags(detail, 'site-check [2026-11-05]: no_booking (записи/заказа нет: смотрел главную и /services, /contact)')).toEqual([]);
+    expect(reviewFlags(detail, 'site-check [2026-11-03]: no_booking')[0]).toContain('ПРОВЕРИТЬ НА САЙТЕ');
+    const { svc, lead } = await setup();
+    const db = app.ctx.db;
+    const other = (await app.client(leadsContract).create({ name: 'Cafe Two', channel: 'email', contact: 'two@example.com', city: 'Austin, TX', niche: 'cafe', language: 'en', url: '' })).id;
+    db.prepare("INSERT INTO agent_outbox (region, lead_id, to_addr, subject, body, status, issues, created_at) VALUES ('us', ?, 'a@example.com', 's', 'b', 'held', '', ?)").run(lead.id, IN_WINDOW);
+    db.prepare("INSERT INTO agent_outbox (region, lead_id, to_addr, subject, body, status, issues, created_at) VALUES ('us', ?, 'b@example.com', 's', 'b', 'held', 'ЛОЖЬ: x', ?)").run(other, IN_WINDOW);
+    const after = svc.releaseClean();
+    expect(after.filter((i) => i.status === 'ready')).toHaveLength(1);
+    expect(after.filter((i) => i.status === 'held')).toHaveLength(1);
   });
 });

@@ -47,8 +47,8 @@ const doneTasks = (agents: string[]) => (db: Database, since: string) => {
 };
 
 export const DIRECTIONS: Direction[] = [
-  { key: 'us', name: 'Письма США', agents: ['letters'], results: letters('us'), main: 'ответов' },
-  { key: 'pl', name: 'Письма Польша', agents: ['letters-pl'], results: letters('pl'), main: 'ответов' },
+  { key: 'us', name: 'Письма США', agents: ['letters', 'letters-us2', 'letters-us3', 'letters-us4'], results: letters('us'), main: 'ответов' },
+  { key: 'pl', name: 'Письма Польша', agents: ['letters-pl', 'letters-pl2', 'letters-pl3', 'letters-pl4'], results: letters('pl'), main: 'ответов' },
   {
     key: 'useme',
     name: 'Useme',

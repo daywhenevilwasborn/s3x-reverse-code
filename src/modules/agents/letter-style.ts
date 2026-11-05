@@ -53,7 +53,7 @@ export function priceList(region: LetterRegion, prices: FixPrices = DEFAULT_FIX_
 /** The one fix to offer for what the site check found (the most visible problem first), or null: then offer a new site. */
 export function fixOffer(problems: readonly string[], region: LetterRegion, niche = '', prices: FixPrices = DEFAULT_FIX_PRICES): FixOffer | null {
   if (problems.some((p) => ['closed', 'unreachable', 'parked', 'flash', 'legacy'].includes(p))) return null;
-  const order = ['cert', 'no_https', 'raw_code', 'no_booking', 'no_mobile'];
+  const order = ['cert', 'no_https', 'raw_code', 'no_booking', 'slow', 'no_mobile'];
   const problem = order.find((p) => problems.includes(p));
   if (!problem) return null;
   const ordering = ORDER_NICHE.test(niche);
@@ -64,6 +64,7 @@ export function fixOffer(problems: readonly string[], region: LetterRegion, nich
       raw_code: 'remove the stray code from your homepage and check the rest of the site while I am there',
       no_booking: ordering ? 'set up online ordering on your current site, so customers order themselves' : 'set up online booking on your current site, so clients book themselves without calling',
       no_mobile: 'make your current site fit phones properly',
+      slow: 'speed up your current site on phones (images, scripts, caching) and send you the before/after PageSpeed numbers',
     },
     pl: {
       cert: 'naprawię certyfikat na obecnej stronie, żeby przeglądarka przestała ostrzegać klientów',
@@ -71,6 +72,7 @@ export function fixOffer(problems: readonly string[], region: LetterRegion, nich
       raw_code: 'usunę kawałek kodu widoczny na stronie głównej i sprawdzę przy okazji resztę',
       no_booking: ordering ? 'dodam zamówienia online do obecnej strony, żeby klienci zamawiali sami' : 'dodam zapisy online do obecnej strony, żeby klienci umawiali się sami, bez dzwonienia',
       no_mobile: 'dopasuję obecną stronę do telefonów',
+      slow: 'przyspieszę obecną stronę na telefonach (zdjęcia, skrypty, cache) i pokażę wynik PageSpeed przed i po',
     },
   };
   return { problem, price: priceText(region, prices[region][problem as keyof FixPrices['us']]), what: what[region][problem]! };

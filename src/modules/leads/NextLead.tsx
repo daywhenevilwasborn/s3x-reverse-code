@@ -43,7 +43,9 @@ export function NextLeadModal({ open, onClose, leadId }: { open: boolean; onClos
           : await leads.next({ skip: skipList });
       setState(result);
       setCompose(result.compose);
-      setText(result.compose?.text ?? '');
+      // an agent's draft for this very lead (Instagram/Facebook) goes first; the template is the fallback
+      const draft = /^dm-draft \[[^\]]*\]:\s*(.+)$/m.exec(result.lead?.notes ?? '')?.[1];
+      setText(draft ?? result.compose?.text ?? '');
       setSubject(result.compose?.subject ?? '');
       // an e-mail lead whose address nobody has looked at yet: check it while the message is being read
       if (result.lead && result.lead.channel === 'email' && result.lead.emailState === 'unknown') void checkAddress(result.lead);

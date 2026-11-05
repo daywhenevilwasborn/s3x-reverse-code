@@ -17,7 +17,8 @@ import { AgentRunner } from './runner';
 import { AgentsService } from './service';
 import { sharedVoice, stopSharedVoice, VoiceService } from './voice';
 import { InboxService } from './inbox';
-import { OutboxService } from './outbox';
+import { OutboxService, type MailboxId } from './outbox';
+import { DeskError } from '@shared/ipc';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
@@ -33,7 +34,14 @@ const reader = (ctx: AppContext) => (rel: string): string | null => {
 };
 
 export const outboxService = perContext((ctx: AppContext) => new OutboxService(ctx, agentsService(ctx)));
-export const inboxService = perContext((ctx: AppContext) => new InboxService(ctx, agentsService(ctx), (region) => outboxService(ctx).imapAccess(region)));
+export const inboxService = perContext((ctx: AppContext) => new InboxService(ctx, agentsService(ctx), () => outboxService(ctx).readable().map((b) => ({ ...b, access: outboxService(ctx).imapAccess(b.id) }))));
+
+/** The mailbox a call names: its id, or a region = the region's first mailbox. */
+const boxOf = (x: { id?: MailboxId | undefined; region?: 'us' | 'pl' | undefined }): MailboxId => {
+  const id = x.id ?? x.region;
+  if (!id) throw new DeskError('VALIDATION', 'какой ящик?');
+  return id;
+};
 
 export const voiceService = perContext((ctx: AppContext) => new VoiceService(ctx, agentsService(ctx), undefined, sharedVoice(ctx.log)));
 
@@ -69,14 +77,17 @@ export default defineModule({
         layerGrant: ({ id, layer }) => svc.setGrant(id, layer),
         mailboxes: () => outboxService(ctx).mailboxes(),
         mailboxSave: (input) => outboxService(ctx).saveMailbox(input),
-        mailboxClearPassword: ({ region }) => outboxService(ctx).clearPassword(region),
-        mailboxVerify: ({ region }) => outboxService(ctx).verify(region),
-        mailboxTest: ({ region, to }) => outboxService(ctx).testSend(region, to),
-        mailboxAuto: ({ region, on }) => outboxService(ctx).setAuto(region, on),
+        mailboxClearPassword: (x) => outboxService(ctx).clearPassword(boxOf(x)),
+        mailboxVerify: (x) => outboxService(ctx).verify(boxOf(x)),
+        mailboxTest: (x) => outboxService(ctx).testSend(boxOf(x), x.to),
+        mailboxAuto: (x) => outboxService(ctx).setAuto(boxOf(x), x.on),
+        mailboxAdd: ({ region }) => outboxService(ctx).addMailbox(region),
+        mailboxRemove: ({ id }) => outboxService(ctx).removeMailbox(id),
         outbox: () => outboxService(ctx).items(),
         outboxSend: ({ id }) => outboxService(ctx).send(id, true),
         outboxSkip: ({ id }) => outboxService(ctx).skip(id),
         outboxRelease: ({ id }) => outboxService(ctx).release(id),
+        outboxReleaseClean: () => outboxService(ctx).releaseClean(),
         feedbackAdd: ({ agentId, taskId, verdict, note }) => svc.addFeedback(agentId, taskId, verdict, note),
         decisions: ({ limit }) => svc.decisions(limit),
         agentTune: ({ id, goal, rules, reset }) => svc.tune(id, goal, rules, reset),
@@ -235,14 +246,28 @@ export default defineModule({
     // two computers doing it would write every letter twice
     if (sendsOutside(ctx.team)) {
       svc.dailyRoutines();
-      void outboxService(ctx).tick().catch((error: unknown) => ctx.log.warn('agents: autosend failed', error));
-      void inboxService(ctx).tick().catch((error: unknown) => ctx.log.warn('agents: reading replies failed', error));
+      void outboxService(ctx)
+        .tick()
+        .then(() => ctx.health.ok('autosend', 'автоотправка писем (очередь)'))
+        .catch((error: unknown) => {
+          ctx.log.warn('agents: autosend failed', error);
+          ctx.health.fail('autosend', 'автоотправка писем (очередь)', { error: String(error instanceof Error ? error.message : error).slice(0, 160), hint: 'письма стоят в очереди; подробности в desk.log', after: 3 });
+        });
+      void inboxService(ctx)
+        .tick()
+        .catch((error: unknown) => {
+          ctx.log.warn('agents: reading replies failed', error);
+          ctx.health.fail('inbox', 'чтение входящих', { error: String(error instanceof Error ? error.message : error).slice(0, 160), hint: 'ответы лидов могут не дойти; подробности в desk.log', after: 3 });
+        });
     }
     if (svc.meta('autorun') !== '1') return;
     // up to a few tasks in a row: a conveyor then runs through at once instead of one stage per minute
     void (async () => {
       const runner = agentRunner(ctx);
       for (let i = 0; i < 6; i += 1) if ((await runner.runWave()) === 0) break;
-    })().catch((error: unknown) => ctx.log.warn('agents: autorun failed', error));
+    })().catch((error: unknown) => {
+      ctx.log.warn('agents: autorun failed', error);
+      ctx.health.fail('agents.autorun', 'автозапуск задач агентов', { error: String(error instanceof Error ? error.message : error).slice(0, 160), hint: 'подробности в desk.log; сообщи Глазу', after: 3 });
+    });
   },
 });

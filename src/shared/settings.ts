@@ -16,11 +16,11 @@ const price = (n: number) => z.number().min(0).max(100_000).default(n);
  * integration 300–800 zł at freelancers, 1 500–4 000 zł at agencies). US in dollars, Poland in złoty.
  */
 export const FixPricesSchema = z.object({
-  us: z.object({ cert: price(49), no_https: price(49), raw_code: price(39), no_booking: price(129), no_mobile: price(199) }).prefault({}),
-  pl: z.object({ cert: price(149), no_https: price(149), raw_code: price(119), no_booking: price(399), no_mobile: price(599) }).prefault({}),
+  us: z.object({ cert: price(49), no_https: price(49), raw_code: price(39), no_booking: price(129), no_mobile: price(199), slow: price(149) }).prefault({}),
+  pl: z.object({ cert: price(149), no_https: price(149), raw_code: price(119), no_booking: price(399), no_mobile: price(599), slow: price(449) }).prefault({}),
 });
 export type FixPrices = z.infer<typeof FixPricesSchema>;
-export const FIX_PROBLEMS = ['no_booking', 'cert', 'no_https', 'raw_code', 'no_mobile'] as const;
+export const FIX_PROBLEMS = ['no_booking', 'cert', 'no_https', 'raw_code', 'no_mobile', 'slow'] as const;
 
 export const OutreachSettingsSchema = z.object({
   /** Prices of the fixes the letter writers offer (see FixPricesSchema). */
@@ -44,6 +44,12 @@ export const OutreachSettingsSchema = z.object({
   replyWindowDays: z.number().int().min(1).max(90).default(7),
   /** How long a cooled-down lead stays paused before it is offered again. */
   cooldownDays: z.number().int().min(1).max(365).default(30),
+  /**
+   * Poland: write also to leads that do not invite offers. Off by default (art. 398 PKE wants the firm's consent for
+   * an e-mail offer); the owner switched it on 2026-11-05 knowing the risk: one letter per firm, from a separate
+   * mailbox (not the US one), with an opt-out line.
+   */
+  plCold: z.boolean().default(false),
   /** Value of the `{portfolio_url}` placeholder. */
   portfolioUrl: zUrlOrEmpty.default(''),
   /** Value of the `{footer}` placeholder: signature, postal address and the "reply no" line every e-mail must carry. */

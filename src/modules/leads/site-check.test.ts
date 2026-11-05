@@ -366,3 +366,48 @@ describe('the queue follows the latest look (2026-11-04)', () => {
     expect((await new LeadsService(app.ctx, undefined, fakeOf([])).analyzeSite(lead.id)).lead.status).toBe('new');
   });
 });
+
+describe('a slow site on phones is a reason of its own (2026-11-05)', () => {
+  let app: TestApp;
+  afterEach(() => app?.close());
+  const psi = (score: number, lcpMs: number) => Response.json({ lighthouseResult: { categories: { performance: { score } }, audits: { 'largest-contentful-paint': { numericValue: lcpMs } } } });
+  const weakSite = async (url: string): Promise<SiteReport> => ({ url, problems: ['dated'], builder: null, year: 2018, finding: 'noticed that x.' });
+
+  it('measures weak leads once with the key, turns a slow one into a strong lead with numbers, and keeps it on the next look', async () => {
+    app = createTestApp({ now: '2026-11-05T10:00:00', modules: ['leads', 'templates'] });
+    const svc = new LeadsService(app.ctx, undefined, weakSite);
+    const slow = svc.create({ name: 'Slow Salon', channel: 'email', url: 'https://slow.example', contact: 'a@slow.example', niche: 'hair salon' });
+    const fast = svc.create({ name: 'Fast Salon', channel: 'email', url: 'https://fast.example', contact: 'a@fast.example', niche: 'hair salon' });
+    await svc.analyzeSite(slow.id);
+    await svc.analyzeSite(fast.id);
+    expect(svc.get(slow.id).status).toBe('new');
+    expect(await svc.speedBatch()).toEqual({ checked: 0, slow: 0 }); // no key: Google is not asked
+    app.ctx.secrets.set('pagespeed.key', 'test-key');
+    app.http.handler = (url) => (url.includes('slow.example') ? psi(0.23, 9840) : psi(0.81, 1900));
+    expect(await svc.speedBatch()).toEqual({ checked: 2, slow: 1 });
+    const lead = svc.get(slow.id);
+    expect(lead.status).toBe('queued');
+    expect(lead.notes).toContain('pagespeed [2026-11-05]: 23/100, main content after 9.8 s');
+    expect(lead.notes).toContain('takes about 9.8 seconds');
+    expect(svc.get(fast.id).status).toBe('new');
+    expect(await svc.speedBatch()).toEqual({ checked: 0, slow: 0 }); // each lead once
+    const again = await svc.analyzeSite(slow.id);
+    expect(again.problems).toContain('slow');
+    expect(svc.get(slow.id).status).toBe('queued');
+  });
+
+  it('says the numbers in the finding', () => {
+    expect(findingFor(['slow'], null, null, { score: 31, lcp: 7 })).toBe('noticed that on a phone your website takes about 7 seconds to show its main content (Google PageSpeed gives it 31 out of 100), so many visitors leave before it loads.');
+  });
+});
+
+describe('a franchise is not a small business (2026-11-05)', () => {
+  it('a site with its own franchise page is a chain and gives no finding', () => {
+    const pad = '<p>' + 'Assisted stretching studio with certified trainers and great results for every body. '.repeat(8) + '</p>';
+    const page = `<html><head><meta name="viewport" content="width=device-width"></head><body>${pad}<a href="https://kestrelplace.com/mila-franchise/">Mila Franchise</a></body></html>`;
+    const r = analyzeHtml(page, 2026);
+    expect(r.problems).toContain('chain');
+    expect(findingFor(r.problems, null, null)).toBe('');
+    expect(analyzeHtml(`<html><head><meta name="viewport" content="x"></head><body>${pad}<a href="/services">Services</a></body></html>`, 2026).problems).not.toContain('chain');
+  });
+});

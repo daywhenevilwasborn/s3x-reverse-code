@@ -77,7 +77,17 @@ class SignalsRuntime {
     this.firstPoll = null;
     const feeds = this.ctx.settings.section('feeds');
     if (!feeds.pollEnabled || !this.ctx.secrets.status()['feeds.pollUrl']) return;
-    const poll = () => void pollFeedOnce(this.ctx).catch((error: unknown) => this.ctx.log.warn('feed poll failed', error));
+    const poll = () =>
+      void pollFeedOnce(this.ctx)
+        .then((r) =>
+          r.error
+            ? this.ctx.health.fail('feeds.poll', 'лента сигналов (опрос)', { error: r.error.slice(0, 160), hint: 'проверь адрес и токен ленты: Настройки → секреты', after: 3 })
+            : this.ctx.health.ok('feeds.poll', 'лента сигналов (опрос)'),
+        )
+        .catch((error: unknown) => {
+          this.ctx.log.warn('feed poll failed', error);
+          this.ctx.health.fail('feeds.poll', 'лента сигналов (опрос)', { error: String(error instanceof Error ? error.message : error).slice(0, 160), hint: 'проверь адрес ленты: Настройки → секреты', after: 3 });
+        });
     this.firstPoll = setTimeout(poll, 10_000);
     this.timer = setInterval(poll, feeds.pollIntervalMin * 60_000);
   }

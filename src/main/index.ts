@@ -261,8 +261,22 @@ async function start(): Promise<void> {
   scheduler.start();
   const mirror = defaultMirrorDir();
   const backup = () => {
-    autoBackup(db, paths, app.getVersion(), new Date(), log);
-    mirrorBackups(paths, mirror, log);
+    // a backup that silently stopped is found only on the day it is needed: say it
+    const failed: string[] = [];
+    const watch: typeof log = {
+      debug: (m, e) => log.debug(m, e),
+      info: (m, e) => log.info(m, e),
+      error: (m, e) => log.error(m, e),
+      registerSecret: (v) => log.registerSecret(v),
+      warn: (m, e) => {
+        failed.push(`${m}: ${e instanceof Error ? e.message : String(e ?? '')}`);
+        log.warn(m, e);
+      },
+    };
+    autoBackup(db, paths, app.getVersion(), new Date(), watch);
+    mirrorBackups(paths, mirror, watch);
+    if (failed.length) ctx.health.fail('backup', 'ежедневная копия базы', { error: failed.join('; ').slice(0, 200), hint: 'проверь место на диске C и папку D:/S3X_Backups' });
+    else ctx.health.ok('backup', 'ежедневная копия базы');
   };
   backup();
   backupTimer = setInterval(backup, 6 * 3_600_000);

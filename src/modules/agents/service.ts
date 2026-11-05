@@ -159,6 +159,29 @@ export class AgentsService {
     return this.deps.db;
   }
 
+  /** Hires the letter writer of a newly added mailbox (from roster.ts); an existing one stays as it is, with its level. */
+  ensureWriter(slug: string): void {
+    if (this.db.prepare('SELECT 1 FROM agents WHERE slug = ?').get(slug)) return;
+    const i = ROSTER.findIndex((a) => a.slug === slug);
+    const a = ROSTER[i];
+    if (!a) return;
+    this.db
+      .prepare('INSERT INTO agents (slug, name, department, role, goal, rules, tools, skills, feeds, scope, files, outbound, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(a.slug, a.name, a.department, a.role, a.goal, a.rules, JSON.stringify(a.tools), JSON.stringify(a.skills), JSON.stringify(a.feeds), a.scope, JSON.stringify(a.files), a.outbound ? 1 : 0, i);
+  }
+
+  /** Lets go of an extra mailbox's writer that never worked; one with tasks stays (its level and history are kept). */
+  dropWriter(slug: string): void {
+    const row = this.db.prepare('SELECT id FROM agents WHERE slug = ?').get(slug) as { id: number } | undefined;
+    if (!row) return;
+    if (this.db.prepare('SELECT 1 FROM agent_tasks WHERE agent_id = ? LIMIT 1').get(row.id)) return;
+    try {
+      this.db.prepare('DELETE FROM agents WHERE id = ?').run(row.id);
+    } catch {
+      // something else still points at it: it stays, resting without a mailbox
+    }
+  }
+
   /**
    * Keeps the stock roster in step with roster.ts: adds missing agents and refreshes the stock fields of
    * existing ones (there is no editor for them yet). Tasks, feedback and engines are never touched.
@@ -175,10 +198,12 @@ export class AgentsService {
     const update = this.db.prepare(
       'UPDATE agents SET name = ?, department = ?, role = ?, goal = ?, rules = ?, tools = ?, skills = ?, feeds = ?, scope = ?, files = ?, outbound = ?, sort = ? WHERE slug = ?',
     );
+    // the writer of an extra mailbox is hired when its mailbox is added (ensureWriter), not before
+    const boxes = new Set((this.db.prepare('SELECT id FROM agent_mailboxes').all() as { id: string }[]).map((r) => r.id));
     ROSTER.forEach((a, i) => {
       const common = [a.name, a.department, a.role, a.goal, a.rules, JSON.stringify(a.tools), JSON.stringify(a.skills), JSON.stringify(a.feeds), a.scope, JSON.stringify(a.files), a.outbound ? 1 : 0, i] as const;
       if (exists.get(a.slug)) update.run(...common, a.slug);
-      else insert.run(a.slug, ...common);
+      else if (!a.mailbox || a.mailbox === 'us' || a.mailbox === 'pl' || boxes.has(a.mailbox)) insert.run(a.slug, ...common);
     });
     this.db.prepare('UPDATE agents SET goal = (SELECT goal FROM agent_overrides o WHERE o.slug = agents.slug), rules = (SELECT rules FROM agent_overrides o WHERE o.slug = agents.slug) WHERE slug IN (SELECT slug FROM agent_overrides)').run();
     this.seedEngines();

@@ -14,7 +14,7 @@ export interface FinderState {
   col: number;
   cities: FinderCity[];
   /** unset = the United States */
-  country?: 'PL';
+  country?: 'PL' | 'GB';
 }
 
 const c = (name: string, lat: number, lon: number): FinderCity => ({ name, lat, lon });
@@ -89,12 +89,34 @@ export const STATES: FinderState[] = [
   { code: 'SK', name: 'Świętokrzyskie', country: 'PL', row: 3, col: 3, cities: [c('Kielce', 50.87, 20.63), c('Ostrowiec Świętokrzyski', 50.93, 21.39), c('Starachowice', 51.04, 21.07), c('Skarżysko-Kamienna', 51.11, 20.87), c('Sandomierz', 50.68, 21.75)] },
   { code: 'MP', name: 'Małopolskie', country: 'PL', row: 4, col: 2, cities: [c('Kraków', 50.06, 19.94), c('Tarnów', 50.01, 20.99), c('Nowy Sącz', 49.62, 20.7), c('Oświęcim', 50.04, 19.22), c('Chrzanów', 50.14, 19.4), c('Zakopane', 49.3, 19.95), c('Wieliczka', 49.99, 20.06), c('Olkusz', 50.28, 19.57), c('Nowy Targ', 49.48, 20.03)] },
   { code: 'PK', name: 'Podkarpackie', country: 'PL', row: 4, col: 3, cities: [c('Rzeszów', 50.04, 22.0), c('Przemyśl', 49.78, 22.77), c('Stalowa Wola', 50.58, 22.05), c('Mielec', 50.29, 21.42), c('Tarnobrzeg', 50.57, 21.68), c('Krosno', 49.69, 21.77), c('Dębica', 50.05, 21.41), c('Sanok', 49.56, 22.2)] },
+  // United Kingdom (05.11): three-letter codes, so no region clashes with a US state or a Polish voivodeship. Letters to
+  // the UK go only to companies (Ltd/PLC: PECR «corporate subscribers»), checked against Companies House before writing.
+  { code: 'SCO', name: 'Scotland', country: 'GB', row: 0, col: 1, cities: [c('Glasgow', 55.86, -4.25), c('Edinburgh', 55.95, -3.19), c('Aberdeen', 57.15, -2.09), c('Dundee', 56.46, -2.97), c('Inverness', 57.48, -4.22)] },
+  { code: 'NIR', name: 'Northern Ireland', country: 'GB', row: 1, col: 0, cities: [c('Belfast', 54.6, -5.93), c('Derry', 55.0, -7.31)] },
+  { code: 'NEE', name: 'North East', country: 'GB', row: 1, col: 2, cities: [c('Newcastle upon Tyne', 54.98, -1.61), c('Sunderland', 54.91, -1.38), c('Middlesbrough', 54.57, -1.23), c('Durham', 54.78, -1.57)] },
+  { code: 'NWE', name: 'North West', country: 'GB', row: 2, col: 1, cities: [c('Manchester', 53.48, -2.24), c('Liverpool', 53.41, -2.98), c('Preston', 53.76, -2.7), c('Bolton', 53.58, -2.43), c('Chester', 53.19, -2.89), c('Blackpool', 53.82, -3.05)] },
+  { code: 'YHR', name: 'Yorkshire and the Humber', country: 'GB', row: 2, col: 2, cities: [c('Leeds', 53.8, -1.55), c('Sheffield', 53.38, -1.47), c('Bradford', 53.79, -1.75), c('York', 53.96, -1.08), c('Hull', 53.74, -0.33)] },
+  { code: 'WLS', name: 'Wales', country: 'GB', row: 3, col: 0, cities: [c('Cardiff', 51.48, -3.18), c('Swansea', 51.62, -3.94), c('Newport', 51.58, -3.0)] },
+  { code: 'WMI', name: 'West Midlands', country: 'GB', row: 3, col: 1, cities: [c('Birmingham', 52.49, -1.89), c('Coventry', 52.41, -1.51), c('Wolverhampton', 52.59, -2.13), c('Stoke-on-Trent', 53.0, -2.18)] },
+  { code: 'EMI', name: 'East Midlands', country: 'GB', row: 3, col: 2, cities: [c('Nottingham', 52.95, -1.15), c('Leicester', 52.64, -1.13), c('Derby', 52.92, -1.48), c('Northampton', 52.24, -0.9), c('Lincoln', 53.23, -0.54)] },
+  { code: 'EEN', name: 'East of England', country: 'GB', row: 3, col: 3, cities: [c('Cambridge', 52.21, 0.12), c('Norwich', 52.63, 1.3), c('Ipswich', 52.06, 1.16), c('Peterborough', 52.57, -0.24), c('Luton', 51.88, -0.42), c('Colchester', 51.89, 0.9)] },
+  { code: 'SWE', name: 'South West', country: 'GB', row: 4, col: 1, cities: [c('Bristol', 51.45, -2.59), c('Plymouth', 50.38, -4.14), c('Exeter', 50.72, -3.53), c('Bath', 51.38, -2.36), c('Bournemouth', 50.72, -1.88), c('Gloucester', 51.86, -2.24)] },
+  { code: 'LDN', name: 'London', country: 'GB', row: 4, col: 2, cities: [c('London', 51.51, -0.13), c('Croydon', 51.37, -0.1), c('Stratford', 51.54, -0.0), c('Hammersmith', 51.49, -0.22), c('Camden', 51.54, -0.14)] },
+  { code: 'SEE', name: 'South East', country: 'GB', row: 4, col: 3, cities: [c('Brighton', 50.82, -0.14), c('Southampton', 50.9, -1.4), c('Portsmouth', 50.82, -1.09), c('Oxford', 51.75, -1.26), c('Reading', 51.45, -0.97), c('Milton Keynes', 52.04, -0.76), c('Canterbury', 51.28, 1.08)] },
 ];
 
-export type Country = 'US' | 'PL';
+
+export type Country = 'US' | 'PL' | 'GB';
 export const countryOf = (state: FinderState): Country => state.country ?? 'US';
 
 export const cityKey = (city: FinderCity, state: FinderState): string => `${city.name}, ${state.code}`;
+
+/** The country of a lead from its city («Austin, TX» → US, «Leeds, YHR» → GB); null when the suffix is not a known region. */
+export function countryOfCity(city: string): Country | null {
+  const code = /,\s*([A-Z]{2,3})\s*$/.exec(city)?.[1];
+  const state = code ? STATES.find((s) => s.code === code) : undefined;
+  return state ? countryOf(state) : null;
+}
 
 /** A search box around a city centre (about 15 km each way). */
 export function cityBox(city: FinderCity): [number, number, number, number] {
@@ -144,5 +166,11 @@ export const NICHES: FinderNiche[] = [
   { id: 'restaurant', ru: 'Рестораны', lead: 'restaurant', pl: 'restauracja', osm: ['["amenity"="restaurant"]'], booking: true },
   { id: 'accountant', ru: 'Бухгалтеры', lead: 'accounting office', pl: 'biuro rachunkowe', osm: ['["office"="accountant"]'], booking: false },
   { id: 'vet', ru: 'Ветеринары', lead: 'vet clinic', pl: 'gabinet weterynaryjny', osm: ['["amenity"="veterinary"]'], booking: true },
+  { id: 'chiro', ru: 'Хиропрактики', lead: 'chiropractor', pl: 'chiropraktyk', osm: ['["healthcare"="chiropractor"]', '["amenity"="chiropractor"]', '["healthcare:speciality"="chiropractic"]'], booking: true },
+  { id: 'dance', ru: 'Танцевальные студии', lead: 'dance studio', pl: 'szkoła tańca', osm: ['["leisure"="dance"]["name"]', '["amenity"="dancing_school"]'], booking: true },
+  { id: 'martial', ru: 'Единоборства', lead: 'martial arts school', pl: 'szkoła sztuk walki', osm: ['["sport"="martial_arts"]', '["sport"="karate"]', '["sport"="judo"]', '["sport"="taekwondo"]'], booking: true },
+  { id: 'music', ru: 'Музыкальные школы', lead: 'music school', pl: 'szkoła muzyczna', osm: ['["amenity"="music_school"]'], booking: true },
+  { id: 'escape', ru: 'Квест-комнаты', lead: 'escape room', pl: 'escape room', osm: ['["leisure"="escape_game"]'], booking: true },
+  { id: 'optician', ru: 'Оптики', lead: 'optician', pl: 'optyk', osm: ['["shop"="optician"]'], booking: true },
   { id: 'gallery', ru: 'Галереи', lead: 'art gallery', pl: 'galeria sztuki', osm: ['["tourism"="gallery"]'], booking: false },
 ];

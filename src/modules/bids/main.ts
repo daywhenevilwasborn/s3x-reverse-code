@@ -47,9 +47,13 @@ export default defineModule({
       void bidsService(ctx)
         .checkClosed()
         .then((r) => {
+          ctx.health.ok('bids.closed', 'проверка закрытых заказов по офертам');
           if (r.closed.length) ctx.events.emit({ type: 'data:changed', namespace: 'bids' });
         })
-        .catch((error: unknown) => ctx.log.warn('bids: closed-order check failed', error));
+        .catch((error: unknown) => {
+          ctx.log.warn('bids: closed-order check failed', error);
+          ctx.health.fail('bids.closed', 'проверка закрытых заказов по офертам', { error: String(error instanceof Error ? error.message : error).slice(0, 160), hint: 'повторит завтра сам; если держится, сообщи Глазу', after: 2 });
+        });
     closedTimers.add(setTimeout(look, 90_000));
     closedTimers.add(setInterval(look, 24 * 3_600_000));
   },

@@ -3,7 +3,7 @@ import { nowIso } from '@main/core/clock';
 import { instagramHandle, pickSocial } from '@shared/social';
 import type { AppContext } from '@main/core/context';
 import type { LeadCreate } from '../leads/contract';
-import { cityBox, cityKey, countryOf, findCity, NICHES, STATES, type Country, type FinderNiche } from './catalog';
+import { cityBox, cityKey, countryOf, countryOfCity, findCity, NICHES, STATES, type Country, type FinderNiche } from './catalog';
 import type { FinderJob, FinderStart } from './contract';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'events'>;
@@ -25,7 +25,7 @@ export const AUTO_FLOOR = 30;
 /** where a missing online booking or ordering is the reason to write, best first */
 /** big local markets first (the catalog is ordered like the tile map, Alaska first) */
 const AUTO_STATES = ['TX', 'CA', 'FL', 'NY', 'IL', 'GA', 'AZ', 'CO', 'WA', 'NC', 'TN', 'OR', 'MN', 'MA', 'PA', 'OH', 'MI', 'NV', 'UT', 'MO', 'VA', 'NJ', 'MD', 'WI'];
-export const AUTO_NICHES = ['barber', 'salon', 'beauty', 'yoga', 'grooming', 'tattoo', 'physio', 'dentist', 'bakery', 'florist'];
+export const AUTO_NICHES = ['barber', 'salon', 'beauty', 'yoga', 'grooming', 'tattoo', 'physio', 'chiro', 'dance', 'martial', 'escape', 'dentist', 'optician', 'music', 'bakery', 'florist'];
 const NO_SITE = 'нет сайта в данных карты, по домену почты и в поиске (проверить вручную)';
 const NO_SITE_MAIL = 'нет сайта в данных карты и по домену почты (проверить вручную)';
 
@@ -101,8 +101,8 @@ function looksLikeOwnSite(url: string, name: string): boolean {
 
 /** Looks for the business's own website with a plain web search (public results page, one polite request). */
 export async function searchSite(http: Deps['http'], name: string, city: string, country: Country = 'US'): Promise<string> {
-  const q = new URLSearchParams(country === 'PL' ? { q: `${name} ${city}`, kl: 'pl-pl' } : { q: `${name} ${city}` }).toString();
-  const lang = country === 'PL' ? 'pl-PL,pl;q=0.9,en;q=0.5' : 'en-US,en;q=0.9';
+  const q = new URLSearchParams(country === 'PL' ? { q: `${name} ${city}`, kl: 'pl-pl' } : country === 'GB' ? { q: `${name} ${city}`, kl: 'uk-en' } : { q: `${name} ${city}` }).toString();
+  const lang = country === 'PL' ? 'pl-PL,pl;q=0.9,en;q=0.5' : country === 'GB' ? 'en-GB,en;q=0.9' : 'en-US,en;q=0.9';
   const response = await http(`https://html.duckduckgo.com/html/?${q}`, { headers: { 'user-agent': UA_BROWSER, 'accept-language': lang }, signal: AbortSignal.timeout(8_000) });
   if (!response.ok) throw new Error(`search HTTP ${response.status}`);
   const html = await response.text();
@@ -362,8 +362,8 @@ export class FinderService {
   autoFill(): FinderJob | null {
     if (this.jobs.some((j) => j.status === 'queued' || j.status === 'running')) return null;
     const waiting = (this.deps.db
-      .prepare("SELECT COUNT(*) AS n FROM leads WHERE status = 'queued' AND channel = 'email' AND language = 'en' AND do_not_contact = 0 AND screen_state = 'strong'")
-      .get() as { n: number }).n;
+      .prepare("SELECT city FROM leads WHERE status = 'queued' AND channel = 'email' AND language = 'en' AND do_not_contact = 0 AND screen_state = 'strong'")
+      .all() as { city: string }[]).filter((r) => countryOfCity(r.city) !== 'GB').length;
     if (waiting >= AUTO_FLOOR) return null;
     const done = new Set((this.deps.db.prepare('SELECT cell FROM finder_auto').all() as { cell: string }[]).map((r) => r.cell));
     const known = this.deps.db.prepare('SELECT COUNT(*) AS n FROM leads WHERE city = ? AND (niche = ? OR niche = ?)');
@@ -401,10 +401,10 @@ export class FinderService {
 
   /** Leads per state, by the ", TX" suffix of the lead's city. */
   coverage(): Record<string, number> {
-    const rows = this.deps.db.prepare(`SELECT city FROM leads WHERE city LIKE '%, __'`).all() as { city: string }[];
+    const rows = this.deps.db.prepare(`SELECT city FROM leads WHERE city LIKE '%, %'`).all() as { city: string }[];
     const out: Record<string, number> = {};
     for (const { city } of rows) {
-      const code = city.slice(-2);
+      const code = /,\s*([A-Z]{2,3})\s*$/.exec(city)?.[1] ?? ''; // UK regions have three letters
       if (STATES.some((s) => s.code === code)) out[code] = (out[code] ?? 0) + 1;
     }
     return out;

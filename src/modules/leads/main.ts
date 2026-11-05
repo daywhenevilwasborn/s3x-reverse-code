@@ -15,6 +15,7 @@ import { likePattern } from '@main/db/util';
 import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { defineTool } from '@main/system/tool-types';
+import { isCorporate, lookupUkCompany } from './uk-company';
 import { leadsContract, type ImportMapping } from './contract';
 import { guessMapping, leadsFromCsv, leadsFromRecords, leadsToCsv, type ImportSource } from './csv';
 import { sourceFromFileBytes } from './xlsx';
@@ -414,6 +415,23 @@ export default defineModule({
 
   /** Every lead gets looked at in the background (a few at a time, politely), until none is left waiting; new finder leads join in. */
   start: (ctx) => {
+    // the Companies House key is used only when UK letters start: try it once now, so a wrong key shows today, not then
+    screeningTimers.add(
+      setTimeout(() => {
+        const key = ctx.secrets.get('companieshouse.key');
+        if (!key) return;
+        lookupUkCompany(ctx.http, key, '00445790')
+          .then((c) => {
+            ctx.activity.add('leads', 'uk.key_checked', { ok: isCorporate(c), company: c?.name ?? '' });
+            ctx.health.ok('companieshouse', 'проверка компаний UK (Companies House)');
+          })
+          .catch((e: unknown) => {
+            const error = String(e instanceof Error ? e.message : e).slice(0, 120);
+            ctx.activity.add('leads', 'uk.key_checked', { ok: false, error });
+            ctx.health.fail('companieshouse', 'проверка компаний UK (Companies House)', { error: `ключ не принят: ${error}`, hint: 'Настройки → секреты (нужен Live REST-ключ)' });
+          });
+      }, 15_000),
+    );
     const svc = leadsService(ctx);
     let running = false;
     const pass = async () => {
@@ -421,14 +439,18 @@ export default defineModule({
       running = true;
       try {
         const result = await svc.analyzeBatch(24);
+        const speed = await svc.speedBatch(3);
+        if (speed.slow > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
         const lookup = await svc.searchNoSite(3);
         if (lookup.found > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
         if (result.checked > 0) {
           await svc.verifyQueue(6);
           ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
         }
+        ctx.health.ok('screening', 'проверка сайтов лидов');
       } catch (error) {
         ctx.log.warn('lead screening pass failed', error);
+        ctx.health.fail('screening', 'проверка сайтов лидов', { error: String(error instanceof Error ? error.message : error).slice(0, 160), hint: 'подробности в журнале desk.log; сообщи Глазу', after: 3 });
       } finally {
         running = false;
       }

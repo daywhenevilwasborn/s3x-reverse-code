@@ -4,7 +4,7 @@ import { gigsContract } from './contract';
 import { bidsContract } from '@modules/bids/contract';
 import { gigsService } from './main';
 import { draftOffer, offerKindOf, priceFromBudget } from './offer';
-import { parseForhire, parseJobicy, parseRemoteOk, parseRemotive, parseUseme, parseWorkingNomads, parseWwr, plain, scoreGig } from './sources';
+import { parseBaza, parseForhire, parseJobicy, parseRemoteOk, parseRemotive, parseUseme, parseWorkingNomads, parseWwr, plain, scoreGig } from './sources';
 
 const useme = (id: number, title: string, offers: number, budget = 'Do negocjacji') => `
 <article class="job">
@@ -220,5 +220,21 @@ describe('offer draft', () => {
   });
   it('weighs an off-profile title down', () => {
     expect(scoreGig('Copywriter: teksty na strony internetowe', '', 'request')).toBeLessThan(scoreGig('Strona internetowa dla fotografa', '', 'request'));
+  });
+});
+
+describe('Baza Konkurencyjności (2026-11-05)', () => {
+  it('reads the public JSON search: an invitation to send an offer, with its deadline', () => {
+    const body = JSON.stringify({ status: 'success', data: { advertisements: [
+      { id: 297037, title: 'Zakup strony internetowej z modułem e-commerce', content: '<mark>Strona</mark> ma być responsywna', advertiser_name: 'Firma X', publication_date: '2026-11-04', submission_deadline: '2026-11-13 10:00:00', fulfillment_place: 'Białystok, podlaskie' },
+      { title: 'no id' },
+    ] } });
+    const [g, ...rest] = parseBaza(body);
+    expect(rest).toHaveLength(0);
+    expect(g!.url).toBe('https://bazakonkurencyjnosci.funduszeeuropejskie.gov.pl/ogloszenia/297037');
+    expect(g!.kind).toBe('request');
+    expect(g!.summary).toContain('oferty do 2026-11-13 10:00');
+    expect(g!.summary).toContain('Strona ma być responsywna');
+    expect(parseBaza('not json')).toEqual([]);
   });
 });

@@ -7,6 +7,7 @@ import type { ReadOnlyDb } from '../db/readonly';
 import type { MainModule } from '../module-types';
 import type { ActionQueue } from './actions';
 import type { ActivityLog } from './activity';
+import type { JobHealth } from './health';
 import type { Clock } from './clock';
 import type { DemoRegistry } from './demo';
 import type { EventBus } from './events';
@@ -134,6 +135,8 @@ export interface AppContext {
   readonly events: EventBus;
   readonly notifications: NotificationLog;
   readonly notifier: Notifier;
+  /** the pulse of background jobs: a job that breaks says so (toast), instead of stopping silently */
+  readonly health: JobHealth;
   readonly demo: DemoRegistry;
   readonly log: Logger;
   readonly http: HttpFetch;

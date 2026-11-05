@@ -34,8 +34,10 @@ describe('agents module', () => {
   it('seeds the roster once, one department per agent', async () => {
     app = createTestApp({ modules: ['agents'] });
     const list = await app.client(agentsContract).overview();
-    expect(list).toHaveLength(ROSTER.length);
-    expect(new Set(list.map((a) => a.slug)).size).toBe(ROSTER.length);
+    // the writers of extra mailboxes are hired only with their mailbox (05.11)
+    const stock = ROSTER.filter((a) => !a.mailbox || a.mailbox === 'us' || a.mailbox === 'pl').length;
+    expect(list).toHaveLength(stock);
+    expect(new Set(list.map((a) => a.slug)).size).toBe(stock);
     const slugs = new Set(list.map((a) => a.slug));
     for (const a of list) for (const to of a.feeds) expect(slugs.has(to), `${a.slug} → ${to}`).toBe(true);
     expect((await api0(app).tasks({})).length).toBe(INITIAL_TASKS.length + FOLLOW_UP_TASKS.length);

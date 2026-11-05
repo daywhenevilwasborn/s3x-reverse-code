@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { leadsContract } from '../leads/contract';
-import { countryOf, findCity, NICHES, STATES } from './catalog';
+import { countryOf, countryOfCity, findCity, NICHES, STATES } from './catalog';
 import { finderContract } from './contract';
 import { INVITES } from './service';
 
@@ -21,6 +21,11 @@ describe('lead finder', () => {
   it('knows its cities and niches', () => {
     expect(STATES.filter((s) => countryOf(s) === 'US')).toHaveLength(51);
     expect(STATES.filter((s) => countryOf(s) === 'PL')).toHaveLength(16);
+    expect(STATES.filter((s) => countryOf(s) === 'GB')).toHaveLength(12);
+    expect(countryOfCity('Leeds, YHR')).toBe('GB');
+    expect(countryOfCity('Austin, TX')).toBe('US');
+    expect(countryOfCity('Wrocław, DS')).toBe('PL');
+    expect(countryOfCity('Nowhere')).toBeNull();
     expect(findCity('Austin, TX')?.city.name).toBe('Austin');
     expect(findCity('Wrocław, DS')?.state.name).toBe('Dolnośląskie');
     // every tile code is unique, so the tile map and the per-region lead count never mix two regions

@@ -83,16 +83,16 @@ function FinderScreen() {
         <div className="row row--wrap" style={{ gap: 40, alignItems: 'flex-start' }}>
           <div className="stack">
             <div className="row" style={{ gap: 6 }}>
-              {(['PL', 'US'] as Country[]).map((code) => (
+              {(['PL', 'US', 'GB'] as Country[]).map((code) => (
                 <Chip
                   key={code}
                   active={country === code}
                   onClick={() => {
                     setCountry(code);
-                    setCurrent(code === 'PL' ? 'DS' : 'TX');
+                    setCurrent(code === 'PL' ? 'DS' : code === 'GB' ? 'LDN' : 'TX');
                   }}
                 >
-                  {code === 'PL' ? z.countryPL : z.countryUS}
+                  {code === 'PL' ? z.countryPL : code === 'GB' ? z.countryGB : z.countryUS}
                 </Chip>
               ))}
             </div>
@@ -123,7 +123,7 @@ function FinderScreen() {
                   })
                 }
               >
-                {country === 'PL' ? z.wholeVoivodeship : z.wholeState}
+                {country === 'PL' ? z.wholeVoivodeship : country === 'GB' ? z.wholeRegion : z.wholeState}
               </Chip>
               {state.cities.map((c) => {
                 const key = cityKey(c, state);

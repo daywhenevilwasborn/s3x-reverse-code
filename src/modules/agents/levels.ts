@@ -64,6 +64,8 @@ const ARCHETYPES: Record<Department, Archetype> = {
   guard: 'hush',
   content: 'pulse',
   clients: 'pulse',
+  'mail-us': 'pulse',
+  'mail-pl': 'pulse',
   build: 'frame',
   creative: 'frame',
   core: 'glitch',

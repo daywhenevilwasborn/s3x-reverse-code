@@ -15,8 +15,11 @@ import { ROSTER } from './roster';
 import type { AgentsService } from './service';
 import { vaultService } from '../notes/main';
 import { levelOf } from './levels';
-import { BRAND_TERMS, isCodeOnly, parsePlan, pickRecipe } from './recipes';
+import { BRAND_TERMS, isCodeOnly, parsePlan, pickRecipe, DM_TASK, REPLY_TASK } from './recipes';
+import { saveDmDrafts } from './dm-drafts';
+import { leadsService } from '../leads/main';
 import { OutboxService } from './outbox';
+import { mailboxOfWriter } from './outbox-types';
 import { agentToolbox } from './tools';
 import { CLI_MODELS, ClaudeCliProvider, isCli } from './claude-cli';
 import { KeyPool, resolveKey, splitKeys } from './keypool';
@@ -286,6 +289,8 @@ export class AgentRunner {
           const spent = (response.usage?.promptTokens ?? 0) + (response.usage?.completionTokens ?? 0);
           this.svc.spend(e.slot, spent);
           this.svc.engineResult(e.slot, true, '', null);
+          this.ctx.health.ok(`engine.${e.slot}`, `движок ${e.name}`);
+          this.ctx.health.ok('engines', 'движки агентов (хоть один отвечает)');
           note(`${e.name}${stored.length > 1 ? ` [ключ ${cand.index + 1}/${stored.length}]` : ''} (${response.model ?? e.model}): ответ, ${spent} ток.`, 'engine');
           return response;
         } catch (error) {
@@ -298,6 +303,9 @@ export class AgentRunner {
           if (lastKey) this.svc.engineResult(e.slot, false, message, until.toISOString());
           note(`${e.name}${stored.length > 1 ? ` [ключ ${cand.index + 1}]` : ''}: ${truncate(message, 160)} → ${lastKey ? 'передаю следующему движку' : 'беру следующий ключ'}`, 'error');
           this.deps.log.warn(`agent engine ${e.name} failed`, error);
+          // a refused key / ended account is broken until a person fixes it; a rate limit or a rest is normal for free engines
+          if (/(401|402|403)|unauthori[sz]ed|invalid[^a-z]*(api[^a-z]*)?key|api key not valid|incorrect api key|insufficient|credit|billing|payment required|account (is )?(disabled|suspended)/i.test(message))
+            this.ctx.health.fail(`engine.${e.slot}`, `движок ${e.name}`, { error: truncate(message, 160), hint: 'ключ или аккаунт движка не принят: Офис → Движки (новый ключ или другой движок первым)' });
         }
       }
     }
@@ -338,9 +346,20 @@ ${steps.length + 1}. Лливель: итог по цели${dropped.length ? `
   }
 
   private queueLetters(taskId: number, slug: string, text: string): void {
-    if (slug !== 'letters' && slug !== 'letters-pl') return;
+    const box = mailboxOfWriter(slug);
+    if (!box) return;
+    if (REPLY_TASK.test(this.svc.task(taskId).title.trim())) return; // an answer to a reply: the owner sends it from the mailbox
+    if (DM_TASK.test(this.svc.task(taskId).title)) {
+      try {
+        const saved = saveDmDrafts(leadsService(this.ctx), text);
+        if (saved) this.svc.appendLog(taskId, `черновиков сообщений сохранено в карточки лидов: ${saved} (откроются в «Следующий лид»)`, 'result');
+      } catch (e) {
+        this.deps.log.warn('letters: could not save the DM drafts', e);
+      }
+      return;
+    }
     try {
-      new OutboxService(this.ctx, this.svc).ingest(taskId, slug === 'letters' ? 'us' : 'pl', text, (t) => BRAND_TERMS.some((b) => t.toLowerCase().includes(b.toLowerCase())));
+      new OutboxService(this.ctx, this.svc).ingest(taskId, box, text, (t) => BRAND_TERMS.some((b) => t.toLowerCase().includes(b.toLowerCase())));
     } catch (e) {
       this.deps.log.warn('letters: could not queue the drafts', e);
     }
@@ -660,7 +679,11 @@ ${factBlock(doubts)}`;
     };
     const pick = queued.find((t) => !this.working.has(t.agentId) && (engineReady || isCodeOnly(this.svc.agent(t.agentId).slug, t.title, t.brief)) && underCap(t.agentId));
     if (!pick) {
-      if (!engineReady) this.svc.decide('autorun', 'defer', null, null, 'все движки отдыхают или без бюджета: жду');
+      if (!engineReady) {
+        this.svc.decide('autorun', 'defer', null, null, 'все движки отдыхают или без бюджета: жду');
+        // free engines rest by the minute; a whole hour with work waiting and no engine means the office stands still
+        this.ctx.health.fail('engines', 'движки агентов (хоть один отвечает)', { error: 'задачи ждут, а все движки отдыхают, без ключа или без бюджета уже час', hint: 'Офис → Движки: лимиты дня, ключи; можно поднять бюджет или добавить движок', after: 60 });
+      }
       return null;
     }
     if (this.working.size >= this.svc.parallel()) return null;
@@ -677,7 +700,10 @@ ${factBlock(doubts)}`;
     this.svc.decide('autorun', 'fire', pick.agentId, pick.id, `запустила «${pick.title}»`);
     return this.run(pick.id)
       .then(() => undefined)
-      .catch((error: unknown) => this.deps.log.warn('agent autorun failed', error))
+      .catch((error: unknown) => {
+        this.deps.log.warn('agent autorun failed', error);
+        this.ctx.health.fail('agents.autorun', 'автозапуск задач агентов', { error: String(error instanceof Error ? error.message : error).slice(0, 160), hint: 'подробности в desk.log; сообщи Глазу', after: 3 });
+      })
       .finally(() => {
         this.working.delete(pick.agentId);
       });

@@ -22,6 +22,8 @@ describe('inbox: reading replies', () => {
   it('knows where each mailbox is read', () => {
     expect(imapOf('proton')).toEqual({ host: '127.0.0.1', port: 1143, secure: false });
     expect(imapOf('outlook')?.port).toBe(993);
+    expect(imapOf('wp')?.host).toBe('imap.wp.pl');
+    expect(imapOf('interia')?.port).toBe(993);
     expect(imapOf('custom')).toBeNull();
   });
 });

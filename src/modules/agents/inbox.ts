@@ -7,7 +7,7 @@ import { ImapFlow } from 'imapflow';
 import type { AppContext } from '@main/core/context';
 import { leadsService } from '../leads/main';
 import { contactsIn, isAutoReply, pickSecond } from './autoreply';
-import type { Region } from './outbox-types';
+import { asMailbox, regionOf, writerSlug, type MailboxId, type Region } from './outbox-types';
 import type { AgentsService } from './service';
 
 export type InboxKind = 'bounce' | 'optout' | 'autoreply' | 'reply' | 'ignore';
@@ -55,6 +55,12 @@ export function imapOf(preset: string): { host: string; port: number; secure: bo
   if (preset === 'proton') return { host: '127.0.0.1', port: 1143, secure: false };
   if (preset === 'outlook') return { host: 'outlook.office365.com', port: 993, secure: true };
   if (preset === 'gmail') return { host: 'imap.gmail.com', port: 993, secure: true };
+  if (preset === 'wp') return { host: 'imap.wp.pl', port: 993, secure: true };
+  if (preset === 'interia') return { host: 'poczta.interia.pl', port: 993, secure: true };
+  if (preset === 'onet') return { host: 'imap.poczta.onet.pl', port: 993, secure: true };
+  if (preset === 'gmx') return { host: 'imap.gmx.com', port: 993, secure: true };
+  if (preset === 'aol') return { host: 'imap.aol.com', port: 993, secure: true };
+  if (preset === 'yahoo') return { host: 'imap.mail.yahoo.com', port: 993, secure: true };
   return null;
 }
 
@@ -67,7 +73,8 @@ export class InboxService {
   constructor(
     private readonly ctx: AppContext,
     private readonly svc: AgentsService,
-    private readonly access: (region: Region) => Access | null,
+    /** the mailboxes whose replies can be read, and the login of each */
+    private readonly boxes: () => { id: string; region: Region; label: string; access: Access | null }[],
   ) {}
 
   private note(text: string): void {
@@ -82,9 +89,23 @@ export class InboxService {
     this.last = now;
     let found = 0;
     try {
-      for (const region of ['us', 'pl'] as const) {
-        const a = this.access(region);
-        if (a) found += await this.read(region, a);
+      for (const box of this.boxes()) {
+        const a = box.access;
+        if (!a) continue;
+        const label = `чтение входящих · ${box.label}`;
+        try {
+          found += await this.read(box.id, box.region, a);
+          this.ctx.health.ok(`inbox.${box.id}`, label);
+        } catch (e) {
+          // one region failing must not hide the other; ответы лидов are the most expensive thing to miss
+          const message = String(e instanceof Error ? e.message : e).slice(0, 160);
+          const bridge = a.host === '127.0.0.1';
+          this.ctx.health.fail(`inbox.${box.id}`, label, {
+            error: message,
+            hint: bridge ? 'запущен ли Proton Mail Bridge? без него ответы лидов не видны' : 'проверь пароль и доступ для программ: Офис → Почта',
+            after: 2,
+          });
+        }
       }
     } finally {
       this.busy = false;
@@ -92,9 +113,10 @@ export class InboxService {
     return found;
   }
 
-  private async read(region: Region, a: Access): Promise<number> {
+  private async read(id: string, region: Region, a: Access): Promise<number> {
     const client = new ImapFlow({ host: a.host, port: a.port, secure: a.secure, auth: { user: a.user, pass: a.pass }, logger: false, tls: { rejectUnauthorized: a.host !== '127.0.0.1' } });
-    const key = `inbox.${region}.uid`;
+    // the first mailbox of a region keeps its old key (inbox.us.uid), so nothing already read is read again
+    const key = `inbox.${id}.uid`;
     let handled = 0;
     await client.connect();
     try {
@@ -110,7 +132,7 @@ export class InboxService {
           const from = m.envelope?.from?.[0]?.address ?? '';
           const subject = m.envelope?.subject ?? '';
           const raw = m.source ? m.source.toString('utf8') : '';
-          if (await this.handle(region, { from, subject, raw })) handled += 1;
+          if (await this.handle((asMailbox(id) ?? region), { from, subject, raw })) handled += 1;
         }
         if (maxUid > lastUid) this.svc.setMeta(key, String(maxUid));
       } finally {
@@ -123,7 +145,9 @@ export class InboxService {
   }
 
   /** One message: true when it was about one of our leads. */
-  async handle(region: Region, m: { from: string; subject: string; raw: string }): Promise<boolean> {
+  /** `box` = the mailbox the message arrived in: its own writer drafts the answer. */
+  async handle(box: MailboxId, m: { from: string; subject: string; raw: string }): Promise<boolean> {
+    const region = regionOf(box);
     const leads = leadsService(this.ctx);
     const text = ownText(m.raw);
     const kind = classify({ from: m.from, subject: m.subject, text, raw: m.raw });
@@ -168,6 +192,16 @@ export class InboxService {
     leads.update(lead.id, { status: 'replied', notes: `${lead.notes}\nответ [${day}]: ${snippet}`.trim().slice(0, 5000) });
     this.ctx.notifier.show({ title: `Ответ: ${lead.name}`, body: snippet || '(пустой текст)', kind: 'signals', tone: 'new' });
     this.note(`ответ от лида ${lead.name} (${region === 'us' ? 'США' : 'Польша'}): ${snippet.slice(0, 120)}`);
+    // a draft answer is ready by the time the owner looks (the letters writer of the region; sending stays by hand)
+    const all = this.svc.overview();
+    const writer = all.find((a) => a.slug === writerSlug(box)) ?? all.find((a) => a.slug === writerSlug(region));
+    if (writer) {
+      try {
+        this.svc.createTask(writer.id, `Ответ лиду #${lead.id}: ${lead.name}`, `Лид ответил на наше письмо: «${snippet.slice(0, 400)}». Черновик ответа, ничего не отправлять.`);
+      } catch {
+        // the task could not be made (agent gone): the card and the notice are still there
+      }
+    }
     return true;
   }
 }

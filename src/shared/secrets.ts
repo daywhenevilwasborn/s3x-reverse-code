@@ -26,7 +26,15 @@ export const SECRET_KEYS = [
   'agents.key.12',
   'mail.pass.us',
   'mail.pass.pl',
+  'mail.pass.us.2',
+  'mail.pass.us.3',
+  'mail.pass.us.4',
+  'mail.pass.pl.2',
+  'mail.pass.pl.3',
+  'mail.pass.pl.4',
   'team.dbToken',
+  'pagespeed.key',
+  'companieshouse.key',
 ] as const;
 export type SecretKey = (typeof SECRET_KEYS)[number];
 export type SecretStatus = Record<SecretKey, boolean>;
@@ -48,6 +56,8 @@ export const SECRET_SCHEMAS: Record<SecretKey, z.ZodType<string>> = {
   'feeds.pollToken': token,
   'webhook.secret': z.string().trim().min(16, { message: 'secretTooShort' }).max(256).regex(/^\S+$/, { message: 'noSpaces' }),
   'site.notifySecret': token,
+  'pagespeed.key': token,
+  'companieshouse.key': token,
   'agents.key.1': token,
   'agents.key.2': token,
   'agents.key.3': token,
@@ -63,6 +73,12 @@ export const SECRET_SCHEMAS: Record<SecretKey, z.ZodType<string>> = {
   // app passwords are often written with spaces
   'mail.pass.us': z.string().trim().min(1, { message: 'required' }).max(500),
   'mail.pass.pl': z.string().trim().min(1, { message: 'required' }).max(500),
+  'mail.pass.us.2': z.string().trim().min(1, { message: 'required' }).max(500),
+  'mail.pass.us.3': z.string().trim().min(1, { message: 'required' }).max(500),
+  'mail.pass.us.4': z.string().trim().min(1, { message: 'required' }).max(500),
+  'mail.pass.pl.2': z.string().trim().min(1, { message: 'required' }).max(500),
+  'mail.pass.pl.3': z.string().trim().min(1, { message: 'required' }).max(500),
+  'mail.pass.pl.4': z.string().trim().min(1, { message: 'required' }).max(500),
   // the shared team database token (Turso): a long JWT, no spaces
   'team.dbToken': z.string().trim().min(20, { message: 'secretTooShort' }).max(4000).regex(/^\S+$/, { message: 'noSpaces' }),
 };

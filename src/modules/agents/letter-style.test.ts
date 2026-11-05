@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { demoForNiche, lintDraft, splitDrafts } from './letter-style';
+import { demoForNiche, fixOffer, lintDraft, splitDrafts } from './letter-style';
 
 const FOOTER = `Lulu, madetobetouched
 https://madetobetouched.pages.dev
@@ -81,5 +81,15 @@ describe('fix offer (2026-11-03)', () => {
     expect(lintDraft(mk('I can set up online booking for $129. Want me to do it?'), 'us')).toEqual([]);
     expect(lintDraft(mk('I can do it for $300.'), 'us').join()).toMatch(/не из прайса/);
     expect(lintDraft(mk('For $129 or $49.'), 'us').join()).toMatch(/больше одной цены/);
+  });
+});
+
+describe('offer for a slow site (2026-11-05)', () => {
+  it('offers to speed up the current site at the price list price', () => {
+    const o = fixOffer(['slow'], 'us', 'hair salon');
+    expect(o?.problem).toBe('slow');
+    expect(o?.price).toBe('$149');
+    expect(o?.what).toContain('speed up your current site');
+    expect(fixOffer(['no_booking', 'slow'], 'us', 'hair salon')?.problem).toBe('no_booking');
   });
 });

@@ -40,7 +40,11 @@ export const coreModule = defineModule({
   migrations,
   counters: (ctx) => {
     const pending = ctx.actions.pendingCount();
-    return [{ id: 'actions.pending', module: 'core', value: pending, tone: pending > 0 ? 'warn' : 'default', target: { screen: 'pending' } }];
+    const broken = ctx.health.broken().length;
+    return [
+      { id: 'actions.pending', module: 'core', value: pending, tone: pending > 0 ? 'warn' : 'default', target: { screen: 'pending' } },
+      ...(broken > 0 ? [{ id: 'jobs.broken', module: 'core', value: broken, tone: 'warn' as const }] : []),
+    ];
   },
   ipc: (ctx) => [
     implement(appContract, {
