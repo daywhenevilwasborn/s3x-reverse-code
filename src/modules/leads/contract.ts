@@ -139,6 +139,9 @@ export interface SiteAnalysis {
   year: number | null;
   /** what the check saw: where booking was found, or which pages it read before saying there is none */
   evidence?: string;
+  /** the country of the business as its own site says it (ISO code), when the site says it */
+  country?: string;
+  countryWhy?: string;
 }
 
 /** A look at sites that is going on right now (one lead, or the background pass); `total` 0 = the length is not known. */

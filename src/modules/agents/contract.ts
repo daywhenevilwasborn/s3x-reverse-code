@@ -165,6 +165,43 @@ export interface AgentDetail {
   feedback: AgentFeedback[];
 }
 
+/** The two Claude Code sessions the bridge keeps alive: Лливель (main account) and the Eye (second account). */
+export const SESSION_IDS = ['llivel', 'eye'] as const;
+export type SessionId = (typeof SESSION_IDS)[number];
+
+export interface BridgeSession {
+  id: SessionId;
+  title: string;
+  running: boolean;
+  pid: number | null;
+  startedAt: string;
+  lastOutputAt: string | null;
+  exitCode: number | null;
+  clients: number;
+}
+
+/** Limits and context of one account, from its status line (written when an interactive session answers). */
+export interface BridgeUsage {
+  account: string;
+  at: string | null;
+  fiveHour: { pct: number; resetsAt: string } | null;
+  week: { pct: number; resetsAt: string } | null;
+  /** how full the context window of that account's last session is, % */
+  context: number | null;
+  model: string | null;
+}
+
+export interface BridgeInfo {
+  installed: boolean;
+  running: boolean;
+  version: number | null;
+  /** loopback port and token for the terminal WebSocket; the renderer attaches with them */
+  port: number | null;
+  token: string | null;
+  sessions: BridgeSession[];
+  usage: BridgeUsage[];
+}
+
 export const agentsContract = defineContract('agents', {
   /** The live feed, newest first; one agent's own events when agentId is given. */
   feed: query(z.object({ agentId: zId.optional(), limit: z.number().int().min(1).max(300).prefault(80) }).prefault({})).returns<AgentEvent[]>(),
@@ -178,7 +215,8 @@ export const agentsContract = defineContract('agents', {
   mailboxSave: mutation(MailboxSaveSchema).returns<MailboxInfo[]>(),
   mailboxClearPassword: mutation(z.object(zBox)).returns<MailboxInfo[]>(),
   mailboxVerify: mutation(z.object(zBox)).returns<MailboxInfo[]>(),
-  mailboxTest: mutation(z.object({ ...zBox, to: z.string().min(5).max(200) })).returns<{ ok: true }>(),
+  /** A test letter to the owner's own address; copyOf = an exact copy (subject, body, headers) of that outbox letter, to see where real letters land. */
+  mailboxTest: mutation(z.object({ ...zBox, to: z.string().min(5).max(200), copyOf: zId.optional() })).returns<{ ok: true }>(),
   mailboxAuto: mutation(z.object({ ...zBox, on: z.boolean() })).returns<MailboxInfo[]>(),
   /** One more mailbox for the region (up to four); it starts off and empty. */
   mailboxAdd: mutation(z.object({ region: z.enum(['us', 'pl']) })).returns<MailboxInfo[]>(),
@@ -228,6 +266,8 @@ export const agentsContract = defineContract('agents', {
   /** What happened while the person was away (null when nothing to tell). */
   away: query(NoInput).returns<{ since: string; done: number; waiting: number; failed: number; resumed: number; top: { agent: string; title: string; status: AgentTaskStatus }[] } | null>(),
   awaySeen: mutation(NoInput).returns<null>(),
+  /** The Twitch clip workers (their own folder, outside the office): read-only status for their own column. */
+  twitch: query(NoInput).returns<import('./twitch').TwitchStatus | null>(),
   paused: query(NoInput).returns<{ paused: boolean }>(),
   pauseSet: mutation(z.object({ paused: z.boolean() })).returns<{ paused: boolean }>(),
   autorun: query(NoInput).returns<{ on: boolean }>(),
@@ -245,4 +285,9 @@ export const agentsContract = defineContract('agents', {
   leashSet: mutation(z.object({ cap: z.number().int().min(0).max(1000).optional(), parallel: z.number().int().min(1).max(8).optional() })).returns<{ used: number; cap: number; parallel: number }>(),
   /** The prompt to hand to Claude Code for this agent: role, rules, what it was told before, then the task. */
   brief: query(z.object({ agentId: zId, taskId: zId.optional() })).returns<string>(),
+  /** The session bridge: is it there, which sessions run, limits and context of both accounts. Starts it if needed. */
+  bridgeInfo: query(NoInput).returns<BridgeInfo>(),
+  /** continue = `claude --continue` (the last conversation of that account), new = a fresh one. */
+  bridgeStart: mutation(z.object({ id: z.enum(SESSION_IDS), mode: z.enum(['continue', 'new']).prefault('continue') })).returns<BridgeInfo>(),
+  bridgeStop: mutation(z.object({ id: z.enum(SESSION_IDS) })).returns<BridgeInfo>(),
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { demoForNiche, fixOffer, lintDraft, splitDrafts } from './letter-style';
+import { demoForNiche, fixOffer, fixOffers, foreignCountry, likeness, LIKENESS_LIMIT, lintDraft, splitDrafts, US_VOICE, voiceFor } from './letter-style';
 
 const FOOTER = `Lulu, madetobetouched
 https://madetobetouched.pages.dev
@@ -89,7 +89,57 @@ describe('offer for a slow site (2026-11-05)', () => {
     const o = fixOffer(['slow'], 'us', 'hair salon');
     expect(o?.problem).toBe('slow');
     expect(o?.price).toBe('$149');
-    expect(o?.what).toContain('speed up your current site');
+    expect(o?.what).toContain('find what slows your site down');
+    // no promise we may not keep on their platform (05.11)
+    expect(o?.what).not.toMatch(/cach/i);
     expect(fixOffer(['no_booking', 'slow'], 'us', 'hair salon')?.problem).toBe('no_booking');
+  });
+});
+
+describe('letters of 05.11 evening: country, honesty, several problems, varied words', () => {
+  it('a US mailbox never writes to a business whose site shows another country; unknown is fine', () => {
+    expect(foreignCountry('us', 'site-check: slow\nстрана сайта: CA (BC V5L 1A1)')).toBe('CA');
+    expect(foreignCountry('us', 'страна сайта: US (WA 98683)')).toBeNull();
+    expect(foreignCountry('us', 'site-check: slow')).toBeNull();
+    expect(foreignCountry('pl', 'страна сайта: DE (домен x.de)')).toBe('DE');
+  });
+
+  it('books only businesses whose clients book; names the other problems in a few words; sells the first', () => {
+    expect(fixOffers(['no_booking', 'slow'], 'us', 'art gallery').map((o) => o.problem)).toEqual(['slow']);
+    const salon = fixOffers(['no_https', 'no_booking', 'slow'], 'us', 'hair salon');
+    expect(salon.map((o) => o.problem)).toEqual(['no_https', 'no_booking', 'slow']);
+    expect(salon[1]!.also).toBe('no way to book online');
+    expect(fixOffers(['no_booking'], 'us', 'bakery')[0]!.also).toBe('no way to order online');
+    expect(fixOffer(['no_booking'], 'us', 'art gallery')).toBeNull();
+  });
+
+  it('gives each lead the least used opening, redesign line and question, different inside one batch', () => {
+    const recent = [`${US_VOICE.open[0]} x ${US_VOICE.refresh[0]} ${US_VOICE.ask[0]}`, `${US_VOICE.open[1]} y ${US_VOICE.refresh[1]} ${US_VOICE.ask[1]}`];
+    const a = voiceFor(7, recent);
+    expect([US_VOICE.open[0], US_VOICE.open[1]]).not.toContain(a.open);
+    expect([US_VOICE.ask[0], US_VOICE.ask[1]]).not.toContain(a.ask);
+    const b = voiceFor(8, [...recent, `${a.open} ${a.refresh} ${a.ask}`]);
+    expect(b.open).not.toBe(a.open);
+    expect(US_VOICE.askMany).toContain(voiceFor(9, [], true).ask);
+  });
+
+  it('words the speed offer differently from the recent letters, never with a «caching» promise', () => {
+    const recent = [`x ${US_VOICE.slow[0]} y`, `x ${US_VOICE.slow[1]} y`, `x ${US_VOICE.slow[2]} y`];
+    const a = voiceFor(11, recent);
+    expect(US_VOICE.slow.slice(3)).toContain(a.slow);
+    const b = voiceFor(12, [...recent, a.slow]);
+    expect(b.slow).not.toBe(a.slow);
+    for (const s of US_VOICE.slow) {
+      expect(s).not.toMatch(/cach/i);
+      expect(s).toMatch(/PageSpeed/);
+    }
+  });
+
+  it('measures how alike two letters are: copies near 1, different letters well under the limit', () => {
+    const one = "Hi there, Lulu here, a freelance web designer based in Europe. On a phone lowellshop.com takes about 30 seconds to show its main content, so many visitors leave. I can find what slows it down for $149. Should I go ahead?";
+    const two = one.replace('lowellshop.com takes about 30', 'ingramplace.com takes about 19.9');
+    const other = "Hello from Europe, I'm Lulu, an independent web designer. Your site opens without HTTPS, so browsers mark it Not secure and some customers back off. I can switch it to HTTPS for $49, usually in a day or two. Would that be useful?";
+    expect(likeness(one, two)).toBeGreaterThan(LIKENESS_LIMIT);
+    expect(likeness(one, other)).toBeLessThan(LIKENESS_LIMIT);
   });
 });

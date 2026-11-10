@@ -1,0 +1,12 @@
+{
+  "name": "s3x-reverse-bridge",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Keeps the Claude Code sessions (Лливель, Глаз) alive outside REVERSE, so a restart of the app never cuts a conversation.",
+  "type": "module",
+  "main": "host.mjs",
+  "dependencies": {
+    "@lydell/node-pty": "^1.2.0-beta.18",
+    "ws": "^8.22.2"
+  }
+}

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { LeadsService } from './service';
-import { analyzeHtml, bookingEvidence, findingFor, hasBookingLink, secondLookPages, type SiteReport } from './site-check';
+import { analyzeHtml, bookingEvidence, findingFor, hasBookingLink, secondLookPages, siteCountry, type SiteReport } from './site-check';
 
 describe('analyzeHtml', () => {
   const page = (head: string, body: string) => `<html><head>${head}${'<!-- pad -->'.repeat(60)}</head><body>${body}</body></html>`;
@@ -409,5 +409,20 @@ describe('a franchise is not a small business (2026-11-05)', () => {
     expect(r.problems).toContain('chain');
     expect(findingFor(r.problems, null, null)).toBe('');
     expect(analyzeHtml(`<html><head><meta name="viewport" content="x"></head><body>${pad}<a href="/services">Services</a></body></html>`, 2026).problems).not.toContain('chain');
+  });
+});
+
+describe('the country a site shows (05.11)', () => {
+  const page = (body: string, head = '') => `<html><head>${head}</head><body>${body}</body></html>`;
+  it('reads the street address, not the name of a city: Vancouver WA is the USA', () => {
+    expect(siteCountry(page("East Vancouver's best donuts. (360) 253-1910 1825 SE 164th AVE #103 Vancouver WA 98683"), 'https://www.lowellshop.com').country).toBe('US');
+  });
+  it('finds a Canadian business by province and postcode, a British one by domain, and trusts the structured address', () => {
+    expect(siteCountry(page('Visit us: 123 Main St, Vancouver, BC V5L 1A1. Call (604) 555-0199'), 'https://shop.com').country).toBe('CA');
+    expect(siteCountry(page('Hello'), 'https://bakery.co.uk').country).toBe('GB');
+    expect(siteCountry(page('Hello', '<script type="application/ld+json">{"address":{"addressCountry":"Canada"}}</script>'), 'https://x.com').country).toBe('CA');
+  });
+  it('says nothing when the page does not say', () => {
+    expect(siteCountry(page('Fresh bread every morning. Call the store.'), 'https://gallowayhub.com').country).toBeNull();
   });
 });

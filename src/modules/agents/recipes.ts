@@ -4,7 +4,7 @@ import { truncate } from '@shared/text';
 import { siblingOf, type SiblingLead } from '@shared/siblings';
 import { RULE_BY_ID } from '../quality/rules';
 import type { AppContext } from '@main/core/context';
-import { demoForNiche, fixOffer, lintDraft, splitDrafts } from './letter-style';
+import { demoForNiche, fixOffers, lintDraft, splitDrafts, voiceFor } from './letter-style';
 import { leadsService } from '../leads/main';
 import { countryOfCity } from '../finder/catalog';
 import { OutboxService } from './outbox';
@@ -394,6 +394,8 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
   const skip: number[] = [...drafted];
   if (drafted.size) c.emit('tool', `пропускаю лидов с черновиком за 7 дней: ${[...drafted].map((id) => `#${id}`).join(', ')}`);
   const blocks: string[] = [];
+  // the voices given in this batch: the next lead of the same batch gets different words
+  const voices: string[] = [];
   const parts: { leadId: number; name: string; evidence: string }[] = [];
   const skipped: string[] = [];
   let state = 'ok';
@@ -438,6 +440,12 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
       try {
         const r = await leads.analyzeSite(l.id);
         site = `проверка сайта ${l.url}: проблемы [${r.problems.join(', ') || 'не найдено'}]${r.builder ? `; сборщик ${r.builder}` : ''}${r.year ? `; © ${r.year}` : ''}; находка: ${r.finding || 'явной проблемы нет, не выдумывай'}${r.evidence ? `; что видела проверка: ${r.evidence}` : ''}`;
+        // a business outside the mailbox's country (a Canadian shop found by a search around a US city): no letter, out of the queue
+        if (lang === 'en' && r.country && r.country !== 'US') {
+          skipped.push(`${l.name}: бизнес не в США (страна сайта ${r.country}: ${r.countryWhy ?? ''}); убран из очереди`);
+          if (l.status === 'queued') leads.update(l.id, { status: 'new' });
+          continue;
+        }
         if (r.problems.includes('chain')) {
           skipped.push(`${l.name}: сайт продаёт франшизу, это сеть; убран из очереди`);
           if (l.status === 'queued') leads.update(l.id, { status: 'new' });
@@ -454,10 +462,20 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
           if (l.status === 'queued') leads.update(l.id, { status: 'new' });
           continue;
         }
-        const offer = fixOffer(r.problems, lang === 'pl' ? 'pl' : 'us', l.niche, c.ctx.settings.get().outreach.fixPrices);
+        const offers = fixOffers(r.problems, lang === 'pl' ? 'pl' : 'us', l.niche, c.ctx.settings.get().outreach.fixPrices);
+        const offer = offers[0];
+        const more = offers.slice(1, 3).map((o) => o.also);
+        const v = lang === 'en' ? voiceFor(l.id, [...outbox.recentBodies('us', 12), ...voices], more.length > 0 && !!offer) : null;
+        // the speed offer in other words each time (06.11), the same meaning and price
+        const what = offer && v && offer.problem === 'slow' ? v.slow : offer?.what;
         site += offer
-          ? `\nПРЕДЛОЖЕНИЕ (путь А, цена из прайса, менять нельзя): ${offer.what} — ${offer.price}`
+          ? `\nПРЕДЛОЖЕНИЕ (путь А, цена из прайса, менять нельзя): ${what} — ${offer.price}`
           : '\nПРЕДЛОЖЕНИЕ: починки из прайса нет → путь Б (простой сайт одной фразой + короткий вопрос, без цены и без обещания превью)';
+        if (offer && more.length) site += `\nЕЩЁ ЗАМЕТИЛА (одной фразой, без цен): ${more.join('; ')}`;
+        if (v) {
+          voices.push(`${v.open} ${v.refresh} ${v.ask} ${what ?? ''}`);
+          site += `\nГОЛОС (бери дословно): начало «${v.open}»${offer ? `; строка про новый сайт «${v.refresh}»` : ''}; вопрос в конце «${v.ask}»`;
+        }
         c.emit('tool', `сайт ${l.name}: ${r.problems.join(', ') || 'без проблем'}`);
         const moved = await redirectsElsewhere(l.url);
         if (moved) {

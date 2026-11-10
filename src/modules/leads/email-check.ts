@@ -1,6 +1,6 @@
 import { promises as dns } from 'node:dns';
 import net from 'node:net';
-import { classifyRcpt, type EmailState } from '@shared/email';
+import { ACCEPT_ALL, classifyRcpt, type EmailState } from '@shared/email';
 
 export interface EmailCheck {
   state: EmailState;
@@ -16,6 +16,8 @@ export interface CheckDeps {
   resolveMx: (domain: string) => Promise<MxRecord[]>;
   /** Asks one mail server whether it takes `rcpt`; resolves with the answer to RCPT TO. Never sends a message. */
   probe: (host: string, from: string, rcpt: string, helo: string) => Promise<{ code: number; message: string }>;
+  /** the made-up local part for the accept-all question (tests pin it) */
+  nonce?: () => string;
 }
 
 const SYNTAX = /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
@@ -47,6 +49,19 @@ export async function checkEmail(address: string, from: string, helo: string, de
       // consumer hosts answer with a refusal about OUR address / network, not about theirs
       if (verdict.state === 'blocked' && /dnsbl|blocklist|blacklist|spamhaus|reputation|poor reputation|ip.*(?:block|listed)/i.test(message)) {
         return { state: 'unknown', detail: `the server refused this network: ${verdict.detail}` };
+      }
+      if (verdict.state === 'ok') {
+        // a server that says OK to anything (catch-all, or Google Workspace routing that bounces later) makes this OK
+        // worthless: ask the same server about a made-up mailbox of the same domain
+        try {
+          const fake = `${deps.nonce?.() ?? Math.random().toString(36).slice(2, 12)}x7q@${domain}`;
+          const probe2 = await deps.probe(record.exchange, from, fake, helo);
+          if (classifyRcpt(probe2.code, probe2.message).state === 'ok') {
+            return { state: 'risky', detail: `${ACCEPT_ALL}: the server takes any address at ${domain}, so «OK» proves nothing` };
+          }
+        } catch {
+          /* the second question failed: keep the first answer */
+        }
       }
       return verdict;
     } catch (error) {

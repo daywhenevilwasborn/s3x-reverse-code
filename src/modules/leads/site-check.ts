@@ -19,6 +19,9 @@ export interface SiteReport {
   evidence?: string;
   /** Google PageSpeed on a phone, when it was measured (a separate, slower look: see LeadsService.speedBatch) */
   speed?: SiteSpeed;
+  /** the country of the business as its own page says it (ISO code), with the proof; absent when the page does not say */
+  country?: string;
+  countryWhy?: string;
 }
 
 interface Fetched {
@@ -254,6 +257,62 @@ export function analyzeHtml(html: string, nowYear: number, site?: string): { pro
   return { problems, builder, year, evidence: found ? `запись/заказ: ${found}` : '' };
 }
 
+const US_STATES = 'AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY';
+// area codes of Canada (the rest of +1 is the USA and the Caribbean)
+const CA_AREA = new Set('204 226 236 249 250 257 263 289 306 343 354 365 367 368 382 387 403 416 418 428 431 437 438 450 468 474 506 514 519 548 579 581 584 587 604 613 639 647 672 683 705 709 742 753 778 780 782 807 819 825 867 873 879 902 905'.split(' '));
+const COUNTRY_NAMES: [RegExp, string][] = [
+  [/^(?:us|usa|united states(?: of america)?)$/i, 'US'],
+  [/^(?:ca|can|canada)$/i, 'CA'],
+  [/^(?:gb|uk|united kingdom|great britain|england|scotland|wales)$/i, 'GB'],
+  [/^(?:au|aus|australia)$/i, 'AU'],
+  [/^(?:ie|irl|ireland)$/i, 'IE'],
+  [/^(?:nz|new zealand)$/i, 'NZ'],
+];
+
+/**
+ * Where the business on this page is: from the site's own address and phone, never from the name of a city (05.11: «East
+ * Vancouver» looked Canadian, the address said Vancouver WA 98683, a suburb of Portland). The strongest proof wins: the
+ * country in the page's structured address, then a national domain, then the street address (a state with a ZIP, a
+ * province with a Canadian postcode, a British postcode) and the phone numbers. Null when the page does not say.
+ */
+export function siteCountry(html: string, url = ''): { country: string | null; why: string } {
+  const ld = [...html.matchAll(/"addressCountry"\s*:\s*(?:\{[^}]*?"name"\s*:\s*)?"([^"]{2,40})"/gi)].map((m) => COUNTRY_NAMES.find(([re]) => re.test(m[1]!.trim()))?.[1]).filter(Boolean) as string[];
+  if (ld.length) return { country: ld[0]!, why: `адрес в разметке сайта: ${ld[0]}` };
+  let host = '';
+  try {
+    host = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`).hostname.toLowerCase();
+  } catch {
+    // no address: the text decides
+  }
+  const tld: [RegExp, string][] = [[/\.ca$/, 'CA'], [/\.(?:co\.)?uk$/, 'GB'], [/\.au$/, 'AU'], [/\.ie$/, 'IE'], [/\.nz$/, 'NZ']];
+  const byTld = tld.find(([re]) => re.test(host))?.[1];
+  if (byTld) return { country: byTld, why: `домен ${host}` };
+  const visible = visibleText(html.slice(0, 600_000));
+  const score: Record<string, number> = { US: 0, CA: 0, GB: 0, AU: 0 };
+  const seen: string[] = [];
+  const add = (c: string, n: number, what: string) => {
+    score[c] = (score[c] ?? 0) + n;
+    if (seen.length < 4) seen.push(what);
+  };
+  for (const m of visible.matchAll(new RegExp(`\\b(${US_STATES})\\.?,?\\s+(\\d{5})(?:-\\d{4})?\\b`, 'g'))) add('US', 3, `${m[1]} ${m[2]}`);
+  for (const m of visible.matchAll(/\b(BC|AB|ON|QC|MB|SK|NS|NB|NL|PE|YT|NT|NU)\.?,?\s+([ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z])\s?(\d[ABCEGHJ-NPRSTV-Z]\d)\b/g)) add('CA', 3, `${m[1]} ${m[2]} ${m[3]}`);
+  if (/\b(?:British Columbia|Ontario|Alberta|Qu[eé]bec|Manitoba|Saskatchewan|Nova Scotia|New Brunswick|Newfoundland)\b,?\s+(?:Canada|[A-Z]\d[A-Z])/.test(visible)) add('CA', 2, 'провинция Канады');
+  if (/\b[A-Z]{1,2}\d[A-Z\d]?\s\d[ABD-HJLNP-UW-Z]{2}\b/.test(visible) && /\b(?:United Kingdom|UK|England|London|Scotland|Wales)\b/.test(visible)) add('GB', 3, 'британский индекс');
+  if (/\b(?:NSW|VIC|QLD|TAS|ACT)\s+\d{4}\b/.test(visible)) add('AU', 3, 'австралийский индекс');
+  const phones = new Set<string>();
+  for (const m of `${visible} ${[...html.matchAll(/href=["']tel:([^"']+)["']/gi)].map((x) => x[1]).join(' ')}`.matchAll(/(?:\+?1[\s.-]?)?\(?([2-9]\d{2})\)?[\s.-]?[2-9]\d{2}[\s.-]?\d{4}\b/g)) phones.add(m[1]!);
+  for (const a of phones) {
+    if (CA_AREA.has(a)) add('CA', 1, `телефон (${a})`);
+    else add('US', 1, `телефон (${a})`);
+  }
+  if (/\+44\s?\d/.test(visible)) add('GB', 2, 'телефон +44');
+  if (/\+61\s?\d/.test(visible)) add('AU', 2, 'телефон +61');
+  const [best, n] = Object.entries(score).sort((a, b) => b[1] - a[1])[0]!;
+  const second = Object.entries(score).filter(([c]) => c !== best).reduce((m, [, v]) => Math.max(m, v), 0);
+  if (n >= 2 && n > second) return { country: best, why: seen.join(', ') };
+  return { country: null, why: '' };
+}
+
 /** Google PageSpeed (mobile): the performance score 0–100 and when the main content appears, in seconds. */
 export interface SiteSpeed {
   score: number;
@@ -325,5 +384,14 @@ export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear
   }
   if (fetched.certProblem) problems.unshift('cert');
   if (fetched.httpsFailed) problems.unshift('no_https');
-  return { url: rawUrl, problems, builder: page.builder, year: page.year, finding: findingFor(problems, page.builder, page.year), evidence };
+  const where = siteCountry(fetched.html, fetched.finalUrl);
+  return {
+    url: rawUrl,
+    problems,
+    builder: page.builder,
+    year: page.year,
+    finding: findingFor(problems, page.builder, page.year),
+    evidence,
+    ...(where.country ? { country: where.country, countryWhy: where.why } : {}),
+  };
 }

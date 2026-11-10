@@ -1,0 +1,5 @@
+node_modules/
+bridge.json
+bridge.json.tmp
+bridge.log
+sessions.json

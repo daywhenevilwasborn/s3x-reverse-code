@@ -1116,3 +1116,31 @@
   font-size: 12px;
   line-height: 1.45;
 }
+
+/* Twitch clip workers: their own column left of the map, in Twitch purple, never mixed with the office (06.11) */
+.office--twitch { grid-template-columns: 250px minmax(0, 1fr) 360px; }
+.twitchcol {
+  --tw: #9146ff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--tw) 55%, var(--hair));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--tw) 14%, transparent), transparent 40%), var(--panel);
+}
+.twitchcol__head { display: flex; align-items: center; gap: 8px; }
+.twitchcol__head b { letter-spacing: 0.08em; font-size: 12px; }
+.twitchcol__mark { width: 10px; height: 10px; background: var(--tw); clip-path: polygon(0 0, 100% 0, 100% 70%, 70% 100%, 0 100%); }
+.twitchcol__state { margin-left: auto; font-size: 11px; color: var(--muted); }
+.twitchcol__state.is-on { color: var(--tw); }
+.twitchcol__sub { margin: 0; font-size: 11px; color: var(--muted); }
+.twitchcol__card { border: 1px solid color-mix(in srgb, var(--tw) 30%, var(--hair)); padding: 8px; display: grid; gap: 3px; }
+.twitchcol__name { font-weight: 600; color: color-mix(in srgb, var(--tw) 60%, var(--text)); }
+.twitchcol__role { font-size: 11px; color: var(--muted); }
+.twitchcol__last { font-size: 12px; }
+.twitchcol__at { font-size: 10px; color: var(--muted); }
+.twitchcol__nums { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 4px 0 0; font-size: 11px; }
+.twitchcol__nums dt { color: var(--muted); }
+.twitchcol__nums dd { margin: 0; text-align: right; }

@@ -175,6 +175,18 @@ ${FOOTER}`);
     expect(body).toContain('Would that help?');
     expect(body).toContain('Przykładowa 1');
   });
+
+  it('cuts the runner line «Пропущены: #id — движок вернул пустой ответ» (2026-11-09)', () => {
+    const body = tidyBody(`Hi! I'm Lulu.
+Would you like that?
+
+Пропущены: #538 — движок вернул пустой ответ
+
+${FOOTER}`);
+    expect(body).not.toContain('Пропущены');
+    expect(body).toContain('Would you like that?');
+    expect(body).toContain('Przykładowa 1');
+  });
 });
 
 describe('practice run of the letter writer (2026-11-04)', () => {
@@ -214,6 +226,27 @@ describe('a letter that can never go gives its place back (2026-11-05)', () => {
     app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done' WHERE agent_id = (SELECT agent_id FROM agent_tasks WHERE id = ?)").run(task.id);
     expect(svc.nudge()).toBe(1);
     expect(svc.nudge()).toBe(0);
+  });
+});
+
+describe('country and copies (2026-11-05 evening)', () => {
+  it('takes off a waiting letter when the lead site shows another country, and flags a near copy of a recent letter', async () => {
+    const { api, leads, svc, lead, task } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    agentsService(app.ctx).setTaskState(task.id, 'waiting', 'drafts');
+    expect(svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false)).toBe(1);
+    svc.release(svc.items()[0]!.id);
+    app.ctx.db.prepare("UPDATE leads SET notes = 'страна сайта: CA (BC V5L 1A1)' WHERE id = ?").run(lead.id);
+    expect(svc.draftRoom('us').room).toBe(5);
+    expect(svc.items()[0]!.status).toBe('skipped');
+    expect(svc.items()[0]!.error).toContain('страна сайта CA');
+    // a second lead gets the same words: flagged as a near copy
+    const other = await leads.create({ name: 'Cafe Two', channel: 'email', contact: 'two@example.com', city: 'Austin, TX', niche: 'cafe', language: 'en', url: '' });
+    app.ctx.db.prepare("UPDATE leads SET notes = '' WHERE id = ?").run(lead.id);
+    app.ctx.db.prepare("UPDATE agent_outbox SET status = 'sent' WHERE lead_id = ?").run(lead.id);
+    expect(svc.ingest(task.id, 'us', draft(other.id, 'A website for Cafe Two', GOOD), () => false)).toBe(1);
+    const twin = svc.items().find((i) => i.to === 'two@example.com')!;
+    expect(twin.issues.join(' ')).toMatch(/почти копия письма #\d+/);
   });
 });
 
@@ -298,6 +331,9 @@ describe('pre-review flags', () => {
     const open = '{"problems":["no_booking"],"reachable":true}';
     expect(factFlags(open, 'Bakery website not loading\nI noticed that your website does not load right now').join()).toMatch(/не открывается/);
     expect(factFlags('{"problems":["unreachable"],"reachable":false}', 'your website does not load right now')).toEqual([]);
+    // the speed offer itself says «what slows your site down»: that is not «the site is down» (06.11)
+    expect(factFlags('{"problems":["slow"],"reachable":true}', 'I can find what slows your site down on phones')).toEqual([]);
+    expect(factFlags(open, 'it looks like your website is down').join()).toMatch(/не открывается/);
     expect(factFlags('{"problems":[],"reachable":true}', "I couldn't find a way to book or order online").join()).toMatch(/записи\/заказа/);
     expect(factFlags(open, "I couldn't find a way to book or order online")).toEqual([]);
     expect(factFlags(open, 'Your site shows a security warning').join()).toMatch(/безопасности/);
@@ -361,5 +397,20 @@ describe('clean drafts go faster (2026-11-05)', () => {
     const after = svc.releaseClean();
     expect(after.filter((i) => i.status === 'ready')).toHaveLength(1);
     expect(after.filter((i) => i.status === 'held')).toHaveLength(1);
+  });
+});
+
+describe('test letters', () => {
+  it('sends an exact copy of a queued letter to the owner, and leaves the queue alone', async () => {
+    const { api, sent, svc, lead, task } = await setup();
+    svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false);
+    const item = (await api.outbox()).find((i) => i.leadId === lead.id)!;
+    await api.mailboxTest({ id: 'us', to: 'owner-test@example.com', copyOf: item.id });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ to: 'owner-test@example.com', subject: item.subject, text: item.body });
+    expect(sent[0]!.headers?.['List-Unsubscribe']).toContain('mailto:me@proton.me');
+    const after = (await api.outbox()).find((i) => i.id === item.id)!;
+    expect(after.status).toBe(item.status);
+    await expect(api.mailboxTest({ id: 'us', to: 'owner-test@example.com', copyOf: 999999 })).rejects.toThrow('нет');
   });
 });

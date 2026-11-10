@@ -51,6 +51,12 @@ export function parseBounce(text: string): ParsedBounce {
 
 export type EmailState = 'unknown' | 'ok' | 'risky' | 'blocked' | 'bad';
 
+/** Prefix of email_detail for a domain whose server says «OK» to any made-up address (09.11: ainsleyhub.com took
+ *  info@ and a random string alike, then bounced the letter). Its «OK» proves nothing, so no automatic letter goes there. */
+export const ACCEPT_ALL = 'accept-all';
+export const isAcceptAll = (state: EmailState | string | null | undefined, detail: string | null | undefined): boolean =>
+  state === 'risky' && (detail ?? '').startsWith(ACCEPT_ALL);
+
 /**
  * How to read an SMTP answer to `RCPT TO`:
  *   250/251            the server accepts the mailbox (a catch-all server says that for anything, so this is "ok", not a promise)

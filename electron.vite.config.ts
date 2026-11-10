@@ -11,11 +11,13 @@ import { resolve } from 'node:path';
 const PROD_CSP = [
   "default-src 'none'",
   "script-src 'self'",
-  "style-src 'self'",
+  // the session terminal (xterm) writes its own <style> elements at run time; scripts stay strictly 'self'
+  "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "media-src 'self' blob:",
   "font-src 'self' data:",
-  "connect-src 'self'",
+  // the session bridge: Claude Code terminals on a loopback WebSocket (token-checked), see bridge/host.mjs
+  "connect-src 'self' ws://127.0.0.1:*",
   "base-uri 'none'",
   "form-action 'none'",
   "object-src 'none'",
@@ -28,7 +30,7 @@ const DEV_CSP = [
   "img-src 'self' data: blob:",
   "media-src 'self' blob:",
   "font-src 'self' data:",
-  "connect-src 'self' ws://localhost:* http://localhost:*",
+  "connect-src 'self' ws://localhost:* http://localhost:* ws://127.0.0.1:*",
   "base-uri 'none'",
   "form-action 'none'",
   "object-src 'none'",

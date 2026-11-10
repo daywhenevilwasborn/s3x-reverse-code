@@ -1,4 +1,5 @@
 import { sendsOutside } from '@main/core/team';
+import { twitchStatus } from './twitch';
 import { z } from 'zod';
 import type { SecretKey } from '@shared/secrets';
 import { truncate } from '@shared/text';
@@ -11,6 +12,8 @@ import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { vaultService } from '../notes/main';
 import { agentsContract } from './contract';
+import { BridgeClient } from './bridge';
+import { join } from 'node:path';
 import { registerProvider } from '@main/system/factory';
 import { OfficeProvider } from './office-provider';
 import { AgentRunner } from './runner';
@@ -49,6 +52,10 @@ export const agentRunner = perContext((ctx: AppContext) => new AgentRunner(agent
 
 const keyOf = (slot: number) => `agents.key.${slot}` as SecretKey;
 
+
+/** One bridge client per app: the bridge lives in <userData>/bridge (installed by `npm run bridge:install`). */
+const bridgeOf = perContext((ctx: AppContext) => new BridgeClient(join(ctx.paths.userData, 'bridge')));
+
 export default defineModule({
   id: 'agents',
   migrations,
@@ -67,6 +74,9 @@ export default defineModule({
     const engines = () => svc.engines((slot) => runner.hasKey(slot));
     return [
       implement(agentsContract, {
+        bridgeInfo: () => bridgeOf(ctx).info(),
+        bridgeStart: ({ id, mode }) => bridgeOf(ctx).start(id, mode),
+        bridgeStop: ({ id }) => bridgeOf(ctx).stop(id),
         feed: ({ agentId, limit }) => svc.feed(limit, agentId),
         overview: () => svc.overview(),
         detail: ({ id }) => svc.detail(id),
@@ -79,7 +89,7 @@ export default defineModule({
         mailboxSave: (input) => outboxService(ctx).saveMailbox(input),
         mailboxClearPassword: (x) => outboxService(ctx).clearPassword(boxOf(x)),
         mailboxVerify: (x) => outboxService(ctx).verify(boxOf(x)),
-        mailboxTest: (x) => outboxService(ctx).testSend(boxOf(x), x.to),
+        mailboxTest: (x) => outboxService(ctx).testSend(boxOf(x), x.to, x.copyOf),
         mailboxAuto: (x) => outboxService(ctx).setAuto(boxOf(x), x.on),
         mailboxAdd: ({ region }) => outboxService(ctx).addMailbox(region),
         mailboxRemove: ({ id }) => outboxService(ctx).removeMailbox(id),
@@ -132,6 +142,7 @@ export default defineModule({
         voiceSpeak: ({ text }) => voiceService(ctx).speak(text),
         voiceHear: ({ audio, mime }) => voiceService(ctx).hear(audio, mime),
         away: () => svc.away(),
+        twitch: () => twitchStatus(),
         awaySeen: () => {
           svc.markSeen();
           return null;

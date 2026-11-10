@@ -702,7 +702,9 @@ export class LeadsService {
 
   /* ---------- the lead's own website ---------- */
 
-  private static readonly SOCIAL = /\b(?:instagram|facebook|tiktok|linktr|linktree|yelp)\./i;
+  // social profiles and link-in-bio cards are not a site of the business: nothing there to fix (05.11: a dot.cards card got a
+  // «speed up your site» letter)
+  private static readonly SOCIAL = /\b(?:instagram|facebook|tiktok|linktr|linktree|yelp)\.|\b(?:dot\.cards|beacons\.ai|lnk\.bio|bio\.link|linkin\.bio|taplink\.(?:cc|at|ws)|campsite\.bio|solo\.to|msha\.ke|hoo\.be|linkr\.bio|direct\.me|snipfeed\.co)\b/i;
 
   hasOwnSite(lead: Lead): boolean {
     return lead.url.trim() !== '' && !LeadsService.SOCIAL.test(lead.url);
@@ -725,14 +727,24 @@ export class LeadsService {
     const lines = lead.notes.split('\n');
     const auto = lines.some((l) => /^site-check\b/i.test(l));
     const manualFinding = !auto && lines.some((l) => /^\s*finding\s*:/i.test(l));
-    const kept = lines.filter((l) => !/^site-check\b/i.test(l) && !(auto && /^\s*finding\s*:/i.test(l)) && !(force && /^\s*finding\s*:/i.test(l)));
+    const kept = lines.filter((l) => !/^site-check\b/i.test(l) && !/^страна сайта:/.test(l) && !(auto && /^\s*finding\s*:/i.test(l)) && !(force && /^\s*finding\s*:/i.test(l)));
     const add = [`site-check [${this.today()}]: ${report.problems.length ? report.problems.join(', ') : 'no problems found'}${report.evidence ? ` (${report.evidence})` : ''}`];
     if (report.finding && (!manualFinding || force)) add.push(`finding: ${report.finding}`);
+    // the country the site itself shows: the letter guards read this line (a US mailbox never writes outside the USA)
+    if (report.country) add.push(`страна сайта: ${report.country} (${report.countryWhy ?? ''})`);
     const notes = [...kept.filter((l) => l.trim() !== ''), ...add].join('\n').slice(0, 5000);
     this.update(id, { notes });
     this.recordScreen(id, report);
     this.deps.activity.add('leads', 'lead.site_checked', { name: lead.name, problems: report.problems.length }, id);
-    return { lead: this.get(id), problems: report.problems, finding: report.finding, builder: report.builder, year: report.year, ...(report.evidence ? { evidence: report.evidence } : {}) };
+    return {
+      lead: this.get(id),
+      problems: report.problems,
+      finding: report.finding,
+      builder: report.builder,
+      year: report.year,
+      ...(report.evidence ? { evidence: report.evidence } : {}),
+      ...(report.country ? { country: report.country, countryWhy: report.countryWhy ?? '' } : {}),
+    };
   }
 
   /** An agent's Instagram/Facebook draft for this lead (one at a time); «Следующий лид» starts from it. */

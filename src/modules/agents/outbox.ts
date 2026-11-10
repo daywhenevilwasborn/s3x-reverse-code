@@ -9,12 +9,13 @@ import nodemailer from 'nodemailer';
 import type { SecretKey } from '@shared/secrets';
 import { DeskError } from '@shared/ipc';
 import { truncate } from '@shared/text';
+import { isAcceptAll } from '@shared/email';
 import type { AppContext } from '@main/core/context';
 import { leadsService } from '../leads/main';
 import type { AgentsService } from './service';
 import { imapOf } from './inbox';
 import { countryOfCity } from '../finder/catalog';
-import { lintDraft, splitDrafts, withUsFooter } from './letter-style';
+import { foreignCountry, likeness, LIKENESS_LIMIT, lintDraft, splitDrafts, withUsFooter } from './letter-style';
 import { levelOf, mayGoUnseen, TRUST_WINDOW, XP_EVENTS } from './levels';
 import { asMailbox, MAILBOX_IDS, regionOf, WRITER_SLUGS, writerSlug, type MailboxId, type Region } from './outbox-types';
 
@@ -132,7 +133,8 @@ export function tidyBody(text: string): string {
   return text
     .replace(/(Lulu, madetobetouched) \/ (https:\/\/madetobetouched\.pages\.dev) \/ (ul\. Przykładowa 1, 00-001 Wrocław, Poland) \/ (If you'd rather not hear from me, reply "no" and I won't write again\.)/g, '$1\n$2\n$3\n\n$4')
     // the recipe's own list of skipped leads («Пропущено без письма:») can land between the text and the footer (04.11)
-    .replace(/\n\s*Пропущено(?: без письма)?:[\s\S]*?(?=\n\s*Lulu, madetobetouched|$)/, '')
+    // and the runner's «Пропущены: #id — движок вернул пустой ответ» (09.11: landed inside a held letter)
+    .replace(/\n\s*Пропущен[оы](?: без письма)?:[\s\S]*?(?=\n\s*Lulu, madetobetouched|$)/, '')
     // a writer's report after the letter («---», «**Что сделано:**») is not part of it
     .replace(/\n\s*(?:-{3,}|\*{3,}|_{3,})[\s\S]*$/, '')
     .replace(/\n\s*\*\*(?:Итог|Сделано|Что сделано|Осталось|Что осталось|Ждёт решения)[\s\S]*$/, '')
@@ -179,13 +181,13 @@ export function factFlags(screenDetail: string, text: string): string[] {
   const problems = d.problems ?? [];
   const out: string[] = [];
   const down = problems.includes('unreachable') || problems.includes('parked');
-  if (d.reachable && !down && /(?:does ?n[o']t|did ?n[o']t|won'?t|is ?n[o']t|not) load|not loading|inaccessible|can'?t be reached|(?:site|website) (?:is )?down\b/i.test(text))
+  if (d.reachable && !down && /(?:does ?n[o']t|did ?n[o']t|won'?t|is ?n[o']t|not) load|not loading|inaccessible|can'?t be reached|(?:site|website) (?:is|was|went|goes) down\b/i.test(text))
     out.push('ЛОЖЬ: письмо говорит, что сайт не открывается, а проверка его открыла');
   if (!problems.includes('no_booking') && /(?:could ?n[o']t|can'?t|cannot|no way to)(?: find a way to)? (?:book|order)|no (?:online )?(?:booking|ordering)\b/i.test(text))
     out.push('ЛОЖЬ: письмо говорит, что нет записи/заказа, а проверка их нашла');
   if (!problems.includes('cert') && !problems.includes('no_https') && /certificate|security warning|not secure/i.test(text))
     out.push('ЛОЖЬ: письмо говорит о предупреждении безопасности, а проверка его не нашла');
-  if (/\*\*(?:Итог|Сделано|Осталось)|Ждёт решения|черновик|Lelouch/i.test(text)) out.push('в письмо попал отчёт агента');
+  if (/\*\*(?:Итог|Сделано|Осталось)|Ждёт решения|черновик|Lelouch|Пропущен[оы]:|движок/i.test(text)) out.push('в письмо попал отчёт агента');
   return out;
 }
 
@@ -347,13 +349,15 @@ export class OutboxService {
   private sweepDead(mailbox: string): void {
     const dead = this.db
       .prepare(
-        `SELECT o.id, l.do_not_contact AS dnc, l.email_state AS es, l.status AS st FROM agent_outbox o JOIN leads l ON l.id = o.lead_id
-         WHERE o.mailbox = ? AND o.status IN ('ready', 'held')
-           AND (l.do_not_contact = 1 OR l.email_state IN ('bad', 'blocked') OR l.status NOT IN ('new', 'queued', 'paused', 'lost'))`,
+        `SELECT o.id, o.region, l.do_not_contact AS dnc, l.email_state AS es, l.status AS st, l.notes FROM agent_outbox o JOIN leads l ON l.id = o.lead_id
+         WHERE o.mailbox = ? AND o.status IN ('ready', 'held')`,
       )
-      .all(mailbox) as { id: number; dnc: number; es: string | null; st: string }[];
+      .all(mailbox) as { id: number; region: string; dnc: number; es: string | null; st: string; notes: string }[];
     for (const d of dead) {
-      const why = d.dnc ? 'лид просил не писать' : d.es === 'bad' ? 'адрес не существует' : d.es === 'blocked' ? 'адрес уже отбивал письмо' : `лид уже ${d.st}`;
+      const abroad = foreignCountry(d.region, d.notes ?? '');
+      const gone = d.dnc === 1 || d.es === 'bad' || d.es === 'blocked' || !['new', 'queued', 'paused', 'lost'].includes(d.st);
+      if (!abroad && !gone) continue;
+      const why = abroad ? `бизнес не в стране ящика (страна сайта ${abroad})` : d.dnc ? 'лид просил не писать' : d.es === 'bad' ? 'адрес не существует' : d.es === 'blocked' ? 'адрес уже отбивал письмо' : `лид уже ${d.st}`;
       this.db.prepare("UPDATE agent_outbox SET status = 'skipped', error = ? WHERE id = ?").run(why, d.id);
       this.closeTask(d.id);
     }
@@ -548,9 +552,23 @@ export class OutboxService {
   }
 
   /** A test letter to an address the owner names (usually his own). Not counted anywhere. */
-  async testSend(id: MailboxId, to: string): Promise<{ ok: true }> {
+  async testSend(id: MailboxId, to: string, copyOf?: number): Promise<{ ok: true }> {
     if (!EMAIL.test(to)) throw new DeskError('VALIDATION', 'нужен адрес получателя');
     const { mailer, row } = this.mailer(id);
+    if (copyOf !== undefined) {
+      // the same letter a lead got (subject, body, headers), so the test lands where real letters land;
+      // it goes to the owner's address only and changes nothing in the queue or the day's count
+      const item = this.db.prepare('SELECT subject, body, region FROM agent_outbox WHERE id = ?').get(copyOf) as { subject: string; body: string; region: string } | undefined;
+      if (!item) throw new DeskError('NOT_FOUND', `письма #${copyOf} нет`);
+      await mailer.sendMail({
+        from: `${row.from_name} <${row.from_email}>`,
+        to,
+        subject: item.subject,
+        text: item.body,
+        headers: item.region === 'us' ? { 'List-Unsubscribe': `<mailto:${row.from_email}?subject=unsubscribe>` } : {},
+      });
+      return { ok: true };
+    }
     await mailer.sendMail({ from: `${row.from_name} <${row.from_email}>`, to, subject: 'REVERSE: проверка ящика', text: `Это тестовое письмо из REVERSE. Ящик «${this.label(id)}» работает.\n\n${row.from_name}` });
     return { ok: true };
   }
@@ -581,6 +599,11 @@ export class OutboxService {
    * The finished drafts of a letter writer's task go into the queue of ITS mailbox (e-mail only; the rest stay as text for
    * hand work): a letter written by the second mailbox's writer goes only from the second mailbox.
    */
+  /** The bodies of the region's last letters (sent, waiting or held): the writers vary their words against these. */
+  recentBodies(region: string, n = 20): string[] {
+    return (this.db.prepare("SELECT body FROM agent_outbox WHERE region = ? AND status IN ('sent', 'ready', 'held') ORDER BY id DESC LIMIT ?").all(region, n) as { body: string }[]).map((r) => r.body);
+  }
+
   ingest(taskId: number, box: MailboxId, text: string, brandHit: (t: string) => boolean): number {
     const region = regionOf(box);
     const leads = leadsService(this.ctx);
@@ -615,6 +638,14 @@ export class OutboxService {
       if (!to) continue;
       const issues = lintDraft({ heading: block.heading, body: `**Канал:** email\n**Тема:** ${d.subject}\n**Текст:**\n${d.body}` }, region, this.ctx.settings.get().outreach.fixPrices);
       if (brandHit(`${d.subject}\n${d.body}`)) issues.push('в письме слова из мира бренда');
+      // the domain says OK to any made-up address (catch-all): usually it delivers, but once it bounced (09.11 BarberQ),
+      // so such a letter waits for Lelouch's look instead of leaving by itself
+      if (isAcceptAll(lead.emailState, lead.emailDetail)) issues.push('сервер принимает любой адрес (catch-all): проверка ящика ничего не значит, глянь адрес на сайте');
+      // a near copy of a recent letter: spam filters group such letters, so it waits for a rewrite (05.11: 0.89–1.0 alike)
+      const twin = (this.db.prepare("SELECT id, body FROM agent_outbox WHERE region = ? AND lead_id != ? AND status IN ('sent', 'ready', 'held') ORDER BY id DESC LIMIT 30").all(region, lead.id) as { id: number; body: string }[])
+        .map((r) => ({ id: r.id, k: likeness(d.body, r.body) }))
+        .sort((a, b) => b.k - a.k)[0];
+      if (twin && twin.k >= LIKENESS_LIMIT) issues.push(`почти копия письма #${twin.id} (${Math.round(twin.k * 100)} % совпадает): перепиши своими словами`);
       const detail = (this.db.prepare('SELECT screen_detail FROM leads WHERE id = ?').get(lead.id) as { screen_detail: string } | undefined)?.screen_detail ?? '';
       issues.push(...reviewFlags(detail, lead.notes), ...factFlags(detail, `${d.subject}\n${d.body}`));
       const existing = this.db.prepare('SELECT id, status FROM agent_outbox WHERE lead_id = ?').get(lead.id) as { id: number; status: string } | undefined;
@@ -706,6 +737,12 @@ export class OutboxService {
       this.db.prepare("UPDATE agent_outbox SET status = 'skipped', error = ? WHERE id = ?").run(lead.doNotContact ? 'лид просил не писать' : lead.emailState === 'bad' ? 'адрес не существует' : lead.emailState === 'blocked' ? 'адрес уже отбивал письмо' : `лид уже ${lead.status}`, id);
       this.closeTask(id);
       throw new DeskError('CONFLICT', 'этому лиду писать нельзя: письмо снято с очереди');
+    }
+    const abroad = foreignCountry(item.region, lead.notes);
+    if (abroad) {
+      this.db.prepare("UPDATE agent_outbox SET status = 'skipped', error = ? WHERE id = ?").run(`бизнес не в стране ящика (страна сайта ${abroad})`, id);
+      this.closeTask(id);
+      throw new DeskError('CONFLICT', `сайт лида показывает страну ${abroad}: письмо снято с очереди`);
     }
     const meter = leads.snapshot().meters.find((m) => m.channel === 'email');
     if (meter && meter.sent >= meter.limit) throw new DeskError('LIMIT', 'дневной лимит писем по e-mail исчерпан');

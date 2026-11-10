@@ -10,6 +10,7 @@ import { defineUi } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
 import { LlivelOrb } from '@renderer/components/LlivelOrb';
 import { LlivelScreen } from './LlivelScreen';
+import { Cathedral } from './cathedral/Cathedral';
 import './agents.css';
 import { ARCHETYPE_TEXT, archetypeOf, LAYERS, levelOf, XP_EVENTS } from './levels';
 import { agentsContract, TASK_STATUSES, type MailboxInfo, type OutboxItem, type AgentEngine, type AgentEvent, type AgentInfo, type AgentTask, type AgentTaskStatus, type Department } from './contract';
@@ -217,6 +218,46 @@ function LiveStrip({ list, feed, onPick }: { list: AgentInfo[]; feed: AgentEvent
 const truncateText = (text: string, n: number): string => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 
 /** «While you were away»: one card with what the office did since the last look. */
+/**
+ * The Twitch clip workers in their own column, left of the office map and in Twitch purple, so they never mix with
+ * the office's own agents (Lelouch, 06.11). They run outside REVERSE (D:\twitch-clips); this only shows them.
+ */
+function TwitchColumn() {
+  const q = useQuery(() => agents.twitch(), [], ['agents']);
+  useEffect(() => {
+    const id = window.setInterval(() => q.reload(), 20_000);
+    return () => window.clearInterval(id);
+  }, [q.reload]);
+  const t = q.data;
+  if (!t) return null;
+  return (
+    <aside className="twitchcol" aria-label="Twitch: агенты клипов">
+      <div className="twitchcol__head">
+        <span className="twitchcol__mark" aria-hidden />
+        <b>TWITCH · клипы</b>
+        <span className={cx('twitchcol__state', t.running && 'is-on')}>{t.running ? 'работает' : 'ждёт'}</span>
+      </div>
+      <p className="twitchcol__sub mono">twitch.tv/{t.channel}</p>
+      {t.workers.map((w) => (
+        <div key={w.name} className="twitchcol__card">
+          <div className="twitchcol__name">{w.name}</div>
+          <div className="twitchcol__role">{w.role}</div>
+          <div className="twitchcol__last">{truncateText(w.last, 140)}</div>
+          {w.lastAt && <div className="twitchcol__at mono">{w.lastAt}</div>}
+        </div>
+      ))}
+      <dl className="twitchcol__nums">
+        <dt>стримов</dt><dd>{t.streamsScanned}</dd>
+        <dt>убийств в запасе</dt><dd>{t.killsFree}</dd>
+        <dt>использовано</dt><dd>{t.killsUsed}</dd>
+        <dt>эдитов</dt><dd>{t.edits.made}</dd>
+        <dt>новых / выложено / пропущено</dt><dd>{t.edits.fresh} / {t.edits.posted} / {t.edits.skipped}</dd>
+        <dt>чатов в боте</dt><dd>{t.chats}</dd>
+      </dl>
+    </aside>
+  );
+}
+
 function AwayCard() {
   const away = useQuery(() => agents.away(), [], ['agents']);
   const [open, setOpen] = useState(false);
@@ -1304,6 +1345,9 @@ function Engines() {
   );
 }
 
+/** which picture of the office the owner looked at last: the flat map or the cathedral */
+const OFFICE_VIEW_KEY = 'reverse.office.view';
+
 function AgentsScreen() {
   const [tab, setTab] = useState<'llivel' | 'office' | 'pipes' | 'wall' | 'feed' | 'board' | 'engines' | 'mail'>('llivel');
   const [selected, setSelected] = useState<number | null>(null);
@@ -1313,6 +1357,22 @@ function AgentsScreen() {
   const paused = useQuery(() => agents.paused(), [], ['agents']);
   const feedNow = recent.data ?? [];
   const waiting = list.reduce((n, a) => n + a.waiting, 0);
+  const busyIds = useMemo(() => new Set(doingNow(list, feedNow).keys()), [list, feedNow]);
+  const [officeView, setOfficeView] = useState<'map' | 'cathedral'>(() => {
+    try {
+      return localStorage.getItem(OFFICE_VIEW_KEY) === 'cathedral' ? 'cathedral' : 'map';
+    } catch {
+      return 'map';
+    }
+  });
+  const pickView = (v: 'map' | 'cathedral') => {
+    setOfficeView(v);
+    try {
+      localStorage.setItem(OFFICE_VIEW_KEY, v);
+    } catch {
+      /* private storage: the choice lasts this session */
+    }
+  };
 
   return (
     <div className="screen">
@@ -1358,9 +1418,25 @@ function AgentsScreen() {
       {tab === 'engines' && <Engines />}
       {tab === 'mail' && <Mail />}
       {tab === 'office' && (
-        <div className="office">
+        // the cathedral wants the width: the Twitch column stays with the flat map
+        <div className={officeView === 'map' ? 'office office--twitch' : 'office'}>
+          {officeView === 'map' && <TwitchColumn />}
           <div className="office__map">
-            {list.length === 0 ? <Empty>—</Empty> : <OfficeMap list={list} feed={feedNow} selected={selected} onPick={setSelected} />}
+            <div className="office__mode" role="group" aria-label="Вид офиса">
+              <button type="button" className={cx(officeView === 'map' && 'is-on')} onClick={() => pickView('map')}>
+                КАРТА
+              </button>
+              <button type="button" className={cx(officeView === 'cathedral' && 'is-on')} onClick={() => pickView('cathedral')}>
+                СОБОР
+              </button>
+            </div>
+            {list.length === 0 ? (
+              <Empty>—</Empty>
+            ) : officeView === 'cathedral' ? (
+              <Cathedral list={list} busy={busyIds} selected={selected} paused={!!paused.data?.paused} onPick={setSelected} />
+            ) : (
+              <OfficeMap list={list} feed={feedNow} selected={selected} onPick={setSelected} />
+            )}
           </div>
           <div className="office__side">
             {selected !== null && <AgentPanel key={selected} id={selected} />}

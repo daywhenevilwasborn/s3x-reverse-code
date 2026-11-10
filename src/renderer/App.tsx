@@ -8,6 +8,7 @@ import { EyeDock } from './components/EyeDock';
 import { ReportStage } from './components/ReportStage';
 import { VoiceHud } from './components/VoiceHud';
 import { JobsTray } from './components/JobsTray';
+import { SessionDock } from './components/SessionDock';
 import { Notices } from './components/Notices';
 import { PendingDrawer } from './components/PendingDrawer';
 import { ScreenBoundary } from './components/ScreenBoundary';
@@ -239,6 +240,7 @@ export function App() {
       <QuickAdd />
       <PendingDrawer />
       <JobsTray />
+      <SessionDock />
       <Notices />
     </div>
   );

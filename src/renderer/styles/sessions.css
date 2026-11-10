@@ -1,0 +1,169 @@
+/* The session window: Лливель and the Eye as real terminals. Opaque for now (Lelouch: «пока не прозрачное»). */
+.sdock {
+  position: fixed;
+  top: 36px;
+  right: 0;
+  bottom: 0;
+  width: min(820px, 52vw);
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  background: #07060b;
+  border-left: 1px solid rgba(232, 236, 241, 0.22);
+  box-shadow: -24px 0 60px rgba(0, 0, 0, 0.55);
+}
+.sdock__head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(232, 236, 241, 0.14);
+  font: 500 11px/1.4 ui-monospace, Consolas, monospace;
+  letter-spacing: 0.08em;
+  color: #99a2ad;
+}
+.sdock__tabs {
+  display: flex;
+  gap: 4px;
+}
+.sdock__tabs button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: inherit;
+  letter-spacing: inherit;
+  color: #99a2ad;
+  background: none;
+  border: 1px solid rgba(232, 236, 241, 0.18);
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.sdock__tabs button.is-on {
+  color: #07060b;
+  background: #e8ecf1;
+  border-color: #e8ecf1;
+}
+.sdock__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3a3f47;
+}
+.sdock__dot.is-live {
+  background: #7fb27f;
+}
+.sdock__dot.is-busy {
+  background: #c2585f;
+  box-shadow: 0 0 8px #c2585f;
+}
+.sdock__usage {
+  display: flex;
+  gap: 10px;
+  flex: 1;
+}
+.sdock__usage.is-none {
+  color: #5c6572;
+}
+.sdock__pct.is-ok {
+  color: #c9d2db;
+}
+.sdock__pct.is-warn {
+  color: #d9b27a;
+}
+.sdock__pct.is-danger {
+  color: #e0707a;
+}
+.sdock__pct.is-none {
+  color: #5c6572;
+}
+.sdock__x {
+  font: 400 18px/1 ui-monospace, Consolas, monospace;
+  color: #99a2ad;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.sdock__term {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 4px 0 8px;
+}
+.sdock__term .xterm {
+  height: 100%;
+}
+.sdock__empty {
+  flex: 1;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 12px;
+  padding: 28px;
+  font: 400 12px/1.6 ui-monospace, Consolas, monospace;
+  color: #99a2ad;
+}
+.sdock__empty p {
+  margin: 0;
+}
+.sdock__hint {
+  color: #6f7782;
+}
+.sdock__empty code {
+  color: #e8ecf1;
+}
+.sdock__row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sdock__btn {
+  font: 500 11px/1 ui-monospace, Consolas, monospace;
+  letter-spacing: 0.08em;
+  color: #c9d2db;
+  background: none;
+  border: 1px solid rgba(232, 236, 241, 0.28);
+  padding: 7px 12px;
+  cursor: pointer;
+}
+.sdock__btn:hover {
+  color: #fff;
+  border-color: rgba(232, 236, 241, 0.6);
+}
+.sdock__btn.is-main {
+  color: #07060b;
+  background: #e8ecf1;
+  border-color: #e8ecf1;
+}
+.sdock__btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.sdock__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid rgba(232, 236, 241, 0.14);
+}
+.sdock__note {
+  margin-left: auto;
+  font: 400 10px/1.4 ui-monospace, Consolas, monospace;
+  color: #5c6572;
+}
+.sdock__fab {
+  position: fixed;
+  right: 14px;
+  bottom: 40px;
+  z-index: 91;
+  font: 500 13px/1 ui-monospace, Consolas, monospace;
+  letter-spacing: 0.1em;
+  color: #e8ecf1;
+  background: rgba(7, 6, 11, 0.85);
+  border: 1px solid rgba(232, 236, 241, 0.3);
+  padding: 8px 11px;
+  cursor: pointer;
+}
+.sdock__fab.is-on {
+  color: #07060b;
+  background: #e8ecf1;
+}

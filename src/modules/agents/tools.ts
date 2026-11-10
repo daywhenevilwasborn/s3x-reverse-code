@@ -11,7 +11,7 @@ import { leadsService } from '../leads/main';
 import { qualityService } from '../quality/main';
 import type { AgentInfo } from './contract';
 import type { AgentsService } from './service';
-import { fixOffer } from './letter-style';
+import { fixOffers } from './letter-style';
 import { studySite } from './site-study';
 import { assertPublicUrl, PAGE_CHARS, readableText, webRead, webSearch } from './web-research';
 
@@ -233,8 +233,21 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
         if (!allowLeadSite) throw new Error('lead_site is not available for this agent');
         const r = await leadsService(ctx).analyzeSite(a.lead_id);
         const region = r.lead.language === 'pl' ? 'pl' : 'us';
-        const offer = fixOffer(r.problems, region, r.lead.niche, ctx.settings.get().outreach.fixPrices);
-        return { lead_id: a.lead_id, name: r.lead.name, url: r.lead.url, problems: r.problems, finding: r.finding, builder: r.builder, year: r.year, offer: offer ?? 'none: no fix from the price list, offer a simple new site in one line and ask a short question, no preview promise' };
+        const offers = fixOffers(r.problems, region, r.lead.niche, ctx.settings.get().outreach.fixPrices);
+        const offer = offers[0];
+        const abroad = region === 'us' && r.country && r.country !== 'US' ? r.country : null;
+        return {
+          lead_id: a.lead_id,
+          name: r.lead.name,
+          url: r.lead.url,
+          problems: r.problems,
+          finding: r.finding,
+          builder: r.builder,
+          year: r.year,
+          ...(abroad ? { do_not_write: `the business is in ${abroad}, not the USA: skip this lead` } : {}),
+          offer: offer ?? 'none: no fix from the price list, offer a simple new site in one line and ask a short question, no preview promise',
+          also_noticed: offers.slice(1, 3).map((o) => o.also),
+        };
       },
     }),
     tool({

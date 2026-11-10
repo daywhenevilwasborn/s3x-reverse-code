@@ -8,6 +8,19 @@ import { FixPricesSchema, type FixPrices } from '@shared/settings';
 
 export type LetterRegion = 'us' | 'pl';
 
+/** The countries each mailbox may write to (the law of the recipient's country applies: CAN-SPAM covers the USA only). */
+const ALLOWED_COUNTRY: Record<LetterRegion, string> = { us: 'US', pl: 'PL' };
+
+/**
+ * The country a letter must not go to: the lead's site showed a business outside the mailbox's country (the line
+ * «страна сайта: XX» that the site check writes into the lead's notes). Null = nothing against writing.
+ */
+export function foreignCountry(region: string, notes: string): string | null {
+  const allowed = ALLOWED_COUNTRY[region as LetterRegion];
+  const m = /^страна сайта:\s*([A-Z]{2})/m.exec(notes);
+  return allowed && m && m[1] !== allowed ? m[1]! : null;
+}
+
 /** The CAN-SPAM footer of every US e-mail: added by code when a draft is queued, so no letter can go without it. */
 export const US_FOOTER = `Lulu, madetobetouched
 https://madetobetouched.pages.dev
@@ -36,9 +49,13 @@ export interface FixOffer {
   price: string;
   /** what we do, in the letter's language, ready to paste */
   what: string;
+  /** the problem in a few words, for the «I also noticed …» line */
+  also: string;
 }
 
 const ORDER_NICHE = /bak|piekar|cukier|cake|tort|cafe|coffee|kawiar|restaur|pizza|sushi|bistro|deli|florist|kwiac|flower|brew|brow/i;
+/** Businesses whose clients book a time: only these (and the ordering ones) are offered online booking (05.11: a gallery got it). */
+const BOOKING_NICHE = /salon|spa\b|nail|lash|brow|beauty|barber|hair|tattoo|pierc|massage|yoga|pilates|fitness|gym|studio|dental|dentist|orthodon|clinic|chiro|physio|therap|vet\b|veterin|groom|photograph|esthetic|wax|tann|lesson|tutor|dance|martial|boxing|climb|escape|fryzjer|kosmet|paznok|masaż|joga|gabinet|klinik|dentyst|weteryn|tatua/i;
 
 export const DEFAULT_FIX_PRICES: FixPrices = FixPricesSchema.parse({});
 
@@ -52,11 +69,22 @@ export function priceList(region: LetterRegion, prices: FixPrices = DEFAULT_FIX_
 
 /** The one fix to offer for what the site check found (the most visible problem first), or null: then offer a new site. */
 export function fixOffer(problems: readonly string[], region: LetterRegion, niche = '', prices: FixPrices = DEFAULT_FIX_PRICES): FixOffer | null {
-  if (problems.some((p) => ['closed', 'unreachable', 'parked', 'flash', 'legacy'].includes(p))) return null;
-  const order = ['cert', 'no_https', 'raw_code', 'no_booking', 'slow', 'no_mobile'];
-  const problem = order.find((p) => problems.includes(p));
-  if (!problem) return null;
+  return fixOffers(problems, region, niche, prices)[0] ?? null;
+}
+
+/**
+ * Every fix from the price list the site needs, the most visible first. The letter sells the first one (one price) and
+ * names up to two more in one line, so the owner sees everything we found and picks what matters (decided with Lelouch 05.11).
+ */
+export function fixOffers(problems: readonly string[], region: LetterRegion, niche = '', prices: FixPrices = DEFAULT_FIX_PRICES): FixOffer[] {
+  if (problems.some((p) => ['closed', 'unreachable', 'parked', 'flash', 'legacy'].includes(p))) return [];
   const ordering = ORDER_NICHE.test(niche);
+  const booking = ordering || BOOKING_NICHE.test(niche);
+  const order = ['cert', 'no_https', 'raw_code', 'no_booking', 'slow', 'no_mobile'].filter((p) => p !== 'no_booking' || booking);
+  return order.filter((p) => problems.includes(p)).map((problem) => offerOf(problem, region, ordering, prices));
+}
+
+function offerOf(problem: string, region: LetterRegion, ordering: boolean, prices: FixPrices): FixOffer {
   const what: Record<LetterRegion, Record<string, string>> = {
     us: {
       cert: 'fix the security certificate on your current site, so browsers stop warning your visitors',
@@ -64,7 +92,8 @@ export function fixOffer(problems: readonly string[], region: LetterRegion, nich
       raw_code: 'remove the stray code from your homepage and check the rest of the site while I am there',
       no_booking: ordering ? 'set up online ordering on your current site, so customers order themselves' : 'set up online booking on your current site, so clients book themselves without calling',
       no_mobile: 'make your current site fit phones properly',
-      slow: 'speed up your current site on phones (images, scripts, caching) and send you the before/after PageSpeed numbers',
+      // honest: we do not know yet what the platform lets us change, so no «caching» or other promise we may not keep
+      slow: "find what slows your site down on phones, fix what can be fixed on your platform and send you the PageSpeed numbers before and after",
     },
     pl: {
       cert: 'naprawię certyfikat na obecnej stronie, żeby przeglądarka przestała ostrzegać klientów',
@@ -72,22 +101,123 @@ export function fixOffer(problems: readonly string[], region: LetterRegion, nich
       raw_code: 'usunę kawałek kodu widoczny na stronie głównej i sprawdzę przy okazji resztę',
       no_booking: ordering ? 'dodam zamówienia online do obecnej strony, żeby klienci zamawiali sami' : 'dodam zapisy online do obecnej strony, żeby klienci umawiali się sami, bez dzwonienia',
       no_mobile: 'dopasuję obecną stronę do telefonów',
-      slow: 'przyspieszę obecną stronę na telefonach (zdjęcia, skrypty, cache) i pokażę wynik PageSpeed przed i po',
+      slow: 'sprawdzę, co spowalnia stronę na telefonach, poprawię to, co da się poprawić na tej platformie, i pokażę wynik PageSpeed przed i po',
     },
   };
-  return { problem, price: priceText(region, prices[region][problem as keyof FixPrices['us']]), what: what[region][problem]! };
+  const also: Record<LetterRegion, Record<string, string>> = {
+    us: {
+      cert: 'a browser security warning on the site',
+      no_https: 'the site opens without HTTPS, so browsers say "Not secure"',
+      raw_code: 'a bit of code showing as text on the homepage',
+      no_booking: ordering ? 'no way to order online' : 'no way to book online',
+      slow: 'slow loading on phones',
+      no_mobile: "the layout doesn't fit phones",
+    },
+    pl: {
+      cert: 'ostrzeżenie przeglądarki o certyfikacie',
+      no_https: 'strona otwiera się bez HTTPS („Niezabezpieczona”)',
+      raw_code: 'kawałek kodu widoczny jako tekst na stronie głównej',
+      no_booking: ordering ? 'brak zamówień online' : 'brak zapisów online',
+      slow: 'wolne ładowanie na telefonach',
+      no_mobile: 'układ nie mieści się na telefonie',
+    },
+  };
+  return { problem, price: priceText(region, prices[region][problem as keyof FixPrices['us']]), what: what[region][problem]!, also: also[region][problem]! };
 }
+
+/**
+ * Words a writer must vary (05.11: the letters about speed were 89–100 % the same, which spam filters notice). The system,
+ * not the model, picks each slot for each lead: the variant used least in the last letters, so no two letters in a row
+ * open, close or mention a redesign the same way. The writer keeps the meaning and writes the rest in its own words.
+ */
+export const US_VOICE = {
+  open: [
+    "Hi, I'm Lulu, an independent web designer working remotely from Europe.",
+    'Hi there, Lulu here, a freelance web designer based in Europe.',
+    'Hello, my name is Lulu; I fix and build websites for small businesses, working from Europe.',
+    'Hi, this is Lulu, an independent web designer (I work remotely from Poland).',
+    "Hi! I'm Lulu, a web designer who works with small businesses, remotely from Europe.",
+    "Hello from Europe, I'm Lulu, an independent web designer.",
+  ],
+  refresh: [
+    "If you'd ever want a full refresh instead, I do that too.",
+    "I also build complete new sites, if that's ever on the table.",
+    'A full redesign is an option too, whenever you want one.',
+    'And if a complete refresh is ever on your list, I do that as well.',
+    'New sites from scratch are part of what I do too.',
+  ],
+  ask: ['Want me to do it?', 'Should I go ahead?', 'Would that be useful?', 'Shall I take care of it?', 'Want me to handle it?', 'Would you like that?'],
+  askMany: ['Which of these would you like fixed first?', 'Want me to start with the first one?', 'Which one matters most to you?', 'Should I start with that and look at the rest too?'],
+  /**
+   * What we do about a slow site (06.11: one fixed sentence of ~25 words stood in every speed letter of every writer).
+   * Same honest meaning in each: we speed up what the platform allows and show PageSpeed before/after; no «caching» promise.
+   */
+  slow: [
+    'find what slows your site down on phones, fix what can be fixed on your platform and send you the PageSpeed numbers before and after',
+    'speed up your current site on phones (heavy images and scripts first) and show you the PageSpeed score before and after',
+    'make your site load faster on phones, as far as your platform allows, and send you the before/after PageSpeed results',
+    'track down what makes the site slow on phones, fix it wherever your platform lets me, and send you PageSpeed numbers from before and after',
+    'get your site loading faster on phones (lighter images, fewer heavy scripts) and send you the PageSpeed numbers before and after',
+  ],
+};
+
+export interface Voice {
+  open: string;
+  refresh: string;
+  ask: string;
+  /** what we do for a slow site, in other words each time (only the US speed offer has variants) */
+  slow: string;
+}
+
+/** The least-used variant of every slot in the recent letters (ties: by the lead id, so leads differ from each other). */
+export function voiceFor(leadId: number, recent: readonly string[], many = false): Voice {
+  const pick = (options: readonly string[], salt: number) => {
+    const uses = options.map((o) => recent.filter((r) => r.includes(o)).length);
+    const least = Math.min(...uses);
+    const free = options.filter((_, i) => uses[i] === least);
+    return free[(leadId + salt) % free.length]!;
+  };
+  return {
+    open: pick(US_VOICE.open, 0),
+    refresh: pick(US_VOICE.refresh, 3),
+    ask: pick(many ? US_VOICE.askMany : US_VOICE.ask, 5),
+    slow: pick(US_VOICE.slow, 7),
+  };
+}
+
+/** How alike two letter bodies are (word triples in common, 0..1); the footer is cut off first. */
+export function likeness(a: string, b: string): number {
+  const cut = (t: string) => t.split(/\n\s*Lulu,\s*madetobetouched/i)[0]!;
+  const sh = (t: string) => {
+    const w = cut(t).toLowerCase().match(/[a-ząćęłńóśźż']+/g) ?? [];
+    const s = new Set<string>();
+    for (let i = 0; i + 2 < w.length; i += 1) s.add(`${w[i]} ${w[i + 1]} ${w[i + 2]}`);
+    return s;
+  };
+  const x = sh(a);
+  const y = sh(b);
+  if (!x.size || !y.size) return 0;
+  let common = 0;
+  for (const t of x) if (y.has(t)) common += 1;
+  return common / (x.size + y.size - common);
+}
+
+/** Above this a draft is flagged as a near copy of a recent letter (the letters of 05.11 measured 0.3 apart, 0.9 when copied). */
+export const LIKENESS_LIMIT = 0.6;
 
 export const US_STYLE = [
   'СТИЛЬ США (так писали реально отправленные письма, держись его).',
   'E-mail: 4–5 предложений, не больше 90 слов в теле. Тема короткая и конкретная, про их сайт («Fern Yoga website on phones», «Pinwheels: "Not secure" on your site», «A website for Lumen Salon & Spa»), без обмана и без «re:».',
-  'Тело: «Hi, I\'m Lulu, an independent web designer working remotely from Europe.» → что именно заметила: домен и факт из lead_site → последствие для их клиента одной фразой → предложение → пустая строка → подвал.',
-  'ПРЕДЛОЖЕНИЕ, два пути. (А) lead_site вернул offer (у них есть сайт и проблема из прайса): НЕ предлагаем новый сайт вместо их сайта. Пишем «I can <offer.what> for <offer.price>, usually done in 1–2 days.», потом одна короткая строка «If you\'d ever want a full refresh instead, I do that too.» и вопрос «Want me to do it?». Цена ровно одна и только offer.price, свою не придумывать. (Б) offer нет (сайта нет или проблема не из прайса: старый, не открывается): НЕ обещаем превью и ничего не высылаем, цель письма — получить ответ. Одной фразой, что могу сделать («I can put together a simple site with your real <menu/services/hours> and <a booking button/an order option>»), и короткий вопрос «Interested?» / «Would that help?». Без цены. Превью предлагаем только после ответа.',
+  'Тело: представление → что именно заметила: домен и факт из lead_site → последствие для их клиента одной фразой → предложение → пустая строка → подвал.',
+  'ГОЛОС: у каждого лида в данных есть строка «ГОЛОС» (начало, строка про новый сайт, вопрос в конце). Бери их дословно: система выбирает их так, чтобы соседние письма не совпадали. Остальное пиши своими словами, порядок фраз меняй от письма к письму (антиспам-фильтры ловят одинаковые тексты).',
+  'НЕСКОЛЬКО ПРОБЛЕМ: если у лида есть строка «ЕЩЁ ЗАМЕТИЛА» (1–2 пункта), после предложения добавь ОДНУ фразу вида «I also noticed <пункт> (and <пункт>); happy to fix those too.», без цен, и закончи вопросом из ГОЛОСА. Цена в письме одна — у главной проблемы. Тема письма — про главную проблему, предложение — про неё же (не пиши о скорости в теме и не продавай запись в предложении).',
+  'ПРЕДЛОЖЕНИЕ, два пути. (А) lead_site вернул offer (у них есть сайт и проблема из прайса): НЕ предлагаем новый сайт вместо их сайта. Пишем «I can <offer.what> for <offer.price>, usually done in 1–2 days.», потом строка про новый сайт из ГОЛОСА и вопрос из ГОЛОСА. Ничего сверх offer.what не обещай (никакого «caching», «faster hosting» и т.п.: мы ещё не знаем, что позволяет их платформа). Цена ровно одна и только offer.price, свою не придумывать. (Б) offer нет (сайта нет или проблема не из прайса: старый, не открывается): НЕ обещаем превью и ничего не высылаем, цель письма — получить ответ. Одной фразой, что могу сделать («I can put together a simple site with your real <menu/services/hours> and <a booking button/an order option>»), и короткий вопрос «Interested?» / «Would that help?». Без цены. Превью предлагаем только после ответа.',
   'Instagram и контактная форма: 3–4 предложения, начало «Hi! Lulu here, an independent web designer working from Europe.», без темы, без подвала, в конце короткий вопрос («Interested?»), без обещания превью.',
   'В ПЕРВОМ сообщении НЕ писать: любые цены кроме offer.price, тарифы (Starter/Standard/Plus называют только после ответа), демо-ссылки, сроки, «hosting is free», комплименты («great work», «strong reputation», «love your»), факты о бизнесе, которых нет в данных лида. Подписи в теле нет: представление «I\'m Lulu» уже в первой фразе.',
   'Каждому лиду свои слова: порядок и формулировки меняй, смысл один (антибот-проверки Gmail и Facebook цепляются за одинаковые тексты).',
   'Подвал CAN-SPAM (имя, сайт, адрес, «reply "no"») НЕ пиши: система сама добавит его дословно в конец каждого e-mail. Текст заканчивай вопросом.',
-  'ПРИМЕРЫ (отправленные): ',
+  'Домен пиши как имя (ashbyhub.com), не ссылкой с https:// и www. Оценку скорости называй полностью («Google PageSpeed gives it 22 out of 100»), не голое «(22/100)». Английский с артиклями («on a phone»).',
+  'ПРИМЕРЫ (отправленные, начало/вопрос у тебя будут из ГОЛОСА): ',
   '— (путь А) Subject: Booking on ashbyhub.com. Hi, I\'m Lulu, an independent web designer working remotely from Europe. I couldn\'t find a way to book an appointment online on ashbyhub.com, so new patients have to call during office hours or pick another dentist. I can set up online booking on your current site, so patients book themselves, for $129, usually done in 1–2 days. If you\'d ever want a full refresh instead, I do that too. Want me to do it?',
   '— (путь Б) Subject: Fern Yoga website on phones. Hi, I\'m Lulu, an independent web designer working remotely from Europe. On a phone, wickhamhouse.yoga doesn\'t adapt to the screen and there\'s no booking on the page, so visitors may leave. I can put together a simple site with your classes and a booking button. Would that help?',
   '— Subject: A website for Lumen Salon & Spa. Hi, I\'m Lulu, an independent web designer working remotely from Europe. I couldn\'t find a website for Lumen, so new clients can\'t see your services or book from search. I can put together a clean page with your real menu of services and a booking button. Interested?',
