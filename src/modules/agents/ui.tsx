@@ -8,6 +8,8 @@ import { formatDateTime } from '@renderer/lib/format';
 import { useQuery } from '@renderer/lib/use-query';
 import { defineUi } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
+import { useNav } from '@renderer/store/nav';
+import type { ScreenProps } from '@renderer/module-types';
 import { LlivelOrb } from '@renderer/components/LlivelOrb';
 import { LlivelScreen } from './LlivelScreen';
 import { Cathedral } from './cathedral/Cathedral';
@@ -44,6 +46,8 @@ const roomCenter = (dep: Department): { x: number; y: number; w: number; h: numb
   if (dep === 'guard') return { x: CX, y: H - 95, w: 400, h: 170 };
   if (dep === 'mail-us') return { x: 165, y: H - 95, w: 310, h: 170 };
   if (dep === 'mail-pl') return { x: W - 165, y: H - 95, w: 310, h: 170 };
+  // the US front office: its own room in the top left corner, above the loop
+  if (dep === 'frontoffice') return { x: 165, y: 82, w: 310, h: 150 };
   const i = LOOP.indexOf(dep);
   const angle = ((-150 + i * 60) * Math.PI) / 180;
   return { x: CX + Math.cos(angle) * 430, y: CY + Math.sin(angle) * 240, w: ROOM_W, h: ROOM_H };
@@ -52,7 +56,7 @@ const roomCenter = (dep: Department): { x: number; y: number; w: number; h: numb
 /** Absolute position of every agent on the map, so links can be drawn between rooms. */
 function layout(list: AgentInfo[]): Map<string, { x: number; y: number }> {
   const out = new Map<string, { x: number; y: number }>();
-  const deps = [...LOOP, 'core', 'guard', 'mail-us', 'mail-pl'] as Department[];
+  const deps = [...LOOP, 'core', 'guard', 'mail-us', 'mail-pl', 'frontoffice'] as Department[];
   for (const dep of deps) {
     const room = roomCenter(dep);
     const members = list.filter((a) => a.department === dep);
@@ -505,7 +509,7 @@ function OfficeMap({ list, feed, selected, onPick }: { list: AgentInfo[]; feed: 
   const loop = LOOP.map((dep, i) => ({ from: roomCenter(dep), to: roomCenter(LOOP[(i + 1) % LOOP.length]!), key: dep }));
   const picked = list.find((a) => a.id === selected);
   const links = list.flatMap((a) => a.feeds.map((to) => ({ from: a.slug, to })));
-  const deps = [...LOOP, 'core', 'guard', 'mail-us', 'mail-pl'] as Department[];
+  const deps = [...LOOP, 'core', 'guard', 'mail-us', 'mail-pl', 'frontoffice'] as Department[];
 
   const [view, setView] = useState<View>(FULL);
   const [query, setQuery] = useState('');
@@ -830,6 +834,13 @@ function AgentPanel({ id }: { id: number }) {
           {agent.outbound && <Badge tone="warn">только с твоим «да»</Badge>}
           <Badge>{`+${agent.good} / −${agent.bad}`}</Badge>
         </div>
+        {agent.department === 'frontoffice' && (
+          <div style={{ marginTop: 10 }}>
+            <Button small onClick={() => useNav.getState().go('frontoffice')}>
+              Открыть Фронт-офис США →
+            </Button>
+          </div>
+        )}
       </Panel>
 
       <Panel title="Поручить">
@@ -1348,9 +1359,16 @@ function Engines() {
 /** which picture of the office the owner looked at last: the flat map or the cathedral */
 const OFFICE_VIEW_KEY = 'reverse.office.view';
 
-function AgentsScreen() {
+function AgentsScreen({ params }: ScreenProps) {
   const [tab, setTab] = useState<'llivel' | 'office' | 'pipes' | 'wall' | 'feed' | 'board' | 'engines' | 'mail'>('llivel');
   const [selected, setSelected] = useState<number | null>(null);
+  // another screen can open an agent here (the front office's «в офис →»): the office tab with that agent picked
+  useEffect(() => {
+    if (params.id) {
+      setTab('office');
+      setSelected(params.id);
+    } else if (params.tab === 'pipes' || params.tab === 'office') setTab(params.tab);
+  }, [params.id, params.tab, params.nonce]);
   const overview = useQuery(() => agents.overview(), [], ['agents']);
   const list = overview.data ?? [];
   const recent = useQuery(() => agents.feed({ limit: 120 }), [], ['agents']);

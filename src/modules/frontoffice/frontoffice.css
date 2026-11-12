@@ -1,0 +1,72 @@
+/* Front office: the AI answers for a market and the companies to call, the neediest first. */
+.fo__about { max-width: 980px; font-size: var(--font-size-sm); margin: var(--space-2) 0; }
+.fo__err { color: var(--error); font-size: var(--font-size-sm); margin-bottom: var(--space-2); }
+.fo__controls { gap: var(--space-2); align-items: center; margin: var(--space-3) 0; }
+.fo__limit { width: 56px; }
+.fo__market { border: var(--border-width) solid var(--hair-faint); border-radius: var(--radius); padding: var(--space-3); margin-bottom: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); max-width: 1100px; }
+.fo__answer { font-size: var(--font-size-sm); }
+.fo__q { color: var(--muted); font-style: italic; }
+.fo__filters { gap: var(--space-2); margin: var(--space-3) 0; }
+.fo__wrap { overflow-x: auto; }
+.fo__table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.fo__table th, .fo__table td { text-align: left; vertical-align: top; padding: var(--space-2) var(--space-3); border-bottom: var(--border-width) solid var(--hair-faint); }
+.fo__table th { color: var(--muted); font-weight: 500; font-size: var(--font-size-sm); white-space: nowrap; }
+.fo__name { background: none; border: 0; padding: 0; color: var(--text); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
+.fo__name:hover { text-decoration: underline; }
+.fo__sub { font-size: var(--font-size-xs); }
+.fo__phone { white-space: nowrap; }
+.fo__hot { color: var(--accent); font-weight: 600; }
+.fo__signals { font-size: var(--font-size-xs); display: flex; flex-wrap: wrap; gap: 4px; max-width: 220px; }
+.fo__signals span { padding: 0 5px; border-radius: 3px; border: var(--border-width) solid var(--hair-faint); }
+.fo__yes { color: var(--ok); }
+.fo__no { color: var(--muted); text-decoration: line-through; }
+.fo__warn { color: var(--warn, var(--accent)); }
+.fo__detail td { background: var(--surface-2, rgba(255, 255, 255, 0.02)); font-size: var(--font-size-sm); }
+.fo__pitch { margin: var(--space-2) 0; padding: var(--space-2) var(--space-3); border-left: 2px solid var(--accent); }
+.fo__off { opacity: 0.45; }
+
+/* the front office's agents (they live in the general office) */
+.fo__agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--space-2); margin: var(--space-2) 0 var(--space-4); }
+.fo__agent { border: var(--border-width) solid var(--hair-faint); border-radius: var(--radius); padding: var(--space-2) var(--space-3); display: flex; flex-direction: column; gap: 4px; }
+.fo__agent--pipe { border-style: dashed; }
+.fo__agentname { font-weight: 500; }
+.fo__agentstate { font-size: var(--font-size-xs); display: flex; flex-wrap: wrap; gap: 4px; }
+.fo__live { color: var(--accent); }
+.fo__flag { color: var(--warn, var(--accent)); margin-bottom: var(--space-2); }
+.fo__brief { margin: var(--space-2) 0; padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--hair-faint); border-radius: var(--radius); display: flex; flex-direction: column; gap: 6px; }
+.fo__brief--draft { border-color: var(--accent); }
+.fo__brief--bad { opacity: 0.55; text-decoration: line-through; }
+
+/* the caller's workplace: the queue on the left, the call card on the right */
+.desk { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.desk__queue { border: var(--border-width) solid var(--hair-faint); border-radius: var(--radius); padding: var(--space-2); position: sticky; top: 0; max-height: calc(100vh - 220px); display: flex; flex-direction: column; }
+.desk__qhead { display: flex; gap: var(--space-2); align-items: center; }
+.desk__done { font-size: var(--font-size-xs); color: var(--muted); display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+.desk__count { font-size: var(--font-size-xs); margin: 6px 2px; }
+.desk__list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.desk__item { width: 100%; text-align: left; background: none; border: var(--border-width) solid transparent; border-radius: var(--radius); padding: 6px 8px; color: var(--text); cursor: pointer; display: flex; flex-direction: column; gap: 2px; font: inherit; }
+.desk__item:hover { border-color: var(--hair); }
+.desk__item.is-on { border-color: var(--accent); background: var(--surface-2, rgba(255, 255, 255, 0.03)); }
+.desk__iname { font-weight: 500; font-size: var(--font-size-sm); }
+.desk__imeta { font-size: var(--font-size-xs); color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; }
+.desk__st { padding: 0 5px; border-radius: 3px; border: var(--border-width) solid var(--hair-faint); }
+.desk__st--callback, .desk__st--interested, .desk__st--demo { color: var(--accent); border-color: var(--accent); }
+.desk__st--won { color: var(--ok); border-color: var(--ok); }
+.desk__st--no { opacity: 0.6; }
+.desk__card { display: flex; flex-direction: column; gap: var(--space-3); max-width: 900px; }
+.desk__top { display: flex; justify-content: space-between; gap: var(--space-3); align-items: flex-start; flex-wrap: wrap; }
+.desk__name { margin: 0 0 4px; font-size: 22px; font-weight: 600; }
+.desk__phone { display: flex; align-items: center; gap: var(--space-2); font-size: 20px; font-family: var(--font-mono); }
+.desk__phone a { color: var(--text); text-decoration: none; }
+.desk__label { font-size: var(--font-size-xs); text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); margin-bottom: 4px; }
+.desk__brief { border: var(--border-width) solid var(--ok); border-radius: var(--radius); padding: var(--space-2) var(--space-3); }
+.desk__brief.is-draft { border-color: var(--accent); }
+.desk__brief p, .desk__block p { margin: 0 0 4px; line-height: 1.5; }
+.desk__pitch { border-left: 2px solid var(--accent); padding-left: var(--space-3); font-size: 15px; }
+.desk__url { display: block; font-size: var(--font-size-xs); color: var(--muted); overflow-wrap: anywhere; margin-bottom: 6px; }
+.desk__marks { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.desk__by { font-size: var(--font-size-xs); }
+.desk__script { border-top: var(--border-width) solid var(--hair-faint); padding-top: var(--space-2); font-size: var(--font-size-sm); }
+.desk__script summary { cursor: pointer; color: var(--muted); margin-bottom: 6px; }
+.desk__script p { margin: 0 0 6px; line-height: 1.5; }
+@media (max-width: 900px) { .desk { grid-template-columns: 1fr; } .desk__queue { position: static; max-height: 300px; } }

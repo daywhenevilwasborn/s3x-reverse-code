@@ -1,0 +1,184 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { createTestApp, type TestApp } from '@main/testing/harness';
+import { leadsContract } from '../leads/contract';
+import { frontofficeContract } from './contract';
+import { callSheet, domainRoot, isDirectory, mentioned, namesIn, needScore, pitchOf, readHomepage } from './logic';
+import { FrontOfficeService } from './service';
+
+let app: TestApp;
+afterEach(() => app?.close());
+
+const ANSWER = `For urgent carpet cleaning tonight in Tampa, Florida, here are some local companies:
+
+- **Same Day Carpet Cleaning Service** (Open 24 hours, offers same-day service)
+- **HydraMaxx Carpet Cleaning Tampa Bay** (24/7 emergency service)
+- **General Facility Care (GFC Tampa Bay)** (24/7 rapid response)
+1. Bay Area Steam Pros – family owned
+**Note:** call ahead.`;
+
+describe('front office: reading an AI answer', () => {
+  it('takes the bold names and list heads, drops notes and duplicates', () => {
+    const names = namesIn(ANSWER);
+    expect(names).toContain('Same Day Carpet Cleaning Service');
+    expect(names).toContain('HydraMaxx Carpet Cleaning Tampa Bay');
+    expect(names).toContain('Bay Area Steam Pros');
+    expect(names.some((n) => /^note/i.test(n))).toBe(false);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it('matches a company by its telling words or its domain, never by the city or the service alone', () => {
+    const names = namesIn(ANSWER);
+    expect(mentioned({ name: 'HydraMaxx Carpet Cleaning', website: 'https://hydramaxxtampa.com/' }, names, ANSWER, [], 'Tampa')).toBe(true);
+    expect(mentioned({ name: 'Zerosoil Tampa', website: 'https://zerosoil.com/' }, names, ANSWER, ['https://www.zerosoil.com/tampa'], 'Tampa')).toBe(true);
+    expect(mentioned({ name: 'Trent Carpet Cleaning', website: 'https://tcc-fl.com/' }, names, ANSWER, [], 'Tampa')).toBe(false);
+    expect(mentioned({ name: 'Sunshine Rug Care', website: 'https://sunshinerug.com/' }, names, ANSWER, [], 'Tampa')).toBe(false);
+    expect(domainRoot('https://www.hydra-maxx.com/x')).toBe('hydramaxx');
+  });
+
+  it('keeps directories and chains out of the companies to call', () => {
+    expect(isDirectory('https://www.yelp.com/biz/x')).toBe(true);
+    expect(isDirectory('https://www.stanleysteemer.com/tampa')).toBe(true);
+    expect(isDirectory('https://www.myflorida.gov/')).toBe(true);
+    expect(isDirectory('https://sunshinerug.com/')).toBe(false);
+  });
+});
+
+const PAGE = `<html><head><title>Carpet Cleaning Tampa | Sunshine Rug Care</title>
+<script type="application/ld+json">{"@type":"LocalBusiness"}</script></head>
+<body><a href="tel:+1 (813) 555-0142">Call</a> <a href="mailto:info@sunshinerug.com">mail</a>
+<p>Family owned since 2009. Frequently asked questions below.</p></body></html>`;
+
+describe('front office: a homepage', () => {
+  it('reads the brand from the title, the phone, the e-mail and the signals', () => {
+    const h = readHomepage(PAGE, 'https://sunshinerug.com/');
+    expect(h.name).toBe('Sunshine Rug Care');
+    expect(h.phone).toBe('(813) 555-0142');
+    expect(h.email).toBe('info@sunshinerug.com');
+    expect(h.signals).toMatchObject({ h24: false, booking: false, chat: false, schema: true, faq: true, answering: false });
+  });
+
+  it('keeps apostrophes in the name, skips junk titles, and falls back to the domain', () => {
+    expect(readHomepage(`<meta property="og:site_name" content="Hobb's Carpet Cleaning" /><title>Hobb&#8217;s | Tampa</title><a href="tel:8135550000">`, 'https://hobbscarpetcleaning.com/').name).toBe("Hobb's Carpet Cleaning");
+    expect(readHomepage('<title>Home - AGM Carpet Services</title>', 'https://agm.com/').name).toBe('AGM Carpet Services');
+    const junk = readHomepage('<title>Testimonial Slider</title>', 'https://halverns-best-tampa.com/');
+    expect(junk.nameSure).toBe(false);
+    expect(junk.name).toBe('Halverns Best Tampa');
+    expect(mentioned({ name: 'Halverns Best Tampa', website: 'https://halvernsbestcleaningtampa.com/' }, ["Halvern's Best Carpet Cleaning"], '', [], 'Tampa')).toBe(true);
+  });
+
+  it('weighs need: left out by AI and closed at night is the best call; an answering service lowers it', () => {
+    const s = { h24: false, booking: false, chat: false, answering: false, schema: false, faq: false };
+    expect(needScore(3, 0, s)).toBe(10);
+    expect(needScore(3, 3, { ...s, h24: true, booking: true, chat: true, schema: true, faq: true })).toBe(0);
+    expect(needScore(3, 0, { ...s, answering: true })).toBeLessThan(needScore(3, 0, s));
+    expect(pitchOf('Sunshine Rug Care', 'Tampa', 'carpet cleaning', ['A', 'B', 'C', 'D'], 0, 3, ['no online booking'])).toMatch(/for a carpet cleaning company in Tampa\. It named A, B and C\. Sunshine Rug Care didn't come up\. Also, no online booking\./);
+  });
+});
+
+describe('front office: the round', () => {
+  it('asks the assistant, finds companies, reads their sites, marks who AI left out, and builds the call sheet', async () => {
+    app = createTestApp({ now: '2026-11-12T10:00:00', modules: ['agents', 'frontoffice'] });
+    app.ctx.db.prepare("INSERT OR REPLACE INTO agent_engines (slot, name, base_url, model, enabled) VALUES (9, 'Mistral', 'https://api.mistral.ai/v1', 'm', 1)").run();
+    app.ctx.secrets.set('agents.key.9' as never, 'k-test');
+    const asked: string[] = [];
+    app.http.handler = (url, init) => {
+      if (url.includes('api.mistral.ai')) {
+        asked.push(JSON.parse(String(init?.body)).inputs);
+        return Response.json({ outputs: [{ type: 'tool.execution' }, { type: 'message.output', content: [{ type: 'text', text: ANSWER }, { type: 'tool_reference', title: 'HydraMaxx', url: 'https://hydramaxxtampa.com/' }] }] });
+      }
+      if (url.includes('duckduckgo.com') || url.includes('bing.com'))
+        return new Response(
+          `<div class="result"><a class="result__a" href="https://www.yelp.com/biz/a">Yelp</a></div>
+           <div class="result"><a class="result__a" href="https://sunshinerug.com/tampa-carpet">Sunshine</a></div>
+           <div class="result"><a class="result__a" href="https://hydramaxxtampa.com/">HydraMaxx</a></div>
+           <div class="result"><a class="result__a" href="https://nophone.com/">No phone</a></div>`,
+        );
+      if (url.startsWith('https://sunshinerug.com')) return new Response(PAGE, { headers: { 'content-type': 'text/html' } });
+      if (url.startsWith('https://hydramaxxtampa.com')) return new Response('<title>HydraMaxx Carpet Cleaning Tampa Bay</title><a href="tel:8135550100">x</a> Open 24/7, book online', { headers: { 'content-type': 'text/html' } });
+      if (url.startsWith('https://nophone.com')) return new Response('<title>No Phone Co</title>', { headers: { 'content-type': 'text/html' } });
+      return new Response('nope', { status: 404 });
+    };
+    const svc = new FrontOfficeService(app.ctx, { resolve: async () => ['93.184.216.34'], pauseMs: 0 });
+    const r = await svc.run('carpet', 'Tampa', 10);
+    expect(r.asked).toBe(3);
+    expect(asked[0]).toMatch(/carpets cleaned.*Tampa, Florida/);
+    expect(r.added).toBe(2);
+    const b = svc.board();
+    const sun = b.prospects.find((p) => p.name === 'Sunshine Rug Care')!;
+    const hydra = b.prospects.find((p) => /HydraMaxx/.test(p.name))!;
+    expect(sun).toMatchObject({ aiAsked: 3, aiMentioned: 0, phone: '(813) 555-0142', status: 'new' });
+    expect(sun.competitors[0]).toBe('Same Day Carpet Cleaning Service');
+    expect(hydra.aiMentioned).toBe(3);
+    expect(sun.need).toBeGreaterThan(hydra.need);
+    expect(b.prospects[0]!.id).toBe(sun.id);
+    expect(b.markets[0]).toMatchObject({ niche: 'carpet', city: 'Tampa' });
+    // a second round adds nothing new from the same sites
+    const again = await svc.run('carpet', 'Tampa', 10);
+    expect(again.added).toBe(0);
+    expect(again.skipped).toBeGreaterThan(0);
+
+    const sheet = callSheet([sun]);
+    expect(sheet).toMatch(/Sunshine Rug Care — carpet cleaning, Tampa, FL/);
+    expect(sheet).toMatch(/Phone: \(813\) 555-0142/);
+    expect(sheet).toMatch(/AI recommends instead: Same Day Carpet Cleaning Service/);
+    expect(sheet).toContain('Their demo: https://ai-frontdesk-demo.pages.dev/?biz=Sunshine+Rug+Care&city=Tampa&niche=carpet');
+
+    const client = app.client(frontofficeContract);
+    expect((await client.setStatus({ id: sun.id, status: 'call', note: 'Mon 10am' })).status).toBe('call');
+    expect((await client.board()).counts.call).toBe(1);
+  });
+
+  it('says plainly when there is no assistant key', async () => {
+    app = createTestApp({ now: '2026-11-12T10:00:00', modules: ['agents', 'frontoffice'] });
+    app.ctx.db.prepare("DELETE FROM agent_engines WHERE base_url LIKE '%mistral%'").run();
+    const svc = new FrontOfficeService(app.ctx, { pauseMs: 0 });
+    await expect(svc.ask('carpet', 'Tampa')).rejects.toThrow(/Mistral/);
+  });
+});
+
+describe('front office: the caller, the leads list and the coach', () => {
+  const seed = (app: TestApp, website: string, phone: string, name: string) =>
+    app.ctx.db
+      .prepare("INSERT INTO fo_prospects (niche, city, name, website, phone, created_at, updated_at, need) VALUES ('carpet', 'Tampa', ?, ?, ?, '2026-11-12T10:00:00', '2026-11-12T10:00:00', 8)")
+      .run(name, website, phone).lastInsertRowid as number;
+
+  it('a refusal at the caller closes the same company in the leads list and stops the letters; a lead closed there closes it here', async () => {
+    app = createTestApp({ now: '2026-11-12T10:00:00', modules: ['leads', 'agents', 'frontoffice'] });
+    const leads = app.client(leadsContract);
+    const a = await leads.create({ name: 'Sunshine Rug Care', channel: 'email', url: 'https://www.sunshinerug.com/', contact: 'info@sunshinerug.com', city: 'Tampa, FL', niche: 'carpet' });
+    const b = await leads.create({ name: 'Bay Steam', channel: 'email', url: 'https://baysteam.com/', contact: 'hi@baysteam.com', city: 'Tampa, FL', niche: 'carpet' });
+    const pa = seed(app, 'https://sunshinerug.com/', '(813) 555-0142', 'Sunshine Rug Care');
+    const pb = seed(app, 'https://baysteam.com/', '(813) 555-0199', 'Bay Steam');
+    const svc = new FrontOfficeService(app.ctx, { pauseMs: 0 });
+    const client = app.client(frontofficeContract);
+
+    const marked = await client.setStatus({ id: pa, status: 'no', note: 'has a receptionist', by: 'caller' });
+    expect(marked).toMatchObject({ status: 'no', statusBy: 'caller', leadId: a.id });
+    const la = app.ctx.db.prepare('SELECT status, do_not_contact, notes FROM leads WHERE id = ?').get(a.id) as { status: string; do_not_contact: number; notes: string };
+    expect(la.status).toBe('lost');
+    expect(la.do_not_contact).toBe(1);
+    expect(la.notes).toMatch(/фронт-офис .* звонящий: отказ/);
+
+    await leads.update({ id: b.id, patch: { status: 'won' } });
+    const board = svc.board();
+    expect(board.prospects.find((p) => p.id === pb)).toMatchObject({ status: 'won', statusBy: 'leads', leadId: b.id });
+  });
+
+  it('the coach writes briefs in English that wait for a look, and is trusted only after ten passed in a row', () => {
+    app = createTestApp({ now: '2026-11-12T10:00:00', modules: ['agents', 'frontoffice'] });
+    const svc = new FrontOfficeService(app.ctx, { pauseMs: 0 });
+    const ids = Array.from({ length: 12 }, (_, i) => seed(app, `https://c${i}.com/`, `(813) 555-01${String(i).padStart(2, '0')}`, `Co ${i}`));
+    expect(() => svc.setBrief(ids[0]!, 'Ковры, Тампа — без ночных звонков', 'fo-coach')).toThrow(/по-английски/);
+    for (const id of ids.slice(0, 10)) {
+      expect(svc.setBrief(id, 'Family carpet cleaner in Tampa. AI names Zerosoil and Halvern\'s Best instead. Ask: who picks up at 9 pm?', 'fo-coach').briefState).toBe('draft');
+    }
+    ids.slice(0, 9).forEach((id) => svc.judgeBrief(id, true));
+    expect(svc.coachTrust()).toMatchObject({ ok: 9, trusted: false });
+    svc.judgeBrief(ids[9]!, false, 'invented a review count');
+    expect(svc.coachTrust()).toMatchObject({ bad: 1, trusted: false });
+    expect(svc.get(ids[9]!).note).toMatch(/шпаргалка отклонена: invented a review count/);
+    expect(svc.setBrief(ids[10]!, 'Pool service in Tampa, no online booking. Ask: how do people book you on weekends?', 'fo-coach').briefState).toBe('draft');
+    expect(svc.flag(ids[11]!, 'national franchise').flag).toBe('national franchise');
+    expect(svc.unflag(ids[11]!).flag).toBe('');
+  });
+});

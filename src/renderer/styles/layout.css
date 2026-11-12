@@ -69,6 +69,44 @@
   color: var(--text);
 }
 
+/* the brand mark is a way home (like a site's logo) */
+.readout--home {
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.readout--home:hover b { color: var(--accent); }
+.readout--home:focus-visible { outline: var(--border-width) solid var(--accent); outline-offset: 3px; }
+
+/* back and the browser, left of the spec lines */
+.titlebar__nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 var(--space-2);
+  border-left: var(--border-width) solid var(--hair-faint);
+  -webkit-app-region: no-drag;
+}
+.navbtn {
+  width: 32px;
+  height: 30px;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.navbtn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.navbtn:hover:not(:disabled) { color: var(--text); border-color: var(--hair); }
+.navbtn:disabled { opacity: 0.3; cursor: default; }
+.navbtn--on { color: var(--accent); border-color: var(--hair); }
+
 .spec {
   display: flex;
   flex-direction: column;

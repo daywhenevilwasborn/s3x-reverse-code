@@ -631,7 +631,7 @@ export class CathedralWorld {
       ring.position.y = 0.02;
       s.add(ring);
     }
-    const deps: Department[] = [...LOOP, 'guard', 'mail-us', 'mail-pl'];
+    const deps: Department[] = [...LOOP, 'guard', 'mail-us', 'mail-pl', 'frontoffice'];
     for (const d of deps) {
       const to = stationAt(d);
       const len = to.length() - 12.5 - 5.5;
@@ -820,7 +820,7 @@ export class CathedralWorld {
 
     // the stations
     const holo = holoTexture();
-    for (const d of [...LOOP, 'guard', 'mail-us', 'mail-pl'] as Department[]) {
+    for (const d of [...LOOP, 'guard', 'mail-us', 'mail-pl', 'frontoffice'] as Department[]) {
       const st = station(d, halo, holo);
       const p = stationAt(d);
       st.position.copy(p);

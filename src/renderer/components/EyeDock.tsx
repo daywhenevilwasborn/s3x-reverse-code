@@ -3,7 +3,6 @@ import { actionsContract } from '@shared/contracts/core';
 import { AUTONOMY_MAX } from '@shared/settings';
 import type { JournalEntryDto } from '@shared/types';
 import { settingsContract } from '@modules/settings/contract';
-import { systemContract, type ChatEntry } from '@modules/system/contract';
 import { ru } from '../i18n/ru';
 import { api } from '../lib/api';
 import { cx } from '../lib/cx';
@@ -13,15 +12,13 @@ import { openCitation } from '../lib/navigate';
 import { useQuery } from '../lib/use-query';
 import { useApp } from '../store/app';
 import { useDock } from '../store/dock';
-import { useEye } from '../store/eye';
+import { converse } from '../lib/converse';
+import { useLlivel, type Persona } from '../store/llivel';
 import { useNav } from '../store/nav';
 import { notify } from '../store/ui';
-import { Eye } from './Eye/Eye';
-import { LlivelOrb } from './LlivelOrb';
 import { PendingList } from './PendingList';
 import { Button, Empty, Textarea } from './ui';
 
-const system = api(systemContract);
 const actions = api(actionsContract);
 const settingsApi = api(settingsContract);
 const CITE = /\[(lead|task|project|note|post|signal|template|action|client):(\d+)\]/g;
@@ -75,67 +72,75 @@ function Autonomy() {
   );
 }
 
-function Chat({ context }: { context: { screen: string; id?: number } }) {
-  const conversation = useDock((s) => s.conversation);
-  const history = useQuery(() => system.history({ conversation }), [conversation], ['system']);
+const NAME: Record<Persona, string> = { llivel: 'Лливель', eye: 'Глаз' };
+const SIGIL: Record<Persona, string> = { llivel: '♠', eye: '𓂀' };
+
+/**
+ * The dialog with the presence: the SAME conversation as in the Лливель tab and by voice (one store), and a question
+ * goes through the same door — to the live Claude Code session of whoever is chosen, the office model only without one.
+ */
+function Chat({ context: _context }: { context: { screen: string; id?: number } }) {
+  const lines = useLlivel((s) => s.lines);
+  const who = useLlivel((s) => s.who);
+  const mode = useLlivel((s) => s.mode);
+  const task = useLlivel((s) => s.task);
   const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
   const log = useRef<HTMLDivElement>(null);
-  const entries: ChatEntry[] = history.data ?? [];
 
   useEffect(() => {
     log.current?.scrollTo({ top: log.current.scrollHeight });
-  }, [entries.length, busy]);
+  }, [lines.length, mode, task]);
 
-  const ask = async () => {
+  const ask = () => {
     const question = text.trim();
-    if (!question || busy) return;
-    setBusy(true);
+    if (!question) return;
     setText('');
-    try {
-      await system.ask({ conversation, text: question, context });
-    } catch (error) {
-      notify(errorText(error), 'warn');
-      setText(question);
-    } finally {
-      setBusy(false);
-    }
+    void converse(question).catch((error: unknown) => notify(errorText(error), 'warn'));
   };
 
   return (
     <>
+      <div className="dock__persona" role="tablist" aria-label="Кто отвечает">
+        {(['llivel', 'eye'] as const).map((p) => (
+          <button key={p} type="button" role="tab" aria-selected={who === p} className={cx('persona__btn mono', who === p && 'persona__btn--on')} onClick={() => useLlivel.getState().setWho(p)}>
+            {SIGIL[p]} {NAME[p]}
+          </button>
+        ))}
+      </div>
       <div className="dock__log" ref={log}>
-        {entries.length === 0 && !busy && <Empty>{ru.dock.emptyChat}</Empty>}
-        {entries.map((entry) =>
-          entry.role === 'user' ? (
-            <div key={entry.id} className="dock__user">
-              {entry.content}
+        {lines.length === 0 && <Empty>{ru.dock.emptyChat}</Empty>}
+        {lines.map((l) =>
+          l.role === 'me' ? (
+            <div key={l.id} className="dock__user">
+              {l.text}
             </div>
           ) : (
-            <div key={entry.id} className="dock__eye">
-              <Cited text={entry.content} />
-              {entry.meta && entry.meta.proposals.length > 0 && <PendingList statuses={['pending', 'failed', 'done', 'rejected', 'executing']} ids={entry.meta.proposals} emptyText="" />}
+            <div key={l.id} className={cx('dock__eye', l.who === 'eye' && 'dock__eye--eye')}>
+              <span className="say__who mono">
+                {SIGIL[l.who ?? 'llivel']} {NAME[l.who ?? 'llivel']}
+              </span>
+              <Cited text={l.text} />
             </div>
           ),
         )}
-        {busy && <div className="logline">{ru.dock.thinking}</div>}
+        {task && <div className="logline">{`${NAME[task.who]} работает · ${task.note}`}</div>}
+        {!task && mode === 'thinking' && <div className="logline">{ru.dock.thinking}</div>}
       </div>
       <div className="dock__input">
         <Textarea
           rows={2}
           mono
           value={text}
-          placeholder={ru.dock.placeholder}
-          disabled={busy}
+          placeholder={who === 'eye' ? 'написать Глазу…' : 'написать Лливель…'}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
-              void ask();
+              ask();
             }
           }}
         />
-        <Button variant="primary" small busy={busy} disabled={!text.trim()} onClick={() => void ask()}>
+        <Button variant="primary" small disabled={!text.trim()} onClick={ask}>
           {ru.dock.send}
         </Button>
       </div>
@@ -191,24 +196,16 @@ export function EyeDock() {
   const setOpen = useDock((s) => s.setOpen);
   const setTab = useDock((s) => s.setTab);
   const pending = useApp((s) => s.pending);
-  const eyeState = useEye((s) => s.state);
   const chip = useContextChip();
-  const voice = useApp((s) => s.settings?.assistant.voice ?? 'llivel');
-  const title = voice === 'system' ? ru.dock.title : 'ЛЛИВЕЛЬ';
+  const who = useLlivel((s) => s.who);
+  const title = who === 'eye' ? 'ГЛАЗ' : 'ЛЛИВЕЛЬ';
 
-  if (!open) {
-    return (
-      <button type="button" className={cx('dockfab', unread && 'is-unread')} onClick={() => setOpen(true)} title={`${ru.dock.open} · Ctrl+J`} aria-label={ru.dock.open}>
-        <LlivelOrb size={50} />
-        <Eye size="header" glow={unread} />
-      </button>
-    );
-  }
+  // closed, the dock is the presence orb itself (PresenceLayer): one orb, not a second copy here
+  if (!open) return unread ? <span className="dock__unread mono" aria-hidden>●</span> : null;
   return (
     <aside className="dock" aria-label={ru.dock.title}>
       <header className="dock__head">
-        <LlivelOrb size={34} />
-        <Eye size="header" title={ru.reverse.eye[eyeState]} />
+        <span className="dock__sigil">{SIGIL[who]}</span>
         <span className="dock__title">{title}</span>
         <span className="grow" />
         <Button small variant="ghost" onClick={() => useDock.getState().newConversation()} title={ru.dock.newChat}>

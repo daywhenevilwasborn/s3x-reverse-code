@@ -3,9 +3,15 @@ import { systemContract } from '@modules/system/contract';
 import { api } from './api';
 import { errorText } from './errors';
 import { parseIntent } from './intents';
-import { listenOnce, speak, stopSpeaking, type Listening } from './voice';
+import { parseReport, worthPresenting } from './report';
+import { showMarks } from './presence';
+import { IS_OVERLAY, post } from './channel';
+import type { StageReport } from '../store/stage';
+import { openBrowser } from '../components/BrowserPanel';
+import { askSession, sessionRunning, Superseded } from './session-voice';
+import { listenOnce, playAck, speak, stopSpeaking, type Listening } from './voice';
 import { useDock } from '../store/dock';
-import { useLlivel } from '../store/llivel';
+import { useLlivel, type Persona } from '../store/llivel';
 import { useNav } from '../store/nav';
 import { useStage } from '../store/stage';
 import { notify } from '../store/ui';
@@ -40,6 +46,150 @@ export async function officeBrief(): Promise<string> {
   return parts.filter(Boolean).join(' ');
 }
 
+/** «Глаз, …» / «Лливель, …» at the start picks who answers; the name itself is left out of the request. */
+export function addressee(text: string): { who: Persona | null; rest: string } {
+  const m = /^\s*(глаз|око|лливель|ливель|льивель)(?=[\s,.:!—-]|$)[\s,.:!—-]*/i.exec(text);
+  if (!m) return { who: null, rest: text };
+  return { who: /глаз|око/i.test(m[1]!) ? 'eye' : 'llivel', rest: text.slice(m[0].length).trim() || text };
+}
+
+/** What is worth saying aloud of a long answer: its first sentences, without markdown. */
+export const spokenPart = (text: string): string => {
+  const sentences = plain(text).split(/(?<=[.!?])\s+/).filter(Boolean);
+  let out = '';
+  for (const s of sentences) {
+    if (out && out.length + s.length > 420) break;
+    out = out ? `${out} ${s}` : s;
+  }
+  return out.slice(0, 520);
+};
+
+/**
+ * A question goes to the real session of whoever is addressed (Лливель or the Eye), the one Lelouch also has in the
+ * session window, so nothing is lost between talking and typing. Without a live session the office model answers.
+ */
+/** Bumped by every new request: an older one still waiting for its answer gives way (no «stop» needed). */
+let turn = 0;
+
+async function answerFromSession(text: string): Promise<boolean> {
+  const store = useLlivel.getState();
+  const mine = ++turn;
+  const stale = () => mine !== turn;
+  const who = store.who;
+  if (!(await sessionRunning(who).catch(() => false))) return false;
+  const name = who === 'eye' ? 'Глаз' : 'Лливель';
+  // like a person: a short «слышу» at once (kept sounds, no wait), then the words of the answer as they come
+  let voice: Promise<void> = store.speakBack ? playAck() : Promise.resolve();
+  const sayInOrder = (words: string) => {
+    if (!useLlivel.getState().speakBack || stale()) return;
+    voice = voice.then(() => (stale() ? undefined : speak(words)));
+  };
+  // the request becomes a task: the orb leaves the middle and works in the corner, the card shows how it goes
+  const research = /исслед|найди|сравни|разбер|проанализ|отч[её]т|изучи|узнай|собери/i.test(text);
+  store.setTask({ who, kind: research ? 'research' : 'session', title: text, startedAt: Date.now(), steps: 0, blocks: 0, sources: 0, note: `${name} взял${who === 'eye' ? '' : 'а'} задачу` });
+  store.setHud(`${name}: принято`);
+  store.setMode('idle');
+  const spokenWords = new Set<string>();
+  let reply = '';
+  try {
+    reply = await askSession(
+      who,
+      text,
+      (steps) => {
+        if (steps > 0) {
+          useLlivel.getState().patchTask({ steps, note: `в работе · шагов ${steps}` });
+          useLlivel.getState().setHud(`${name} работает: шагов ${steps}`);
+        }
+      },
+      (question) => {
+        useLlivel.getState().patchTask({ note: 'ждёт твоего ответа в окне сессий' });
+        useLlivel.getState().setHud(question);
+        sayInOrder('Сессия спрашивает тебя. Ответь в окне сессий.');
+      },
+      (words) => {
+        // what the session says between its tools is said aloud right away; a long report waits for «показать?»
+        for (const raw of words) {
+          const { clean: w, targets, links } = showMarks(raw);
+          for (const target of targets) openSection(target);
+          for (const link of links) void openBrowser(link);
+          if (!w) continue;
+          if (w.length > 600) continue;
+          spokenWords.add(w);
+          useLlivel.getState().setHud(spokenPart(w));
+          sayInOrder(spokenPart(w));
+        }
+      },
+      stale,
+    );
+  } catch (error) {
+    if (error instanceof Superseded) return true;
+    throw error;
+  } finally {
+    if (!stale()) useLlivel.getState().setTask(null);
+  }
+  if (stale()) return true;
+  const marked = showMarks(reply.trim());
+  marked.targets.forEach(openSection);
+  marked.links.forEach((l) => void openBrowser(l));
+  const said = marked.clean || 'Готово.';
+  useLlivel.getState().pushLine('her', said, who);
+  // a long or structured answer is offered for the screen (Rose: «done — want me to put it up?»)
+  if (worthPresenting(said)) {
+    const r = parseReport(said, text.slice(0, 80));
+    useLlivel.getState().setOffer({ who, title: r.title, text: said, at: Date.now() });
+    const intro = `Готово: ${r.title}. Блоков ${r.blocks.length}, источников ${r.sources.length}. Показать на экране?`;
+    useLlivel.getState().setHud(intro);
+    sayInOrder(intro);
+    await voice;
+    return true;
+  }
+  // the last words were usually said already as they came; say them only if they were not
+  const rest = said.split(/\n\n+/).map((x) => x.trim()).filter((x) => x && !spokenWords.has(x));
+  if (rest.length) {
+    useLlivel.getState().setHud(spokenPart(rest.join(' ')));
+    sayInOrder(spokenPart(rest.join(' ')));
+  }
+  await voice;
+  return true;
+}
+
+/**
+ * The report and the sections live in the main window. Floating over the screen, she asks that window to show them
+ * (and brings it forward for a report); in the main window she does it herself.
+ */
+function showStage(report: StageReport | null, flags: { tidy?: boolean; history?: boolean } = {}): void {
+  if (IS_OVERLAY) {
+    post({ t: 'stage', report, ...flags });
+    void agents.presenceShowMain();
+    return;
+  }
+  const st = useStage.getState();
+  if (!st.open || report) st.show(report);
+  if (flags.tidy !== undefined) st.setTidy(flags.tidy);
+  if (flags.history) st.setHistory(true);
+}
+
+function goTo(module: string): void {
+  if (IS_OVERLAY) post({ t: 'nav', module });
+  else useNav.getState().go(module);
+}
+
+/** Opens a section of the app by its name («Лиды», «Алтарь», «Офис»…), when the name is known. */
+function openSection(name: string): void {
+  const intent = parseIntent(`открой ${name}`);
+  if (intent.kind === 'open') goTo(intent.module);
+}
+
+/** Puts the offered work on the screen and forgets the offer. */
+function presentOffer(): boolean {
+  const offer = useLlivel.getState().offer;
+  if (!offer) return false;
+  showStage({ id: String(offer.at), who: offer.who, title: offer.title, text: offer.text, at: offer.at });
+  useLlivel.getState().setOffer(null);
+  useLlivel.getState().setHud(`Отчёт на экране: ${offer.title}`);
+  return true;
+}
+
 /** Says it, writes it into the dialog and the HUD line. */
 async function say(text: string): Promise<void> {
   const store = useLlivel.getState();
@@ -54,13 +204,58 @@ async function say(text: string): Promise<void> {
  */
 export async function converse(raw: string): Promise<void> {
   const store = useLlivel.getState();
-  const text = raw.trim();
+  const addressed = addressee(raw.trim());
+  if (addressed.who) store.setWho(addressed.who);
+  const text = addressed.rest;
   if (!text) return;
-  store.pushLine('me', text);
+  // a new request takes over at once: the old answer stops talking, its card and offer go away
+  turn += 1;
+  stopSpeaking();
+  store.setTask(null);
+  store.pushLine('me', raw.trim());
   store.setProblem(null);
   const intent = parseIntent(text);
   try {
     switch (intent.kind) {
+      case 'yes':
+        if (presentOffer()) return;
+        break;
+      case 'no':
+        if (store.offer) {
+          store.setOffer(null);
+          await say('Хорошо. Отчёт лежит в истории, скажи «история», когда понадобится.');
+          return;
+        }
+        break;
+      case 'tidy':
+        showStage(null, { tidy: !useStage.getState().tidy });
+        return;
+      case 'history':
+        showStage(null, { history: true });
+        return;
+      case 'persona':
+        store.setWho(intent.who);
+        await say(intent.who === 'eye' ? 'Глаз на связи.' : 'Я здесь.');
+        return;
+      case 'browse':
+        await openBrowser(intent.query);
+        store.setHud(`Открываю в браузере: ${intent.query}`);
+        return;
+      case 'wake':
+        store.setWake(intent.on);
+        await say(intent.on ? 'Слушаю своё имя. Позови: «Лливель» или «Глаз».' : 'Больше не слушаю, зови кнопкой или Ctrl+Пробел.');
+        return;
+      default:
+        break;
+    }
+    switch (intent.kind) {
+      case 'yes':
+      case 'no':
+        // «да» / «нет» with nothing offered: an ordinary question
+        if (await answerFromSession(text)) return;
+        store.setMode('thinking');
+        await say((await system.ask({ conversation: useDock.getState().conversation, text, context: { screen: useNav.getState().screen } })).content);
+        return;
       case 'hush':
         stopSpeaking();
         return;
@@ -84,12 +279,13 @@ export async function converse(raw: string): Promise<void> {
         return;
       }
       case 'present': {
+        if (presentOffer()) return;
         const blocks = await reportBlocks();
         if (blocks.length === 0) {
           await say('Готовых отчётов пока нет.');
           return;
         }
-        useStage.getState().show();
+        showStage(null);
         const sources = blocks.reduce((n, b) => n + sourcesOf(b.result), 0);
         store.pushLine('her', `Отчёт на экране: блоков ${blocks.length}, источников ${sources}.`);
         return;
@@ -106,7 +302,7 @@ export async function converse(raw: string): Promise<void> {
         await say('Продолжаю работу.');
         return;
       case 'open':
-        useNav.getState().go(intent.module);
+        goTo(intent.module);
         store.setHud(`Открываю: ${intent.label}`);
         return;
       case 'pipeline': {
@@ -118,6 +314,7 @@ export async function converse(raw: string): Promise<void> {
         const list = await agents.overview();
         const who = list.find((a) => a.slug === intent.agent);
         if (!who) {
+          if (await answerFromSession(intent.text)) return;
           store.setMode('thinking');
           const answer = await system.ask({ conversation: useDock.getState().conversation, text: intent.text, context: { screen: useNav.getState().screen } });
           store.setHud(answer.content);
@@ -128,6 +325,7 @@ export async function converse(raw: string): Promise<void> {
         return;
       }
       case 'ask': {
+        if (await answerFromSession(intent.text)) return;
         store.setMode('thinking');
         const answer = await system.ask({ conversation: useDock.getState().conversation, text: intent.text, context: { screen: useNav.getState().screen } });
         if (answer.content.trim() === '> отменено') {

@@ -1,0 +1,204 @@
+/* The floating presence window: transparent, only the orb, its status, the controls and the cards are visible. */
+html.is-overlay,
+html.is-overlay body,
+html.is-overlay #root {
+  background: transparent !important;
+  overflow: hidden;
+  user-select: none;
+}
+.ovl {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 6px;
+  font-family: Inter, system-ui, sans-serif;
+  color: var(--text);
+}
+.ovl__cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-end;
+  max-height: 290px;
+  overflow: hidden;
+}
+.ovl__cards:empty {
+  display: none;
+}
+.ovl__cards .taskcard,
+.ovl__cards .offercard {
+  width: 300px;
+}
+.ovl__line {
+  max-width: 300px;
+  padding: 7px 10px;
+  border: 1px solid var(--hair2);
+  background: rgba(3, 5, 10, 0.88);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.ovl__line--problem {
+  border-color: var(--glitch);
+  color: var(--glitch-text);
+}
+.ovl__dock {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.ovl__orbwrap {
+  position: relative;
+  width: 108px;
+  height: 108px;
+}
+/* the ring around the orb drags the window (the system moves it); the middle stays a button */
+.ovl__drag {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  -webkit-app-region: drag;
+  cursor: grab;
+}
+.ovl__orb {
+  position: absolute;
+  inset: 8px;
+  pointer-events: none;
+}
+.ovl__orb .presenceorb__canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.ovl__orb--on {
+  filter: drop-shadow(0 0 10px rgba(207, 227, 255, 0.45));
+}
+.ovl__hit {
+  position: absolute;
+  inset: 26px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.ovl__status {
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  text-shadow: 0 0 6px #000, 0 0 2px #000;
+  pointer-events: none;
+}
+.ovl__status--on {
+  color: #ffffff;
+}
+
+/* the mode switch (main window and overlay) */
+.pctl {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+}
+.pctl__modes {
+  display: inline-flex;
+  border: 1px solid var(--hair2);
+  background: rgba(3, 5, 10, 0.85);
+}
+.pctl__modes button,
+.pctl__over {
+  padding: 5px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  text-transform: lowercase;
+  letter-spacing: 0.1em;
+  font: inherit;
+}
+.pctl__modes button.on {
+  color: var(--on-chrome);
+  background: var(--chrome-gradient);
+}
+.pctl__over {
+  border: 1px solid var(--hair2);
+  background: rgba(3, 5, 10, 0.85);
+}
+.pctl__over.on {
+  color: var(--glitch-text);
+  border-color: color-mix(in srgb, var(--glitch) 55%, transparent);
+}
+.pctl--compact {
+  flex-direction: column;
+  align-items: flex-end;
+  margin-bottom: 6px;
+}
+.pctl--compact .pctl__modes {
+  flex-direction: column;
+}
+
+/* hint and translate cards */
+.hintcard {
+  width: 300px;
+  padding: 9px 12px 10px;
+  border: 1px solid var(--hud-line, rgba(207, 227, 255, 0.55));
+  background: rgba(3, 6, 12, 0.92);
+  box-shadow: 0 0 18px rgba(156, 196, 255, 0.16);
+  cursor: pointer;
+}
+.hintcard--translate {
+  border-color: color-mix(in srgb, var(--glitch) 60%, transparent);
+}
+.hintcard__head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+.hintcard__heard {
+  margin: 4px 0 6px;
+  font-size: 11px;
+  color: var(--dim);
+  font-style: italic;
+}
+.hintcard__ru {
+  font-size: 13.5px;
+  line-height: 1.42;
+  white-space: pre-line;
+  color: var(--text);
+}
+.hintcard__native {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hair);
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: #ffffff;
+}
+.hintcard__native .mono {
+  font-size: 9.5px;
+  color: var(--glitch-text);
+  margin-right: 4px;
+}
+
+/* the switches show only when the mouse is near the orb: the rest of the time only the orb floats */
+.ovl__dock .pctl--compact {
+  opacity: 0;
+  transform: translateX(6px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.ovl__dock:hover .pctl--compact {
+  opacity: 1;
+  transform: none;
+}

@@ -22,34 +22,19 @@ export function useOrb(): { state: OrbState; running: number; waiting: number; q
   return { state, running, waiting, queued, label };
 }
 
-const TICKS = Array.from({ length: 48 }, (_, i) => i);
-
 /**
- * Лливель as a presence: the ring with ticks from the inner layer, the spade sigil in the middle.
- * Quiet when idle, quicker and with a moving arc when the office works, a violet halo when something waits for a human, still when paused.
+ * The office state as a small line with her sign. It used to be a second orb; now the presence is ONE orb for the
+ * whole app (PresenceLayer), and places that showed a copy show this status instead, so nobody sees two of her.
  */
-export function LlivelOrb({ size = 54, showLabel = false, onClick }: { size?: number; showLabel?: boolean; onClick?: () => void }) {
+export function LlivelOrb({ showLabel = false, onClick }: { size?: number; showLabel?: boolean; onClick?: () => void }) {
   const o = useOrb();
   return (
-    <button type="button" className={cx('orb', `orb--${o.state}`, onClick && 'orb--click', showLabel && 'orb--row')} onClick={onClick} title={`Лливель · ${o.label}`} aria-label={`Лливель: ${o.label}`}>
-      <span className="orb__body" style={{ width: size, height: size }}>
-        <svg viewBox="-60 -60 120 120" className="orb__svg" aria-hidden>
-          <circle className="orb__halo" r={54} />
-          <g className="orb__ticks">
-            {TICKS.map((i) => (
-              <line key={i} x1={0} y1={-50} x2={0} y2={i % 4 === 0 ? -43 : -46} transform={`rotate(${(i * 360) / TICKS.length})`} />
-            ))}
-          </g>
-          <circle className="orb__ring" r={38} />
-          <circle className="orb__arc" r={31} />
-          <circle className="orb__core" r={22} />
-        </svg>
-        <span className="orb__sigil">
-          <Sigil name="spade" size={Math.round(size * 0.3)} />
-        </span>
-        {o.waiting > 0 && <span className="orb__badge">{o.waiting}</span>}
+    <button type="button" className={cx('orbchip mono', `orbchip--${o.state}`, onClick && 'orbchip--click')} onClick={onClick} title={`Лливель · ${o.label}`} aria-label={`Лливель: ${o.label}`}>
+      <span className="orbchip__dot" aria-hidden>
+        <Sigil name="spade" size={12} />
       </span>
-      {showLabel && <span className="orb__label mono">{o.label}</span>}
+      {showLabel && <span className="orbchip__label">{o.label}</span>}
+      {o.waiting > 0 && <span className="orb__badge">{o.waiting}</span>}
     </button>
   );
 }

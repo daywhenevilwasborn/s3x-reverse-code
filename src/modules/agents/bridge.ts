@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import type { BridgeInfo, BridgeSession, BridgeUsage, SessionId } from './contract';
+import type { BridgeInfo, BridgeSession, BridgeTurn, BridgeUsage, SessionId } from './contract';
 
 /** Where the status line of each Claude Code account writes its limits and context (see usage_statusline.py). */
 export const USAGE_DIR = 'D:/claude-eye/usage';
@@ -150,4 +150,105 @@ export async function readUsage(dir: string, now = Date.now()): Promise<BridgeUs
     }
   }
   return out;
+}
+
+/** Where each account keeps its conversations (Claude Code writes one .jsonl per session under projects/<folder>/). */
+export const TRANSCRIPT_ROOTS: Record<SessionId, string> = { llivel: 'C:/Users/me/.claude/projects', eye: 'D:/claude-eye/projects' };
+
+interface Entry {
+  type?: string;
+  isSidechain?: boolean;
+  timestamp?: string;
+  message?: { id?: string; role?: string; stop_reason?: string | null; content?: string | { type?: string; text?: string }[] };
+}
+
+/**
+ * Reads one turn out of transcripts: finds the prompt the voice typed in (the newest user line with that text, not
+ * older than `since`), then counts the tool steps after it and, once the model ends its turn, returns its last words.
+ * Pure over the lines, so it is tested without files.
+ */
+export function turnFromLines(lines: string[], prompt: string, since: number): BridgeTurn {
+  const want = prompt.replace(/\s+/g, ' ').trim();
+  const entries: Entry[] = [];
+  for (const l of lines) {
+    try {
+      entries.push(JSON.parse(l) as Entry);
+    } catch {
+      /* a line still being written */
+    }
+  }
+  let start = -1;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]!;
+    const c = e.message?.content;
+    if (e.type !== 'user' || e.isSidechain || typeof c !== 'string') continue;
+    if (Date.parse(e.timestamp ?? '') < since - 5_000) break;
+    if (c.replace(/\s+/g, ' ').trim() === want) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) return { state: 'missing', steps: 0, text: '' };
+  let steps = 0;
+  let endId: string | null = null;
+  const said: string[] = [];
+  for (let i = start + 1; i < entries.length; i++) {
+    const e = entries[i]!;
+    if (e.type === 'user' && !e.isSidechain && typeof e.message?.content === 'string') break; // the next prompt
+    if (e.type !== 'assistant' || e.isSidechain) continue;
+    const c = Array.isArray(e.message?.content) ? e.message!.content : [];
+    steps += c.filter((b) => b.type === 'tool_use').length;
+    for (const b of c) if (b.type === 'text' && b.text?.trim()) said.push(b.text.trim());
+    if (e.message?.stop_reason === 'end_turn' && c.some((b) => b.type === 'text')) endId = e.message.id ?? null;
+  }
+  if (!endId) return { state: 'working', steps, text: '', said };
+  const text = entries
+    .slice(start + 1)
+    .filter((e) => e.type === 'assistant' && !e.isSidechain && e.message?.id === endId)
+    .flatMap((e) => (Array.isArray(e.message?.content) ? e.message!.content : []))
+    .filter((b) => b.type === 'text' && b.text)
+    .map((b) => b.text!.trim())
+    .join('\n\n');
+  return { state: 'done', steps, text, said };
+}
+
+/** The turn in whichever transcript of that account was written to since the prompt went in. */
+export async function readTurn(id: SessionId, prompt: string, sinceIso: string, roots = TRANSCRIPT_ROOTS): Promise<BridgeTurn> {
+  const since = Date.parse(sinceIso) || Date.now();
+  const root = roots[id];
+  const files: { path: string; mtime: number }[] = [];
+  try {
+    for (const dir of await fs.readdir(root)) {
+      let names: string[];
+      try {
+        names = await fs.readdir(join(root, dir));
+      } catch {
+        continue;
+      }
+      for (const n of names) {
+        if (!n.endsWith('.jsonl')) continue;
+        const path = join(root, dir, n);
+        const st = await fs.stat(path).catch(() => null);
+        if (st && st.mtimeMs >= since - 5_000) files.push({ path, mtime: st.mtimeMs });
+      }
+    }
+  } catch {
+    return { state: 'missing', steps: 0, text: '' };
+  }
+  for (const f of files.sort((a, b) => b.mtime - a.mtime)) {
+    const fh = await fs.open(f.path, 'r');
+    try {
+      const { size } = await fh.stat();
+      const len = Math.min(size, 4 * 1024 * 1024);
+      const buf = Buffer.alloc(len);
+      await fh.read(buf, 0, len, size - len);
+      const lines = buf.toString('utf8').split('\n');
+      if (len < size) lines.shift(); // the first line is cut
+      const t = turnFromLines(lines, prompt, since);
+      if (t.state !== 'missing') return t;
+    } finally {
+      await fh.close();
+    }
+  }
+  return { state: 'missing', steps: 0, text: '' };
 }

@@ -45,3 +45,32 @@ describe('parseIntent', () => {
     expect(parseIntent('сделай красиво')).toMatchObject({ kind: 'ask' });
   });
 });
+
+describe('presence commands', () => {
+  it('reads answers to «показать?» and the screen commands', () => {
+    expect(parseIntent('Да, покажи')).toEqual({ kind: 'yes' });
+    expect(parseIntent('потом')).toEqual({ kind: 'no' });
+    expect(parseIntent('разложи')).toEqual({ kind: 'tidy' });
+    expect(parseIntent('история')).toEqual({ kind: 'history' });
+    expect(parseIntent('очисти экран')).toEqual({ kind: 'close' });
+    expect(parseIntent('не слушай')).toEqual({ kind: 'wake', on: false });
+    expect(parseIntent('слушай имя')).toEqual({ kind: 'wake', on: true });
+    expect(parseIntent('да, но сначала проверь письма').kind).not.toBe('yes');
+  });
+});
+
+describe('browser commands', () => {
+  it('opens the browser by voice', () => {
+    expect(parseIntent('загугли разница h1 и h6')).toEqual({ kind: 'browse', query: 'разница h1 и h6' });
+    expect(parseIntent('открой сайт example.com')).toEqual({ kind: 'browse', query: 'example.com' });
+    expect(parseIntent('открой браузер').kind).toBe('browse');
+  });
+});
+
+describe('who answers', () => {
+  it('switches between Лливель and the Eye by voice', () => {
+    expect(parseIntent('переключись на Глаза')).toEqual({ kind: 'persona', who: 'eye' });
+    expect(parseIntent('позови Лливель')).toEqual({ kind: 'persona', who: 'llivel' });
+    expect(parseIntent('Пожалуйста, браузер мне открой').kind).toBe('browse');
+  });
+});

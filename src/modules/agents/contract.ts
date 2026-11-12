@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { defineContract, mutation, NoInput, query } from '@shared/ipc';
 import { zId } from '@shared/schemas';
 
-export const DEPARTMENTS = ['research', 'content', 'creative', 'build', 'clients', 'analytics', 'guard', 'core', 'mail-us', 'mail-pl'] as const;
+export const DEPARTMENTS = ['research', 'content', 'creative', 'build', 'clients', 'analytics', 'guard', 'core', 'mail-us', 'mail-pl', 'frontoffice'] as const;
 export type Department = (typeof DEPARTMENTS)[number];
 
 export const TASK_STATUSES = ['queued', 'running', 'waiting', 'done', 'failed'] as const;
@@ -169,6 +169,24 @@ export interface AgentDetail {
 export const SESSION_IDS = ['llivel', 'eye'] as const;
 export type SessionId = (typeof SESSION_IDS)[number];
 
+/** One turn of a session as the voice sees it: not found yet, working (tool steps so far), or done with its last words. */
+export interface BrowserPanelState {
+  open: boolean;
+  url: string;
+  title: string;
+  loading: boolean;
+  canBack: boolean;
+  canForward: boolean;
+}
+
+export interface BridgeTurn {
+  state: 'missing' | 'working' | 'done';
+  steps: number;
+  text: string;
+  /** everything the session has said in this turn so far, in order (its words between the tools), so the voice can say them as they come */
+  said?: string[];
+}
+
 export interface BridgeSession {
   id: SessionId;
   title: string;
@@ -258,9 +276,13 @@ export const agentsContract = defineContract('agents', {
   pipelines: query(NoInput).returns<Pipeline[]>(),
   pipelineStart: mutation(z.object({ slug: z.string().min(1).max(40), input: z.string().max(2000).prefault('') })).returns<{ runId: number }>(),
   /** Voice: Лливель speaks (Windows voice, local) and hears (Whisper: Groq when its key is there, else on this PC). */
-  voiceInfo: query(NoInput).returns<{ tts: { voice: string; engine: string }; stt: { engine: 'groq' | 'local'; note: string }; speakers: string[]; speaker: string }>(),
-  voiceSet: mutation(z.object({ speaker: z.enum(['svetlana', 'xenia', 'kseniya', 'baya']) })).returns<{ speaker: string }>(),
-  voiceSpeak: mutation(z.object({ text: z.string().trim().min(1).max(4000) })).returns<{ wav: string; ms: number }>(),
+  voiceInfo: query(z.object({ who: z.enum(['llivel', 'eye']).prefault('llivel') }).prefault({})).returns<{ tts: { voice: string; engine: string }; stt: { engine: 'groq' | 'local'; note: string }; speakers: string[]; speaker: string }>(),
+  voiceSet: mutation(z.object({ speaker: z.enum(['svetlana', 'xenia', 'kseniya', 'baya', 'dmitry', 'aidar', 'eugene']), who: z.enum(['llivel', 'eye']).prefault('llivel') })).returns<{ speaker: string }>(),
+  voiceSpeak: mutation(z.object({ text: z.string().trim().min(1).max(4000), who: z.enum(['llivel', 'eye']).prefault('llivel') })).returns<{ wav: string; ms: number }>(),
+  /** Speech in any language → text and language (hint / translate modes). */
+  voiceHearAny: mutation(z.object({ audio: z.string().min(100).max(14_000_000), mime: z.string().max(60).prefault('audio/wav') })).returns<{ text: string; lang: string; ms: number }>(),
+  /** A quick card for what was heard: a hint to a question or a translation with a reply to say. */
+  quickCard: mutation(z.object({ text: z.string().trim().min(2).max(2000), lang: z.string().max(5).prefault('ru'), kind: z.enum(['hint', 'translate']) })).returns<{ ru: string; native: string; ms: number }>(),
   voiceHear: mutation(z.object({ audio: z.string().min(100).max(14_000_000), mime: z.string().max(60).prefault('audio/webm') })).returns<{ text: string; engine: string; ms: number }>(),
   /** Pause the whole office: the running task stops at the next step and saves where it was; everything continues on resume (or on the next start). */
   /** What happened while the person was away (null when nothing to tell). */
@@ -290,4 +312,19 @@ export const agentsContract = defineContract('agents', {
   /** continue = `claude --continue` (the last conversation of that account), new = a fresh one. */
   bridgeStart: mutation(z.object({ id: z.enum(SESSION_IDS), mode: z.enum(['continue', 'new']).prefault('continue') })).returns<BridgeInfo>(),
   bridgeStop: mutation(z.object({ id: z.enum(SESSION_IDS) })).returns<BridgeInfo>(),
+  /** The presence floating over every window: on/off, whether clicks pass through, and bringing REVERSE forward. */
+  presenceOverlay: mutation(z.object({ on: z.boolean() })).returns<{ on: boolean }>(),
+  presenceOverlayState: query(NoInput).returns<{ on: boolean }>(),
+  presenceMouse: mutation(z.object({ through: z.boolean() })).returns<null>(),
+  presenceShowMain: mutation(NoInput).returns<null>(),
+  presenceRelay: mutation(z.object({ msg: z.record(z.string(), z.unknown()) })).returns<null>(),
+  /** The browser inside REVERSE: open a page, place it over the panel, go back/forward/reload/close. */
+  browserOpen: mutation(z.object({ url: z.string().trim().min(1).max(2000) })).returns<BrowserPanelState>(),
+  browserBounds: mutation(z.object({ rect: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).nullable() })).returns<null>(),
+  browserNav: mutation(z.object({ action: z.enum(['back', 'forward', 'reload', 'close']) })).returns<BrowserPanelState>(),
+  browserState: query(NoInput).returns<BrowserPanelState>(),
+  /** A picture for a report on screen, fetched by the main process (public addresses only, images up to 4 MB) as a data URL. */
+  mediaFetch: query(z.object({ url: z.string().trim().url().max(2000) })).returns<{ dataUrl: string }>(),
+  /** A voice turn: after the prompt was typed into a session, how its answer stands (read from that session's transcript). */
+  bridgeTurn: query(z.object({ id: z.enum(SESSION_IDS), prompt: z.string().trim().min(1).max(4000), since: z.string().max(40) })).returns<BridgeTurn>(),
 });

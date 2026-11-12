@@ -1,0 +1,69 @@
+/* The browser inside REVERSE: a panel on the right; the real page is a native view laid over .webpanel__page. */
+.webpanel {
+  position: fixed;
+  top: 36px;
+  right: 0;
+  bottom: var(--statusbar-h, 28px);
+  width: min(760px, 48vw);
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--hud-line, rgba(207, 227, 255, 0.55));
+  background: #020306;
+  box-shadow: -10px 0 30px rgba(0, 0, 0, 0.6);
+}
+.webpanel__bar {
+  display: flex;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--hair);
+}
+.webpanel__bar button {
+  width: 28px;
+  height: 26px;
+  border: 1px solid var(--hair2);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.webpanel__bar button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.webpanel__url {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--hair2);
+  background: #05080e;
+  color: var(--text);
+  font-size: 11.5px;
+}
+.webpanel__title {
+  padding: 4px 10px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid var(--hair-faint);
+}
+.webpanel__title.is-loading {
+  color: var(--glitch-text);
+}
+.webpanel__page {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.webpanel__hidden {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  color: var(--dim);
+  letter-spacing: 0.14em;
+}

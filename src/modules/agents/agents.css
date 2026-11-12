@@ -1144,3 +1144,21 @@
 .twitchcol__nums { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 4px 0 0; font-size: 11px; }
 .twitchcol__nums dt { color: var(--muted); }
 .twitchcol__nums dd { margin: 0; text-align: right; }
+
+/* ——— two voices: Лливель and the Eye ——— */
+.llivel__stage:not(.llivel__stage--eye) { background: radial-gradient(ellipse at 50% 42%, rgba(144, 96, 204, 0.12), transparent 62%), #000; }
+.llivel__stage--eye { background: radial-gradient(ellipse at 50% 42%, rgba(232, 236, 241, 0.07), transparent 62%), #000; }
+.eyeorb { position: absolute; inset: 0 0 118px 0; }
+.eyeorb__canvas { width: 100%; height: 100%; display: block; }
+.persona { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 4; display: flex; gap: 2px; padding: 2px; border: 1px solid var(--hair); background: color-mix(in srgb, var(--bg) 80%, transparent); }
+.persona__btn { all: unset; cursor: pointer; padding: 5px 12px; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); }
+.persona__btn:hover { color: var(--muted); }
+.persona__btn--on { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.persona__btn:focus-visible { outline: 1px solid var(--text); }
+.persona__sigil { font-size: 12px; letter-spacing: 0; }
+.persona__live { color: var(--muted); }
+.persona__off { color: var(--dim); }
+.persona__start { all: unset; pointer-events: auto; cursor: pointer; margin-left: 8px; padding: 1px 6px; border: 1px solid var(--hair2); color: var(--text); letter-spacing: 0.12em; }
+.persona__start:disabled { opacity: 0.5; cursor: default; }
+.say__who { display: block; font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); margin-bottom: 3px; }
+.say--eye { border-left-color: #e8ecf1; }

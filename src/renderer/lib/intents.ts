@@ -10,6 +10,13 @@ export type Intent =
   | { kind: 'next' }
   | { kind: 'back' }
   | { kind: 'close' }
+  | { kind: 'yes' }
+  | { kind: 'no' }
+  | { kind: 'tidy' }
+  | { kind: 'history' }
+  | { kind: 'wake'; on: boolean }
+  | { kind: 'browse'; query: string }
+  | { kind: 'persona'; who: 'llivel' | 'eye' }
   | { kind: 'open'; module: string; label: string }
   | { kind: 'pipeline'; slug: string; label: string }
   | { kind: 'work'; agent: string; label: string; title: string; text: string; confidence: number }
@@ -32,6 +39,8 @@ const MODULES: [RegExp, string, string][] = [
   [/заказ/, 'gigs', 'Заказы'],
   [/задач/, 'tasks', 'Задачи'],
   [/проект/, 'projects', 'Проекты'],
+  [/алтар|одобр/, 'altar', 'Алтарь'],
+  [/рын/, 'market', 'Рынок'],
   [/сегодня/, 'today', 'Сегодня'],
   [/сводк|главн|дашборд/, 'dashboard', 'Сводка'],
   [/памят|заметк/, 'notes', 'Память'],
@@ -56,7 +65,21 @@ export function parseIntent(raw: string): Intent {
   const t = norm(raw);
   if (!t) return { kind: 'ask', text: raw.trim() };
   if (/^(замолчи|тихо|хватит|молчи|стоп|не надо говорить|помолчи)$/.test(t)) return { kind: 'hush' };
-  if (/^(закрой|закрыть|убери|свернуть|сверни|назад|выйти|выход)( отчет| витрину| это)?$/.test(t)) return { kind: 'close' };
+  if (/^(закрой|закрыть|убери|свернуть|сверни|назад|выйти|выход|очисти|очистить|очисти экран)( отчет| витрину| это| экран)?$/.test(t)) return { kind: 'close' };
+  // short answers to «показать?» (the caller only uses them while something is offered)
+  if (/^(да|ага|давай|конечно|покажи|показывай|выведи|да покажи|да давай|давай покажи|угу|ок|окей)$/.test(t)) return { kind: 'yes' };
+  if (/^(нет|не надо|потом|позже|не сейчас|не|нет спасибо)$/.test(t)) return { kind: 'no' };
+  if (/^(разложи|разложить|разложи по полочкам|приберись|упорядочь)( все| отчет| блоки)?$/.test(t)) return { kind: 'tidy' };
+  if (/^(история|покажи историю|прошлые отчеты|что ты показывала)$/.test(t)) return { kind: 'history' };
+  // the browser inside REVERSE: «загугли …», «найди в интернете …», «открой сайт …», «открой браузер»
+  const web = /^(?:загугли|погугли|найди в интернете|поищи в интернете|открой сайт|открой в браузере|открой страницу)\s+(.+)$/.exec(raw.trim().replace(/^[^\wа-яё]+/i, ''));
+  if (web) return { kind: 'browse', query: web[1]!.trim() };
+  if (/браузер/.test(t) && /(открой|покажи|включи|запусти|^браузер)/.test(t) && t.split(' ').length <= 5) return { kind: 'browse', query: 'https://duckduckgo.com' };
+  // «переключись на Глаза», «дай Глаза», «позови Лливель»
+  const who = /^(?:переключись|переключи|перейди|дай|позови|давай)(?: на| мне)?\s+(глаз[ау]?|лливель|ливель)$/.exec(t);
+  if (who) return { kind: 'persona', who: /глаз/.test(who[1]!) ? 'eye' : 'llivel' };
+  if (/^(не слушай|перестань слушать|выключи слух|не слушай меня)$/.test(t)) return { kind: 'wake', on: false };
+  if (/^(слушай (меня|имя|свое имя)|слушай всегда|включи слух)$/.test(t)) return { kind: 'wake', on: true };
   if (/^(дальше|далее|следующий|следующее|следующий блок|давай дальше)$/.test(t)) return { kind: 'next' };
   if (/^(предыдущий|предыдущее|вернись|прошлый|обратно)$/.test(t)) return { kind: 'back' };
   if (/(поставь на паузу|пауза|останови (офис|работу|все|агентов)|приостанови)/.test(t) && !/сними|продолж/.test(t)) return { kind: 'pause' };

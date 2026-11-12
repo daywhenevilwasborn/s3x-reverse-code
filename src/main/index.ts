@@ -29,6 +29,8 @@ import { Scheduler } from './scheduler';
 import { hardenApp } from './security';
 import { createTray, type TrayHandle } from './tray';
 import { createMainWindow, isAppUrl, RENDERER_DEV_URL } from './window';
+import { PresenceOverlay } from './overlay';
+import { BrowserPanel } from './browser';
 
 const safeStorageCipher: Cipher = {
   isAvailable: () => safeStorage.isEncryptionAvailable(),
@@ -49,8 +51,12 @@ let releaseWatch: ReleaseWatch | null = null;
 let trayNoticeShown = false;
 const connections: Db[] = [];
 
+let overlay: PresenceOverlay | null = null;
+
 function send(event: DeskEvent): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(DESK_EVENT_CHANNEL, event);
+  // the floating presence reads the same data, so it hears every change too
+  overlay?.send(event);
 }
 
 function showWindow(target?: NavTarget): void {
@@ -148,6 +154,22 @@ async function start(): Promise<void> {
   let required: string | null = null;
   updater = createUpdater(log, () => send({ type: 'data:changed', namespace: 'core' }));
   const platform = new ElectronPlatform(() => mainWindow, log);
+  overlay = new PresenceOverlay(log);
+  platform.presence = {
+    setOverlay: (on) => overlay!.set(on),
+    overlayOn: () => overlay!.isOn(),
+    overlayMouse: (through) => overlay!.mouse(through),
+    showMain: () => showWindow(),
+    // file:// pages have an opaque origin, so a BroadcastChannel does not reach the other window: the main process passes it on
+    relay: (msg) => send({ type: 'presence:msg', msg }),
+  };
+  const browser = new BrowserPanel(() => mainWindow, send, log);
+  platform.browser = {
+    open: (url) => browser.open(url),
+    bounds: (rect) => browser.bounds(rect),
+    nav: (action) => browser.nav(action),
+    state: () => browser.state(),
+  };
   platform.teamRuntime = () => ({
     shared: opened.shared,
     problem: opened.problem,

@@ -16,12 +16,14 @@ import './styles/eye.css';
 import './styles/screens.css';
 import './styles/skin.css';
 import { App } from './App';
+import { OverlayApp } from './OverlayApp';
+import { IS_OVERLAY } from './lib/channel';
 
 const root = document.getElementById('root');
 if (root) {
   createRoot(root).render(
     <StrictMode>
-      <App />
+      {IS_OVERLAY ? <OverlayApp /> : <App />}
     </StrictMode>,
   );
 }

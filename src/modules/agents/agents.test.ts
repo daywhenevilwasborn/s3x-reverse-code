@@ -440,9 +440,9 @@ describe('agents module', () => {
     const before = (await api.tasks({})).length;
     expect(svc.dailyRoutines()).toBe(0); // autorun is off
     await api.autorunSet({ on: true });
-    expect(svc.dailyRoutines()).toBe(8); // a Thursday: the demo review is weekly now (Sunday)
+    expect(svc.dailyRoutines()).toBe(9); // a Thursday: the demo review is weekly now (Sunday); the market read is daily
     expect(svc.dailyRoutines()).toBe(0); // once per day
-    expect((await api.tasks({})).length).toBe(before + 8);
+    expect((await api.tasks({})).length).toBe(before + 9);
 
     // no engine has a key: the model tasks wait, the code-only ones still run
     app.http.handler = () => {

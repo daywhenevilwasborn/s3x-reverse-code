@@ -23,6 +23,15 @@ export interface FileFilter {
 }
 
 /** Electron-specific services, injected so modules stay testable (tests use a stub). */
+export interface BrowserPanelState {
+  open: boolean;
+  url: string;
+  title: string;
+  loading: boolean;
+  canBack: boolean;
+  canForward: boolean;
+}
+
 export interface Platform {
   /** Opens an http(s) URL in the default browser. Rejects anything else. */
   openExternal(url: string): Promise<void>;
@@ -46,6 +55,21 @@ export interface Platform {
   renderPage?(url: string): Promise<RenderedPage>;
   /** The running shared mode and the updater (absent in tests and in development). */
   teamRuntime?(): TeamRuntime;
+  /** The presence floating over every window (absent in tests). */
+  presence?: {
+    setOverlay(on: boolean): void;
+    overlayOn(): boolean;
+    overlayMouse(through: boolean): void;
+    showMain(): void;
+    relay(msg: Record<string, unknown>): void;
+  };
+  /** The browser panel inside REVERSE (absent in tests). */
+  browser?: {
+    open(url: string): BrowserPanelState;
+    bounds(rect: { x: number; y: number; w: number; h: number } | null): void;
+    nav(action: 'back' | 'forward' | 'reload' | 'close'): BrowserPanelState;
+    state(): BrowserPanelState;
+  };
 }
 
 /** What only the running app knows about the team: whether the shared database opened, and the updater. */

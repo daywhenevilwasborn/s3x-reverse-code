@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { cx } from '../lib/cx';
 import { stopAll, toggleVoice } from '../lib/converse';
 import { useLlivel } from '../store/llivel';
+import { post } from '../lib/channel';
+import { PresenceControls } from './PresenceControls';
 
 /** The microphone that is always at hand: a round chrome button, a line of what she said, Ctrl+Space from any screen. */
 export function VoiceHud() {
@@ -19,7 +21,9 @@ export function VoiceHud() {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'Space') {
         e.preventDefault();
-        void toggleVoice();
+        // floating over the screen, the voice lives in that window: ask it to listen
+        if (useLlivel.getState().overlay) post({ t: 'talk' });
+        else void toggleVoice();
       } else if (e.key === 'Escape' && useLlivel.getState().mode !== 'idle') {
         void stopAll();
       }
@@ -43,7 +47,8 @@ export function VoiceHud() {
           ■
         </button>
       )}
-      <button type="button" className={cx('mic', mode === 'listening' && 'mic--on')} onClick={() => void toggleVoice()} title="Голос: Ctrl+Пробел" aria-label="Говорить с Лливель" aria-pressed={mode === 'listening'}>
+      <PresenceControls />
+      <button type="button" className={cx('mic', mode === 'listening' && 'mic--on')} onClick={() => (useLlivel.getState().overlay ? post({ t: 'talk' }) : void toggleVoice())} title="Голос: Ctrl+Пробел" aria-label="Говорить с Лливель" aria-pressed={mode === 'listening'}>
         <span className="mic__dot" />
       </button>
     </div>

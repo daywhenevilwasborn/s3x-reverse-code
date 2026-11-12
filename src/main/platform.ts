@@ -15,6 +15,10 @@ export const LINK_FLAG = 'llivel-link';
 export class ElectronPlatform implements Platform {
   /** set by main/index.ts once the database (team or own) is open */
   teamRuntime?: () => TeamRuntime;
+  /** set by main/index.ts: the floating presence window */
+  presence?: import('./core/context').Platform['presence'];
+  /** set by main/index.ts: the browser panel inside the main window */
+  browser?: import('./core/context').Platform['browser'];
 
   constructor(
     private readonly getWindow: () => BrowserWindow | null,

@@ -216,3 +216,31 @@ export async function webRead(http: Http, raw: string, resolve?: (host: string) 
   const { title, text } = /text\/plain/i.test(type) ? { title: '', text: html } : readableText(html);
   return { url: current.toString(), title, text: text.slice(0, PAGE_CHARS), cut: text.length > PAGE_CHARS };
 }
+
+const IMAGE_BYTES = 4_000_000;
+
+/**
+ * A picture for a report on screen, fetched here in the main process (the window may load nothing from the web by its
+ * own policy) and handed back as a data URL. Same private-network rule as webRead, images only, at most 4 MB.
+ */
+export async function webImage(http: Http, raw: string, resolve?: (host: string) => Promise<string[]>): Promise<string> {
+  let current = await assertPublicUrl(raw, resolve);
+  let res: Response | null = null;
+  for (let hop = 0; hop < 5; hop += 1) {
+    res = await http(current.toString(), { redirect: 'manual', headers: { 'user-agent': UA, accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.9' }, signal: AbortSignal.timeout(12_000) });
+    const loc = res.headers.get('location');
+    if (res.status >= 300 && res.status < 400 && loc) {
+      current = await assertPublicUrl(new URL(loc, current).toString(), resolve);
+      continue;
+    }
+    break;
+  }
+  if (!res) throw new Error('no response');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+  if (!/^image\/(png|jpeg|webp|gif|avif)$/.test(type)) throw new Error(`not a picture (${type || 'unknown type'})`);
+  if (Number(res.headers.get('content-length') ?? 0) > IMAGE_BYTES) throw new Error('the picture is too large');
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.byteLength > IMAGE_BYTES) throw new Error('the picture is too large');
+  return `data:${type};base64,${buf.toString('base64')}`;
+}

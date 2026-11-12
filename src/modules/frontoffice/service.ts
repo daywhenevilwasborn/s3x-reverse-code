@@ -1,0 +1,489 @@
+import { DeskError } from '@shared/ipc';
+import type { AppContext } from '@main/core/context';
+import { nowIso } from '@main/core/clock';
+import type { Db } from '@main/db/connection';
+import { resolveKey } from '../agents/keypool';
+import { assertPublicUrl, webSearch } from '../agents/web-research';
+import { FO_STATUSES, type FoActor, type FoAnswer, type FoBoard, type FoBriefState, type FoCoachTrust, type FoProspect, type FoRunResult, type FoStatus } from './contract';
+import { compactName, domainRoot, gapsOf, isDirectory, mentioned, namesIn, needScore, nicheOf, pitchOf, promptsFor, readHomepage, type SiteSignals } from './logic';
+
+type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'secrets'>;
+
+const ENGINE = 'mistral-medium-latest';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
+const MAX_HTML = 1_500_000;
+const PARALLEL = 5;
+
+interface ProspectRow {
+  id: number;
+  niche: string;
+  city: string;
+  name: string;
+  website: string;
+  phone: string;
+  email: string;
+  signals: string;
+  ai_asked: number;
+  ai_mentioned: number;
+  competitors: string;
+  need: number;
+  pitch: string;
+  gaps_ru: string;
+  status: string;
+  note: string;
+  updated_at: string;
+  brief: string;
+  brief_state: string;
+  brief_by: string;
+  flag: string;
+  lead_id: number | null;
+  status_by: string;
+}
+
+/** How many of the coach's latest reviewed briefs decide its trust, and how many must pass. */
+const TRUST_WINDOW = 10;
+
+/** A front-office status in the general leads list (null: leave the lead as it is). */
+const LEAD_STATUS: Partial<Record<FoStatus, 'won' | 'lost' | 'call'>> = { won: 'won', no: 'lost', interested: 'call', demo: 'call', callback: 'call' };
+
+interface AnswerRow {
+  prompt: string;
+  engine: string;
+  answer: string;
+  names: string;
+  sources: string;
+  at: string;
+}
+
+const parse = <T>(s: string, fallback: T): T => {
+  try {
+    return JSON.parse(s) as T;
+  } catch {
+    return fallback;
+  }
+};
+
+export interface FrontOfficeOptions {
+  /** DNS for the public-address check (tests answer with a fixed public address) */
+  resolve?: (host: string) => Promise<string[]>;
+  /** pause between calls to the assistant and to the search engine (0 in tests) */
+  pauseMs?: number;
+}
+
+/**
+ * The front-office round for US local services: ask an AI assistant with web search whom it recommends in a city,
+ * find the local companies of that niche, read their homepages and mark who the assistant left out. The result is a
+ * board for the caller with an opening line per company. Nothing is sent anywhere: the friend calls, the owner decides.
+ */
+export class FrontOfficeService {
+  private readonly db: Db;
+  private readonly pause: number;
+
+  constructor(
+    private readonly ctx: Deps,
+    private readonly opts: FrontOfficeOptions = {},
+  ) {
+    this.db = ctx.db;
+    this.pause = opts.pauseMs ?? 1200;
+  }
+
+  private now(): string {
+    return nowIso(this.ctx.clock);
+  }
+
+  private wait(ms: number): Promise<void> {
+    return ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
+  }
+
+  /** The Mistral key from the office engines (an assistant with web search on the free tier). */
+  private mistralKey(): string | null {
+    const rows = this.db.prepare("SELECT slot, base_url FROM agent_engines WHERE base_url LIKE '%api.mistral.ai%' ORDER BY enabled DESC, slot").all() as { slot: number; base_url: string }[];
+    const all = this.db.prepare('SELECT slot, base_url FROM agent_engines').all() as { slot: number; base_url: string }[];
+    for (const r of rows) {
+      const raw = resolveKey(r.slot, all, (s) => this.ctx.secrets.get(`agents.key.${s}` as never));
+      const key = raw?.split(/[,;]/)[0]?.trim();
+      if (key) return key;
+    }
+    return null;
+  }
+
+  hasEngine(): boolean {
+    try {
+      return this.mistralKey() !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  /** One question to the assistant with web search: its words and the pages it cited. */
+  private async askOnce(key: string, prompt: string): Promise<{ answer: string; sources: { title: string; url: string }[] }> {
+    // the key is shared with the office agents: on «too many requests» wait longer each time (≈ 5, 12, 25 s)
+    const backoff = [4, 10, 21].map((k) => (this.pause ? k * this.pause : 0));
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const res = await this.ctx.http('https://api.mistral.ai/v1/conversations', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model: ENGINE, inputs: prompt, tools: [{ type: 'web_search' }], store: false }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (res.status === 429 && attempt < 3) {
+        await this.wait(backoff[attempt]!);
+        continue;
+      }
+      if (!res.ok) throw new Error(`assistant HTTP ${res.status}`);
+      const j = (await res.json()) as { outputs?: { type?: string; content?: unknown }[] };
+      let answer = '';
+      const sources: { title: string; url: string }[] = [];
+      for (const o of j.outputs ?? []) {
+        if (o.type !== 'message.output') continue;
+        if (typeof o.content === 'string') answer += o.content;
+        else if (Array.isArray(o.content))
+          for (const p of o.content as { type?: string; text?: string; title?: string; url?: string }[]) {
+            if (typeof p.text === 'string') answer += p.text;
+            else if (p.type === 'tool_reference' && p.url && !sources.some((s) => s.url === p.url)) sources.push({ title: String(p.title ?? '').slice(0, 160), url: p.url });
+          }
+      }
+      return { answer, sources };
+    }
+    throw new Error('assistant is busy (429)');
+  }
+
+  /** Ask the assistant the market's questions; the answers are kept and every known company of the market is compared again. */
+  async ask(nicheId: string, city: string): Promise<{ asked: number; recommended: string[] }> {
+    const niche = nicheOf(nicheId);
+    if (!niche) throw new DeskError('VALIDATION', `unknown niche ${nicheId}`);
+    const key = this.mistralKey();
+    if (!key) throw new DeskError('UNAVAILABLE', 'нет ключа Mistral в движках офиса (Агенты → Движки)');
+    const at = this.now();
+    const put = this.db.prepare('INSERT INTO fo_answers (niche, city, prompt, engine, answer, names, sources, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    let asked = 0;
+    const all: string[] = [];
+    for (const prompt of promptsFor(niche, city)) {
+      if (asked) await this.wait(this.pause * 2);
+      try {
+        const { answer, sources } = await this.askOnce(key, prompt);
+        const names = namesIn(answer);
+        put.run(nicheId, city, prompt, `mistral-web/${ENGINE}`, answer.slice(0, 8000), JSON.stringify(names), JSON.stringify(sources.slice(0, 20)), at);
+        asked += 1;
+        for (const n of names) if (!all.includes(n)) all.push(n);
+      } catch (e) {
+        this.ctx.log.warn(`frontoffice: the assistant did not answer «${prompt.slice(0, 60)}»`, e);
+      }
+    }
+    if (!asked) throw new DeskError('UNAVAILABLE', 'ассистент не ответил ни на один вопрос (лимит Mistral или сеть) — попробуй через минуту');
+    this.reaudit(nicheId, city);
+    return { asked, recommended: all };
+  }
+
+  /** The latest round of answers for a market. */
+  latest(niche: string, city: string): (FoAnswer & { answer: string })[] {
+    const last = this.db.prepare('SELECT MAX(at) AS at FROM fo_answers WHERE niche = ? AND city = ?').get(niche, city) as { at: string | null };
+    if (!last.at) return [];
+    return (this.db.prepare('SELECT prompt, engine, answer, names, sources, at FROM fo_answers WHERE niche = ? AND city = ? AND at = ? ORDER BY id').all(niche, city, last.at) as AnswerRow[]).map((r) => ({
+      prompt: r.prompt,
+      engine: r.engine,
+      answer: r.answer,
+      names: parse<string[]>(r.names, []),
+      sources: parse<{ title: string; url: string }[]>(r.sources, []),
+      at: r.at,
+    }));
+  }
+
+  /** Compare one company with the market's latest answers: how often it came up and who came up instead. */
+  private auditOf(p: { name: string; website: string; city: string; niche: string }, signals: SiteSignals) {
+    const answers = this.latest(p.niche, p.city);
+    let hits = 0;
+    const tally = new Map<string, number>();
+    for (const a of answers) {
+      const urls = a.sources.map((s) => s.url);
+      if (mentioned({ name: p.name, website: p.website }, a.names, a.answer, urls, p.city)) hits += 1;
+      for (const n of a.names) if (!mentioned({ name: p.name, website: p.website }, [n], '', [], p.city)) tally.set(n, (tally.get(n) ?? 0) + 1);
+    }
+    const competitors = [...tally.entries()].sort((x, y) => y[1] - x[1]).map(([n]) => n).slice(0, 6);
+    const gaps = gapsOf(signals);
+    return {
+      asked: answers.length,
+      hits,
+      competitors,
+      need: needScore(answers.length, hits, signals),
+      pitch: pitchOf(p.name, p.city, nicheOf(p.niche)?.search ?? p.niche, competitors, hits, answers.length, gaps.en),
+      gapsRu: gaps.ru.join('; '),
+    };
+  }
+
+  private reaudit(niche: string, city: string): void {
+    const rows = this.db.prepare('SELECT * FROM fo_prospects WHERE niche = ? AND city = ?').all(niche, city) as ProspectRow[];
+    const upd = this.db.prepare('UPDATE fo_prospects SET ai_asked = ?, ai_mentioned = ?, competitors = ?, need = ?, pitch = ?, gaps_ru = ?, updated_at = ? WHERE id = ?');
+    for (const r of rows) {
+      const a = this.auditOf(r, parse<SiteSignals>(r.signals, { h24: false, booking: false, chat: false, answering: false, schema: false, faq: false }));
+      upd.run(a.asked, a.hits, JSON.stringify(a.competitors), a.need, a.pitch, a.gapsRu, this.now(), r.id);
+    }
+  }
+
+  /** A homepage's HTML, redirects followed by hand so every hop stays on the public internet. */
+  private async homepage(raw: string): Promise<{ url: string; html: string }> {
+    let current = await assertPublicUrl(raw, this.opts.resolve);
+    for (let hop = 0; hop < 5; hop += 1) {
+      const res = await this.ctx.http(current.toString(), { redirect: 'manual', headers: { 'user-agent': UA, accept: 'text/html,application/xhtml+xml' }, signal: AbortSignal.timeout(12_000) });
+      const loc = res.headers.get('location');
+      if (res.status >= 300 && res.status < 400 && loc) {
+        current = await assertPublicUrl(new URL(loc, current).toString(), this.opts.resolve);
+        continue;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const buf = await res.arrayBuffer();
+      return { url: current.toString(), html: new TextDecoder('utf-8', { fatal: false }).decode(buf.byteLength > MAX_HTML ? buf.slice(0, MAX_HTML) : buf) };
+    }
+    throw new Error('too many redirects');
+  }
+
+  /** The whole round for one niche in one city: ask the assistant, search for the companies, read their sites, compare. */
+  async run(nicheId: string, city: string, limit = 15): Promise<FoRunResult> {
+    const niche = nicheOf(nicheId);
+    if (!niche) throw new DeskError('VALIDATION', `unknown niche ${nicheId}`);
+    const errors: string[] = [];
+    let asked = 0;
+    let recommended: string[] = [];
+    try {
+      const r = await this.ask(nicheId, city);
+      asked = r.asked;
+      recommended = r.recommended;
+    } catch (e) {
+      errors.push(e instanceof Error ? e.message : String(e));
+    }
+
+    // the companies: the search engine's local results for the niche, directories and chains left out, one per site
+    const origins: string[] = [];
+    const seenHost = new Set<string>();
+    const queries = [`${niche.search} ${city} FL`, `best ${niche.search} in ${city} Florida`, `emergency ${niche.search} ${city} FL`];
+    for (const [i, q] of queries.entries()) {
+      if (i) await this.wait(this.pause);
+      try {
+        for (const h of await webSearch(this.ctx.http, q, 'en', 10)) {
+          if (isDirectory(h.url)) continue;
+          const u = new URL(h.url);
+          const host = u.hostname.replace(/^www\./, '');
+          if (seenHost.has(host)) continue;
+          seenHost.add(host);
+          origins.push(`${u.protocol}//${u.hostname}/`);
+        }
+      } catch (e) {
+        errors.push(`поиск «${q}»: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+
+    const known = new Set((this.db.prepare('SELECT website FROM fo_prospects').all() as { website: string }[]).map((r) => r.website));
+    const fresh = origins.filter((o) => !known.has(o)).slice(0, limit);
+    const skipped = origins.length - fresh.length;
+    let added = 0;
+    const put = this.db.prepare(
+      'INSERT OR IGNORE INTO fo_prospects (niche, city, name, website, phone, email, signals, ai_asked, ai_mentioned, competitors, need, pitch, gaps_ru, status, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+    for (let i = 0; i < fresh.length; i += PARALLEL) {
+      const batch = fresh.slice(i, i + PARALLEL);
+      const pages = await Promise.allSettled(batch.map((o) => this.homepage(o)));
+      pages.forEach((p, k) => {
+        const origin = batch[k]!;
+        if (p.status === 'rejected') return;
+        const h = readHomepage(p.value.html, origin);
+        // the friend calls: a company without a phone on its site is no use to him
+        if (!h.phone) return;
+        // no usable title: the name the assistant used for this domain, if it named it
+        if (!h.nameSure) {
+          const root = domainRoot(origin);
+          const named = this.latest(nicheId, city)
+            .flatMap((x) => x.names)
+            .find((n) => compactName(n, city).length >= 6 && root.includes(compactName(n, city)));
+          if (named) h.name = named;
+        }
+        const a = this.auditOf({ name: h.name, website: origin, city, niche: nicheId }, h.signals);
+        const now = this.now();
+        added += put.run(nicheId, city, h.name, origin, h.phone, h.email, JSON.stringify(h.signals), a.asked, a.hits, JSON.stringify(a.competitors), a.need, a.pitch, a.gapsRu, 'new', '', now, now).changes;
+      });
+    }
+    return { asked, recommended, found: origins.length, added, skipped, errors };
+  }
+
+  /** Compare every company again with the answers already kept (no new questions): after a change in the rules or the wording. */
+  refresh(): { markets: number } {
+    this.db.prepare("UPDATE fo_prospects SET name = trim(substr(name, 8)) WHERE name LIKE 'Home - %'").run();
+    const markets = this.db.prepare('SELECT DISTINCT niche, city FROM fo_prospects').all() as { niche: string; city: string }[];
+    for (const m of markets) this.reaudit(m.niche, m.city);
+    return { markets: markets.length };
+  }
+
+  /** A market whose companies were found while the assistant was busy: asked again in the background, one at a time. */
+  pendingMarket(): { niche: string; city: string } | null {
+    return (this.db.prepare('SELECT niche, city FROM fo_prospects WHERE ai_asked = 0 GROUP BY niche, city ORDER BY MIN(id) LIMIT 1').get() as { niche: string; city: string } | undefined) ?? null;
+  }
+
+  private toProspect(r: ProspectRow): FoProspect {
+    return {
+      id: r.id,
+      niche: r.niche,
+      city: r.city,
+      name: r.name,
+      website: r.website,
+      phone: r.phone,
+      email: r.email,
+      signals: parse<SiteSignals>(r.signals, { h24: false, booking: false, chat: false, answering: false, schema: false, faq: false }),
+      aiAsked: r.ai_asked,
+      aiMentioned: r.ai_mentioned,
+      competitors: parse<string[]>(r.competitors, []),
+      need: r.need,
+      pitch: r.pitch,
+      gapsRu: r.gaps_ru,
+      status: (FO_STATUSES as readonly string[]).includes(r.status) ? (r.status as FoStatus) : 'new',
+      statusBy: r.status_by ?? '',
+      note: r.note,
+      brief: r.brief ?? '',
+      briefState: (['', 'draft', 'ok', 'bad'].includes(r.brief_state) ? r.brief_state : '') as FoBriefState,
+      briefBy: r.brief_by ?? '',
+      flag: r.flag ?? '',
+      leadId: r.lead_id ?? null,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  board(): FoBoard {
+    this.mirrorLeads();
+    const prospects = (this.db.prepare('SELECT * FROM fo_prospects ORDER BY need DESC, id DESC').all() as ProspectRow[]).map((r) => this.toProspect(r));
+    const counts = Object.fromEntries(FO_STATUSES.map((s) => [s, 0])) as Record<FoStatus, number>;
+    for (const p of prospects) counts[p.status] += 1;
+    const pairs = this.db.prepare('SELECT niche, city, MAX(at) AS at FROM fo_answers GROUP BY niche, city ORDER BY at DESC LIMIT 30').all() as { niche: string; city: string; at: string }[];
+    const markets = pairs.map((m) => ({ ...m, answers: this.latest(m.niche, m.city).map(({ answer: _answer, ...a }) => a) }));
+    return { prospects, markets, hasEngine: this.hasEngine(), counts, coach: this.coachTrust() };
+  }
+
+  // ---------------------------------------------------------------- the general leads list
+
+  /** The same company in the general leads list: by its site's domain, else by the phone's digits. */
+  private findLead(website: string, phone: string): number | null {
+    if (!this.hasLeads()) return null;
+    let host = '';
+    try {
+      host = new URL(website).hostname.replace(/^www\./, '');
+    } catch {
+      host = '';
+    }
+    if (host.length >= 5) {
+      const r = this.db.prepare('SELECT id FROM leads WHERE url LIKE ? OR contact LIKE ? ORDER BY id LIMIT 1').get(`%${host}%`, `%@${host}%`) as { id: number } | undefined;
+      if (r) return r.id;
+    }
+    const d = phone.replace(/\D/g, '').slice(-10);
+    if (d.length === 10) {
+      const like = `%${d.slice(0, 3)}%${d.slice(3, 6)}%${d.slice(6)}%`;
+      const r = this.db.prepare('SELECT id FROM leads WHERE contact LIKE ? OR alt_contact LIKE ? ORDER BY id LIMIT 1').get(like, like) as { id: number } | undefined;
+      if (r) return r.id;
+    }
+    return null;
+  }
+
+  private hasLeads(): boolean {
+    return !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'leads'").get();
+  }
+
+  /**
+   * A company closed in the general leads list (won, lost, do-not-contact) is closed here too, unless the caller is
+   * already in a conversation with it; links are made for companies found before the lead existed.
+   */
+  private mirrorLeads(): void {
+    if (!this.hasLeads()) return;
+    const unlinked = this.db.prepare('SELECT id, website, phone FROM fo_prospects WHERE lead_id IS NULL').all() as { id: number; website: string; phone: string }[];
+    const link = this.db.prepare('UPDATE fo_prospects SET lead_id = ? WHERE id = ?');
+    for (const p of unlinked) {
+      const lead = this.findLead(p.website, p.phone);
+      if (lead) link.run(lead, p.id);
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT p.id, p.status, l.status AS lead_status, l.do_not_contact AS dnc FROM fo_prospects p JOIN leads l ON l.id = p.lead_id
+         WHERE p.status IN ('new', 'call', 'callback')`,
+      )
+      .all() as { id: number; status: string; lead_status: string; dnc: number }[];
+    const set = this.db.prepare("UPDATE fo_prospects SET status = ?, status_by = 'leads', note = CASE WHEN note = '' THEN ? ELSE note END, updated_at = ? WHERE id = ?");
+    for (const r of rows) {
+      if (r.lead_status === 'won') set.run('won', 'клиент в общих лидах', this.now(), r.id);
+      else if (r.lead_status === 'lost' || r.dnc) set.run('no', r.dnc ? 'в общих лидах: не писать / не звонить' : 'в общих лидах: отказ', this.now(), r.id);
+    }
+  }
+
+  /** The caller's or the owner's mark reaches the general leads list: a refusal closes the lead and stops the letters. */
+  private pushToLead(p: ProspectRow, status: FoStatus, by: FoActor): void {
+    if (!this.hasLeads()) return;
+    const leadId = p.lead_id ?? this.findLead(p.website, p.phone);
+    if (!leadId) return;
+    if (!p.lead_id) this.db.prepare('UPDATE fo_prospects SET lead_id = ? WHERE id = ?').run(leadId, p.id);
+    const to = LEAD_STATUS[status];
+    if (!to) return;
+    const lead = this.db.prepare('SELECT status FROM leads WHERE id = ?').get(leadId) as { status: string } | undefined;
+    if (!lead || lead.status === to || lead.status === 'won') return;
+    const who = by === 'caller' ? 'звонящий' : 'Lelouch';
+    const line = `[фронт-офис ${this.now().slice(0, 10)}] ${who}: ${status === 'no' ? 'отказ' : status === 'won' ? 'клиент' : 'в разговоре'}`;
+    this.db.prepare('UPDATE leads SET status = ?, notes = trim(notes || char(10) || ?), updated_at = ? WHERE id = ?').run(to, line, this.now(), leadId);
+    if (status === 'no') this.db.prepare('UPDATE leads SET do_not_contact = 1 WHERE id = ?').run(leadId);
+  }
+
+  // ---------------------------------------------------------------- the coach and its trust
+
+  /** The coach is trusted after its last TRUST_WINDOW reviewed briefs all passed; one rejection resets the count. */
+  coachTrust(): FoCoachTrust {
+    const rows = this.db.prepare("SELECT brief_state FROM fo_prospects WHERE brief_state IN ('ok', 'bad') AND brief_by != 'owner' ORDER BY updated_at DESC LIMIT ?").all(TRUST_WINDOW) as { brief_state: string }[];
+    const bad = rows.filter((r) => r.brief_state === 'bad').length;
+    const ok = rows.length - bad;
+    const waiting = (this.db.prepare("SELECT COUNT(*) AS n FROM fo_prospects WHERE brief_state = 'draft'").get() as { n: number }).n;
+    return { ok, bad, trusted: rows.length >= TRUST_WINDOW && bad === 0, waiting };
+  }
+
+  /** A brief from the coach: waits for a look until the coach has earned trust. */
+  setBrief(id: number, brief: string, by: string): FoProspect {
+    const text = brief.trim().slice(0, 600);
+    if (text.length < 20) throw new DeskError('VALIDATION', 'шпаргалка слишком короткая');
+    if (/[А-Яа-яЁё]/.test(text)) throw new DeskError('VALIDATION', 'шпаргалка для звонка пишется по-английски');
+    const state: FoBriefState = this.coachTrust().trusted ? 'ok' : 'draft';
+    const r = this.db.prepare('UPDATE fo_prospects SET brief = ?, brief_state = ?, brief_by = ?, updated_at = ? WHERE id = ?').run(text, state, by, this.now(), id);
+    if (!r.changes) throw new DeskError('NOT_FOUND', `prospect ${id}`);
+    return this.get(id);
+  }
+
+  judgeBrief(id: number, ok: boolean, why = ''): FoProspect {
+    const p = this.row(id);
+    if (!p.brief) throw new DeskError('VALIDATION', 'у компании нет шпаргалки');
+    const note = !ok && why ? `${p.note ? `${p.note}\n` : ''}шпаргалка отклонена: ${why}` : p.note;
+    this.db.prepare('UPDATE fo_prospects SET brief_state = ?, note = ?, updated_at = ? WHERE id = ?').run(ok ? 'ok' : 'bad', note, this.now(), id);
+    return this.get(id);
+  }
+
+  /** An agent's «not a company to call» (a chain, a directory, no phone, a junk name): out of the caller's list. */
+  flag(id: number, reason: string): FoProspect {
+    const r = this.db.prepare('UPDATE fo_prospects SET flag = ?, updated_at = ? WHERE id = ?').run(reason.trim().slice(0, 200) || 'не подходит', this.now(), id);
+    if (!r.changes) throw new DeskError('NOT_FOUND', `prospect ${id}`);
+    return this.get(id);
+  }
+
+  unflag(id: number): FoProspect {
+    this.db.prepare("UPDATE fo_prospects SET flag = '', updated_at = ? WHERE id = ?").run(this.now(), id);
+    return this.get(id);
+  }
+
+  private row(id: number): ProspectRow {
+    const r = this.db.prepare('SELECT * FROM fo_prospects WHERE id = ?').get(id) as ProspectRow | undefined;
+    if (!r) throw new DeskError('NOT_FOUND', `prospect ${id}`);
+    return r;
+  }
+
+  get(id: number): FoProspect {
+    return this.toProspect(this.row(id));
+  }
+
+  setStatus(id: number, status: FoStatus, note?: string, by: FoActor = 'owner'): FoProspect {
+    const p = this.row(id);
+    this.db.prepare('UPDATE fo_prospects SET status = ?, status_by = ?, note = COALESCE(?, note), updated_at = ? WHERE id = ?').run(status, by, note ?? null, this.now(), id);
+    this.pushToLead(p, status, by);
+    return this.get(id);
+  }
+
+  remove(id: number): void {
+    this.db.prepare('DELETE FROM fo_prospects WHERE id = ?').run(id);
+  }
+}

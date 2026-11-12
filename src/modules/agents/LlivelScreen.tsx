@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { Orb3D, type OrbMood } from '@renderer/components/Orb3D';
 import { useOrb } from '@renderer/components/LlivelOrb';
 import { Button, Empty, Input } from '@renderer/components/ui';
 import { api } from '@renderer/lib/api';
@@ -7,31 +6,37 @@ import { cx } from '@renderer/lib/cx';
 import { converse, stopAll, toggleVoice } from '@renderer/lib/converse';
 import { speak, stopSpeaking } from '@renderer/lib/voice';
 import { useQuery } from '@renderer/lib/use-query';
-import { useDock } from '@renderer/store/dock';
-import { useLlivel } from '@renderer/store/llivel';
-import { systemContract, type ChatEntry } from '@modules/system/contract';
+import { useLlivel, type Persona } from '@renderer/store/llivel';
+import { useSessions } from '@renderer/store/sessions';
 import { agentsContract } from './contract';
 
-const system = api(systemContract);
 const agents = api(agentsContract);
 
 const trim = (text: string, n: number): string => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 
 const MODE_TEXT: Record<string, string> = { listening: 'слушаю…', thinking: 'думаю…', speaking: 'говорю' };
+const NAME: Record<Persona, string> = { llivel: 'Лливель', eye: 'Глаз' };
+const SIGIL: Record<Persona, string> = { llivel: '♠', eye: '𓂀' };
 
-/** The presence screen: the 3D orb in the middle, what is being said on the left, finished work on the right, the microphone below. */
+/**
+ * The presence screen of the two voices: Лливель (her chrome spade orb) and the Eye (the black-and-white glass orb).
+ * The switch on top, or «Глаз, …» / «Лливель, …» said aloud, picks who answers; a question then goes to that one's
+ * own Claude Code session in the bridge, the same conversation as in the session window.
+ */
 export function LlivelScreen() {
-  const conversation = useDock((s) => s.conversation);
-  const history = useQuery(() => system.history({ conversation }), [conversation], ['system']);
-  const entries: ChatEntry[] = (history.data ?? []).slice(-8);
   const tasks = useQuery(() => agents.tasks({}), [], ['agents']);
   const running = useQuery(() => agents.tasks({ status: 'running' }), [], ['agents']);
   const feed = useQuery(() => agents.feed({ limit: 60 }), [], ['agents']);
-  const info = useQuery(() => agents.voiceInfo(), [], []);
+  const who = useLlivel((s) => s.who);
+  const info = useQuery(() => agents.voiceInfo({ who }), [who], []);
+  const bridge = useQuery(() => agents.bridgeInfo(), [], ['agents']);
+  const live = !!bridge.data?.sessions.some((x) => x.id === who && x.running);
+  const [starting, setStarting] = useState(false);
   const orb = useOrb();
   const mode = useLlivel((s) => s.mode);
   const problem = useLlivel((s) => s.problem);
   const speakBack = useLlivel((s) => s.speakBack);
+  const rate = useLlivel((s) => s.rate);
   const lines = useLlivel((s) => s.lines);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -39,7 +44,7 @@ export function LlivelScreen() {
 
   useEffect(() => {
     log.current?.scrollTo({ top: log.current.scrollHeight });
-  }, [entries.length, busy, lines.length]);
+  }, [busy, lines.length]);
   useEffect(() => () => stopSpeaking(), []);
 
   const ask = async (question: string) => {
@@ -54,8 +59,8 @@ export function LlivelScreen() {
     }
   };
 
-  const mood: OrbMood = orb.state === 'paused' ? 'paused' : orb.state === 'attention' ? 'attention' : orb.state === 'working' ? 'working' : 'idle';
-  const label = MODE_TEXT[mode] ?? orb.label;
+  const mood = orb.state;
+  const label = MODE_TEXT[mode] ?? (who === 'eye' ? (live ? 'вижу' : 'сессия спит') : orb.label);
   const doing = running.data?.[0];
   const events = feed.data ?? [];
   const facts = (() => {
@@ -77,20 +82,10 @@ export function LlivelScreen() {
           ))}
         </div>
         <div className="llivel__log" ref={log}>
-          {entries.length === 0 && !busy && <Empty>скажи или напиши</Empty>}
-          {entries.map((e) =>
-            e.role === 'user' ? (
-              <div key={e.id} className="say say--me">
-                {e.content}
-              </div>
-            ) : (
-              <div key={e.id} className="say say--her">
-                {trim(e.content, 600)}
-              </div>
-            ),
-          )}
+          {lines.length === 0 && !busy && <Empty>скажи или напиши</Empty>}
           {lines.map((l) => (
-            <div key={l.id} className={cx('say', l.role === 'me' ? 'say--me' : 'say--her')}>
+            <div key={l.id} className={cx('say', l.role === 'me' ? 'say--me' : 'say--her', l.role !== 'me' && l.who === 'eye' && 'say--eye')}>
+              {l.role !== 'me' && <span className="say__who mono">{SIGIL[l.who ?? 'llivel']} {NAME[l.who ?? 'llivel']}</span>}
               {trim(l.text, 600)}
             </div>
           ))}
@@ -98,21 +93,54 @@ export function LlivelScreen() {
         </div>
       </aside>
 
-      <section className="llivel__stage">
+      <section className={cx('llivel__stage', who === 'eye' && 'llivel__stage--eye')}>
         <span className="bracket bracket--tl" />
         <span className="bracket bracket--tr" />
         <span className="bracket bracket--bl" />
         <span className="bracket bracket--br" />
-        <Orb3D mood={mood} className="llivel__orb" />
+        <div className="persona" role="tablist" aria-label="Кто отвечает">
+          {(['llivel', 'eye'] as const).map((p) => (
+            <button key={p} type="button" role="tab" aria-selected={who === p} className={cx('persona__btn mono', who === p && 'persona__btn--on')} onClick={() => useLlivel.getState().setWho(p)}>
+              <span className="persona__sigil">{SIGIL[p]}</span> {NAME[p]}
+            </button>
+          ))}
+        </div>
+        {/* the orb itself is the one presence of the whole app (PresenceLayer): it comes here and stands on this stage */}
+        <div className="llivel__orb" data-presence-anchor />
         <div className="hudspec hudspec--tl mono">
-          <b>glass.core</b>
+          <b>{who === 'eye' ? 'eye.energy' : 'llivel.energy'}</b>
           <span>state {mode === 'idle' ? mood : mode}</span>
-          <span>refraction 1.45</span>
+          <span>одна на всё приложение</span>
         </div>
         <div className="hudspec hudspec--tr mono">
-          <b>llivel.voice</b>
-          <span>voice neural</span>
-          <span>mic ctrl+space</span>
+          <b>{who === 'eye' ? 'eye.voice' : 'llivel.voice'}</b>
+          <span>{info.data?.tts.voice ?? 'voice neural'}</span>
+          <span className={cx(live ? 'persona__live' : 'persona__off')}>
+            сессия {live ? 'живая' : 'не запущена'}
+            {!live && bridge.data?.running !== undefined && (
+              <button
+                type="button"
+                className="persona__start mono"
+                disabled={starting}
+                title="новый разговор в мосте (память общая, это та же Лливель / тот же Глаз); старый разговор из терминала не трогается"
+                onClick={() => {
+                  setStarting(true);
+                  void agents
+                    // a NEW conversation: «continue» picked up the one open in Lelouch's terminal (two copies of one
+                    // session writing one transcript); the memory files make the new one the same Лливель / Глаз
+                    .bridgeStart({ id: who, mode: 'new' })
+                    .then(() => {
+                      bridge.reload();
+                      // Claude Code asks «trust this folder?» first in the home folder: show the window so it is answered
+                      useSessions.getState().show(who);
+                    })
+                    .finally(() => setStarting(false));
+                }}
+              >
+                {starting ? '…' : 'запустить'}
+              </button>
+            )}
+          </span>
         </div>
         {doing && facts && (
           <div className="statecard">
@@ -139,7 +167,7 @@ export function LlivelScreen() {
           )}
           <Input
             value={text}
-            placeholder="написать Лливель…"
+            placeholder={who === 'eye' ? 'написать Глазу…' : 'написать Лливель…'}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void ask(text);
@@ -151,18 +179,25 @@ export function LlivelScreen() {
           </Button>
           <select
             className="llivel__speaker mono"
-            value={info.data?.speaker ?? 'svetlana'}
+            value={info.data?.speaker ?? (who === 'eye' ? 'dmitry' : 'svetlana')}
             title={info.data ? `${info.data.tts.voice} · ${info.data.tts.engine}` : ''}
             onChange={(e) => {
-              void agents.voiceSet({ speaker: e.target.value as 'svetlana' | 'xenia' | 'kseniya' | 'baya' }).then(() => {
+              void agents.voiceSet({ speaker: e.target.value as 'svetlana' | 'xenia' | 'kseniya' | 'baya' | 'dmitry' | 'aidar' | 'eugene', who }).then(() => {
                 info.reload();
-                void speak('Так я теперь звучу.');
+                void speak(who === 'eye' ? 'Так звучит Глаз.' : 'Так я теперь звучу.');
               });
             }}
           >
             {(info.data?.speakers ?? ['xenia']).map((sp) => (
               <option key={sp} value={sp}>
                 {sp}
+              </option>
+            ))}
+          </select>
+          <select className="llivel__speaker mono" value={String(rate)} title="скорость речи (тембр не меняется)" onChange={(e) => useLlivel.getState().setRate(Number(e.target.value))}>
+            {[1, 1.15, 1.3, 1.5, 1.75].map((r) => (
+              <option key={r} value={String(r)}>
+                ×{r}
               </option>
             ))}
           </select>

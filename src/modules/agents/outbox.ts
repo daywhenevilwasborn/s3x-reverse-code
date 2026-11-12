@@ -638,6 +638,8 @@ export class OutboxService {
       if (!to) continue;
       const issues = lintDraft({ heading: block.heading, body: `**Канал:** email\n**Тема:** ${d.subject}\n**Текст:**\n${d.body}` }, region, this.ctx.settings.get().outreach.fixPrices);
       if (brandHit(`${d.subject}\n${d.body}`)) issues.push('в письме слова из мира бренда');
+      // an office line in Russian inside an English letter (09.11: «Пропущены: #538 — движок вернул пустой ответ» in #91)
+      if (region === 'us' && /[А-Яа-яЁё]/.test(`${d.subject}\n${d.body}`)) issues.push('в английском письме русский текст (служебная строка офиса?) — убери перед отправкой');
       // the domain says OK to any made-up address (catch-all): usually it delivers, but once it bounced (09.11 BarberQ),
       // so such a letter waits for Lelouch's look instead of leaving by itself
       if (isAcceptAll(lead.emailState, lead.emailDetail)) issues.push('сервер принимает любой адрес (catch-all): проверка ящика ничего не значит, глянь адрес на сайте');

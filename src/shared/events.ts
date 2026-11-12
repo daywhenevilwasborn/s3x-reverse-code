@@ -10,6 +10,12 @@ export type DeskEvent =
   | { type: 'nav:goto'; target: NavTarget }
   | { type: 'window:state'; maximized: boolean }
   | { type: 'theme:changed' }
-  | { type: 'app:notice'; tone: 'default' | 'ok' | 'warn'; text: string };
+  | { type: 'app:notice'; tone: 'default' | 'ok' | 'warn'; text: string }
+  /** the global talk key was pressed while the presence floats over the screen */
+  | { type: 'presence:talk' }
+  /** a message between the main window and the floating presence (relayed by the main process) */
+  | { type: 'presence:msg'; msg: Record<string, unknown> }
+  /** the browser inside REVERSE changed page, title or loading */
+  | { type: 'browser:state'; state: { open: boolean; url: string; title: string; loading: boolean; canBack: boolean; canForward: boolean } };
 
 export { DESK_EVENT_CHANNEL, DESK_INVOKE_CHANNEL } from './wire';

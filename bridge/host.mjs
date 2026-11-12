@@ -119,7 +119,9 @@ function start(id, mode) {
   if (s.proc) return summary(s);
   const cfg = sessionConfig()[id];
   // claude is a .cmd shim on Windows: run it through cmd so PATHEXT resolves it
-  const args = ['/d', '/s', '/c', mode === 'new' ? 'claude' : 'claude --continue'];
+  // the same permission mode Lelouch uses in his own terminal: a voice request cannot answer a permission question, so
+  // without it a session stopped on the first tool and the spoken request failed («Interrupted»)
+  const args = ['/d', '/s', '/c', mode === 'new' ? 'claude --permission-mode auto' : 'claude --continue --permission-mode auto'];
   const env = { ...cleanEnv(process.env), ...cfg.env, FORCE_COLOR: '1', COLORTERM: 'truecolor' };
   const proc = pty.spawn('cmd.exe', args, { name: 'xterm-256color', cols: s.cols, rows: s.rows, cwd: cfg.cwd, env, useConpty: true });
   s.proc = proc;

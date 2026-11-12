@@ -1,0 +1,34 @@
+/* Altar: everything that waits for the owner's yes, in one list with a reading pane. */
+.altar__wait { display: flex; flex-direction: column; gap: var(--space-3); min-height: 0; }
+.altar__filters { gap: var(--space-2); }
+.altar__sep { width: 1px; align-self: stretch; background: var(--hair); margin: 0 var(--space-2); }
+.altar__split { display: grid; grid-template-columns: minmax(240px, 36%) 1fr; gap: var(--space-4); min-height: 0; }
+.altar__list { display: flex; flex-direction: column; border: var(--border-width) solid var(--hair); border-radius: var(--radius); overflow: auto; max-height: calc(100vh - 260px); }
+.altar__row { display: grid; grid-template-columns: auto 1fr; gap: 2px var(--space-2); text-align: left; padding: var(--space-2) var(--space-3); background: none; border: 0; border-bottom: var(--border-width) solid var(--hair-faint); color: var(--text); cursor: pointer; font: inherit; }
+.altar__row:hover { background: var(--hover); }
+.altar__row--on { background: var(--active); box-shadow: inset 2px 0 0 var(--module-accent, var(--accent)); }
+.altar__kind { font-size: var(--font-size-xs); color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; padding-top: 2px; }
+.altar__rowtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.altar__rowmeta { grid-column: 2; font-size: var(--font-size-xs); }
+.altar__detail { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.altar__badges { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.altar__title { margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
+.altar__issues { border-left: 2px solid var(--error); padding-left: var(--space-3); font-size: var(--font-size-sm); }
+.altar__body { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--font-ui); font-size: var(--font-size); line-height: var(--line-height); background: var(--panel); border: var(--border-width) solid var(--hair-faint); border-radius: var(--radius); padding: var(--space-3) var(--space-4); max-height: calc(100vh - 420px); overflow: auto; }
+.altar__files { display: flex; flex-direction: column; gap: 4px; }
+.altar__file { text-align: left; background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: var(--font-size-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.altar__file:hover { text-decoration: underline; }
+.altar__hint { font-size: var(--font-size-sm); }
+.altar__actions { gap: var(--space-2); }
+.altar__keys { font-size: var(--font-size-xs); }
+.altar__pubs, .altar__archive { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-3); }
+.altar__pub { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: var(--border-width) solid var(--hair); border-radius: var(--radius); }
+.altar__arow { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; padding: var(--space-2) 0; border-bottom: var(--border-width) solid var(--hair-faint); }
+.altar__note { font-style: italic; }
+.altar__table { width: 100%; border-collapse: collapse; margin-top: var(--space-3); font-variant-numeric: tabular-nums; }
+.altar__table th, .altar__table td { text-align: left; padding: var(--space-2) var(--space-3); border-bottom: var(--border-width) solid var(--hair-faint); }
+.altar__table th { color: var(--muted); font-weight: 500; font-size: var(--font-size-sm); }
+@media (max-width: 900px) {
+  .altar__split { grid-template-columns: 1fr; }
+  .altar__list { max-height: 260px; }
+}

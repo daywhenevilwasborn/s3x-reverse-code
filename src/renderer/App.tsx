@@ -6,6 +6,8 @@ import { CommandPalette } from './components/CommandPalette';
 import { eyeDriver } from './components/Eye/driver';
 import { EyeDock } from './components/EyeDock';
 import { ReportStage } from './components/ReportStage';
+import { PresenceLayer } from './components/PresenceLayer';
+import { BrowserPanel } from './components/BrowserPanel';
 import { VoiceHud } from './components/VoiceHud';
 import { JobsTray } from './components/JobsTray';
 import { SessionDock } from './components/SessionDock';
@@ -160,6 +162,28 @@ function useHotkeys(): void {
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, []);
+  // a step back like in a browser: Alt+← or the mouse's side button (not while typing in a field)
+  useEffect(() => {
+    const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey && e.key === 'ArrowLeft' && !typing(e.target)) {
+        e.preventDefault();
+        useNav.getState().back();
+      }
+    };
+    const onMouse = (e: MouseEvent) => {
+      if (e.button === 3) {
+        e.preventDefault();
+        useNav.getState().back();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mouseup', onMouse);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mouseup', onMouse);
+    };
+  }, []);
 }
 
 const ORDER = uiModules.map((m) => m.id);
@@ -235,6 +259,8 @@ export function App() {
       <EyeDock />
       <VoiceHud />
       <ReportStage />
+      <BrowserPanel />
+      <PresenceLayer />
       <Frame />
       <CommandPalette />
       <QuickAdd />

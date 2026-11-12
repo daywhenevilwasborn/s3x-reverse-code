@@ -877,9 +877,69 @@ function memoryDigest(c: Ctx): Recipe {
   return { ask: null, evidence: body, final: `**Память за неделю**\n\n${body}\n\nСмотрю только то, что открыто системе. Личное в корне хранилища не читается.` };
 }
 
+/** Florida cities the front office walks first (until the caller's own city is known), and niches with night calls first. */
+const FO_CITY_ORDER = ['Tampa', 'Miami', 'Orlando', 'Jacksonville', 'St. Petersburg', 'Fort Lauderdale', 'West Palm Beach', 'Sarasota', 'Fort Myers', 'Clearwater'];
+const FO_NICHE_ORDER = ['hvac', 'plumber', 'water', 'locksmith', 'carpet', 'roofing', 'pest', 'garage', 'electrician', 'pool', 'cleaning', 'moving'];
+
+/**
+ * The front office hunter: picks the markets nobody walked this week (a city or niche named in the task first) and runs
+ * the whole round for each by code — the assistant's answers, the companies, their sites. No model at all.
+ */
+async function foHunt(c: Ctx): Promise<Recipe> {
+  const text = `${c.taskTitle} ${c.taskBrief}`.toLowerCase();
+  const week = new Date(c.ctx.clock.now().getTime() - 7 * 86_400_000).toISOString();
+  const walked = new Set((c.ctx.db.prepare('SELECT niche, city FROM fo_answers WHERE at > ? GROUP BY niche, city').all(week) as { niche: string; city: string }[]).map((m) => `${m.niche}|${m.city}`));
+  for (const r of c.ctx.db.prepare('SELECT DISTINCT niche, city FROM fo_prospects WHERE created_at > ?').all(week) as { niche: string; city: string }[]) walked.add(`${r.niche}|${r.city}`);
+  const cities = FO_CITY_ORDER.filter((x) => text.includes(x.toLowerCase()));
+  const niches = FO_NICHE_ORDER.filter((x) => text.includes(x));
+  const plan: { niche: string; city: string }[] = [];
+  for (const city of cities.length ? cities : FO_CITY_ORDER)
+    for (const niche of niches.length ? niches : FO_NICHE_ORDER) {
+      if (plan.length < 2 && !walked.has(`${niche}|${city}`)) plan.push({ niche, city });
+    }
+  const lines: string[] = [];
+  for (const m of plan) {
+    const out = await c.box.call('fo_run', JSON.stringify({ niche: m.niche, city: m.city, limit: 15 }));
+    if (!out?.ok) {
+      lines.push(`- ${m.niche} / ${m.city}: не вышло — ${(out?.result as { error?: string } | undefined)?.error ?? 'нет ответа'}`);
+      continue;
+    }
+    const x = out.result as { asked: number; found: number; added: number; errors: string[] };
+    lines.push(`- ${m.niche} / ${m.city}: ИИ спрошен ${x.asked}×, сайтов ${x.found}, добавлено ${x.added}${x.errors.length ? ` (${x.errors[0]})` : ''}`);
+  }
+  const hot = (c.ctx.db.prepare("SELECT COUNT(*) AS n FROM fo_prospects WHERE need >= 7 AND status IN ('new', 'call') AND flag = ''").get() as { n: number }).n;
+  const body = plan.length ? lines.join('\n') : '- все пары ниша+город из списка уже пройдены за неделю: назови в задаче другой город или нишу';
+  return { ask: null, evidence: body, final: `**Круг фронт-офиса**\n\n${body}\n\nВ списке для звонков с нуждой 7+: ${hot}. Звонит человек; Суфлёр пишет шпаргалки.` };
+}
+
+/** The front office auditor: asks the assistant again where the answers are older than a week and says who came in and who fell out. */
+async function foAudit(c: Ctx): Promise<Recipe> {
+  const week = new Date(c.ctx.clock.now().getTime() - 7 * 86_400_000).toISOString();
+  const stale = c.ctx.db.prepare('SELECT niche, city, MAX(at) AS at FROM fo_answers GROUP BY niche, city HAVING MAX(at) < ? ORDER BY MAX(at) LIMIT 3').all(week) as { niche: string; city: string; at: string }[];
+  const namesAt = (niche: string, city: string, at: string): Set<string> =>
+    new Set((c.ctx.db.prepare('SELECT names FROM fo_answers WHERE niche = ? AND city = ? AND at = ?').all(niche, city, at) as { names: string }[]).flatMap((r) => JSON.parse(r.names) as string[]));
+  const lines: string[] = [];
+  for (const m of stale) {
+    const before = namesAt(m.niche, m.city, m.at);
+    const out = await c.box.call('fo_ask', JSON.stringify({ niche: m.niche, city: m.city }));
+    if (!out?.ok) {
+      lines.push(`- ${m.niche} / ${m.city}: не вышло — ${(out?.result as { error?: string } | undefined)?.error ?? 'нет ответа'}`);
+      continue;
+    }
+    const last = (c.ctx.db.prepare('SELECT MAX(at) AS at FROM fo_answers WHERE niche = ? AND city = ?').get(m.niche, m.city) as { at: string }).at;
+    const after = namesAt(m.niche, m.city, last);
+    const came = [...after].filter((n) => !before.has(n));
+    const left = [...before].filter((n) => !after.has(n));
+    lines.push(`- ${m.niche} / ${m.city}: вошли ${came.length ? came.slice(0, 5).join(', ') : 'никто'}; выпали ${left.length ? left.slice(0, 5).join(', ') : 'никто'}`);
+  }
+  const body = stale.length ? lines.join('\n') : '- все рынки спрошены меньше недели назад: менять нечего';
+  return { ask: null, evidence: body, final: `**Ревизия ИИ-ответов**\n\n${body}` };
+}
+
 /** True when the task is finished by code alone, so it can run even when every engine is resting. */
 export function isCodeOnly(slug: string, title: string, brief: string): boolean {
   const text = `${title} ${brief}`.toLowerCase();
+  if (slug === 'fo-hunter' || slug === 'fo-auditor') return true;
   return (slug === 'qa' && /typecheck|run_check|тест/.test(text)) || slug === 'dispatcher' || (slug === 'llivel' && /сводк/.test(text)) || slug === 'auditor' || slug === 'dogfood' || slug === 'janitor' || slug === 'ledger' || slug === 'analyst' || (slug === 'hunter' && /свеж\S* заказ|новые заказы|заказы за сутки/i.test(title)) || (slug === 'memory' && /памят|дайджест/i.test(text)) || (slug === 'border' && /Результат предыдущей стадии/.test(brief)) || (slug === 'llivel' && /Итог конвейера/.test(title));
 }
 
@@ -888,6 +948,8 @@ export async function pickRecipe(slug: string, c: Ctx): Promise<Recipe | null> {
   // only the TITLE chooses a recipe: a brief may carry the result of a previous stage, and its words must not hijack a
   // free task of the headquarters' plan into a routine (e.g. «проверить, есть ли заказы на канале» is not «свежие заказы»)
   const text = c.taskTitle.toLowerCase();
+  if (slug === 'fo-hunter') return foHunt(c);
+  if (slug === 'fo-auditor') return foAudit(c);
   if (slug === 'qa' && /typecheck|run_check|тест/.test(text)) return qaChecks(c);
   if (slug === 'demo-reviewer' && /демо|demo|quality_run/.test(text)) return demoReview(c);
   if (slug === 'security' && /аудит|owasp|код/.test(text)) return securityScan(c);

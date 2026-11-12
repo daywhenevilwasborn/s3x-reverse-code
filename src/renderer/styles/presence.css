@@ -1,0 +1,628 @@
+/* The presence: one orb for the whole app, its cards, the awake screen and the report wall (Rose level, Void Chrome). */
+:root {
+  --hud-line: color-mix(in srgb, #cfe3ff 55%, transparent);
+  --hud-glow: 0 0 0 1px color-mix(in srgb, #cfe3ff 22%, transparent), 0 0 18px color-mix(in srgb, #9cc4ff 16%, transparent), inset 0 0 22px color-mix(in srgb, #9cc4ff 7%, transparent);
+  --hud-bg: color-mix(in srgb, #03060c 86%, transparent);
+}
+
+.presence {
+  position: fixed;
+  z-index: 85;
+  pointer-events: none;
+}
+.presence__orb,
+.presenceorb {
+  position: absolute;
+  inset: 0;
+}
+.presenceorb__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.presence__hit {
+  position: absolute;
+  inset: 14%;
+  z-index: 2;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.presence__tag {
+  position: absolute;
+  left: 50%;
+  bottom: -14px;
+  transform: translateX(-50%);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.presence__veil {
+  position: fixed;
+  inset: 0;
+  z-index: 84;
+  background: radial-gradient(ellipse at 50% 46%, rgba(10, 16, 40, 0.55), rgba(0, 0, 0, 0.86) 70%);
+  backdrop-filter: blur(3px);
+}
+.presence__hud {
+  position: fixed;
+  inset: 0;
+  z-index: 86;
+  pointer-events: none;
+}
+.presence__who {
+  position: absolute;
+  top: 54px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+}
+.presence__who button {
+  padding: 5px 12px;
+  border: 1px solid var(--hair);
+  background: var(--hud-bg);
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  cursor: pointer;
+}
+.presence__who button.on {
+  color: var(--text);
+  border-color: var(--hud-line);
+  box-shadow: var(--hud-glow);
+}
+.presence__sub {
+  position: absolute;
+  left: 50%;
+  bottom: 120px;
+  transform: translateX(-50%);
+  width: min(760px, 80vw);
+  text-align: center;
+  font-size: 17px;
+  line-height: 1.45;
+  color: var(--text);
+  text-shadow: 0 0 18px rgba(0, 0, 0, 0.9);
+}
+.presence__bottom {
+  position: absolute;
+  left: 28px;
+  bottom: 44px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.presence__meter {
+  width: 120px;
+  height: 3px;
+  background: var(--hair);
+  overflow: hidden;
+}
+.presence__meter span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #c2585f, #e8ecf1);
+  transform-origin: left;
+}
+.presence__cards {
+  position: fixed;
+  right: 112px;
+  bottom: calc(var(--statusbar-h) + 196px);
+  z-index: 86;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-end;
+  pointer-events: none;
+}
+.presence__ear {
+  position: fixed;
+  right: 18px;
+  bottom: calc(var(--statusbar-h) + 198px);
+  z-index: 86;
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  color: var(--glitch-text);
+}
+
+/* the task card (Rose's «RESEARCH // STATE OF VR») */
+.taskcard,
+.offercard {
+  width: 300px;
+  padding: 10px 13px 9px;
+  border: 1px solid var(--hud-line);
+  background: var(--hud-bg);
+  box-shadow: var(--hud-glow);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+  position: relative;
+}
+.taskcard::after,
+.offercard::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(0deg, transparent 0 2px, rgba(255, 255, 255, 0.025) 2px 3px);
+}
+.taskcard__head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  letter-spacing: 0.18em;
+  color: var(--muted);
+}
+.taskcard__title {
+  margin: 6px 0 2px;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--text);
+  line-height: 1.15;
+}
+.taskcard__now {
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.taskcard__bar {
+  display: flex;
+  gap: 2px;
+  height: 7px;
+}
+.taskcard__bar i {
+  flex: 1;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+.taskcard__bar i.on {
+  background: color-mix(in srgb, var(--text) 62%, transparent);
+}
+.taskcard__bar i.head {
+  background: var(--text);
+  box-shadow: 0 0 8px #cfe3ff;
+  animation: taskhead 1.1s ease-in-out infinite;
+}
+@keyframes taskhead {
+  50% {
+    opacity: 0.45;
+  }
+}
+.taskcard__stats {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 7px;
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.offercard__ask {
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.offercard__btns {
+  display: flex;
+  gap: 6px;
+}
+.offercard__btns button {
+  padding: 6px 12px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  border: 1px solid var(--hair2);
+  background: transparent;
+  color: var(--muted);
+}
+.offercard__btns .offercard__yes {
+  color: var(--on-chrome);
+  background: var(--chrome-gradient);
+  border-color: transparent;
+}
+
+/* the ear (listening for the name) and the status chip that replaced the old second orb */
+.ear {
+  padding: 6px 9px;
+  border: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  cursor: pointer;
+}
+.ear--on {
+  color: var(--glitch-text);
+  border-color: color-mix(in srgb, var(--glitch) 55%, transparent);
+}
+.orbchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 9px 3px 4px;
+  border: 1px solid var(--hair);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  position: relative;
+}
+.orbchip--click {
+  cursor: pointer;
+}
+.orbchip__dot {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--hair2);
+  color: var(--accent-spade);
+}
+.orbchip--working .orbchip__dot {
+  border-color: var(--pulse);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--pulse) 60%, transparent);
+}
+.orbchip--attention .orbchip__dot {
+  border-color: var(--glitch);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--glitch) 60%, transparent);
+}
+
+/* the dock now shows the same dialog */
+.dock__persona {
+  display: flex;
+  gap: 4px;
+  padding: 6px 10px 0;
+}
+.dock__sigil {
+  font-size: 18px;
+  color: var(--accent-spade);
+  width: 22px;
+  text-align: center;
+}
+.dock__unread {
+  position: fixed;
+  right: 22px;
+  bottom: calc(var(--statusbar-h) + 190px);
+  z-index: 86;
+  color: var(--glitch-text);
+  font-size: 12px;
+}
+.dock__eye .say__who {
+  display: block;
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  color: var(--dim);
+  margin-bottom: 3px;
+}
+
+/* the report wall */
+.repstage {
+  z-index: 82 !important;
+  background: radial-gradient(ellipse at 50% 30%, rgba(14, 24, 52, 0.55), rgba(0, 0, 0, 0.92) 70%) !important;
+  padding: 16px 22px 18px !important;
+}
+.repstage__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+.repstage__name {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+.repstage__name .mono {
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.2em;
+  margin-right: 6px;
+}
+.repstage__tools {
+  display: flex;
+  gap: 6px;
+}
+.repstage__tools button {
+  padding: 5px 11px;
+  border: 1px solid var(--hud-line);
+  background: var(--hud-bg);
+  color: var(--text);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.repstage__tools button.on {
+  box-shadow: var(--hud-glow);
+  background: color-mix(in srgb, #cfe3ff 12%, var(--hud-bg));
+}
+.repstage__meta {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--dim);
+  text-transform: uppercase;
+}
+.repstage__wall {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-auto-rows: 116px;
+  grid-auto-flow: dense;
+  gap: 12px;
+  padding: 4px 120px 8px 2px;
+}
+.hudblock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--hud-line);
+  background: var(--hud-bg);
+  box-shadow: var(--hud-glow);
+  overflow: hidden;
+  cursor: pointer;
+  text-align: left;
+  color: var(--text);
+}
+.hudblock::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(0deg, transparent 0 2px, rgba(255, 255, 255, 0.022) 2px 3px);
+}
+.hudblock--text,
+.hudblock--list,
+.hudblock--chart {
+  grid-row: span 2;
+}
+.hudblock--image,
+.hudblock--video {
+  grid-row: span 2;
+  grid-column: span 2;
+  padding: 0;
+}
+.hudblock--sources {
+  grid-row: span 2;
+}
+.hudblock--focus {
+  outline: 1px solid #e8f2ff;
+  box-shadow: 0 0 0 1px #e8f2ff, 0 0 28px color-mix(in srgb, #9cc4ff 32%, transparent);
+}
+.hudblock--focus.hudblock--text {
+  grid-column: span 2;
+}
+.hudblock--focus.hudblock--long {
+  grid-row: span 3;
+}
+.hudblock__head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  letter-spacing: 0.18em;
+  color: var(--muted);
+}
+.hudblock--image .hudblock__head,
+.hudblock--video .hudblock__head {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  right: 10px;
+  z-index: 2;
+  text-shadow: 0 0 6px #000;
+}
+.hudblock__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.hudblock__text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--text) 86%, transparent);
+  overflow: hidden;
+}
+.hudblock__text--focus {
+  font-size: 14px;
+}
+.hudblock__pager {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.hudblock__pager button {
+  border: 1px solid var(--hair2);
+  background: transparent;
+  color: var(--text);
+  width: 20px;
+  height: 18px;
+  cursor: pointer;
+}
+.hudblock__pager button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.hudblock__dots {
+  display: flex;
+  gap: 3px;
+  flex: 1;
+}
+.hudblock__dots i {
+  width: 12px;
+  height: 2px;
+  background: var(--hair2);
+}
+.hudblock__dots i.on {
+  background: var(--text);
+}
+.hudblock__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.hudblock__nopic {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  font-size: 10px;
+  color: var(--dim);
+  letter-spacing: 0.14em;
+}
+.hudblock__cap {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 8px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--text);
+  text-shadow: 0 0 6px #000;
+  z-index: 2;
+}
+.hudchart {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 4px;
+}
+.hudchart__row {
+  display: grid;
+  grid-template-columns: minmax(60px, 38%) 1fr auto;
+  gap: 8px;
+  align-items: center;
+  font-size: 11.5px;
+}
+.hudchart__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.hudchart__bar {
+  height: 10px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.hudchart__bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #8fa3b8, #f4f7fa);
+  transform-origin: left;
+}
+.hudchart__val {
+  font-size: 11px;
+}
+.hudstat__value {
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  margin-top: 6px;
+}
+.hudstat__label {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+.hudlist {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--text) 86%, transparent);
+  overflow: hidden;
+}
+.hudvideo {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: #000;
+  cursor: pointer;
+}
+.hudvideo__play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--hud-line);
+  background: rgba(0, 0, 0, 0.55);
+  color: var(--text);
+  font-size: 18px;
+  box-shadow: var(--hud-glow);
+}
+.hudsources {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin-top: 4px;
+}
+.hudsources__card {
+  margin-top: -2px;
+  padding: 5px 8px;
+  text-align: left;
+  border: 1px solid var(--hair2);
+  background: #05080e;
+  color: var(--muted);
+  font-size: 10.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hudsources__card:hover {
+  color: var(--text);
+}
+.hudhistory {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  align-content: start;
+  overflow: auto;
+}
+.hudhistory__item {
+  min-height: 96px;
+}
+
+/* the voice line now sits left of the orb in the corner */
+.voicehud {
+  right: 112px !important;
+  bottom: calc(var(--statusbar-h) + 128px) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .taskcard__bar i.head {
+    animation: none;
+  }
+}

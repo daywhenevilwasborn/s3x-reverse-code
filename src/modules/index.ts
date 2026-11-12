@@ -13,8 +13,11 @@
 export const MODULES = [
   'dashboard',
   'today',
+  'altar',
+  'market',
   'leads',
   'finder',
+  'frontoffice',
   'templates',
   'projects',
   'money',

@@ -35,6 +35,7 @@ export const SECRET_KEYS = [
   'team.dbToken',
   'pagespeed.key',
   'companieshouse.key',
+  'etsy.key',
 ] as const;
 export type SecretKey = (typeof SECRET_KEYS)[number];
 export type SecretStatus = Record<SecretKey, boolean>;
@@ -58,6 +59,7 @@ export const SECRET_SCHEMAS: Record<SecretKey, z.ZodType<string>> = {
   'site.notifySecret': token,
   'pagespeed.key': token,
   'companieshouse.key': token,
+  'etsy.key': token,
   'agents.key.1': token,
   'agents.key.2': token,
   'agents.key.3': token,

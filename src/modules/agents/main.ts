@@ -12,13 +12,14 @@ import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { vaultService } from '../notes/main';
 import { agentsContract } from './contract';
-import { BridgeClient } from './bridge';
+import { BridgeClient, readTurn } from './bridge';
+import { webImage } from './web-research';
 import { join } from 'node:path';
 import { registerProvider } from '@main/system/factory';
 import { OfficeProvider } from './office-provider';
 import { AgentRunner } from './runner';
 import { AgentsService } from './service';
-import { sharedVoice, stopSharedVoice, VoiceService } from './voice';
+import { sharedListener, sharedVoice, stopSharedVoice, VoiceService } from './voice';
 import { InboxService } from './inbox';
 import { OutboxService, type MailboxId } from './outbox';
 import { DeskError } from '@shared/ipc';
@@ -46,7 +47,7 @@ const boxOf = (x: { id?: MailboxId | undefined; region?: 'us' | 'pl' | undefined
   return id;
 };
 
-export const voiceService = perContext((ctx: AppContext) => new VoiceService(ctx, agentsService(ctx), undefined, sharedVoice(ctx.log)));
+export const voiceService = perContext((ctx: AppContext) => new VoiceService(ctx, agentsService(ctx), undefined, sharedVoice(ctx.log), undefined, process.env['VITEST'] ? null : sharedListener(ctx.log)));
 
 export const agentRunner = perContext((ctx: AppContext) => new AgentRunner(agentsService(ctx), ctx, reader(ctx)));
 
@@ -77,6 +78,7 @@ export default defineModule({
         bridgeInfo: () => bridgeOf(ctx).info(),
         bridgeStart: ({ id, mode }) => bridgeOf(ctx).start(id, mode),
         bridgeStop: ({ id }) => bridgeOf(ctx).stop(id),
+        bridgeTurn: ({ id, prompt, since }) => readTurn(id, prompt, since),
         feed: ({ agentId, limit }) => svc.feed(limit, agentId),
         overview: () => svc.overview(),
         detail: ({ id }) => svc.detail(id),
@@ -134,13 +136,40 @@ export default defineModule({
         run: ({ id }) => runner.run(id),
         pipelines: () => svc.pipelines(),
         pipelineStart: ({ slug, input }) => ({ runId: svc.startPipeline(slug, input) }),
-        voiceInfo: () => voiceService(ctx).info(),
-        voiceSet: ({ speaker }) => {
-          voiceService(ctx).setSpeaker(speaker);
+        voiceInfo: ({ who }) => voiceService(ctx).info(who),
+        voiceSet: ({ speaker, who }) => {
+          voiceService(ctx).setSpeaker(speaker, who);
           return { speaker };
         },
-        voiceSpeak: ({ text }) => voiceService(ctx).speak(text),
+        voiceSpeak: ({ text, who }) => voiceService(ctx).speak(text, who),
         voiceHear: ({ audio, mime }) => voiceService(ctx).hear(audio, mime),
+        voiceHearAny: ({ audio, mime }) => voiceService(ctx).hearAny(audio, mime),
+        quickCard: ({ text, lang, kind }) => voiceService(ctx).quickCard(text, lang, kind),
+        mediaFetch: async ({ url }) => ({ dataUrl: await webImage((u, i) => fetch(u, i), url) }),
+        presenceOverlay: ({ on }) => {
+          ctx.platform.presence?.setOverlay(on);
+          return { on: ctx.platform.presence?.overlayOn() ?? false };
+        },
+        presenceOverlayState: () => ({ on: ctx.platform.presence?.overlayOn() ?? false }),
+        presenceMouse: ({ through }) => {
+          ctx.platform.presence?.overlayMouse(through);
+          return null;
+        },
+        browserOpen: ({ url }) => ctx.platform.browser?.open(url) ?? { open: false, url: '', title: '', loading: false, canBack: false, canForward: false },
+        browserBounds: ({ rect }) => {
+          ctx.platform.browser?.bounds(rect);
+          return null;
+        },
+        browserNav: ({ action }) => ctx.platform.browser?.nav(action) ?? { open: false, url: '', title: '', loading: false, canBack: false, canForward: false },
+        browserState: () => ctx.platform.browser?.state() ?? { open: false, url: '', title: '', loading: false, canBack: false, canForward: false },
+        presenceRelay: ({ msg }) => {
+          ctx.platform.presence?.relay(msg);
+          return null;
+        },
+        presenceShowMain: () => {
+          ctx.platform.presence?.showMain();
+          return null;
+        },
         away: () => svc.away(),
         twitch: () => twitchStatus(),
         awaySeen: () => {

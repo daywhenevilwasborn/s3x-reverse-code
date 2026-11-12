@@ -14,7 +14,9 @@ MODEL = os.environ["S3X_TTS_MODEL"]
 TOKEN = os.environ["S3X_TTS_TOKEN"]
 RATE = 48000
 SPEAKERS = ("xenia", "kseniya", "baya", "aidar", "eugene")
-EDGE_VOICE = "ru-RU-SvetlanaNeural"
+EDGE_VOICES = {"svetlana": "ru-RU-SvetlanaNeural", "dmitry": "ru-RU-DmitryNeural"}
+# without network the local voice of the same sex answers instead
+EDGE_FALLBACK = {"svetlana": "xenia", "dmitry": "aidar"}
 
 torch.set_num_threads(max(2, (os.cpu_count() or 4) // 2))
 model = torch.package.PackageImporter(MODEL).load_pickle("tts_models", "model")
@@ -106,14 +108,14 @@ def synth(text, speaker):
     return buf.getvalue()
 
 
-def edge_synth(text):
+def edge_synth(text, voice):
     """Microsoft neural voice (cloud): the text goes to Microsoft's speech service. Returns mp3 bytes."""
     import asyncio
     import edge_tts
 
     async def run():
         out = b""
-        async for chunk in edge_tts.Communicate(" ".join(chunks(prepare(text))), EDGE_VOICE, rate="-3%").stream():
+        async for chunk in edge_tts.Communicate(" ".join(chunks(prepare(text))), voice, rate="-3%").stream():
             if chunk["type"] == "audio":
                 out += chunk["data"]
         return out
@@ -147,12 +149,12 @@ class Handler(BaseHTTPRequestHandler):
             text = str(body.get("text", ""))[:1500]
             speaker = str(body.get("speaker", "xenia"))
             kind = "audio/wav"
-            if speaker == "svetlana":
+            if speaker in EDGE_VOICES:
                 try:
-                    wav = edge_synth(text)
+                    wav = edge_synth(text, EDGE_VOICES[speaker])
                     kind = "audio/mpeg"
                 except Exception:  # no network: the local voice answers instead
-                    wav = synth(text, "xenia")
+                    wav = synth(text, EDGE_FALLBACK[speaker])
             else:
                 wav = synth(text, speaker)
             self.send_response(200)

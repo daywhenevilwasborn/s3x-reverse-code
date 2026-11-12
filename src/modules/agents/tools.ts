@@ -1,11 +1,17 @@
 import type { SourcePage } from './fact-check';
 import { execFile } from 'node:child_process';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { truncate } from '@shared/text';
 import type { AppContext } from '@main/core/context';
 import type { AssistantTool } from '@main/system/tool-types';
+import { hasTable } from '@main/db/util';
+import { AltarSubmitSchema } from '../altar/contract';
+import { AltarService } from '../altar/service';
+import { KeywordInput } from '../market/contract';
+import { MarketService } from '../market/service';
+import { FrontOfficeService } from '../frontoffice/service';
 import { vaultService } from '../notes/main';
 import { leadsService } from '../leads/main';
 import { qualityService } from '../quality/main';
@@ -67,10 +73,15 @@ interface Entry<A> {
 
 export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentInfo, taskId: number, allowQuality = false, allowCode = false, allowChecks = false, allowStudy = false, allowLeadSite = false, allowWeb = false): AgentToolbox {
   let handoffs = 0;
+  let offerings = 0;
+  let watched = 0;
   // every page read in this task gets a number for good: the report cites [n], the list of sources is built from here
   const sources = new Map<string, { n: number; title: string; text: string }>();
   let searches = 0;
   let reads = 0;
+  let foRounds = 0;
+  let foAsks = 0;
+  let foBriefs = 0;
   const vault = () => vaultService(ctx);
 
   const tool = <A>(e: Entry<A>): Entry<unknown> => e as unknown as Entry<unknown>;
@@ -144,6 +155,121 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
         return { queued: true, task_id: t.id, agent: target.name };
       },
     }),
+    tool({
+      name: 'altar_submit',
+      description:
+        'Put a finished piece of work on the Altar for a yes from the owner: a product (template, guide, prompt pack, skill), a video, a clip, a post or a design. Nothing goes out without that yes. Give the niche (who it is for, e.g. "budget planners", "barbers") and the pipeline (where it will go out: gumroad, etsy, tiktok, whop …). body = the full listing text or caption, as the buyer will read it. files = local paths of finished files, if any. At most 10 per run; the same work twice is ignored.',
+      args: AltarSubmitSchema,
+      run: (a: z.output<typeof AltarSubmitSchema>) => {
+        if (!hasTable(ctx.db, 'altar_items')) throw new Error('the Altar is switched off');
+        if (offerings >= 10) throw new Error('at most 10 pieces per run');
+        const missing = a.files.filter((f) => !existsSync(f));
+        if (missing.length) throw new Error(`no such files: ${missing.join(', ')}`);
+        offerings += 1;
+        const item = new AltarService(ctx).submit(a, { agentId: agent.id, taskId });
+        if (!item.duplicate) svc.appendLog(taskId, `положила на Алтарь: ${a.title}`, 'step');
+        return { altar_id: item.id, duplicate: item.duplicate, status: item.status };
+      },
+    }),
+    tool({
+      name: 'market_board',
+      description:
+        'The market watch (Etsy): every watched search phrase with its latest measurement — results (listings answering), medianUsd, shopSalesYr (sales a year of the leading shops), youngWinners (leading shops opened this or last year with 100+ sales) and youngSalesYr (their sales a year) — the best sign we can get in, giants (leaders with 50k+ sales; a newcomer cannot move them), score, verdict (go / watch / skip), trend (score change since the previous measurement) and the top shops. Sorted by score.',
+      args: z.object({ verdict: z.enum(['go', 'watch', 'skip']).optional(), limit: z.number().int().min(1).max(100).default(40) }),
+      run: (a: { verdict?: 'go' | 'watch' | 'skip' | undefined; limit: number }) => {
+        if (!hasTable(ctx.db, 'market_keywords')) throw new Error('the market module is switched off');
+        const board = new MarketService(ctx, { api: () => null }).board();
+        const rows = board.rows.filter((r) => !a.verdict || r.verdict === a.verdict).slice(0, a.limit);
+        return {
+          counts: board.counts,
+          watching: board.status.watching,
+          rows: rows.map((r) => ({ keyword: r.keyword, niche: r.niche, product: r.product, verdict: r.verdict, score: r.score, trend: r.trend, results: r.results, medianUsd: r.medianUsd, shopSalesYr: r.shopSalesYr, youngWinners: r.youngWinners, youngSalesYr: r.youngSalesYr, giants: r.giants, measurements: r.measurements, via: r.via, topShops: r.topShops })),
+        };
+      },
+    }),
+    tool({
+      name: 'market_add',
+      description:
+        'Add search phrases to the market watch; code measures them around the clock. English buyer phrases as typed into Etsy search, narrow (profession + job + format), with the niche and product kind. At most 15 per run; known phrases are ignored.',
+      args: z.object({ items: z.array(KeywordInput).min(1).max(15) }),
+      run: (a: { items: z.output<typeof KeywordInput>[] }) => {
+        if (!hasTable(ctx.db, 'market_keywords')) throw new Error('the market module is switched off');
+        if (watched + a.items.length > 15) throw new Error('at most 15 new phrases per run');
+        watched += a.items.length;
+        const added = new MarketService(ctx, { api: () => null }).add(a.items, 'agent');
+        if (added) svc.appendLog(taskId, `добавила в наблюдение рынка: ${added}`, 'step');
+        return { added, ignored: a.items.length - added };
+      },
+    }),
+    // ---- the US front office: only its own department's agents get these (each round costs assistant calls)
+    ...(agent.department === 'frontoffice'
+      ? [
+          tool({
+            name: 'fo_board',
+            description:
+              'The front office board (US local services, Florida): markets already checked (niche + city + when the AI assistant was last asked, whom it named) and the companies to call with their phone, need 0–10, how often AI named them (aiMentioned of aiAsked), competitors AI recommends instead, what the site lacks, status, the caller brief and its review state, and any flag. Niches: carpet, hvac, plumber, water, roofing, pest, pool, locksmith, garage, cleaning, electrician, moving.',
+            args: z.object({ city: z.string().max(60).optional(), niche: z.string().max(30).optional(), limit: z.number().int().min(1).max(80).default(40) }),
+            run: (a: { city?: string | undefined; niche?: string | undefined; limit: number }) => {
+              if (!hasTable(ctx.db, 'fo_prospects')) throw new Error('the front office module is switched off');
+              const b = new FrontOfficeService(ctx).board();
+              const rows = b.prospects.filter((p) => (!a.city || p.city === a.city) && (!a.niche || p.niche === a.niche)).slice(0, a.limit);
+              return {
+                counts: b.counts,
+                coach: b.coach,
+                markets: b.markets.map((m) => ({ niche: m.niche, city: m.city, askedAt: m.at, named: [...new Set(m.answers.flatMap((x) => x.names))].slice(0, 12) })),
+                companies: rows.map((p) => ({ id: p.id, name: p.name, niche: p.niche, city: p.city, phone: p.phone, website: p.website, need: p.need, ai: `${p.aiMentioned}/${p.aiAsked}`, competitors: p.competitors.slice(0, 4), lacks: p.gapsRu, status: p.status, brief: p.brief, briefState: p.briefState, flag: p.flag })),
+              };
+            },
+          }),
+          tool({
+            name: 'fo_run',
+            description: 'One whole front office round for one niche in one Florida city: ask the AI assistant 3 customer questions, search the local companies, read their sites, add the new ones. About a minute. At most 2 per task.',
+            args: z.object({ niche: z.enum(['carpet', 'hvac', 'plumber', 'water', 'roofing', 'pest', 'pool', 'locksmith', 'garage', 'cleaning', 'electrician', 'moving']), city: z.string().min(2).max(60), limit: z.number().int().min(5).max(25).default(15) }),
+            run: async (a: { niche: string; city: string; limit: number }) => {
+              if (foRounds >= 2) throw new Error('at most 2 rounds per task');
+              foRounds += 1;
+              const r = await new FrontOfficeService(ctx).run(a.niche, a.city, a.limit);
+              svc.appendLog(taskId, `круг фронт-офиса ${a.niche} / ${a.city}: ИИ спрошен ${r.asked}×, добавлено ${r.added}`, 'step');
+              return r;
+            },
+          }),
+          tool({
+            name: 'fo_ask',
+            description: 'Ask the AI assistant the 3 customer questions of one market again (answers change week to week) and compare every known company of that market again. At most 3 per task.',
+            args: z.object({ niche: z.string().min(2).max(30), city: z.string().min(2).max(60) }),
+            run: async (a: { niche: string; city: string }) => {
+              if (foAsks >= 3) throw new Error('at most 3 markets per task');
+              foAsks += 1;
+              const r = await new FrontOfficeService(ctx).ask(a.niche, a.city);
+              svc.appendLog(taskId, `спросила ИИ заново: ${a.niche} / ${a.city}`, 'step');
+              return r;
+            },
+          }),
+          tool({
+            name: 'fo_brief',
+            description:
+              'Write the caller brief for one company: three short lines in English the caller reads in 10 seconds before dialing — 1) who they are (from the site), 2) the gap (AI names competitors X, Y instead / no after-hours answering / no online booking), 3) one open question to start the conversation. Facts from fo_board only. Waits for the owner review until the coach has earned trust. At most 8 per task.',
+            args: z.object({ id: z.number().int().positive(), brief: z.string().min(20).max(600) }),
+            run: (a: { id: number; brief: string }) => {
+              if (foBriefs >= 8) throw new Error('at most 8 briefs per task');
+              foBriefs += 1;
+              const p = new FrontOfficeService(ctx).setBrief(a.id, a.brief, agent.slug);
+              svc.appendLog(taskId, `шпаргалка к звонку: ${p.name}${p.briefState === 'draft' ? ' (ждёт проверки)' : ''}`, 'step');
+              return { id: p.id, briefState: p.briefState };
+            },
+          }),
+          tool({
+            name: 'fo_flag',
+            description: 'Mark a company as not one to call, with the reason (a national chain or franchise, a directory, no real phone, a junk name, not a local business, out of the niche). It leaves the caller list; the owner can take the mark back.',
+            args: z.object({ id: z.number().int().positive(), reason: z.string().min(3).max(200) }),
+            run: (a: { id: number; reason: string }) => {
+              const p = new FrontOfficeService(ctx).flag(a.id, a.reason);
+              svc.appendLog(taskId, `не для звонка: ${p.name} — ${a.reason}`, 'step');
+              return { id: p.id, flag: p.flag };
+            },
+          }),
+        ]
+      : []),
     tool({
       name: 'quality_run',
       description:
