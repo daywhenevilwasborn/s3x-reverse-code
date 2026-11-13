@@ -39,6 +39,8 @@ export function cooldownMinutes(error: string): number {
     const wait = retryAfterSeconds(error);
     return wait === null ? 10 : Math.max(1, Math.ceil(wait / 60) + 1);
   }
+  // a model the plan does not include will not appear tomorrow: ask again in a week, not every day
+  if (code === 403 && /tier_not_allowed|not available in your subscription/i.test(error)) return 10080;
   if (code === 401 || code === 402 || code === 403) return 1440;
   if (code === 400 && /tool call validation|failed_generation|thought_signature/i.test(error)) return 1;
   if (code >= 400 && code < 500) return 60;

@@ -48,6 +48,8 @@ export interface Platform {
   setAutostart(enabled: boolean): { applied: boolean; reason?: string };
   /** The debugging port is chosen before Electron is ready, so a flag file next to the data carries the setting. */
   setLink(enabled: boolean): void;
+  /** Opens or closes the camera for the app's own page (Settings → app.camera). Absent in tests. */
+  setCamera?(enabled: boolean): void;
   windowControl(action: 'minimize' | 'toggleMaximize' | 'close'): void;
   isMaximized(): boolean;
   relaunch(): void;
@@ -62,6 +64,10 @@ export interface Platform {
     overlayMouse(through: boolean): void;
     showMain(): void;
     relay(msg: Record<string, unknown>): void;
+    /** A picture of the screen for «посмотри на экран»: the path of the saved file. */
+    look(): Promise<{ path: string; width: number; height: number }>;
+    /** Saves one camera frame (a JPEG data URL from the app's own page) for «посмотри на меня». */
+    frame(dataUrl: string): { path: string };
   };
   /** The browser panel inside REVERSE (absent in tests). */
   browser?: {

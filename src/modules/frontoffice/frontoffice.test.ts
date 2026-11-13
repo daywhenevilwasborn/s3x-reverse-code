@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { leadsContract } from '../leads/contract';
 import { frontofficeContract } from './contract';
-import { callSheet, domainRoot, isDirectory, mentioned, namesIn, needScore, pitchOf, readHomepage } from './logic';
+import { callSheet, domainRoot, isDirectory, mentioned, namesIn, needScore, pitchOf, readHomepage, offerOf, gapsOf } from './logic';
 import { FrontOfficeService } from './service';
 
 let app: TestApp;
@@ -71,7 +71,30 @@ describe('front office: a homepage', () => {
     expect(needScore(3, 0, s)).toBe(10);
     expect(needScore(3, 3, { ...s, h24: true, booking: true, chat: true, schema: true, faq: true })).toBe(0);
     expect(needScore(3, 0, { ...s, answering: true })).toBeLessThan(needScore(3, 0, s));
-    expect(pitchOf('Sunshine Rug Care', 'Tampa', 'carpet cleaning', ['A', 'B', 'C', 'D'], 0, 3, ['no online booking'])).toMatch(/for a carpet cleaning company in Tampa\. It named A, B and C\. Sunshine Rug Care didn't come up\. Also, no online booking\./);
+    const desk = offerOf(3, 0, s);
+    expect(desk.main).toBe('frontdesk');
+    expect(pitchOf('Sunshine Rug Care', 'Tampa', 'carpet cleaning', ['A', 'B', 'C', 'D'], 0, 3, desk)).toMatch(/for a carpet cleaning company in Tampa\. It named A, B and C\. Sunshine Rug Care didn't come up\. Quick question: who picks up/);
+  });
+
+  it('picks what to sell: a broken site leads with the website, a good site left out by AI with visibility, an answering service never with the front desk', () => {
+    const s = { h24: false, booking: false, chat: false, answering: false, schema: false, faq: false };
+    const broken = offerOf(3, 0, { ...s, mobile: false, https: false, year: 2019 });
+    expect(broken.main).toBe('website');
+    expect(broken.whyEn).toMatch(/isn't built for phones/);
+    expect(pitchOf('Rug Co', 'Tampa', 'carpet cleaning', [], 0, 3, broken)).toMatch(/on my phone, and the site isn't built for phones/);
+    const answered = offerOf(3, 0, { ...s, answering: true, h24: true, booking: true, chat: true, mobile: true, https: true });
+    expect(answered.main).toBe('visibility');
+    expect(answered.backup).not.toBe('frontdesk');
+    // read before 13.11 (no site keys): unknown, not a gap
+    expect(gapsOf({ ...s, h24: true, booking: true, chat: true, schema: true }).en).toEqual([]);
+  });
+
+  it('reads the site health from the page', () => {
+    const ok = readHomepage('<meta name="viewport" content="width=device-width"><title>X</title><p>© 2025 X</p>', 'https://x.com/', 'https://x.com/', 900).signals;
+    expect(ok).toMatchObject({ mobile: true, https: true, year: 2025, ms: 900 });
+    const old = readHomepage('<title>Y</title><p>Copyright 2015-2019 Y</p>', 'http://y.com/', 'http://y.com/', 6000).signals;
+    expect(old).toMatchObject({ mobile: false, https: false, year: 2019, ms: 6000, thin: true });
+    expect(gapsOf(old).en.join(' ')).toMatch(/phones.*Not secure.*6 seconds.*© 2019/);
   });
 });
 
@@ -180,5 +203,58 @@ describe('front office: the caller, the leads list and the coach', () => {
     expect(svc.setBrief(ids[10]!, 'Pool service in Tampa, no online booking. Ask: how do people book you on weekends?', 'fo-coach').briefState).toBe('draft');
     expect(svc.flag(ids[11]!, 'national franchise').flag).toBe('national franchise');
     expect(svc.unflag(ids[11]!).flag).toBe('');
+  });
+});
+
+describe('not a local company (2026-11-14)', () => {
+  it('tells where a number is from', async () => {
+    const { phoneRegion } = await import('./logic');
+    expect(phoneRegion('(950) 960-2403', 'Fort Lauderdale')).toBe('city');
+    expect(phoneRegion('(407) 555-0105', 'Fort Lauderdale')).toBe('florida');
+    expect(phoneRegion('(212) 555-0100', 'Fort Lauderdale')).toBe('far');
+    expect(phoneRegion('(859) 075-2043', 'Fort Lauderdale')).toBe('tollfree');
+    expect(phoneRegion('+1 813 555 0142', 'Tampa')).toBe('city');
+  });
+  it('flags directories and lead sellers, keeps real firms', async () => {
+    const { notLocalReason, genericName } = await import('./logic');
+    expect(notLocalReason('Pool Service Scout', '(212) 555-0100', 'Fort Lauderdale')).toMatch(/не из Флориды/);
+    expect(notLocalReason('Pool Cleaning in Fort Lauderdale', '(407) 555-0105', 'Fort Lauderdale')).toMatch(/посредник/);
+    expect(notLocalReason('Paxton Pool & Spa', '(859) 075-2043', 'Fort Lauderdale')).toBe('');
+    expect(notLocalReason('Tampa Pest Control', '(813) 555-0142', 'Tampa')).toBe('');
+    expect(notLocalReason('Blue Water Pools', '(407) 555-0105', 'Fort Lauderdale')).toBe('');
+    expect(genericName('Hobb\'s Carpet Cleaning', 'Tampa')).toBe(false);
+  });
+  it('takes the brand out of a title used as the site name', async () => {
+    const { brandPart } = await import('./logic');
+    expect(brandPart('Pool Service Company | Paxton Pool & Spa')).toBe('Paxton Pool & Spa');
+    expect(brandPart('Cold Life AC')).toBe('Cold Life AC');
+    expect(brandPart('Orlando Plumber: Top Rated 24/7 Orlando Plumbing by Ellery Plumbing')).toBe('Ellery Plumbing');
+    expect(brandPart('Elstow Orlando - MMG Electric')).toBe('MMG Electric');
+    expect(brandPart('Commercial Roofing Company Jacksonville, FL - JPRKC Weather Defense')).toBe('JPRKC Weather Defense');
+    expect(brandPart('AC Repair Orlando | AC Installation Orlando | Barrow Hartwell AC')).toBe('Barrow Hartwell AC');
+    expect(brandPart('AC Repair Miami | Same-Day HVAC Service in Miami – AC Cousins')).toBe('AC Cousins');
+    expect(brandPart('Plumbing Services in Central Florida | Fenwick Quality Plumbing')).toBe('Fenwick Quality Plumbing');
+    expect(brandPart("Glenmoor Door Repair Tampa Bay, FL | Pellam's Garage Doors")).toBe("Pellam's Garage Doors");
+    expect(brandPart('Roofing Contractor Jacksonville FL | Selby Roofing LLC')).toBe('Selby Roofing LLC');
+  });
+});
+
+describe('the page for the caller (2026-11-14)', () => {
+  it('is plain HTML with tap-to-call numbers, the offer and the opening line, and nothing unescaped', async () => {
+    const { callerPage } = await import('./desk-page');
+    const html = callerPage(
+      [
+        { id: 7, name: 'Pellam\'s <Garage> Doors', niche: 'garage', city: 'St. Petersburg', phone: '(727) 555-0142', website: 'https://pellams.example/', aiAsked: 3, aiMentioned: 0, competitors: ['A', 'B'], pitch: 'I asked an AI assistant & it named others.', offer: { main: 'visibility', backup: 'frontdesk', whyEn: 'AI assistants recommend competitors', whyRu: '' }, need: 8 },
+      ],
+      new Date('2026-11-14T08:00:00Z'),
+    );
+    expect(html).toContain('href="tel:+17275550142"');
+    expect(html).toContain('Pellam\'s &lt;Garage&gt; Doors');
+    expect(html).not.toContain('<Garage>');
+    expect(html).toContain('Offer: AI Visibility');
+    expect(html).toContain('named in 0 of 3 answers');
+    expect(html).toContain('noindex');
+    expect(html).toContain('Never record a call');
+    expect(html).toContain('sms:+17275550142');
   });
 });

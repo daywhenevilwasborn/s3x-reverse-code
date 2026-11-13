@@ -167,6 +167,15 @@ export function parseReport(text: string, fallbackTitle = 'Отчёт'): Report 
   return { title: title || firstText?.title || fallbackTitle, blocks, sources };
 }
 
+/**
+ * A «report» that only says it could not be made (no data, no access): not worth calling the person for. 13.11 the market
+ * scout offered «Показать на экране?» twice for a text that began «Недостающие данные…».
+ */
+export function hollowReport(text: string): boolean {
+  const head = text.replace(/[#*_`>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 500).toLowerCase();
+  return /недостающие данные|не хватает данных|нет данных для|мне нужны (актуальные )?данные|данные (не получены|недоступны|отсутствуют)|не удалось получить данные|не могу (сформировать|подготовить|составить) (отч[её]т|сводку)/.test(head);
+}
+
 /** Does this answer deserve the screen (long, or with structure), rather than just being said? */
 export function worthPresenting(text: string): boolean {
   if (text.length >= 900) return true;

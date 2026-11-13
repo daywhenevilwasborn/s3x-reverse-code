@@ -25,6 +25,8 @@ export interface GigSource {
   parse(body: string): RawGig[];
   /** a paged list: the first `count` pages are read, with `pauseMs` between requests (the site's crawl delay) */
   pages?: { count: number; url(n: number): string; pauseMs: number };
+  /** not read again sooner than this after a good read (a restart of the app must not hammer the site into HTTP 429) */
+  minGapMs?: number;
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
@@ -238,6 +240,7 @@ export const GIG_SOURCES: readonly GigSource[] = [
     url: 'https://useme.com/pl/jobs/',
     parse: parseUseme,
     pages: { count: 3, url: (n) => (n === 1 ? 'https://useme.com/pl/jobs/' : `https://useme.com/pl/jobs/?page=${n}`), pauseMs: process.env['VITEST'] ? 0 : 10_500 },
+    minGapMs: process.env['VITEST'] ? 0 : 900_000,
   },
   { id: 'baza-strona', label: 'Baza Konkurencyjności · strona www', url: BAZA('strona internetowa'), parse: parseBaza },
   { id: 'baza-sklep', label: 'Baza Konkurencyjności · sklep internetowy', url: BAZA('sklep internetowy'), parse: parseBaza },

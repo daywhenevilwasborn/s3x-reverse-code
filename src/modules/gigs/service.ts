@@ -154,6 +154,11 @@ export class GigsService {
     const errors: { source: string; message: string }[] = [];
     for (const source of GIG_SOURCES) {
       if (only && source.id !== only) continue;
+      // read a moment ago (the app was restarted, or two timers met): leave the site alone
+      if (source.minGapMs) {
+        const last = (this.db.prepare('SELECT last_ok_at FROM gig_sources WHERE source = ?').get(source.id) as { last_ok_at: string | null } | undefined)?.last_ok_at;
+        if (last && this.deps.clock.now().getTime() - Date.parse(last) < source.minGapMs) continue;
+      }
       try {
         const urls = source.pages ? Array.from({ length: source.pages.count }, (_, i) => source.pages!.url(i + 1)) : [source.url];
         const found: RawGig[] = [];

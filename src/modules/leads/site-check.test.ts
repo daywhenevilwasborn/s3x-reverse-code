@@ -11,6 +11,13 @@ describe('analyzeHtml', () => {
     expect(r.problems).toEqual([]);
   });
 
+  it('flags a phone number that cannot be tapped (2026-11-13)', () => {
+    const vp = '<meta name="viewport" content="width=device-width">';
+    expect(analyzeHtml(page(vp, '<a href="/book">Book</a> Call (813) 555-0142 © 2026'), 2026).problems).toContain('no_tel');
+    expect(analyzeHtml(page(vp, '<a href="/book">Book</a> <a href="tel:+18135550142">(813) 555-0142</a> © 2026'), 2026).problems).not.toContain('no_tel');
+    expect(analyzeHtml(page(vp, '<a href="/book">Book</a> Call 813-555-0142 © 2026'), 2026).problems).toContain('no_tel');
+  });
+
   it('flags missing viewport, old copyright year and the builder', () => {
     const r = analyzeHtml(page('<script src="https://static.wixstatic.com/x.js"></script>', 'Call us. © 2016 Old Shop. Book a table'), 2026);
     expect(r.problems).toContain('dated');

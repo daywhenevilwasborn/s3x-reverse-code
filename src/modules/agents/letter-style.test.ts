@@ -71,6 +71,9 @@ describe('fix offer (2026-11-03)', () => {
     expect(fixOffer(['dated', 'no_booking', 'cert'], 'pl', 'salon')).toMatchObject({ problem: 'cert', price: '149 zł' });
     expect(fixOffer(['legacy', 'no_mobile'], 'us')).toBeNull();
     expect(fixOffer(['dated'], 'us')).toBeNull();
+    expect(fixOffer(['dated', 'no_tel'], 'us')).toBeNull();
+    const { fixOffers } = await import('./letter-style');
+    expect(fixOffers(['no_tel', 'no_booking', 'dated'], 'us', 'dentist').map((o) => [o.problem, o.price])).toEqual([['no_booking', '$129'], ['dated', '$39'], ['no_tel', '$39']]);
     expect(fixOffer([], 'us')).toBeNull();
   });
 

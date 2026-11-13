@@ -11,6 +11,8 @@ import { openBrowser } from '../components/BrowserPanel';
 import { askSession, sessionRunning, Superseded } from './session-voice';
 import { listenOnce, playAck, speak, stopSpeaking, type Listening } from './voice';
 import { useDock } from '../store/dock';
+import { useApp } from '../store/app';
+import { cameraFrame } from './camera';
 import { useLlivel, type Persona } from '../store/llivel';
 import { useNav } from '../store/nav';
 import { useStage } from '../store/stage';
@@ -71,7 +73,8 @@ export const spokenPart = (text: string): string => {
 /** Bumped by every new request: an older one still waiting for its answer gives way (no «stop» needed). */
 let turn = 0;
 
-async function answerFromSession(text: string): Promise<boolean> {
+/** `shown` is what the task card and the report title say when the request itself carries service text (a file path). */
+async function answerFromSession(text: string, shown = text): Promise<boolean> {
   const store = useLlivel.getState();
   const mine = ++turn;
   const stale = () => mine !== turn;
@@ -85,8 +88,8 @@ async function answerFromSession(text: string): Promise<boolean> {
     voice = voice.then(() => (stale() ? undefined : speak(words)));
   };
   // the request becomes a task: the orb leaves the middle and works in the corner, the card shows how it goes
-  const research = /исслед|найди|сравни|разбер|проанализ|отч[её]т|изучи|узнай|собери/i.test(text);
-  store.setTask({ who, kind: research ? 'research' : 'session', title: text, startedAt: Date.now(), steps: 0, blocks: 0, sources: 0, note: `${name} взял${who === 'eye' ? '' : 'а'} задачу` });
+  const research = /исслед|найди|сравни|разбер|проанализ|отч[её]т|изучи|узнай|собери/i.test(shown);
+  store.setTask({ who, kind: research ? 'research' : 'session', title: shown, startedAt: Date.now(), steps: 0, blocks: 0, sources: 0, note: `${name} взял${who === 'eye' ? '' : 'а'} задачу` });
   store.setHud(`${name}: принято`);
   store.setMode('idle');
   const spokenWords = new Set<string>();
@@ -135,7 +138,7 @@ async function answerFromSession(text: string): Promise<boolean> {
   useLlivel.getState().pushLine('her', said, who);
   // a long or structured answer is offered for the screen (Rose: «done — want me to put it up?»)
   if (worthPresenting(said)) {
-    const r = parseReport(said, text.slice(0, 80));
+    const r = parseReport(said, shown.slice(0, 80));
     useLlivel.getState().setOffer({ who, title: r.title, text: said, at: Date.now() });
     const intro = `Готово: ${r.title}. Блоков ${r.blocks.length}, источников ${r.sources.length}. Показать на экране?`;
     useLlivel.getState().setHud(intro);
@@ -178,6 +181,32 @@ function goTo(module: string): void {
 function openSection(name: string): void {
   const intent = parseIntent(`открой ${name}`);
   if (intent.kind === 'open') goTo(intent.module);
+}
+
+/**
+ * «Посмотри на экран» (Rose: screenshot / camera): a picture of the screen is saved and the session opens it and
+ * answers about it. Taken only when asked, by voice or by the «экран» button.
+ */
+export async function lookAndAnswer(text: string, source: 'screen' | 'camera' = 'screen'): Promise<void> {
+  const store = useLlivel.getState();
+  if (source === 'camera' && !useApp.getState().settings?.app.camera) {
+    await say('Камера выключена. Включи её в Настройках, раздел «Приложение», переключатель «Камера», и я смогу посмотреть.');
+    return;
+  }
+  if (!(await sessionRunning(store.who).catch(() => false))) {
+    await say('Чтобы посмотреть на экран, мне нужна запущенная сессия. Открой окно сессий и нажми «запустить».');
+    return;
+  }
+  if (source === 'camera') {
+    store.setHud('Смотрю через камеру…');
+    const frame = await agents.presenceFrame({ dataUrl: await cameraFrame() });
+    await answerFromSession(`${text}\n\n[кадр с камеры только что сохранён в файл: ${frame.path}. Открой его инструментом Read и ответь по тому, что на нём видно; файл никуда не отправляй.]`, text);
+    return;
+  }
+  store.setHud('Смотрю на экран…');
+  const look = await agents.presenceLook();
+  const asked = `${text}\n\n[снимок экрана только что сохранён в файл: ${look.path} (${look.width}×${look.height}). Открой его инструментом Read и ответь по тому, что на нём видно; файл никуда не отправляй.]`;
+  await answerFromSession(asked, text);
 }
 
 /** Puts the offered work on the screen and forgets the offer. */
@@ -236,6 +265,9 @@ export async function converse(raw: string): Promise<void> {
       case 'persona':
         store.setWho(intent.who);
         await say(intent.who === 'eye' ? 'Глаз на связи.' : 'Я здесь.');
+        return;
+      case 'look':
+        await lookAndAnswer(intent.text, intent.source);
         return;
       case 'browse':
         await openBrowser(intent.query);

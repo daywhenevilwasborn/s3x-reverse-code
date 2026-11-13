@@ -14,6 +14,7 @@ export type Intent =
   | { kind: 'no' }
   | { kind: 'tidy' }
   | { kind: 'history' }
+  | { kind: 'look'; source: 'screen' | 'camera'; text: string }
   | { kind: 'wake'; on: boolean }
   | { kind: 'browse'; query: string }
   | { kind: 'persona'; who: 'llivel' | 'eye' }
@@ -50,6 +51,8 @@ const MODULES: [RegExp, string, string][] = [
   [/сайт/, 'site', 'Сайт'],
   [/контрол|качеств|проверк/, 'quality', 'Контроль качества'],
   [/настройк/, 'settings', 'Настройки'],
+  [/фронт|звонк|флорид/, 'frontoffice', 'Фронт-офис США'],
+  [/деньг|финанс|расход|доход/, 'money', 'Деньги'],
   [/систем/, 'system', 'Система'],
   [/офис|агент/, 'agents', 'Офис агентов'],
 ];
@@ -71,6 +74,10 @@ export function parseIntent(raw: string): Intent {
   if (/^(нет|не надо|потом|позже|не сейчас|не|нет спасибо)$/.test(t)) return { kind: 'no' };
   if (/^(разложи|разложить|разложи по полочкам|приберись|упорядочь)( все| отчет| блоки)?$/.test(t)) return { kind: 'tidy' };
   if (/^(история|покажи историю|прошлые отчеты|что ты показывала)$/.test(t)) return { kind: 'history' };
+  // «посмотри на экран», «что у меня на экране», «глянь, что тут не так»: she looks at the screen and answers about it
+  if (/(посмотри|взгляни|глянь|посмотреть|смотри)( сюда| ка)?( на| в)? (мой |этот )?(экран|монитор)|что (у меня |сейчас |тут )*(на|в) (экране|мониторе)|что ты видишь( на экране)?$|видишь (мой )?экран|(прочитай|прочти) (с|что на) экран/.test(t)) return { kind: 'look', source: 'screen', text: raw.trim() };
+  // «посмотри на меня», «что у меня в руке», «глянь в камеру»: one camera frame (only when the camera is switched on in Settings)
+  if (/(посмотри|взгляни|глянь|смотри)( ка)? (на меня|в камеру|через камеру|сюда в камеру)|что (у меня|я держу) в рук|что я держу|что (ты )?видишь (в|через) камер|видишь меня|как я выгляжу|(включи|открой) камеру/.test(t)) return { kind: 'look', source: 'camera', text: raw.trim() };
   // the browser inside REVERSE: «загугли …», «найди в интернете …», «открой сайт …», «открой браузер»
   const web = /^(?:загугли|погугли|найди в интернете|поищи в интернете|открой сайт|открой в браузере|открой страницу)\s+(.+)$/.exec(raw.trim().replace(/^[^\wа-яё]+/i, ''));
   if (web) return { kind: 'browse', query: web[1]!.trim() };

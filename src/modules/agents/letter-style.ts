@@ -57,6 +57,9 @@ const ORDER_NICHE = /bak|piekar|cukier|cake|tort|cafe|coffee|kawiar|restaur|pizz
 /** Businesses whose clients book a time: only these (and the ordering ones) are offered online booking (05.11: a gallery got it). */
 const BOOKING_NICHE = /salon|spa\b|nail|lash|brow|beauty|barber|hair|tattoo|pierc|massage|yoga|pilates|fitness|gym|studio|dental|dentist|orthodon|clinic|chiro|physio|therap|vet\b|veterin|groom|photograph|esthetic|wax|tann|lesson|tutor|dance|martial|boxing|climb|escape|fryzjer|kosmet|paznok|masaż|joga|gabinet|klinik|dentyst|weteryn|tatua/i;
 
+/** fixes sold only next to a bigger one, never as the reason to write */
+const MINOR_FIXES = ['dated', 'no_tel'];
+
 export const DEFAULT_FIX_PRICES: FixPrices = FixPricesSchema.parse({});
 
 /** A price as the letter writes it: «$149» or «449 zł». */
@@ -80,8 +83,11 @@ export function fixOffers(problems: readonly string[], region: LetterRegion, nic
   if (problems.some((p) => ['closed', 'unreachable', 'parked', 'flash', 'legacy'].includes(p))) return [];
   const ordering = ORDER_NICHE.test(niche);
   const booking = ordering || BOOKING_NICHE.test(niche);
-  const order = ['cert', 'no_https', 'raw_code', 'no_booking', 'slow', 'no_mobile'].filter((p) => p !== 'no_booking' || booking);
-  return order.filter((p) => problems.includes(p)).map((problem) => offerOf(problem, region, ordering, prices));
+  const order = ['cert', 'no_https', 'raw_code', 'no_booking', 'slow', 'no_mobile', 'dated', 'no_tel'].filter((p) => p !== 'no_booking' || booking);
+  const found = order.filter((p) => problems.includes(p));
+  // an old © year or a phone you cannot tap is too small to write about on its own: only an extra next to a real fix
+  if (found.every((p) => MINOR_FIXES.includes(p))) return [];
+  return found.map((problem) => offerOf(problem, region, ordering, prices));
 }
 
 function offerOf(problem: string, region: LetterRegion, ordering: boolean, prices: FixPrices): FixOffer {
@@ -94,6 +100,8 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
       no_mobile: 'make your current site fit phones properly',
       // honest: we do not know yet what the platform lets us change, so no «caching» or other promise we may not keep
       slow: "find what slows your site down on phones, fix what can be fixed on your platform and send you the PageSpeed numbers before and after",
+      dated: 'update the old copyright year and the outdated bits at the bottom of your site',
+      no_tel: 'make the phone number on your site tap-to-call on phones',
     },
     pl: {
       cert: 'naprawię certyfikat na obecnej stronie, żeby przeglądarka przestała ostrzegać klientów',
@@ -102,6 +110,8 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
       no_booking: ordering ? 'dodam zamówienia online do obecnej strony, żeby klienci zamawiali sami' : 'dodam zapisy online do obecnej strony, żeby klienci umawiali się sami, bez dzwonienia',
       no_mobile: 'dopasuję obecną stronę do telefonów',
       slow: 'sprawdzę, co spowalnia stronę na telefonach, poprawię to, co da się poprawić na tej platformie, i pokażę wynik PageSpeed przed i po',
+      dated: 'zaktualizuję stary rok w stopce i nieaktualne informacje na dole strony',
+      no_tel: 'sprawię, że numer telefonu na stronie da się kliknąć, żeby od razu zadzwonić',
     },
   };
   const also: Record<LetterRegion, Record<string, string>> = {
@@ -112,6 +122,8 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
       no_booking: ordering ? 'no way to order online' : 'no way to book online',
       slow: 'slow loading on phones',
       no_mobile: "the layout doesn't fit phones",
+      dated: 'an old copyright year at the bottom, so the site looks abandoned',
+      no_tel: "the phone number can't be tapped to call",
     },
     pl: {
       cert: 'ostrzeżenie przeglądarki o certyfikacie',
@@ -120,6 +132,8 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
       no_booking: ordering ? 'brak zamówień online' : 'brak zapisów online',
       slow: 'wolne ładowanie na telefonach',
       no_mobile: 'układ nie mieści się na telefonie',
+      dated: 'stary rok w stopce, strona wygląda na porzuconą',
+      no_tel: 'numeru telefonu nie da się kliknąć',
     },
   };
   return { problem, price: priceText(region, prices[region][problem as keyof FixPrices['us']]), what: what[region][problem]!, also: also[region][problem]! };
@@ -229,10 +243,10 @@ export const PL_STYLE = [
   'Начало «Dzień dobry!», дальше «Piszę do <nazwa> — <причина>». Причина одна и конкретная: «własnej strony nie ma, tylko Instagram/Facebook/Booksy» или факт из lead_site (strona nie działa na telefonie, brak certyfikatu HTTPS, brak zapisów online). Оценку в Google называй ТОЛЬКО если она есть в заметках лида, иначе не пиши.',
   'ЕСЛИ lead_site вернул offer (своя strona есть, проблема из прайса): НЕ предлагаем новую stronę zamiast ich strony. Пишем «Mogę <offer.what> — <offer.price>, zwykle w 1–2 dni.» и одну короткую строку «Robię też całe nowe strony, gdyby kiedyś była potrzeba.» Цена только offer.price, без демо и без «Strony od…». Дальше подпись. ИНАЧЕ (своей strony нет) — как ниже, с демо и ценой стron.',
   'Потом одна-две фразы: что делаю для их ниши (strony z mechaniką dla studia: wybór wzoru, zapis na termin) и ссылка на подходящее демо (дай одну, из строки «демо для ниши» в данных лида). Демо — это пример механики, не готовая работа для них.',
-  'Цена одной строкой, как в отправленных: «Strony od 1 500 zł, z zapisami od 3 500 zł.» Предложение: «Jeśli to coś dla Was, chętnie pokażę, jak mogłaby wyglądać Wasza.» Подпись: «Pozdrawiam, Lulu · madetobetouched».',
+  'Цена одной строкой, цены как в портфолио (madetobetouched, PL): «Landing od 700 zł, strona od 1 200 zł.» Предложение: «Jeśli to coś dla Was, chętnie pokażę, jak mogłaby wyglądać Wasza.» Подпись: «Pozdrawiam, Lulu · madetobetouched».',
   'Форма «Wy/Wasza», живой разговорный польский без канцелярита, 4–6 коротких строк. Глаголы от первого лица БЕЗ рода: «Robię», «Buduję», «Powstało», «Piszę», «Widzę»; НИКОГДА «zrobiłem/zrobiłam», «zbudowałem», «napisałem» (отправитель не называет пол).',
   'НЕ добавлять: подвал CAN-SPAM, блок отписки, адрес, юридические приписки, английский. Каждому лиду свои слова (смысл один), без выдуманных фактов.',
-  'ПРИМЕР (отправленный): Dzień dobry! Piszę do Nettle tattoo shop — 4,9 w Google, a własnej strony nie ma, tylko Instagram. Buduję strony dla studiów tatuażu z mechaniką: klient przypina wzory, zaznacza miejsce na mapie ciała, widzi wycenę i wolne terminy. Powstało pokazowe studio KRESKA, wystarczą dwie minuty: https://kreska-tatuaz.pages.dev. Strony od 1 500 zł, z zapisami od 3 500 zł. Jeśli to coś dla Was, chętnie pokażę, jak mogłaby wyglądać Wasza. Pozdrawiam, Lulu · madetobetouched',
+  'ПРИМЕР (отправленный): Dzień dobry! Piszę do Nettle tattoo shop — 4,9 w Google, a własnej strony nie ma, tylko Instagram. Buduję strony dla studiów tatuażu z mechaniką: klient przypina wzory, zaznacza miejsce na mapie ciała, widzi wycenę i wolne terminy. Powstało pokazowe studio KRESKA, wystarczą dwie minuty: https://kreska-tatuaz.pages.dev. Landing od 700 zł, strona od 1 200 zł. Jeśli to coś dla Was, chętnie pokażę, jak mogłaby wyglądać Wasza. Pozdrawiam, Lulu · madetobetouched',
 ].join('\n');
 
 /** The demo that shows the mechanic for a Polish niche (only these exist). */

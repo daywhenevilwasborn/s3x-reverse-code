@@ -8,14 +8,20 @@ export async function openExternalSafely(url: string): Promise<void> {
   await shell.openExternal(url);
 }
 
+/** The camera is closed unless the owner switched it on in Settings (app.camera); the microphone is always allowed for the app's own page. */
+let cameraAllowed = false;
+export function setCameraAllowed(on: boolean): void {
+  cameraAllowed = on;
+}
+
 /**
  * App-wide hardening: no permissions, no new windows, no navigation away from the app,
  * no <webview>. External links are routed to the default browser.
  */
 export function hardenApp(isAppUrl: (url: string) => boolean, log: Logger): void {
-  // only the microphone (audio, no camera) and only for the app's own page: push-to-talk with Лливель
+  // the microphone, and the camera only while Settings allow it; only for the app's own page
   const micOnly = (permission: string, url: string | undefined, types: readonly string[] | undefined): boolean =>
-    permission === 'media' && !!url && isAppUrl(url) && (types ?? []).length > 0 && (types ?? []).every((t) => t === 'audio');
+    permission === 'media' && !!url && isAppUrl(url) && (types ?? []).length > 0 && (types ?? []).every((t) => t === 'audio' || (t === 'video' && cameraAllowed));
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
     const types = (details as { mediaTypes?: string[] }).mediaTypes;
     if (micOnly(permission, (details as { requestingUrl?: string }).requestingUrl, types)) return callback(true);
@@ -24,7 +30,7 @@ export function hardenApp(isAppUrl: (url: string) => boolean, log: Logger): void
   });
   session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin, details) => {
     const mediaType = (details as { mediaType?: string }).mediaType;
-    return permission === 'media' && isAppUrl(requestingOrigin) && (mediaType === 'audio' || mediaType === 'unknown');
+    return permission === 'media' && isAppUrl(requestingOrigin) && (mediaType === 'audio' || mediaType === 'unknown' || (mediaType === 'video' && cameraAllowed));
   });
 
   app.on('web-contents-created', (_event, contents: WebContents) => {

@@ -6,7 +6,7 @@ import https from 'node:https';
  * letter that says so. Only things that can be shown are reported: a broken certificate, a site that does not load, Flash,
  * no phone layout, an old copyright year, no way to book or order.
  */
-export type SiteProblem = 'cert' | 'no_https' | 'unreachable' | 'parked' | 'flash' | 'no_mobile' | 'legacy' | 'dated' | 'no_booking' | 'raw_code' | 'slow' | 'chain' | 'closed' | 'blocked';
+export type SiteProblem = 'cert' | 'no_https' | 'unreachable' | 'parked' | 'flash' | 'no_mobile' | 'legacy' | 'dated' | 'no_booking' | 'raw_code' | 'slow' | 'chain' | 'closed' | 'blocked' | 'no_tel';
 
 export interface SiteReport {
   url: string;
@@ -249,6 +249,8 @@ export function analyzeHtml(html: string, nowYear: number, site?: string): { pro
   if (!problems.includes('parked') && visible.length < 1500 && /launching soon|coming soon|under construction|site is being built|website is on its way/i.test(visible)) problems.push('parked');
   // code a visitor can see as text: a broken comment or template tag at the top of the page
   if (/(?:^|\s)!--\s|<!--|(?:^|\s)-->|\{\{\s*[\w.]+\s*\}\}|<\?php|\[\/?(?:vc_|et_pb_)/i.test(visible.slice(0, 4000))) problems.push('raw_code');
+  // a phone number a visitor sees but cannot tap to call (no tel: link anywhere on the page)
+  if (!/href=["']\s*tel:/i.test(text) && /(?:\(\d{3}\)\s?|\b\d{3}[-.\s])\d{3}[-.\s]\d{4}\b|\+48[\s-]?\d{3}[\s-]?\d{3}[\s-]?\d{3}\b/.test(visible)) problems.push('no_tel');
   if (/temporarily closed|permanently closed|closed permanently|we are (?:now )?closed for good|went underground|has closed its doors|zamknięte na stałe|lokal zamknięty/i.test(visible)) problems.push('closed');
   // a site that sells its own franchise is a chain: a letter to one studio goes to a head office's template site (Mila Stretch, 05.11)
   if (/href=["'][^"']*\/(?:[\w-]*-)?franchis\w*\/?["'#?]|>\s*(?:own a franchise|franchise opportunit\w*|franchising|become a franchisee)\s*</i.test(html)) problems.push('chain');

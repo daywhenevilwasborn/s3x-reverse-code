@@ -27,6 +27,7 @@ import { resolveAppPaths } from './paths';
 import { ElectronPlatform, LINK_FLAG } from './platform';
 import { Scheduler } from './scheduler';
 import { hardenApp } from './security';
+import { lookAtScreen, saveFrame } from './look';
 import { createTray, type TrayHandle } from './tray';
 import { createMainWindow, isAppUrl, RENDERER_DEV_URL } from './window';
 import { PresenceOverlay } from './overlay';
@@ -162,6 +163,8 @@ async function start(): Promise<void> {
     showMain: () => showWindow(),
     // file:// pages have an opaque origin, so a BroadcastChannel does not reach the other window: the main process passes it on
     relay: (msg) => send({ type: 'presence:msg', msg }),
+    look: () => lookAtScreen(join(paths.dataDir, 'looks')),
+    frame: (dataUrl) => saveFrame(join(paths.dataDir, 'looks'), dataUrl),
   };
   const browser = new BrowserPanel(() => mainWindow, send, log);
   platform.browser = {
@@ -252,6 +255,7 @@ async function start(): Promise<void> {
     releaseWatch.start();
   }
 
+  platform.setCamera(ctx.settings.section('app').camera);
   const hidden = process.argv.includes('--hidden') || ctx.settings.section('app').startHidden;
   mainWindow = openWindow(!hidden);
   tray = createTray({

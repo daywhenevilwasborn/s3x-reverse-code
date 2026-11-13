@@ -5,6 +5,30 @@ import { useLlivel } from '../store/llivel';
 import { post } from '../lib/channel';
 import { PresenceControls } from './PresenceControls';
 
+/** Segments of the microphone meter and the quietest level it shows. */
+const SEGMENTS = 14;
+const FLOOR_DB = -60;
+
+/** The store keeps the loudness as min(1, rms × 6); the meter shows it in decibels like a recorder does. */
+export const levelDb = (level: number): number => Math.max(FLOOR_DB, Math.round(20 * Math.log10(Math.max(level / 6, 1e-6))));
+
+/** While she listens: a row of segments and «LVL −32 dB» (Rose's microphone strip), so it is plain the microphone hears you. */
+function MicMeter() {
+  const level = useLlivel((s) => s.level);
+  const db = levelDb(level);
+  const lit = Math.round(((db - FLOOR_DB) / -FLOOR_DB) * SEGMENTS);
+  return (
+    <span className="micmeter mono" aria-label={`уровень микрофона ${db} дБ`}>
+      <span className="micmeter__bar" aria-hidden>
+        {Array.from({ length: SEGMENTS }, (_, i) => (
+          <i key={i} className={cx(i < lit && 'on', i >= SEGMENTS - 3 && 'hot')} />
+        ))}
+      </span>
+      LVL {db} dB
+    </span>
+  );
+}
+
 /** The microphone that is always at hand: a round chrome button, a line of what she said, Ctrl+Space from any screen. */
 export function VoiceHud() {
   const mode = useLlivel((s) => s.mode);
@@ -39,6 +63,7 @@ export function VoiceHud() {
       {(showLine || problem || label) && (
         <div className={cx('voicehud__line', problem && 'voicehud__line--problem')}>
           {problem ? problem : label ? <span className="mono">{label}</span> : null}
+          {!problem && mode === 'listening' && <MicMeter />}
           {!problem && showLine && <span>{hud!.text.length > 220 ? `${hud!.text.slice(0, 219)}…` : hud!.text}</span>}
         </div>
       )}

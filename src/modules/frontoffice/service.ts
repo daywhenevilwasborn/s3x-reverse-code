@@ -5,7 +5,7 @@ import type { Db } from '@main/db/connection';
 import { resolveKey } from '../agents/keypool';
 import { assertPublicUrl, webSearch } from '../agents/web-research';
 import { FO_STATUSES, type FoActor, type FoAnswer, type FoBoard, type FoBriefState, type FoCoachTrust, type FoProspect, type FoRunResult, type FoStatus } from './contract';
-import { compactName, domainRoot, gapsOf, isDirectory, mentioned, namesIn, needScore, nicheOf, pitchOf, promptsFor, readHomepage, type SiteSignals } from './logic';
+import { brandPart, compactName, domainRoot, gapsOf, isDirectory, mentioned, namesIn, needScore, nicheOf, notLocalReason, offerOf, pitchOf, promptsFor, readHomepage, type SiteSignals } from './logic';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'secrets'>;
 
@@ -201,12 +201,13 @@ export class FrontOfficeService {
     }
     const competitors = [...tally.entries()].sort((x, y) => y[1] - x[1]).map(([n]) => n).slice(0, 6);
     const gaps = gapsOf(signals);
+    const offer = offerOf(answers.length, hits, signals);
     return {
       asked: answers.length,
       hits,
       competitors,
       need: needScore(answers.length, hits, signals),
-      pitch: pitchOf(p.name, p.city, nicheOf(p.niche)?.search ?? p.niche, competitors, hits, answers.length, gaps.en),
+      pitch: pitchOf(p.name, p.city, nicheOf(p.niche)?.search ?? p.niche, competitors, hits, answers.length, offer),
       gapsRu: gaps.ru.join('; '),
     };
   }
@@ -221,7 +222,8 @@ export class FrontOfficeService {
   }
 
   /** A homepage's HTML, redirects followed by hand so every hop stays on the public internet. */
-  private async homepage(raw: string): Promise<{ url: string; html: string }> {
+  private async homepage(raw: string): Promise<{ url: string; html: string; ms: number }> {
+    const t0 = Date.now();
     let current = await assertPublicUrl(raw, this.opts.resolve);
     for (let hop = 0; hop < 5; hop += 1) {
       const res = await this.ctx.http(current.toString(), { redirect: 'manual', headers: { 'user-agent': UA, accept: 'text/html,application/xhtml+xml' }, signal: AbortSignal.timeout(12_000) });
@@ -232,7 +234,7 @@ export class FrontOfficeService {
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const buf = await res.arrayBuffer();
-      return { url: current.toString(), html: new TextDecoder('utf-8', { fatal: false }).decode(buf.byteLength > MAX_HTML ? buf.slice(0, MAX_HTML) : buf) };
+      return { url: current.toString(), ms: Date.now() - t0, html: new TextDecoder('utf-8', { fatal: false }).decode(buf.byteLength > MAX_HTML ? buf.slice(0, MAX_HTML) : buf) };
     }
     throw new Error('too many redirects');
   }
@@ -285,7 +287,7 @@ export class FrontOfficeService {
       pages.forEach((p, k) => {
         const origin = batch[k]!;
         if (p.status === 'rejected') return;
-        const h = readHomepage(p.value.html, origin);
+        const h = readHomepage(p.value.html, origin, p.value.url, p.value.ms);
         // the friend calls: a company without a phone on its site is no use to him
         if (!h.phone) return;
         // no usable title: the name the assistant used for this domain, if it named it
@@ -301,15 +303,62 @@ export class FrontOfficeService {
         added += put.run(nicheId, city, h.name, origin, h.phone, h.email, JSON.stringify(h.signals), a.asked, a.hits, JSON.stringify(a.competitors), a.need, a.pitch, a.gapsRu, 'new', '', now, now).changes;
       });
     }
+    this.flagNotLocal();
     return { asked, recommended, found: origins.length, added, skipped, errors };
+  }
+
+  /** Hides from the caller what is probably a directory or a lead-selling site (a number from elsewhere); the owner can bring one back with «вернуть». */
+  flagNotLocal(): number {
+    const rows = this.db.prepare("SELECT id, name, phone, city, website FROM fo_prospects WHERE flag IS NULL OR flag = ''").all() as { id: number; name: string; phone: string; city: string; website: string }[];
+    const set = this.db.prepare('UPDATE fo_prospects SET flag = ?, updated_at = ? WHERE id = ?');
+    let n = 0;
+    for (const r of rows) {
+      const why = isDirectory(r.website) ? 'сайт-каталог или биржа заявок, не сама фирма' : /\?$/.test(r.name.trim()) ? 'название не прочиталось (на его месте вопрос с сайта): проверь вручную' : notLocalReason(r.name, r.phone, r.city);
+      if (why) n += set.run(why, this.now(), r.id).changes;
+    }
+    return n;
   }
 
   /** Compare every company again with the answers already kept (no new questions): after a change in the rules or the wording. */
   refresh(): { markets: number } {
     this.db.prepare("UPDATE fo_prospects SET name = trim(substr(name, 8)) WHERE name LIKE 'Home - %'").run();
+    // names kept as a whole page title («AC Repair Miami | … – AC Cousins»): only the firm's own name stays
+    const titled = this.db.prepare("SELECT id, name FROM fo_prospects WHERE name LIKE '%|%' OR name LIKE '% – %' OR name LIKE '% — %' OR name LIKE '% - %' OR name LIKE '%: %'").all() as { id: number; name: string }[];
+    const rename = this.db.prepare('UPDATE OR IGNORE fo_prospects SET name = ? WHERE id = ?');
+    for (const r of titled) {
+      const brand = brandPart(r.name);
+      if (brand && brand !== r.name) rename.run(brand.slice(0, 80), r.id);
+    }
     const markets = this.db.prepare('SELECT DISTINCT niche, city FROM fo_prospects').all() as { niche: string; city: string }[];
     for (const m of markets) this.reaudit(m.niche, m.city);
+    this.flagNotLocal();
     return { markets: markets.length };
+  }
+
+  /** Companies read before the site check existed (13.11): read their homepage again for https, phone layout, the ©
+   *  year and speed, then compare again. A few per call, in the background tick; returns how many were updated. */
+  async recheckSites(limit = 4): Promise<number> {
+    const rows = (this.db.prepare("SELECT * FROM fo_prospects WHERE signals NOT LIKE '%\"mobile\"%' ORDER BY id LIMIT ?").all(limit) as ProspectRow[]);
+    if (!rows.length) return 0;
+    const upd = this.db.prepare('UPDATE fo_prospects SET signals = ?, updated_at = ? WHERE id = ?');
+    const markets = new Set<string>();
+    for (const r of rows) {
+      const old = parse<SiteSignals>(r.signals, { h24: false, booking: false, chat: false, answering: false, schema: false, faq: false });
+      let next: SiteSignals;
+      try {
+        const page = await this.homepage(r.website);
+        next = { ...readHomepage(page.html, r.website, page.url, page.ms).signals };
+      } catch {
+        next = { ...old, mobile: true, https: r.website.startsWith('https:') }; // unreachable now: keep what we knew, do not retry forever
+      }
+      upd.run(JSON.stringify(next), this.now(), r.id);
+      markets.add(`${r.niche} ${r.city}`);
+    }
+    for (const m of markets) {
+      const [niche, city] = m.split(' ') as [string, string];
+      this.reaudit(niche, city);
+    }
+    return rows.length;
   }
 
   /** A market whose companies were found while the assistant was busy: asked again in the background, one at a time. */
@@ -327,6 +376,7 @@ export class FrontOfficeService {
       phone: r.phone,
       email: r.email,
       signals: parse<SiteSignals>(r.signals, { h24: false, booking: false, chat: false, answering: false, schema: false, faq: false }),
+      offer: offerOf(r.ai_asked, r.ai_mentioned, parse<SiteSignals>(r.signals, { h24: false, booking: false, chat: false, answering: false, schema: false, faq: false })),
       aiAsked: r.ai_asked,
       aiMentioned: r.ai_mentioned,
       competitors: parse<string[]>(r.competitors, []),

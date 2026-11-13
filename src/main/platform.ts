@@ -6,7 +6,7 @@ import { app, BrowserWindow, clipboard, dialog, shell, type OpenDialogOptions, t
 import type { Platform } from './core/context';
 import type { Logger } from './core/logger';
 import { renderPage } from './page-render';
-import { openExternalSafely } from './security';
+import { openExternalSafely, setCameraAllowed } from './security';
 
 /** Presence of this file in the data folder opens the debugging port at the next start. */
 export const LINK_FLAG = 'llivel-link';
@@ -112,6 +112,11 @@ export class ElectronPlatform implements Platform {
     app.setLoginItemSettings({ openAtLogin: enabled, path: exe, args: ['--hidden'] });
     this.log.info(`autostart ${enabled ? 'enabled' : 'disabled'}`);
     return { applied: true };
+  }
+
+  setCamera(enabled: boolean): void {
+    setCameraAllowed(enabled);
+    this.log.info(`camera ${enabled ? 'allowed' : 'closed'}`);
   }
 
   setLink(enabled: boolean): void {

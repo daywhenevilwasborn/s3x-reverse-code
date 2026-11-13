@@ -172,7 +172,7 @@ export function mentioned(company: { name: string; website: string }, names: str
 
 /** Directories, social networks, big media and national chains: not a local company to call. */
 const NOT_A_COMPANY =
-  /(^|\.)(yelp|angi|angieslist|homeadvisor|thumbtack|bbb|facebook|instagram|nextdoor|yellowpages|mapquest|porch|houzz|expertise|threebestrated|google|apple|bing|reddit|linkedin|indeed|glassdoor|chamberofcommerce|manta|bizapedia|buildzoom|networx|fixr|homeguide|todayshomeowner|forbes|wikipedia|youtube|tripadvisor|x|twitter|tiktok|nerdwallet|lowes|homedepot|sears|stanleysteemer|chemdry|rotorooter|mrrooter|servpro|servicemaster|servicemasterclean|terminix|orkin|trulynolen|onehourheating|mrelectric|ars|mollymaid|merrymaids|twomenandatruck|uhaul|aaa|consumeraffairs|quora|craigslist|birdeye|superpages|citysearch|local|hotfrog|dexknows|zillow|realtor|bestprosintown|bestpickreports|upcity|clutch|trustpilot|groupon|amazon|walmart|costco|usnews|cnet|bobvila|thespruce|familyhandyman|healthline|wikihow|medium|pinterest|patch|tampabay|miamiherald|orlandosentinel|ksl|nytimes|wsj|gov|edu)\.[a-z.]+$/i;
+  /(^|\.)(homeyou|findtrustedhelp|servicescout|poolservicescout|serviceagent|yelp|angi|angieslist|homeadvisor|thumbtack|bbb|facebook|instagram|nextdoor|yellowpages|mapquest|porch|houzz|expertise|threebestrated|google|apple|bing|reddit|linkedin|indeed|glassdoor|chamberofcommerce|manta|bizapedia|buildzoom|networx|fixr|homeguide|todayshomeowner|forbes|wikipedia|youtube|tripadvisor|x|twitter|tiktok|nerdwallet|lowes|homedepot|sears|stanleysteemer|chemdry|rotorooter|mrrooter|servpro|servicemaster|servicemasterclean|terminix|orkin|trulynolen|onehourheating|mrelectric|ars|mollymaid|merrymaids|twomenandatruck|uhaul|aaa|consumeraffairs|quora|craigslist|birdeye|superpages|citysearch|local|hotfrog|dexknows|zillow|realtor|bestprosintown|bestpickreports|upcity|clutch|trustpilot|groupon|amazon|walmart|costco|usnews|cnet|bobvila|thespruce|familyhandyman|healthline|wikihow|medium|pinterest|patch|tampabay|miamiherald|orlandosentinel|ksl|nytimes|wsj|gov|edu)\.[a-z.]+$/i;
 
 export function isDirectory(url: string): boolean {
   try {
@@ -195,6 +195,69 @@ export interface SiteSignals {
   /** structured data for a local business (what search engines and assistants read) */
   schema: boolean;
   faq: boolean;
+  // the site's own health (absent on companies read before 13.11: unknown, not a gap)
+  /** served over https (browsers mark plain http "Not secure") */
+  https?: boolean;
+  /** built for phones (a viewport tag) */
+  mobile?: boolean;
+  /** the latest year in the © line, 0 when there is none */
+  year?: number;
+  /** how long the homepage took to arrive, ms */
+  ms?: number;
+  /** almost no text on the page (a placeholder or an image-only site) */
+  thin?: boolean;
+}
+
+/** What the friend can sell; the call opens with the one the company needs most. Prices: FRIEND_KIT_EN.md. */
+export type FoOfferId = 'frontdesk' | 'visibility' | 'website';
+export const FO_OFFERS: Record<FoOfferId, { en: string; ru: string; price: string }> = {
+  frontdesk: { en: 'AI Front Desk', ru: 'ИИ-ресепшн', price: '$497 setup + $297/mo' },
+  visibility: { en: 'AI Visibility', ru: 'видимость в ИИ', price: '$397 setup + $247/mo' },
+  website: { en: 'Website fix / rebuild', ru: 'починить / переделать сайт', price: 'fix from $39 · new site from $400' },
+};
+export interface FoOffer {
+  main: FoOfferId;
+  backup: FoOfferId;
+  /** why this offer, in the caller's words (English) and for the owner (Russian) */
+  whyEn: string;
+  whyRu: string;
+}
+
+const THIS_YEAR = new Date().getFullYear();
+
+/** The site's own problems, worst first, with how much each weighs for a website offer. */
+function siteIssues(s: SiteSignals): { en: string; ru: string; w: number }[] {
+  const out: { en: string; ru: string; w: number }[] = [];
+  if (s.mobile === false) out.push({ en: "the site isn't built for phones", ru: 'сайт не сделан под телефон', w: 4 });
+  if (s.https === false) out.push({ en: 'browsers mark the site "Not secure" (no https)', ru: 'браузер пишет «Не защищено» (нет https)', w: 3 });
+  if (s.ms !== undefined && s.ms > 4000) out.push({ en: `the site takes about ${Math.round(s.ms / 1000)} seconds to open`, ru: `сайт открывается ~${Math.round(s.ms / 1000)} с`, w: 2 });
+  if (s.year && s.year <= THIS_YEAR - 3) out.push({ en: `the site still says © ${s.year}, so it looks abandoned`, ru: `на сайте © ${s.year} — выглядит заброшенным`, w: 2 });
+  if (s.thin) out.push({ en: 'the homepage has almost no text about the services', ru: 'на главной почти нет текста об услугах', w: 1 });
+  return out;
+}
+
+/** Which offer to lead with: the biggest hole wins; the second biggest is the fallback when the owner says no. */
+export function offerOf(aiAsked: number, aiMentioned: number, s: SiteSignals): FoOffer {
+  const issues = siteIssues(s);
+  const site = issues.reduce((a, x) => a + x.w, 0);
+  const vis = (aiAsked > 0 ? (aiMentioned === 0 ? 4 : aiMentioned < aiAsked ? 2 : 0) : 0) + (s.schema ? 0 : 1);
+  const desk = s.answering ? -5 : (s.h24 ? 0 : 2) + (s.booking ? 0 : 1) + (s.chat ? 0 : 1) + 1; // +1: every service business misses calls
+  // a site that is plainly broken is the easiest pain to show; otherwise the front desk is the core product
+  const ranked = (
+    [
+      ['website', site >= 4 ? site + 1 : site - 2],
+      ['frontdesk', desk],
+      ['visibility', vis],
+    ] as [FoOfferId, number][]
+  ).sort((a, b) => b[1] - a[1]);
+  const main = ranked[0]![0];
+  const backup = ranked[1]![0];
+  const why: Record<FoOfferId, [string, string]> = {
+    website: [issues.slice(0, 2).map((x) => x.en).join('; ') || 'the site needs work', issues.slice(0, 2).map((x) => x.ru).join('; ') || 'сайт слабый'],
+    visibility: [aiAsked && aiMentioned === 0 ? 'AI assistants recommend competitors, not them' : 'they show up in AI answers only sometimes', aiAsked && aiMentioned === 0 ? 'ИИ советует конкурентов, а их нет' : 'ИИ называет их не всегда'],
+    frontdesk: [s.h24 ? 'calls during jobs still go to voicemail' : 'nothing says calls are answered after hours', s.h24 ? 'звонки во время выездов уходят на автоответчик' : 'не видно, что звонки принимают вечером и ночью'],
+  };
+  return { main, backup, whyEn: why[main][0], whyRu: why[main][1] };
 }
 
 export interface Homepage {
@@ -229,8 +292,92 @@ export function prettyDomain(url: string): string {
   }
 }
 
-/** What a homepage tells: the company's name, a phone, an e-mail and how it answers clients. */
-export function readHomepage(html: string, url: string): Homepage {
+/** Area codes of Florida, and the ones each city of the list uses: a local firm answers on a local number. */
+const FL_CODES = new Set('239 305 321 324 352 386 407 448 561 645 656 689 727 728 754 772 786 813 850 863 904 941 954'.split(' '));
+const TOLL_FREE = new Set('800 833 844 855 866 877 888'.split(' '));
+const CITY_CODES: Record<string, string[]> = {
+  Miami: ['305', '786', '645'],
+  Tampa: ['813', '656'],
+  Orlando: ['407', '689', '321'],
+  Jacksonville: ['904', '324'],
+  'St. Petersburg': ['727', '813', '656'],
+  'Fort Lauderdale': ['954', '754'],
+  'West Palm Beach': ['561', '728'],
+  'Boca Raton': ['561', '728'],
+  Clearwater: ['727'],
+  Sarasota: ['941'],
+  'Fort Myers': ['239'],
+  'Cape Coral': ['239'],
+  Naples: ['239'],
+  Lakeland: ['863'],
+  Kissimmee: ['407', '689', '321'],
+  'Daytona Beach': ['386'],
+  'Port St. Lucie': ['772'],
+  Gainesville: ['352'],
+  Tallahassee: ['850', '448'],
+  Pensacola: ['850', '448'],
+};
+
+/** Where a US phone number is from, for a company that says it works in `city`: its own city, elsewhere in Florida, toll-free, or another state. */
+export function phoneRegion(phone: string, city: string): 'city' | 'florida' | 'tollfree' | 'far' | 'unknown' {
+  const digits = phone.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  if (digits.length !== 10) return 'unknown';
+  const code = digits.slice(0, 3);
+  if (TOLL_FREE.has(code)) return 'tollfree';
+  if ((CITY_CODES[city] ?? []).includes(code)) return 'city';
+  return FL_CODES.has(code) ? 'florida' : 'far';
+}
+
+/** Words a lead-selling site is named with: the trade, the place and a promise, and nothing of its own. */
+const GENERIC_WORDS = new Set(
+  'the and of in near me best top local pro pros expert experts scout finder quotes quote directory guide hub connect match network emergency affordable cheap trusted home fl florida service services company companies contractor contractors repair repairs cleaning cleaners cleaner clean pool pools spa plumber plumbers plumbing roofing roofer roofers roof pest control exterminator exterminators electrician electricians electric electrical garage door doors carpet hvac ac air conditioning heating cooling locksmith locksmiths moving movers mover water damage restoration 24 7 247'.split(
+    ' ',
+  ),
+);
+
+/** A name made only of the trade and the city («Pool Cleaning in Fort Lauderdale», «Pool Service Scout»): how lead-selling sites call themselves. */
+export function genericName(name: string, city: string): boolean {
+  const cityWords = new Set(city.toLowerCase().replace(/\./g, '').split(/\s+/));
+  const words = name
+    .toLowerCase()
+    .replace(/[.,'’|&/()!-]+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  return words.length >= 2 && words.every((w) => GENERIC_WORDS.has(w) || cityWords.has(w) || w === 'st' || w === 'ft');
+}
+
+/**
+ * Why a found «company» is probably not a local firm the friend should call: a number from another state, or a
+ * trade-and-city name with a number that is not the city's own. Empty = looks like a real local company.
+ * 14.11: «Pool Service Scout» came with a New York number, «Pool Cleaning in Fort Lauderdale» with an Orlando one.
+ */
+export function notLocalReason(name: string, phone: string, city: string): string {
+  const region = phoneRegion(phone, city);
+  const code = phone.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').slice(0, 3);
+  if (region === 'far') return `номер не из Флориды (код ${code}): похоже на каталог или колл-центр`;
+  if (genericName(name, city) && region !== 'city') return `название из одних общих слов и номер не этого города (код ${code}): похоже на сайт-посредник`;
+  return '';
+}
+
+/** «Pool Service Company | Paxton Pool & Spa» → «Paxton Pool & Spa»: of the parts around a bar or a dash, the one that is not just the trade. */
+export function brandPart(text: string): string {
+  // «Orlando Plumber: Top Rated 24/7 Orlando Plumbing by Ellery Plumbing»: the firm signs itself at the end
+  const by = /\bby ([A-Z][\w'’&. ]{2,40})$/.exec(text.trim());
+  if (by && /[|:–—-]/.test(text)) return by[1]!.trim();
+  const parts = text
+    .split(/\s[|–—-]\s|\s\|\s?|\||:\s/)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 3 && !/^(home|home page|welcome)$/i.test(p));
+  if (parts.length < 2) return text.trim();
+  // a part that names the trade, a promise or the place describes the firm; the part left over is its name
+  const place = new RegExp(`\\b(${FO_CITIES.map((c) => c.replace(/\./g, '\\.?')).join('|')}|tampa bay|central florida|south florida|florida|fl|nationwide)\\b`, 'i');
+  const describes = (p: string): boolean => /(cleaning|repair|service|services|company|contractor|installation|near me|emergency|24\/7|same-day|expert\b|leader|in [A-Z])/i.test(p) || place.test(p);
+  return parts.find((p) => !describes(p)) ?? parts[0]!;
+}
+
+/** What a homepage tells: the company's name, a phone, an e-mail, how it answers clients and how healthy the site is.
+ *  `finalUrl` is where the redirects ended (http or https), `ms` how long the page took. */
+export function readHomepage(html: string, url: string, finalUrl = url, ms?: number): Homepage {
   const og = /<meta[^>]+property=["']og:site_name["'][^>]*content=(["'])(.{2,80}?)\1/i.exec(html)?.[2] ?? /<meta[^>]+content=(["'])(.{2,80}?)\1[^>]*property=["']og:site_name["']/i.exec(html)?.[2];
   const ld = [...html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => /"name"\s*:\s*"([^"]{2,80})"/.exec(m[1]!)?.[1]).find(Boolean);
   const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '';
@@ -241,9 +388,9 @@ export function readHomepage(html: string, url: string): Homepage {
   // the title often reads "Carpet Cleaning Tampa | Brand Name": the part that is not just the service and city wins
   const parts = fromTitle.filter((p) => !/^(home|home page|welcome)$/i.test(p));
   const brandish = parts.find((p) => !/(cleaning|repair|service|services|company|contractor|near me|in [A-Z])/i.test(p)) ?? parts[0] ?? '';
-  const junk = (x: string | undefined): boolean => !x || x.length < 2 || /slider|untitled|coming soon|just another|wordpress|^home( page)?$|^index|^page\b|404|not found/i.test(x);
+  const junk = (x: string | undefined): boolean => !x || x.length < 2 || /slider|untitled|coming soon|just another|wordpress|^home( page)?$|^index|^page\b|404|not found/i.test(x) || /\?$/.test(x.trim()) || x.trim().split(/\s+/).length > 9;
   const picked = [ld, og, brandish]
-    .map((x) => (x ? decodeEntities(x).replace(/’/g, "'").replace(/^(home|welcome)\s*[-–—|:]\s*/i, '').replace(/\s*[-–—|:]\s*(home|welcome)$/i, '').trim() : x))
+    .map((x) => (x ? brandPart(decodeEntities(x)).replace(/’/g, "'").replace(/^(home|welcome)\s*[-–—|:]\s*/i, '').replace(/\s*[-–—|:]\s*(home|welcome)$/i, '').trim() : x))
     .find((x) => !junk(x));
   const name = picked ?? prettyDomain(url);
   const tel = /href=["']tel:([+\d().\s-]{7,20})["']/i.exec(html)?.[1] ?? /\(?\b(\d{3})\)?[\s.-]?(\d{3})[\s.-](\d{4})\b/.exec(html.replace(/<[^>]+>/g, ' '))?.[0] ?? '';
@@ -262,6 +409,11 @@ export function readHomepage(html: string, url: string): Homepage {
       answering: /smith\.ai|ruby\.com|goodcall|myaifrontdesk|rosie\.ai|dialzara|answerconnect|patlive/i.test(html),
       schema: /"@type"\s*:\s*"(LocalBusiness|HomeAndConstructionBusiness|Plumber|HVACBusiness|Electrician|RoofingContractor|Locksmith|HousePainter|GeneralContractor|ProfessionalService|MovingCompany|PestControl|CleaningService)"/i.test(html),
       faq: /frequently asked|\bfaq\b/i.test(text),
+      https: finalUrl.startsWith('https:'),
+      mobile: /<meta[^>]+name=["']viewport["']/i.test(html),
+      year: Math.max(0, ...[...text.matchAll(/(?:©|&copy;|copyright)\s*(?:\d{4}\s*[-–]\s*)?((?:19|20)\d{2})/gi)].map((m) => Number(m[1])).filter((y) => y <= THIS_YEAR)),
+      ...(ms !== undefined ? { ms } : {}),
+      thin: text.replace(/\s+/g, ' ').trim().length < 600,
     },
   };
 }
@@ -276,6 +428,7 @@ export function needScore(aiAsked: number, aiMentioned: number, s: SiteSignals):
   if (!s.schema) n += 1;
   if (!s.faq) n += 1;
   if (s.answering) n -= 4;
+  n += Math.min(3, Math.floor(siteIssues(s).reduce((a, x) => a + x.w, 0) / 2)); // a broken site is something to sell too
   return Math.max(0, Math.min(10, n));
 }
 
@@ -303,21 +456,30 @@ export function gapsOf(s: SiteSignals): { en: string[]; ru: string[] } {
     en.push('they already use an answering service');
     ru.push('уже есть служба ответа на звонки');
   }
+  for (const x of siteIssues(s)) {
+    en.push(x.en);
+    ru.push(x.ru);
+  }
   return { en, ru };
 }
 
-/** The opening the caller says, built from what the assistant answered and what the site lacks. */
-export function pitchOf(company: string, city: string, service: string, competitors: string[], mentionedCount: number, asked: number, gapsEn: string[]): string {
+/** The opening the caller says, built for the offer the company needs most (see offerOf). */
+export function pitchOf(company: string, city: string, service: string, competitors: string[], mentionedCount: number, asked: number, offer: FoOffer): string {
   const rivals = competitors.slice(0, 3);
   const list = rivals.length > 1 ? `${rivals.slice(0, -1).join(', ')} and ${rivals[rivals.length - 1]}` : (rivals[0] ?? 'other companies');
-  const ai =
+  const article = /^([aeiou]|AC\b|HVAC\b)/i.test(service) ? 'an' : 'a';
+  const aiLine =
     asked === 0
       ? ''
       : mentionedCount === 0
-        ? `I asked an AI assistant, the kind people now use instead of Google, for ${/^([aeiou]|AC\b|HVAC\b)/i.test(service) ? 'an' : 'a'} ${service} company in ${city}. It named ${list}. ${company} didn't come up.`
+        ? `I asked an AI assistant, the kind people now use instead of Google, for ${article} ${service} company in ${city}. It named ${list}. ${company} didn't come up.`
         : `${company} came up in ${mentionedCount} of ${asked} AI answers we checked for ${service} in ${city}, so there's room to show up every time.`;
-  const gaps = gapsEn.length ? ` Also, ${gapsEn.slice(0, 2).join(' and ')}.` : '';
-  return `${ai}${gaps} We set up an AI front desk that picks up every call 24/7 and books the job, and we get you recommended by AI assistants. Can I send you a two-minute demo?`.trim();
+  if (offer.main === 'website')
+    return `I pulled up ${company}'s website on my phone, and ${offer.whyEn}. Most people looking for ${service} in ${city} search on their phone, so some leave before they ever call. We fix or rebuild sites for local service companies in about a week. Can I text you a quick example of what yours could look like?`;
+  if (offer.main === 'visibility')
+    return `${aiLine || `People in ${city} now ask AI assistants who to call for ${service}.`} We get local companies recommended by those assistants, and we send a monthly report of where you show up and where competitors do. Can I text you what the assistant said about your area?`;
+  const hook = aiLine ? `${aiLine} ` : '';
+  return `${hook}Quick question: who picks up when someone calls ${company} after 6 pm or while your crew is on a job? We set up an AI receptionist that answers every call 24/7, books the job and texts you the details. I made a two-minute demo with your company's name in it. Can I text you the link?`;
 }
 
 const NL = String.fromCharCode(10);
@@ -329,7 +491,7 @@ export function demoUrl(p: { name: string; city: string; niche: string }): strin
 }
 
 /** The list the friend takes to the phone: who, the number, the site and the opening line. */
-export function callSheet(rows: { name: string; niche: string; city: string; phone: string; website: string; aiMentioned: number; aiAsked: number; competitors: string[]; pitch: string }[]): string {
+export function callSheet(rows: { name: string; niche: string; city: string; phone: string; website: string; aiMentioned: number; aiAsked: number; competitors: string[]; pitch: string; offer?: FoOffer }[]): string {
   return rows
     .map((p, i) => {
       const niche = nicheOf(p.niche)?.search ?? p.niche;
@@ -337,6 +499,7 @@ export function callSheet(rows: { name: string; niche: string; city: string; pho
       return [
         `${i + 1}. ${p.name} — ${niche}, ${p.city}, FL`,
         `   Phone: ${p.phone}   Site: ${p.website}`,
+        ...(p.offer ? [`   Offer: ${FO_OFFERS[p.offer.main].en} (${p.offer.whyEn}); if no: ${FO_OFFERS[p.offer.backup].en}`] : []),
         `   AI check: mentioned in ${p.aiMentioned} of ${p.aiAsked} answers${rivals ? `; AI recommends instead: ${rivals}` : ''}`,
         `   Opening: ${p.pitch}`,
         `   Their demo: ${demoUrl(p)}`,

@@ -13,7 +13,8 @@ import type { ScreenProps } from '@renderer/module-types';
 import { agentsContract, type AgentInfo } from '@modules/agents/contract';
 import { CallerDesk } from './caller';
 import { FO_STATUSES, frontofficeContract, type FoProspect, type FoStatus } from './contract';
-import { callSheet, demoUrl, FO_CITIES, FO_NICHES, nicheOf } from './logic';
+import { callSheet, demoUrl, FO_CITIES, FO_NICHES, FO_OFFERS, nicheOf } from './logic';
+import { callerPage } from './desk-page';
 import './frontoffice.css';
 
 const fo = api(frontofficeContract);
@@ -119,6 +120,9 @@ function ProspectRow({ p, onChange }: { p: FoProspect; onChange: () => void }) {
               </div>
             )}
             {p.leadId && <div className="dim fo__sub">есть в общих лидах (#{p.leadId}): статусы связаны</div>}
+            <div>
+              Предлагать: <b>{FO_OFFERS[p.offer.main].ru}</b> — {p.offer.whyRu}; запасное: {FO_OFFERS[p.offer.backup].ru}
+            </div>
             {p.gapsRu && <div>Чего не хватает: {p.gapsRu}</div>}
             {p.competitors.length > 0 && <div>ИИ советует вместо них: {p.competitors.join(', ')}</div>}
             <div className="fo__pitch">{p.pitch}</div>
@@ -169,10 +173,23 @@ function AuditTab({ q }: { q: ReturnType<typeof useBoard> }) {
   const rows = all.filter((p) => (filter === 'all' ? true : filter === 'here' ? p.niche === niche && p.city === city : p.status === filter));
   const market = b?.markets.find((m) => m.niche === niche && m.city === city);
   const copy = async () => {
-    const list = rows.filter((p) => p.status === 'new' || p.status === 'call' || p.status === 'callback');
+    const list = rows.filter((p) => !p.flag && (p.status === 'new' || p.status === 'call' || p.status === 'callback'));
     if (!list.length) return notify('в списке нет компаний для звонка', 'warn');
     await navigator.clipboard.writeText(callSheet(list));
     notify(`скопировано для друга: ${list.length}`);
+  };
+  /** One HTML file for the friend who has no REVERSE: tap-to-call cards, the script, marks and notes kept in his browser. */
+  const savePage = () => {
+    const list = rows.filter((p) => !p.flag && p.phone && ['new', 'call', 'callback', 'interested', 'demo'].includes(p.status));
+    if (!list.length) return notify('в списке нет компаний для звонка', 'warn');
+    list.sort((a, b) => a.city.localeCompare(b.city) || a.niche.localeCompare(b.niche) || b.need - a.need);
+    const url = URL.createObjectURL(new Blob([callerPage(list, new Date())], { type: 'text/html' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `call-desk-${new Date().toISOString().slice(0, 10)}.html`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    notify(`страница для друга: ${list.length} компаний, файл в «Загрузках»`);
   };
 
   return (
@@ -194,6 +211,9 @@ function AuditTab({ q }: { q: ReturnType<typeof useBoard> }) {
           </Button>
           <Button variant="ghost" onClick={() => void copy()}>
             Скопировать для друга
+          </Button>
+          <Button variant="ghost" onClick={savePage} title="Один файл: карточки с номерами, по которым можно нажать, сценарий и отметки. Перешли другу, он откроет на телефоне или компьютере">
+            Страница для друга
           </Button>
         </div>
         {busy === 'run' && <div className="dim fo__sub">Идёт круг: 3 вопроса ассистенту, 3 поиска, чтение сайтов — около минуты.</div>}

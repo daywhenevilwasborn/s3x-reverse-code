@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { numberOf, paginate, parseReport, worthPresenting, youtubeId } from './report';
+import { hollowReport, numberOf, paginate, parseReport, worthPresenting, youtubeId } from './report';
 import { easeForm, FORMS, formOf, placeOf } from './presence';
 
 describe('report blocks', () => {
@@ -167,5 +167,13 @@ describe('questions heard', () => {
     expect(isQuestion('what is the difference between h1 and h6')).toBe(true);
     expect(isQuestion('ну давай, пошли дальше')).toBe(false);
     expect(isQuestion('ок')).toBe(false);
+  });
+});
+
+describe('hollow reports (2026-11-14)', () => {
+  it('knows a report that only says the data is missing', () => {
+    expect(hollowReport('## Рынок: куда входить\n\n**Недостающие данные** Для формирования ежедневного отчёта мне нужны актуальные измерения из инструмента market board.')).toBe(true);
+    expect(hollowReport('Не удалось получить данные рынка: инструмент вернул ошибку.')).toBe(true);
+    expect(hollowReport('## Рынок: куда входить\n\nЛучшая ниша недели: budget planner, 4504 продаж в год. Данных достаточно.')).toBe(false);
   });
 });

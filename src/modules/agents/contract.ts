@@ -318,6 +318,10 @@ export const agentsContract = defineContract('agents', {
   presenceMouse: mutation(z.object({ through: z.boolean() })).returns<null>(),
   presenceShowMain: mutation(NoInput).returns<null>(),
   presenceRelay: mutation(z.object({ msg: z.record(z.string(), z.unknown()) })).returns<null>(),
+  /** «Посмотри на экран»: saves a picture of the screen (only on request) and returns where it lies, for the session to open. */
+  presenceLook: mutation(NoInput).returns<{ path: string; width: number; height: number }>(),
+  /** «Посмотри на меня»: saves one camera frame taken by the app's page (only with Settings → camera on, only on request). */
+  presenceFrame: mutation(z.object({ dataUrl: z.string().max(6_000_000) })).returns<{ path: string }>(),
   /** The browser inside REVERSE: open a page, place it over the panel, go back/forward/reload/close. */
   browserOpen: mutation(z.object({ url: z.string().trim().min(1).max(2000) })).returns<BrowserPanelState>(),
   browserBounds: mutation(z.object({ rect: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).nullable() })).returns<null>(),

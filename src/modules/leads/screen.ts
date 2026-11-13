@@ -27,6 +27,7 @@ const WEIGHT: Record<SiteProblem, number> = {
   slow: 4,
   chain: 0,
   dated: 2,
+  no_tel: 1,
   no_booking: 1,
   raw_code: 4,
   closed: 0,

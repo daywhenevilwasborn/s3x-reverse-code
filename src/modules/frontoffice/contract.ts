@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { defineContract, mutation, NoInput, query } from '@shared/ipc';
 import { zId } from '@shared/schemas';
-import type { SiteSignals } from './logic';
+import type { FoOffer, SiteSignals } from './logic';
 
 export const FO_STATUSES = ['new', 'call', 'callback', 'interested', 'demo', 'won', 'no'] as const;
 export type FoStatus = (typeof FO_STATUSES)[number];
@@ -26,6 +26,8 @@ export interface FoProspect {
   phone: string;
   email: string;
   signals: SiteSignals;
+  /** what to sell first and what to fall back to (from the gaps) */
+  offer: FoOffer;
   aiAsked: number;
   aiMentioned: number;
   competitors: string[];

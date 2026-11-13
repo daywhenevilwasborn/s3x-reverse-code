@@ -21,7 +21,16 @@ export default defineModule({
     if (busy || now.getTime() - lastTry < 4 * 60_000) return;
     const svc = frontofficeService(ctx);
     const m = svc.pendingMarket();
-    if (!m || !svc.hasEngine()) return;
+    if (!m || !svc.hasEngine()) {
+      // nothing to ask: read again the sites of companies found before the site check existed (a few at a time)
+      lastTry = now.getTime();
+      busy = true;
+      void svc
+        .recheckSites(4)
+        .catch(() => 0)
+        .finally(() => (busy = false));
+      return;
+    }
     lastTry = now.getTime();
     busy = true;
     svc

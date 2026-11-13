@@ -1259,3 +1259,30 @@
 }
 
 .stopbtn--idle { opacity: 0.45; }
+
+/* the microphone strip while she listens: segments and decibels */
+.micmeter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.micmeter__bar {
+  display: inline-flex;
+  gap: 2px;
+}
+.micmeter__bar i {
+  width: 4px;
+  height: 10px;
+  background: var(--hair2);
+  transition: background 60ms linear;
+}
+.micmeter__bar i.on {
+  background: var(--text);
+}
+.micmeter__bar i.on.hot {
+  background: var(--glitch-text);
+}

@@ -161,6 +161,8 @@ describe('agents module', () => {
     expect(retryAfterSeconds('HTTP 500')).toBeNull();
     expect(cooldownMinutes('HTTP 429: tokens per minute, try again in 21s')).toBe(2);
     expect(cooldownMinutes('HTTP 429: quota exceeded per day')).toBe(360);
+    expect(cooldownMinutes('HTTP 403: {"message":"This model is not available in your subscription tier","type":"tier_not_allowed"}')).toBe(10080);
+    expect(cooldownMinutes('HTTP 403: forbidden')).toBe(1440);
 
     app = createTestApp({ modules: ['agents'] });
     const api = app.client(agentsContract);

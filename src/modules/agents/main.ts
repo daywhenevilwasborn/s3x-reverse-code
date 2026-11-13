@@ -166,6 +166,17 @@ export default defineModule({
           ctx.platform.presence?.relay(msg);
           return null;
         },
+        presenceLook: async () => {
+          const look = ctx.platform.presence?.look;
+          if (!look) throw new Error('снимок экрана доступен только в запущенной программе');
+          return look();
+        },
+        presenceFrame: ({ dataUrl }) => {
+          if (!ctx.settings.section('app').camera) throw new Error('камера выключена в настройках');
+          const frame = ctx.platform.presence?.frame;
+          if (!frame) throw new Error('камера доступна только в запущенной программе');
+          return frame(dataUrl);
+        },
         presenceShowMain: () => {
           ctx.platform.presence?.showMain();
           return null;

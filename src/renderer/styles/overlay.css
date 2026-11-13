@@ -105,6 +105,8 @@ html.is-overlay #root {
 /* the mode switch (main window and overlay) */
 .pctl {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 6px;
   align-items: center;
   font-size: 10px;

@@ -213,7 +213,10 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
               if (!hasTable(ctx.db, 'fo_prospects')) throw new Error('the front office module is switched off');
               const b = new FrontOfficeService(ctx).board();
               const rows = b.prospects.filter((p) => (!a.city || p.city === a.city) && (!a.niche || p.niche === a.niche)).slice(0, a.limit);
+              // the owner's rejections are the coach's lessons: the newest reasons first, so the same mistake is not made again
+              const lessons = [...new Set(b.prospects.filter((p) => p.briefState === 'bad').flatMap((p) => [...p.note.matchAll(/шпаргалка отклонена: ([^\n]+)/g)].map((m) => m[1]!)))].slice(0, 6);
               return {
+                lessons,
                 counts: b.counts,
                 coach: b.coach,
                 markets: b.markets.map((m) => ({ niche: m.niche, city: m.city, askedAt: m.at, named: [...new Set(m.answers.flatMap((x) => x.names))].slice(0, 12) })),

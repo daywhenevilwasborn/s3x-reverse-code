@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { agentsContract } from '@modules/agents/contract';
 import { api } from './api';
-import { parseReport, worthPresenting } from './report';
+import { hollowReport, parseReport, worthPresenting } from './report';
 import { useQuery } from './use-query';
 import { speak } from './voice';
 import { useLlivel } from '../store/llivel';
@@ -28,7 +28,7 @@ export function useProactive(enabled = true): void {
     }
     const fresh = list.filter((t) => !seen.current!.has(t.id));
     fresh.forEach((t) => seen.current!.add(t.id));
-    const task = fresh.find((t) => REPORTERS.test(t.agentName) && worthPresenting(t.result));
+    const task = fresh.find((t) => REPORTERS.test(t.agentName) && worthPresenting(t.result) && !hollowReport(t.result));
     const s = useLlivel.getState();
     if (!task || s.offer || s.mode !== 'idle') return;
     const r = parseReport(task.result, task.title);

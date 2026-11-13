@@ -59,6 +59,28 @@ describe('presence commands', () => {
   });
 });
 
+describe('looking at the screen (2026-11-14)', () => {
+  it('hears a request to look at the screen and keeps the question', () => {
+    for (const said of ['Посмотри на экран', 'посмотри на экран, что тут не так?', 'глянь на мой экран', 'что у меня на экране', 'Что ты видишь?', 'прочитай с экрана ошибку']) {
+      expect(parseIntent(said)).toEqual({ kind: 'look', source: 'screen', text: said });
+    }
+  });
+  it('hears a request to look through the camera', () => {
+    for (const said of ['Посмотри на меня', 'что у меня в руке?', 'глянь в камеру', 'что я держу']) {
+      expect(parseIntent(said)).toEqual({ kind: 'look', source: 'camera', text: said });
+    }
+  });
+  it('does not take other requests for a look', () => {
+    expect(parseIntent('посмотри лиды').kind).not.toBe('look');
+    expect(parseIntent('что на рынке').kind).not.toBe('look');
+    expect(parseIntent('открой экран настроек').kind).not.toBe('look');
+  });
+  it('opens the new sections by voice', () => {
+    expect(parseIntent('открой фронт-офис')).toMatchObject({ kind: 'open', module: 'frontoffice' });
+    expect(parseIntent('открой деньги')).toMatchObject({ kind: 'open', module: 'money' });
+  });
+});
+
 describe('browser commands', () => {
   it('opens the browser by voice', () => {
     expect(parseIntent('загугли разница h1 и h6')).toEqual({ kind: 'browse', query: 'разница h1 и h6' });

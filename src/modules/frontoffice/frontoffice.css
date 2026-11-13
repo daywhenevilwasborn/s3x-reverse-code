@@ -70,3 +70,5 @@
 .desk__script summary { cursor: pointer; color: var(--muted); margin-bottom: 6px; }
 .desk__script p { margin: 0 0 6px; line-height: 1.5; }
 @media (max-width: 900px) { .desk { grid-template-columns: 1fr; } .desk__queue { position: static; max-height: 300px; } }
+.desk__offer { border-left: 2px solid var(--ok); padding-left: var(--space-3); }
+.desk__offer p { margin: 0 0 2px; }

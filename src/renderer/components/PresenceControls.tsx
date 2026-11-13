@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { agentsContract } from '@modules/agents/contract';
 import { api } from '../lib/api';
 import { cx } from '../lib/cx';
+import { converse } from '../lib/converse';
 import { useLlivel, type AssistMode, type Hint } from '../store/llivel';
 
 const agents = api(agentsContract);
@@ -47,6 +48,9 @@ export function PresenceControls({ compact = false }: { compact?: boolean }) {
           </button>
         ))}
       </span>
+      <button type="button" className="pctl__over" title="Посмотреть на экран: делаю снимок экрана и говорю, что вижу. Можно и голосом: «посмотри на экран, что тут не так»" onClick={() => void converse('посмотри на экран и коротко скажи, что видишь')}>
+        экран
+      </button>
       <button
         type="button"
         className={cx('pctl__over', overlay && 'on')}

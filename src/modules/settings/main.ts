@@ -56,6 +56,7 @@ export default defineModule({
           const after = ctx.settings.section('app').autostart;
           if (section === 'app' && before !== after) ctx.platform.setAutostart(after);
           if (section === 'app') ctx.platform.setLink(ctx.settings.section('app').llivelLink);
+          if (section === 'app') ctx.platform.setCamera?.(ctx.settings.section('app').camera);
           return ctx.settings.get();
         },
 

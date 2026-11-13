@@ -5,7 +5,8 @@ import { errorText } from '@renderer/lib/errors';
 import { notify } from '@renderer/store/ui';
 import { openBrowser } from '@renderer/components/BrowserPanel';
 import { frontofficeContract, type FoProspect, type FoStatus } from './contract';
-import { demoUrl, nicheOf } from './logic';
+import { demoUrl, FO_OFFERS, nicheOf } from './logic';
+import { OBJECTIONS, SCRIPT } from './script';
 
 const fo = api(frontofficeContract);
 
@@ -21,27 +22,13 @@ const STATUS_EN: Record<FoStatus, string> = { new: 'new', call: 'to call', callb
 /** who to call first: promised call-backs, then the warm ones, then the neediest new ones */
 const RANK: Record<FoStatus, number> = { callback: 0, interested: 1, demo: 2, call: 3, new: 4, won: 9, no: 9 };
 
-const SCRIPT: { step: string; say: string }[] = [
-  { step: '1 · Opener', say: '"Hi, is this the owner? My name is ___, I\'m local here in Florida — I\'ll be quick, 30 seconds, is that OK?"' },
-  { step: '2 · The hook', say: 'Say the opening line below in your own words: what the AI assistant named instead of them.' },
-  { step: '3 · Pain question', say: '"Quick question — when someone calls you at 9 pm or on a Sunday, who picks up?" (let them talk)' },
-  { step: '4 · Offer', say: '"We set up an AI front desk that picks up every call 24/7, books the job and texts you the details — and we get you recommended by AI assistants. I already made a demo with your company\'s name on it. Can I text you the link?"' },
-  { step: '5 · Next step', say: '"If you like it, we set it up this week. What\'s the best cell to text?" → text the demo link, press 3.' },
-];
-const OBJECTIONS: { q: string; a: string }[] = [
-  { q: 'We already have someone answering', a: 'Great — this covers nights, weekends and when they\'re on another call. Most jobs come in after hours.' },
-  { q: 'AI sounds robotic', a: 'That\'s why I\'m sending the demo — call it yourself and judge.' },
-  { q: 'How much?', a: 'Setup is $497 and $297 a month. One extra job a month pays for it.' },
-  { q: 'Not interested', a: 'No problem — can I text you the demo anyway? If it\'s useful, you\'ll know where to find us.' },
-  { q: 'Who are you / is this a scam?', a: 'Small team, I\'m the local part. Payment goes through Useme, an invoicing platform that holds the money until the work is delivered.' },
-];
-
 /** One company as a block of text to send to the caller in a messenger (until he has his own REVERSE). */
 export function cardText(p: FoProspect): string {
   return [
     `${p.name} — ${nicheOf(p.niche)?.search ?? p.niche}, ${p.city}, FL`,
     `Phone: ${p.phone}`,
     `Site: ${p.website}`,
+    `Offer: ${FO_OFFERS[p.offer.main].en} — ${p.offer.whyEn} (if no: ${FO_OFFERS[p.offer.backup].en})`,
     p.brief && p.briefState !== 'bad' ? `Brief: ${p.brief}` : '',
     `Opening: ${p.pitch}`,
     `Their demo: ${demoUrl(p)}`,
@@ -162,6 +149,15 @@ export function CallerDesk({ prospects, onChange }: { prospects: FoProspect[]; o
               <p>{current.brief}</p>
             </div>
           )}
+
+          <div className="desk__offer">
+            <div className="desk__label">Offer</div>
+            <p>
+              <b>{FO_OFFERS[current.offer.main].en}</b> · {FO_OFFERS[current.offer.main].price}
+              <span className="dim"> — because {current.offer.whyEn}</span>
+            </p>
+            <p className="dim">If no: {FO_OFFERS[current.offer.backup].en} ({FO_OFFERS[current.offer.backup].price})</p>
+          </div>
 
           <div className="desk__block">
             <div className="desk__label">Opening line</div>

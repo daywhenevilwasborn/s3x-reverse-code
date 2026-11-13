@@ -5,7 +5,7 @@ import { DeskError } from '@shared/ipc';
 import { SECRET_KEYS, type SecretKey } from '@shared/secrets';
 import { ASSISTANT_PROVIDERS, FIX_PROBLEMS, type Settings, type SettingsSection } from '@shared/settings';
 
-const FIX_LABELS: Record<(typeof FIX_PROBLEMS)[number], string> = { no_booking: 'нет записи / заказа', cert: 'сломан сертификат', no_https: 'нет HTTPS', raw_code: 'код виден как текст', no_mobile: 'не под телефон', slow: 'медленно грузится' };
+const FIX_LABELS: Record<(typeof FIX_PROBLEMS)[number], string> = { no_booking: 'нет записи / заказа', cert: 'сломан сертификат', no_https: 'нет HTTPS', raw_code: 'код виден как текст', no_mobile: 'не под телефон', slow: 'медленно грузится', dated: 'старый год © (только в довесок)', no_tel: 'на номер нельзя нажать (только в довесок)' };
 import { THEME_COLOR_TOKENS, THEME_SIZE_TOKENS, type ThemeOverrides } from '@shared/theme';
 import { Badge, Button, ConfirmButton, Empty, Field, Input, NumberInput, Panel, ScreenHeader, Select, Textarea, Toggle } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
@@ -279,6 +279,8 @@ function AppSection() {
         <Toggle checked={v.autostart} onChange={(x) => s.set('autostart', x)} label={ru.settings.app.autostart} />
         {about.data && !about.data.autostartSupported && <span className="dim mono">&gt; {ru.settings.app.autostartNote}</span>}
         <Toggle checked={v.reducedMotion} onChange={(x) => s.set('reducedMotion', x)} label={ru.settings.app.reducedMotion} />
+        <Toggle checked={v.camera} onChange={(x) => s.set('camera', x)} label={ru.settings.app.camera} />
+        <span className="dim mono">&gt; {ru.settings.app.cameraNote}</span>
         <Toggle
           checked={v.llivelLink}
           label={ru.settings.app.llivelLink}
