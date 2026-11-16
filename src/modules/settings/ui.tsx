@@ -5,7 +5,7 @@ import { DeskError } from '@shared/ipc';
 import { SECRET_KEYS, type SecretKey } from '@shared/secrets';
 import { ASSISTANT_PROVIDERS, FIX_PROBLEMS, type Settings, type SettingsSection } from '@shared/settings';
 
-const FIX_LABELS: Record<(typeof FIX_PROBLEMS)[number], string> = { no_booking: 'нет записи / заказа', cert: 'сломан сертификат', no_https: 'нет HTTPS', raw_code: 'код виден как текст', no_mobile: 'не под телефон', slow: 'медленно грузится', dated: 'старый год © (только в довесок)', no_tel: 'на номер нельзя нажать (только в довесок)' };
+const FIX_LABELS: Record<(typeof FIX_PROBLEMS)[number], string> = { no_booking: 'нет записи / заказа', cert: 'сломан сертификат', no_https: 'нет HTTPS', raw_code: 'код виден как текст', placeholder: 'текст-заглушка шаблона', broken_media: 'не грузятся картинки', broken_links: 'ссылки на «Page not found»', no_mobile: 'не под телефон', slow: 'медленно грузится', dated: 'старый год © (только в довесок)', no_tel: 'на номер нельзя нажать (только в довесок)' };
 import { THEME_COLOR_TOKENS, THEME_SIZE_TOKENS, type ThemeOverrides } from '@shared/theme';
 import { Badge, Button, ConfirmButton, Empty, Field, Input, NumberInput, Panel, ScreenHeader, Select, Textarea, Toggle } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';

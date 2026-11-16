@@ -8,6 +8,15 @@ export type LeadChannel = (typeof LEAD_CHANNELS)[number];
 export const LEAD_STATUSES = ['new', 'queued', 'sent', 'replied', 'call', 'won', 'lost', 'paused'] as const;
 export type LeadStatus = (typeof LEAD_STATUSES)[number];
 
+/**
+ * One letter per lead (14.11, Lelouch): a second message to a cold lead brings spam complaints, and complaints can get
+ * every Proton mailbox blocked. So a first message may go only to a lead nobody has written to yet — its status says it
+ * is open AND it has no contact day. A lead that answered is handled by hand, outside this rule.
+ */
+export function canWriteFirst(lead: { status: string; lastContactOn: string | null; doNotContact?: boolean }): boolean {
+  return !lead.doNotContact && lead.lastContactOn === null && ['new', 'queued', 'paused', 'lost'].includes(lead.status);
+}
+
 export const LANGUAGES = ['pl', 'en', 'ru'] as const;
 export type Language = (typeof LANGUAGES)[number];
 

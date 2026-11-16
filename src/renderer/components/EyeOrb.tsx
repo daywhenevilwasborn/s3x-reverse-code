@@ -61,6 +61,7 @@ export function EyeOrb({ mood = 'idle', className, who = 'eye' }: { mood?: EyeMo
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     const u = (n: string) => gl.getUniformLocation(prog, n);
     const uRes = u('uRes'), uTime = u('uTime'), uLevel = u('uLevel'), uSpin = u('uSpin'), uPull = u('uPull'), uGlow = u('uGlow'), uDim = u('uDim'), uTint = u('uTint'), uTintAmt = u('uTintAmt');
+    const uSwirl = u('uSwirl'), uRayPhase = u('uRayPhase'), uSparkPhase = u('uSparkPhase');
 
     const size = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -78,6 +79,8 @@ export function EyeOrb({ mood = 'idle', className, who = 'eye' }: { mood?: EyeMo
 
     const cur = { spin: 0.35, pull: 0, glow: 0.85, level: 0, dim: 0 };
     let t = 0;
+    // phases are integrated (speed × dt), so a change of speed does not spin the nebula at once
+    let swirl = 0, rayPhase = 0, sparkPhase = 0;
     let last = performance.now();
     let raf = 0;
     const frame = (now: number) => {
@@ -93,9 +96,16 @@ export function EyeOrb({ mood = 'idle', className, who = 'eye' }: { mood?: EyeMo
       cur.glow += (tg.glow - cur.glow) * k;
       cur.level += ((mine ? s.level : 0) - cur.level) * (1 - Math.exp(-dt * 12));
       cur.dim += ((moodRef.current === 'paused' ? 1 : 0) - cur.dim) * k;
-      t += dt * (1 - cur.dim * 0.7);
+      const pace = dt * (1 - cur.dim * 0.7);
+      t += pace;
+      swirl += pace * cur.spin * 0.3;
+      rayPhase += pace * (0.6 + cur.spin * 0.5);
+      sparkPhase += pace * (1.4 + cur.spin);
       gl.uniform2f(uRes, canvas.width, canvas.height);
       gl.uniform1f(uTime, t);
+      gl.uniform1f(uSwirl, swirl);
+      gl.uniform1f(uRayPhase, rayPhase);
+      gl.uniform1f(uSparkPhase, sparkPhase);
       gl.uniform1f(uLevel, cur.level);
       gl.uniform1f(uSpin, cur.spin);
       gl.uniform1f(uPull, cur.pull);

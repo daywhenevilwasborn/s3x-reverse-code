@@ -142,6 +142,8 @@ export interface SiteAnalysis {
   /** the country of the business as its own site says it (ISO code), when the site says it */
   country?: string;
   countryWhy?: string;
+  /** the exact text, images or links behind a visible problem, quoted for the letter */
+  seen?: Partial<Record<SiteProblem, string>>;
 }
 
 /** A look at sites that is going on right now (one lead, or the background pass); `total` 0 = the length is not known. */

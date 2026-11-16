@@ -3,7 +3,7 @@ import { createTestApp, type TestApp } from '@main/testing/harness';
 import { leadsContract } from '@modules/leads/contract';
 import { agentsContract } from './contract';
 import { agentsService } from './main';
-import { inWindow, OutboxService, parseDraft, setMailerFactory, tidyBody } from './outbox';
+import { inWindow, OutboxService, parseDraft, PRACTICE_MARK, setMailerFactory, tidyBody, usDashes } from './outbox';
 import { splitDrafts } from './letter-style';
 
 let app: TestApp;
@@ -412,5 +412,32 @@ describe('test letters', () => {
     const after = (await api.outbox()).find((i) => i.id === item.id)!;
     expect(after.status).toBe(item.status);
     await expect(api.mailboxTest({ id: 'us', to: 'owner-test@example.com', copyOf: 999999 })).rejects.toThrow('нет');
+  });
+  it('a lead whose letter was skipped or sent is closed for the writers (14.11: their drafts vanished in ingest)', async () => {
+    const { svc, lead, task } = await setup();
+    expect(svc.decidedFor(lead.id)).toBeNull();
+    svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false);
+    const item = (await app.client(agentsContract).outbox()).find((i) => i.leadId === lead.id)!;
+    expect(svc.decidedFor(lead.id)).toBeNull();
+    svc.skip(item.id);
+    expect(svc.decidedFor(lead.id)).toMatch(/снято при проверке/);
+    expect(svc.ingest(task.id, 'us', draft(lead.id, 'Another try', GOOD), () => false)).toBe(0);
+  });
+  it('a practice draft taken off after review leaves the lead open for a real letter (16.11)', async () => {
+    const { svc, lead, task } = await setup();
+    svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false);
+    const item = (await app.client(agentsContract).outbox()).find((i) => i.leadId === lead.id)!;
+    app.ctx.db.prepare('UPDATE agent_outbox SET issues = ? WHERE id = ?').run(PRACTICE_MARK, item.id);
+    svc.skip(item.id);
+    expect(svc.decidedFor(lead.id)).toBeNull();
+    expect(svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false)).toBe(1);
+  });
+  it('an English letter loses its long dashes (16.11)', () => {
+    expect(usDashes('so customers order themselves — $129, usually in 1–2 days.')).toBe('so customers order themselves, for $129, usually in 1–2 days.');
+    expect(usDashes('while I am there — $39')).toBe('while I am there, for $39');
+    expect(usDashes('the site — and the menu')).toBe('the site, and the menu');
+    expect(usDashes('in 1–2 days')).toBe('in 1–2 days');
+    expect(usDashes('so clients book themselves for $129, usually')).toBe('so clients book themselves, for $129, usually');
+    expect(usDashes('at the price, for $129')).toBe('at the price, for $129');
   });
 });

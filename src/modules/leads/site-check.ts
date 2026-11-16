@@ -6,7 +6,13 @@ import https from 'node:https';
  * letter that says so. Only things that can be shown are reported: a broken certificate, a site that does not load, Flash,
  * no phone layout, an old copyright year, no way to book or order.
  */
-export type SiteProblem = 'cert' | 'no_https' | 'unreachable' | 'parked' | 'flash' | 'no_mobile' | 'legacy' | 'dated' | 'no_booking' | 'raw_code' | 'slow' | 'chain' | 'closed' | 'blocked' | 'no_tel';
+export type SiteProblem = 'cert' | 'no_https' | 'unreachable' | 'parked' | 'flash' | 'no_mobile' | 'legacy' | 'dated' | 'no_booking' | 'raw_code' | 'slow' | 'chain' | 'closed' | 'blocked' | 'no_tel' | 'hijacked' | 'placeholder' | 'broken_media' | 'broken_links';
+
+/** What a visitor sees, quoted, per problem (16.11): the letter quotes it, so the owner finds it in ten seconds. */
+export type SiteSeen = Partial<Record<SiteProblem, string>>;
+
+/** What exactly is wrong with a certificate: the letter names it as it is (14.11: a self-signed one was called «expired or for another domain»). */
+export type CertKind = 'self_signed' | 'expired' | 'mismatch' | 'other';
 
 export interface SiteReport {
   url: string;
@@ -22,6 +28,15 @@ export interface SiteReport {
   /** the country of the business as its own page says it (ISO code), with the proof; absent when the page does not say */
   country?: string;
   countryWhy?: string;
+  certKind?: CertKind;
+  /**
+   * Whether the page a visitor reads names the business (its distinctive words, not the domain). False = the address now
+   * shows somebody else's site (14.11: a salon's domain had become a slot-casino page and still got a letter). Absent when
+   * the name has no distinctive word or the page has too little text to tell.
+   */
+  nameSeen?: boolean;
+  /** the exact text, images or links behind a visible problem («"Your Custom Text Here"», «/gallery → 404») */
+  seen?: SiteSeen;
 }
 
 interface Fetched {
@@ -29,7 +44,15 @@ interface Fetched {
   finalUrl: string;
   status: number;
   certProblem: boolean;
+  certKind?: CertKind;
   httpsFailed: boolean;
+}
+
+export function certKindOf(code: string): CertKind {
+  if (/SELF_SIGNED|self[- ]signed/i.test(code)) return 'self_signed';
+  if (/EXPIRED|expired/i.test(code)) return 'expired';
+  if (/ALTNAME|does not match/i.test(code)) return 'mismatch';
+  return 'other';
 }
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125 Safari/537.36';
@@ -72,22 +95,26 @@ export const spellings = (host: string): string[] => (host.startsWith('www.') ? 
 async function fetchSite(host: string): Promise<Fetched | null> {
   const hosts = spellings(host);
   let broken: string | null = null;
+  let kind: CertKind = 'other';
   for (const h of hosts) {
     try {
       const ok = await request(`https://${h}/`, true);
       return { ...ok, certProblem: false, httpsFailed: false };
     } catch (error) {
       const code = String((error as NodeJS.ErrnoException).code ?? '') + String((error as Error).message ?? '');
-      if (CERT_CODES.test(code) && broken === null) broken = h;
+      if (CERT_CODES.test(code) && broken === null) {
+        broken = h;
+        kind = certKindOf(code);
+      }
     }
   }
   // no spelling opens securely with a valid certificate: the certificate is the finding, if the page opens at all with it ignored
   if (broken !== null) {
     try {
       const readable = await request(`https://${broken}/`, false);
-      return { ...readable, certProblem: true, httpsFailed: false };
+      return { ...readable, certProblem: true, certKind: kind, httpsFailed: false };
     } catch {
-      return { html: '', finalUrl: `https://${broken}/`, status: 0, certProblem: true, httpsFailed: false };
+      return { html: '', finalUrl: `https://${broken}/`, status: 0, certProblem: true, certKind: kind, httpsFailed: false };
     }
   }
   for (const h of hosts) {
@@ -111,6 +138,7 @@ const BUILDERS: [RegExp, string][] = [
 
 const PLACEHOLDER_PAGE =
   /website expired|account has expired|connectyourdomain|lander_system|["'/]lander["']|defaultwebpage\.cgi|default web site page|account suspended|domain has expired|site not found|this site can.t be reached|coming soon\W+(?:we are|this site)|under construction/i;
+const SPAM_WORDS = /\b(?:slot gacor|situs slot|slot online|judi (?:online|slot|bola)|togel|rtp slot|rtp live|bocoran|link alternatif|casino online|online casino|sportsbook|poker online|bandar|viagra|cialis|payday loans?|essay writing service|escort service)\b/gi;
 const LEGACY_EDITOR = /<meta[^>]+name=["']generator["'][^>]+content=["'][^"']*(homestead|frontpage|netscape|dreamweaver|iweb|nvu|sitebuilder)/i;
 
 /** What a visitor actually reads: no scripts, styles, comments or tags. */
@@ -150,6 +178,7 @@ const BUILDER_APPS: [RegExp, string][] = [
   [/assets\.calendly\.com|calendly\.com\/assets\/external/, 'Calendly'],
   [/widgets\.mindbodyonline\.com|brandedweb\.mindbodyonline|healcode/, 'Mindbody'],
   [/momence\.com\/(?:plugin|embed|widget)|momence-plugin/, 'Momence'],
+  [/square\.site\/appointments|squareup\.com\/appointments/, 'запись Square'],
   [/vagaro\.com\/(?:resources|widget)|booksy\.com\/widget|widget\.fresha|setmore\.com\/webapp|embed\.acuityscheduling|squareup\.com\/appointments\/(?:buyer|widget)|joinblvd|glossgenius|zenoti\.com|phorest|timely(?:app)?\.com\/(?:book|widget)/, 'встроенная запись'],
   [/getbento\.com|popmenu|olo\.com\/|toasttab\.com\/(?:online|order)|chownow\.com\/(?:order|widget)|spoton\.com\/order|menufy|slicelife/, 'онлайн-заказ ресторана'],
 ];
@@ -185,11 +214,25 @@ export function bookingEvidence(html: string, site?: string): string | null {
     const h = href && /^https?:/i.test(href) ? hostOf(href) : '';
     if (h && own && h !== own && !h.endsWith(`.${own}`) && /(?:^|[.-])(?:book(?:ing|ings)?|appointments?|schedul\w*|reserv\w*|orders?|ordering|online-?order\w*|patient-?portal\w*|portal|shop|store)(?:[.-])/i.test(h) && !/facebook|instagram|google|yelp|apple|amazon/i.test(h)) return say();
   }
-  for (const [re, name] of BUILDER_APPS) if (re.test(html)) return `на странице ${name}`;
-  const frame = /<iframe[^>]+src=["']([^"']*(?:calendly|opentable|resy|booksy|fresha|vagaro|mindbody|acuity|zocdoc|simplybook|setmore|tock|schedulista|genbook|squareup|square\.site|getsquire|momence|punchpass|walla|marianatek|arketa|healcode|carestack|nexhealth|localmed|modento|jotform|typeform|cognitoforms)[^"']*)/i.exec(html);
+  // builders (GoDaddy) keep an embedded widget as escaped HTML inside their settings: «&lt;script src=&#x27;…square.site/
+  // appointments…» (14.11: Bellamy City Barber had Square booking and still got «no way to book»)
+  const raw = /&lt;|&#x27;|&#39;|&quot;/.test(html) ? `${html}\n${decodeEntities(html)}` : html;
+  for (const [re, name] of BUILDER_APPS) if (re.test(raw)) return `на странице ${name}`;
+  const frame = /<(?:iframe|script)[^>]+src=["']([^"']*(?:calendly|opentable|resy|booksy|fresha|vagaro|mindbody|acuity|zocdoc|simplybook|setmore|tock|schedulista|genbook|squareup|square\.site|getsquire|momence|punchpass|walla|marianatek|arketa|healcode|carestack|nexhealth|localmed|modento|jotform|typeform|cognitoforms)[^"']*)/i.exec(raw);
   if (frame) return `встроенная форма/запись ${frame[1]!.slice(0, 90)}`;
   if (REQUEST_FORM.test(html)) return 'форма заявки на запись или заказ (с датой/временем)';
   return null;
+}
+
+/** The few entities builders use to escape embedded HTML. */
+export function decodeEntities(html: string): string {
+  return html
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&#x2F;|&#47;/g, '/')
+    .replace(/&amp;/g, '&');
 }
 
 /** True when some link or button lets a visitor book, reserve, order or buy. */
@@ -226,8 +269,31 @@ export function secondLookPages(html: string, base: string, max = 5): string[] {
   return out;
 }
 
+/**
+ * Text a builder template leaves until the owner replaces it (16.11: Mossley Cake Studio showed «Your Custom Text Here»,
+ * «Aenean eu leo quam» and «This block is invalid» on its homepage). A visitor sees it at once; the owner rarely does.
+ */
+const PLACEHOLDER_TEXT =
+  /\b(?:lorem ipsum(?: dolor sit amet)?|dolor sit amet|consectetur adipiscing elit|aenean (?:eu leo|lacinia|commodo)[\w ]{0,20}|quisque iaculis[\w ]{0,20}|mauris euismod[\w ]{0,20}|your custom text here|this block is invalid|add your (?:own )?text here|insert (?:your )?text here|your (?:title|headline|text|tagline) (?:goes )?here|click (?:here )?to edit(?: text)?|write a (?:short )?description here|this is (?:a|your) (?:sample|paragraph|text box)[\w ]{0,20}|just another wordpress site|sample page|hello world!|edit this text|replace this text|tell (?:your )?visitors about yourself)\b/gi;
+
+/** The quoted leftovers of a template on the page (up to three, as a visitor reads them), or null. */
+export function placeholderQuotes(visible: string): string | null {
+  const found = [...new Set([...visible.matchAll(PLACEHOLDER_TEXT)].map((m) => m[0].trim().replace(/\s+/g, ' ')))];
+  // «Sample Page» or «Hello world!» alone may be a real title: only with another leftover, or a template sentence of its own
+  const strong = found.filter((f) => !/^(?:sample page|hello world!)$/i.test(f));
+  if (!strong.length) return null;
+  return found.slice(0, 3).map((f) => `"${f.slice(0, 40)}"`).join(', ');
+}
+
+/** The code a visitor sees as text, quoted (one fragment). */
+export function rawCodeQuote(visible: string): string | null {
+  const m = /(?:<!--|(?:^|\s)!--\s|(?:^|\s)-->|\{\{\s*[\w.]+\s*\}\}|<\?php|\[\/?(?:vc_|et_pb_)[\w]*)[^]{0,50}/i.exec(visible.slice(0, 4000));
+  return m ? `"${m[0].trim().replace(/\s+/g, ' ').slice(0, 60)}"` : null;
+}
+
 /** Pure part: what the page itself says. */
-export function analyzeHtml(html: string, nowYear: number, site?: string): { problems: SiteProblem[]; builder: string | null; year: number | null; evidence: string } {
+export function analyzeHtml(html: string, nowYear: number, site?: string): { problems: SiteProblem[]; builder: string | null; year: number | null; evidence: string; seen: SiteSeen } {
+  const seen: SiteSeen = {};
   const problems: SiteProblem[] = [];
   const text = html.slice(0, 300_000);
   if (/\.swf\b|<embed[^>]+shockwave|<object[^>]+flash/i.test(text)) problems.push('flash');
@@ -248,15 +314,114 @@ export function analyzeHtml(html: string, nowYear: number, site?: string): { pro
   // a builder's "Launching Soon" page: big in bytes (GoDaddy's is 85 KB of scripts) but only a few words for a visitor (Pemberly Barbers, 04.11)
   if (!problems.includes('parked') && visible.length < 1500 && /launching soon|coming soon|under construction|site is being built|website is on its way/i.test(visible)) problems.push('parked');
   // code a visitor can see as text: a broken comment or template tag at the top of the page
-  if (/(?:^|\s)!--\s|<!--|(?:^|\s)-->|\{\{\s*[\w.]+\s*\}\}|<\?php|\[\/?(?:vc_|et_pb_)/i.test(visible.slice(0, 4000))) problems.push('raw_code');
+  if (/(?:^|\s)!--\s|<!--|(?:^|\s)-->|\{\{\s*[\w.]+\s*\}\}|<\?php|\[\/?(?:vc_|et_pb_)/i.test(visible.slice(0, 4000))) {
+    problems.push('raw_code');
+    const q = rawCodeQuote(visible);
+    if (q) seen.raw_code = q;
+  }
+  const leftovers = !problems.includes('parked') ? placeholderQuotes(visible.slice(0, 60_000)) : null;
+  if (leftovers) {
+    problems.push('placeholder');
+    seen.placeholder = leftovers;
+  }
   // a phone number a visitor sees but cannot tap to call (no tel: link anywhere on the page)
   if (!/href=["']\s*tel:/i.test(text) && /(?:\(\d{3}\)\s?|\b\d{3}[-.\s])\d{3}[-.\s]\d{4}\b|\+48[\s-]?\d{3}[\s-]?\d{3}[\s-]?\d{3}\b/.test(visible)) problems.push('no_tel');
+  // the domain now shows a spam site (gambling, pills, loans): it is not the business any more
+  const title = (text.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '').trim();
+  const spam = (s: string): number => s.match(SPAM_WORDS)?.length ?? 0;
+  if (spam(title) > 0 || spam(visible.slice(0, 6000)) >= 2) problems.push('hijacked');
   if (/temporarily closed|permanently closed|closed permanently|we are (?:now )?closed for good|went underground|has closed its doors|zamknięte na stałe|lokal zamknięty/i.test(visible)) problems.push('closed');
   // a site that sells its own franchise is a chain: a letter to one studio goes to a head office's template site (Mila Stretch, 05.11)
   if (/href=["'][^"']*\/(?:[\w-]*-)?franchis\w*\/?["'#?]|>\s*(?:own a franchise|franchise opportunit\w*|franchising|become a franchisee)\s*</i.test(html)) problems.push('chain');
   const found = bookingEvidence(html.slice(0, 2_000_000), site);
   if (!problems.includes('parked') && visible.length > 300 && !found) problems.push('no_booking');
-  return { problems, builder, year, evidence: found ? `запись/заказ: ${found}` : '' };
+  return { problems, builder, year, evidence: found ? `запись/заказ: ${found}` : '', seen };
+}
+
+/** Images on the page a browser would try to show (no data: URIs, no tracking pixels), absolute, up to `max`. */
+export function pageImages(html: string, base: string, max = 12): string[] {
+  const out = new Set<string>();
+  for (const m of html.matchAll(/<img\b[^>]*?\ssrc=["']([^"']+)["']/gi)) {
+    const src = m[1]!.trim();
+    if (!src || /^data:|^blob:|\{\{|\$\{/i.test(src) || /facebook\.com\/tr|google-analytics|doubleclick|pixel|spacer|blank\.gif|1x1/i.test(src)) continue;
+    try {
+      out.add(new URL(src, base).toString());
+    } catch {
+      continue;
+    }
+    if (out.size >= max) break;
+  }
+  return [...out];
+}
+
+/** Links of the site to its own pages that a visitor can click (menu, buttons), absolute, with their label, up to `max`. */
+export function pageLinks(html: string, base: string, max = 15): { url: string; label: string }[] {
+  const own = hostOf(base);
+  const seenPaths = new Set<string>();
+  const out: { url: string; label: string }[] = [];
+  for (const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const href = m[1]!.match(/href=["']([^"'#]+)/i)?.[1];
+    if (!href || /^(?:mailto|tel|javascript|sms):/i.test(href) || /\.(?:pdf|jpe?g|png|gif|webp|svg|mp4|zip|docx?)(?:\?|$)/i.test(href)) continue;
+    let url: URL;
+    try {
+      url = new URL(href, base);
+    } catch {
+      continue;
+    }
+    if (!/^https?:$/.test(url.protocol) || url.hostname.replace(/^www\./, '') !== own || url.pathname.length < 2) continue;
+    if (/\/(?:wp-admin|wp-login|cart|checkout|account|login|cdn-cgi)\b/i.test(url.pathname)) continue;
+    const key = url.pathname.replace(/\/$/, '');
+    if (seenPaths.has(key)) continue;
+    seenPaths.add(key);
+    out.push({ url: url.origin + url.pathname, label: visibleText(m[2] ?? '').slice(0, 30) });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** The HTTP status of an address without reading its body (GET: some servers answer HEAD wrongly); 0 = no answer. */
+function statusOf(url: string, hops = 0): Promise<number> {
+  return new Promise((resolve) => {
+    let target: URL;
+    try {
+      target = new URL(url);
+    } catch {
+      resolve(0);
+      return;
+    }
+    const lib = target.protocol === 'https:' ? https : http;
+    const req = lib.request(target, { method: 'GET', headers: { 'User-Agent': UA, Accept: '*/*' }, timeout: 8000, ...(target.protocol === 'https:' ? { rejectUnauthorized: false } : {}) }, (res) => {
+      const status = res.statusCode ?? 0;
+      res.destroy();
+      if (status >= 300 && status < 400 && res.headers.location && hops < 4) {
+        resolve(statusOf(new URL(res.headers.location, target).toString(), hops + 1));
+        return;
+      }
+      resolve(status);
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(0));
+    req.end();
+  });
+}
+
+/** Only «not found» and «gone» count as broken: a timeout or a firewall's 403 proves nothing about what a visitor sees. */
+const GONE = (status: number): boolean => status === 404 || status === 410;
+
+/**
+ * What a visitor clicks into and hits a wall (16.11): images that do not load (a broken-image box) and the site's own links
+ * that lead to «Page not found». Each is looked at twice before it counts.
+ */
+export async function brokenParts(html: string, base: string, look: (url: string) => Promise<number> = statusOf): Promise<{ images: string[]; links: string[] }> {
+  const check = async (u: string): Promise<boolean> => GONE(await look(u)) && GONE(await look(u));
+  const imgs = pageImages(html, base);
+  const links = pageLinks(html, base);
+  const [imgHits, linkHits] = await Promise.all([Promise.all(imgs.map(check)), Promise.all(links.map((l) => check(l.url)))]);
+  const name = (u: string): string => decodeURIComponent(new URL(u).pathname.split('/').filter(Boolean).pop() ?? u).slice(0, 40);
+  return {
+    images: imgs.filter((_, i) => imgHits[i]).map(name),
+    links: links.filter((_, i) => linkHits[i]).map((l) => `${l.label ? `«${l.label}» → ` : ''}${new URL(l.url).pathname}`),
+  };
 }
 
 const US_STATES = 'AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY';
@@ -324,18 +489,28 @@ export interface SiteSpeed {
 /** Slow enough to be a reason on its own: a visitor on a phone waits and leaves, and the owner can check it on Google. */
 export const isSlow = (s: SiteSpeed): boolean => s.score < 40 && s.lcp >= 5;
 
-export function findingFor(problems: readonly SiteProblem[], builder: string | null, year: number | null, speed?: SiteSpeed): string {
+const CERT_FINDING: Record<CertKind, string> = {
+  self_signed: 'noticed that your website uses a self-signed security certificate, so browsers show visitors a "Not secure" warning before the page opens, and many leave right there.',
+  expired: 'noticed that the security certificate of your website has expired, so browsers warn visitors before the page opens, and many leave right there.',
+  mismatch: 'noticed that the security certificate on your website is issued for a different address, so browsers warn visitors before the page opens, and many leave right there.',
+  other: 'noticed that your website shows a browser security warning (a problem with its HTTPS certificate), so some visitors may leave before they see anything.',
+};
+
+export function findingFor(problems: readonly SiteProblem[], builder: string | null, year: number | null, speed?: SiteSpeed, certKind?: CertKind): string {
   const has = (p: SiteProblem) => problems.includes(p);
   let main = '';
-  if (has('closed') || has('blocked') || has('chain')) return '';
-  if (has('cert')) main = 'noticed that your website shows a browser security warning (the HTTPS certificate does not match the domain or has expired), so some visitors may leave before they see anything.';
+  if (has('closed') || has('blocked') || has('chain') || has('hijacked')) return '';
+  if (has('cert')) main = CERT_FINDING[certKind ?? 'other'];
   else if (has('unreachable') || has('parked')) main = 'noticed that your website does not load right now, so people who search for you cannot find your hours, menu or location.';
   else if (has('raw_code')) main = 'noticed that a piece of website code shows up as plain text on your homepage, so the first thing visitors see looks broken.';
+  else if (has('placeholder')) main = 'noticed leftover template text on your homepage (the placeholder words a site builder puts in before the real text), so the page looks unfinished.';
+  else if (has('broken_media')) main = 'noticed that some images on your homepage do not load, so visitors see empty boxes where your photos should be.';
+  else if (has('broken_links')) main = 'noticed that some links on your website lead to a "Page not found" error, so visitors who click them hit a dead end.';
+  else if (has('legacy')) main = 'noticed that your website looks like it was built many years ago and is not set up for phones (it does not fit a small screen), and most local customers look on their phone.';
+  else if (has('no_mobile')) main = 'noticed that your website is not set up for phones (it does not fit a small screen), and most local customers look on their phone.';
   else if (has('slow') && speed) main = `noticed that on a phone your website takes about ${speed.lcp.toFixed(1).replace(/\.0$/, '')} seconds to show its main content (Google PageSpeed gives it ${speed.score} out of 100), so many visitors leave before it loads.`;
   else if (has('flash')) main = 'noticed that your website is built on Flash, which modern browsers no longer show, so it appears blank.';
   else if (has('no_https')) main = 'noticed that your website opens without HTTPS, so browsers label it "Not secure".';
-  else if (has('legacy')) main = 'noticed that your website looks like it was built many years ago and is not set up for phones (it does not fit a small screen), and most local customers look on their phone.';
-  else if (has('no_mobile')) main = 'noticed that your website is not set up for phones (it does not fit a small screen), and most local customers look on their phone.';
   else if (has('dated')) main = `noticed that your website looks a few years old${year ? ` (© ${year}${builder ? `, built on ${builder}` : ''})` : ''}, so a fresher site could win you more customers.`;
   else if (has('no_booking')) main = 'could not find a way to book or order online on your website.';
   if (!main) return '';
@@ -346,17 +521,59 @@ export function findingFor(problems: readonly SiteProblem[], builder: string | n
   return main + extra;
 }
 
-export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear()): Promise<SiteReport> {
+/** Words of a business name that a page about it would show: no legal forms, trades or filler («Bellamy City Barber LLC» → bellamy, city). */
+const GENERIC_NAME = new Set(
+  'the and of for a an llc inc co corp ltd company group studio studios salon salons suite suites shop shoppe store barber barbers barbershop cafe coffee bakery bagels bagel cakes cakery cakerie kitchen grill bar restaurant pizza pizzeria dental dentistry clinic center centre law office offices firm attorneys services service house home spa nails beauty hair fitness gym yoga florist flowers flower boutique market'.split(' '),
+);
+const fold = (s: string): string =>
+  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[’'`]/g, '').replace(/&amp;/g, '&').replace(/&#x27;|&#39;/g, '');
+
+export function nameTokens(name: string): string[] {
+  return [...new Set(fold(name).replace(/ł/g, 'l').split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !GENERIC_NAME.has(w)))];
+}
+
+/** Does the visible page (title, description, text) name the business? undefined when it cannot be told. */
+export function namesBusiness(html: string, name: string): boolean | undefined {
+  const tokens = nameTokens(name);
+  if (!tokens.length) return undefined;
+  const meta = [...html.matchAll(/<meta[^>]+(?:name|property)=["'](?:description|og:title|og:site_name)["'][^>]+content=["']([^"']*)/gi)].map((m) => m[1]).join(' ');
+  const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '';
+  const text = visibleText(html.slice(0, 2_000_000));
+  if (text.length < 200 && !title) return undefined;
+  const page = fold(`${title} ${meta} ${text}`).replace(/ł/g, 'l');
+  return tokens.some((t) => page.includes(t));
+}
+
+export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear(), name?: string): Promise<SiteReport> {
   let host: string;
   try {
     host = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`).hostname;
   } catch {
     return { url: rawUrl, problems: ['unreachable'], builder: null, year: null, finding: '' };
   }
-  const fetched = await fetchSite(host);
+  let fetched = await fetchSite(host);
   if (!fetched) {
     const problems: SiteProblem[] = ['unreachable'];
     return { url: rawUrl, problems, builder: null, year: null, finding: findingFor(problems, null, null) };
+  }
+  // 16.11 (Norwood Cafe): with a broken certificate the https address of a shared host may show SOMEONE ELSE's site (an
+  // «Online Radio» page) while http shows the business. Then the business's page is the http one, and the fault a visitor
+  // meets is «https opens another site», not a certificate warning on their own page.
+  let otherOnHttps = '';
+  if (fetched.certProblem && name && namesBusiness(fetched.html, name) === false) {
+    for (const h of spellings(host)) {
+      try {
+        const plain = await request(`http://${h}/`, true);
+        if (plain.status < 400 && namesBusiness(plain.html, name) === true && !/^https:/i.test(plain.finalUrl)) {
+          const title = visibleText(fetched.html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '').slice(0, 40);
+          otherOnHttps = `https://${host} opens a different website${title ? ` ("${title}")` : ''}`;
+          fetched = { ...plain, certProblem: false, httpsFailed: true };
+          break;
+        }
+      } catch {
+        // the other spelling
+      }
+    }
   }
   // the server answered our check with an error page (403 from a firewall, 5xx): nothing on it says anything about the site
   if (fetched.status >= 400) return { url: rawUrl, problems: ['blocked'], builder: null, year: null, finding: '' };
@@ -386,14 +603,31 @@ export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear
   }
   if (fetched.certProblem) problems.unshift('cert');
   if (fetched.httpsFailed) problems.unshift('no_https');
+  const seen: SiteSeen = { ...page.seen };
+  if (otherOnHttps) seen.no_https = otherOnHttps;
+  if (!problems.includes('parked')) {
+    const broken = await brokenParts(fetched.html, fetched.finalUrl);
+    if (broken.images.length) {
+      problems.push('broken_media');
+      seen.broken_media = broken.images.slice(0, 3).join(', ');
+    }
+    if (broken.links.length) {
+      problems.push('broken_links');
+      seen.broken_links = broken.links.slice(0, 3).join(', ');
+    }
+  }
   const where = siteCountry(fetched.html, fetched.finalUrl);
+  const nameSeen = name ? namesBusiness(fetched!.html, name) : undefined;
   return {
     url: rawUrl,
     problems,
     builder: page.builder,
     year: page.year,
-    finding: findingFor(problems, page.builder, page.year),
+    finding: findingFor(problems, page.builder, page.year, undefined, fetched.certKind),
     evidence,
     ...(where.country ? { country: where.country, countryWhy: where.why } : {}),
+    ...(fetched.certKind ? { certKind: fetched.certKind } : {}),
+    ...(nameSeen !== undefined ? { nameSeen } : {}),
+    ...(Object.keys(seen).length ? { seen } : {}),
   };
 }

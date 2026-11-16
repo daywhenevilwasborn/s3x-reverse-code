@@ -8,6 +8,7 @@
 import nodemailer from 'nodemailer';
 import type { SecretKey } from '@shared/secrets';
 import { DeskError } from '@shared/ipc';
+import { canWriteFirst } from '@shared/domain';
 import { truncate } from '@shared/text';
 import { isAcceptAll } from '@shared/email';
 import type { AppContext } from '@main/core/context';
@@ -123,12 +124,36 @@ function warsaw(now: Date): { weekday: number; hour: number } {
 const WINDOWS: Record<Region, [number, number]> = { us: [15, 22], pl: [9, 17] };
 export const windowText = (region: Region): string => `пн–пт, ${WINDOWS[region][0]}:00–${WINDOWS[region][1]}:00 по Варшаве`;
 
+/** Marks a letter the last look held: once the owner releases it, it is not looked at again. */
+export const PRESEND_MARK = '[перепроверка]';
+
 export function inWindow(region: Region, now: Date): boolean {
   const { weekday, hour } = warsaw(now);
   return weekday >= 1 && weekday <= 5 && hour >= WINDOWS[region][0] && hour < WINDOWS[region][1];
 }
 
 /** The footer comes back from the model on one line with slashes: put it on separate lines as in a real letter. */
+/**
+ * Every letter shows our work (16.11, Lelouch): if the writer left the portfolio out, one line goes before the closing
+ * question (US) or before «Pozdrawiam» (PL).
+ */
+export function withPortfolio(body: string, region: 'us' | 'pl'): string {
+  const cut = region === 'us' ? body.search(/\n\s*Lulu,\s*madetobetouched/i) : body.search(/\n[^\n]*Pozdrawiam/i);
+  const main = cut >= 0 ? body.slice(0, cut) : body;
+  if (/madetobetouched\.pages\.dev/.test(main)) return body;
+  const rest = cut >= 0 ? body.slice(cut) : '';
+  const line = region === 'us' ? 'You can see my work at madetobetouched.pages.dev.' : 'Moje realizacje: madetobetouched.pages.dev';
+  const paras = main.replace(/\s+$/, '').split(/\n\s*\n/);
+  if (region === 'us' && paras.length > 1) paras.splice(paras.length - 1, 0, line);
+  else paras.push(line);
+  return `${paras.join('\n\n')}${rest}`;
+}
+
+/** An English letter without long dashes: «… — $129» → «…, for $129», any other « — » → «, »; «themselves for $129» → «themselves, for $129». */
+export function usDashes(text: string): string {
+  return text.replace(/,?\s*[—–]\s*(?=\$\d)/g, ', for ').replace(/\s*—\s*/g, ', ').replace(/for for \$/g, 'for $').replace(/([a-z]) for \$(\d)/g, '$1, for $$$2');
+}
+
 export function tidyBody(text: string): string {
   return text
     .replace(/(Lulu, madetobetouched) \/ (https:\/\/madetobetouched\.pages\.dev) \/ (ul\. Przykładowa 1, 00-001 Wrocław, Poland) \/ (If you'd rather not hear from me, reply "no" and I won't write again\.)/g, '$1\n$2\n$3\n\n$4')
@@ -349,15 +374,15 @@ export class OutboxService {
   private sweepDead(mailbox: string): void {
     const dead = this.db
       .prepare(
-        `SELECT o.id, o.region, l.do_not_contact AS dnc, l.email_state AS es, l.status AS st, l.notes FROM agent_outbox o JOIN leads l ON l.id = o.lead_id
+        `SELECT o.id, o.region, l.do_not_contact AS dnc, l.email_state AS es, l.status AS st, l.last_contact_on AS lc, l.notes FROM agent_outbox o JOIN leads l ON l.id = o.lead_id
          WHERE o.mailbox = ? AND o.status IN ('ready', 'held')`,
       )
-      .all(mailbox) as { id: number; region: string; dnc: number; es: string | null; st: string; notes: string }[];
+      .all(mailbox) as { id: number; region: string; dnc: number; es: string | null; st: string; lc: string | null; notes: string }[];
     for (const d of dead) {
       const abroad = foreignCountry(d.region, d.notes ?? '');
-      const gone = d.dnc === 1 || d.es === 'bad' || d.es === 'blocked' || !['new', 'queued', 'paused', 'lost'].includes(d.st);
+      const gone = d.dnc === 1 || d.es === 'bad' || d.es === 'blocked' || !canWriteFirst({ status: d.st, lastContactOn: d.lc });
       if (!abroad && !gone) continue;
-      const why = abroad ? `бизнес не в стране ящика (страна сайта ${abroad})` : d.dnc ? 'лид просил не писать' : d.es === 'bad' ? 'адрес не существует' : d.es === 'blocked' ? 'адрес уже отбивал письмо' : `лид уже ${d.st}`;
+      const why = abroad ? `бизнес не в стране ящика (страна сайта ${abroad})` : d.dnc ? 'лид просил не писать' : d.es === 'bad' ? 'адрес не существует' : d.es === 'blocked' ? 'адрес уже отбивал письмо' : d.lc ? `лиду уже писали ${d.lc}` : `лид уже ${d.st}`;
       this.db.prepare("UPDATE agent_outbox SET status = 'skipped', error = ? WHERE id = ?").run(why, d.id);
       this.closeTask(d.id);
     }
@@ -384,6 +409,18 @@ export class OutboxService {
     const own = this.ownRoom(row);
     if (!row.enabled || !row.verified_at) return { room: 0, cap: 0, open: own.open, reason: 'ящик не подключён или не проверен' };
     return { ...own, reason: own.room ? '' : `ящик на сегодня занят: отправлено ${this.sentToday(row.id)}, ждут ${own.open}, день ${own.cap}` };
+  }
+
+  /**
+   * Why this lead gets no new draft: its letter was already sent, or the owner/the Eye skipped it (wrong fact, wrong lead,
+   * bad address). `ingest` drops a draft for such a lead anyway, so writing one only burns an engine (14.11: 7 of 24 US
+   * drafts in a week went to leads whose letter had been skipped, and vanished without a word). Null = the lead is open.
+   */
+  decidedFor(leadId: number): string | null {
+    // a practice draft taken off after its review says nothing about the lead (16.11: four good leads were shut out so)
+    const row = this.db.prepare("SELECT id, status FROM agent_outbox WHERE lead_id = ? AND (status = 'sent' OR (status = 'skipped' AND issues NOT LIKE ?)) ORDER BY id DESC LIMIT 1").get(leadId, `%${PRACTICE_MARK}%`) as { id: number; status: string } | undefined;
+    if (!row) return null;
+    return row.status === 'sent' ? `письмо #${row.id} ему уже ушло` : `письмо #${row.id} ему снято при проверке`;
   }
 
   /**
@@ -628,7 +665,9 @@ export class OutboxService {
       } catch {
         continue;
       }
-      if (region === 'us') d.body = withUsFooter(d.body);
+      // 16.11: the models keep writing «… themselves — $129»; a long dash reads as machine-made in an English e-mail
+      if (region === 'us') d.body = withUsFooter(withPortfolio(usDashes(d.body), 'us'));
+      else d.body = withPortfolio(d.body, 'pl');
       // «blocked» = this address already bounced a letter for a reason other than «no such user»: writing again hurts the mailbox
       if (lead.channel !== 'email' || lead.doNotContact || lead.emailState === 'bad' || lead.emailState === 'blocked') continue;
       if ((region === 'pl') !== (lead.language === 'pl')) continue;
@@ -650,8 +689,8 @@ export class OutboxService {
       if (twin && twin.k >= LIKENESS_LIMIT) issues.push(`почти копия письма #${twin.id} (${Math.round(twin.k * 100)} % совпадает): перепиши своими словами`);
       const detail = (this.db.prepare('SELECT screen_detail FROM leads WHERE id = ?').get(lead.id) as { screen_detail: string } | undefined)?.screen_detail ?? '';
       issues.push(...reviewFlags(detail, lead.notes), ...factFlags(detail, `${d.subject}\n${d.body}`));
-      const existing = this.db.prepare('SELECT id, status FROM agent_outbox WHERE lead_id = ?').get(lead.id) as { id: number; status: string } | undefined;
-      if (existing && (existing.status === 'sent' || existing.status === 'skipped')) continue;
+      const existing = this.db.prepare('SELECT id, status, issues FROM agent_outbox WHERE lead_id = ? ORDER BY id DESC').get(lead.id) as { id: number; status: string; issues: string } | undefined;
+      if (existing && (existing.status === 'sent' || (existing.status === 'skipped' && !existing.issues.includes(PRACTICE_MARK)))) continue;
       // a draft waits for the owner's eyes unless the writer has earned trust (⟡03 FLOW and the owner keeps approving)
       // a practice draft never goes out by itself, even from a trusted writer: the reviewer releases it or rejects it
       if (practice) issues.unshift(PRACTICE_MARK);
@@ -735,8 +774,8 @@ export class OutboxService {
     if (item.status === 'sent') throw new DeskError('CONFLICT', 'письмо уже отправлено');
     const leads = leadsService(this.ctx);
     const lead = leads.get(item.lead_id);
-    if (lead.doNotContact || lead.emailState === 'bad' || lead.emailState === 'blocked' || !['new', 'queued', 'paused', 'lost'].includes(lead.status)) {
-      this.db.prepare("UPDATE agent_outbox SET status = 'skipped', error = ? WHERE id = ?").run(lead.doNotContact ? 'лид просил не писать' : lead.emailState === 'bad' ? 'адрес не существует' : lead.emailState === 'blocked' ? 'адрес уже отбивал письмо' : `лид уже ${lead.status}`, id);
+    if (lead.emailState === 'bad' || lead.emailState === 'blocked' || !canWriteFirst(lead)) {
+      this.db.prepare("UPDATE agent_outbox SET status = 'skipped', error = ? WHERE id = ?").run(lead.doNotContact ? 'лид просил не писать' : lead.emailState === 'bad' ? 'адрес не существует' : lead.emailState === 'blocked' ? 'адрес уже отбивал письмо' : lead.lastContactOn ? `лиду уже писали ${lead.lastContactOn}` : `лид уже ${lead.status}`, id);
       this.closeTask(id);
       throw new DeskError('CONFLICT', 'этому лиду писать нельзя: письмо снято с очереди');
     }
@@ -748,6 +787,16 @@ export class OutboxService {
     }
     const meter = leads.snapshot().meters.find((m) => m.channel === 'email');
     if (meter && meter.sent >= meter.limit) throw new DeskError('LIMIT', 'дневной лимит писем по e-mail исчерпан');
+    // the last look (14.11): a letter waits days in the queue and a site changes in that time, so the site is read again
+    // and every fact the letter states must still hold, or the letter is held with the reason. A letter the owner released
+    // after such a hold goes as it is: he has read the reason and decided.
+    if (!(item.error ?? '').startsWith(PRESEND_MARK)) {
+      const verdict = await leads.recheckBeforeSend(lead.id, item.body);
+      if (!verdict.ok) {
+        this.db.prepare("UPDATE agent_outbox SET status = 'held', issues = ?, error = ? WHERE id = ?").run(`перед отправкой: ${verdict.reason}`, `${PRESEND_MARK} ${verdict.reason}`, id);
+        throw new DeskError('CONFLICT', `не отправлено, факт письма не подтвердился: ${verdict.reason}`);
+      }
+    }
     const boxId: MailboxId = asMailbox(item.mailbox) ?? item.region;
     const { mailer, row } = this.mailer(boxId);
     const label = this.label(boxId);

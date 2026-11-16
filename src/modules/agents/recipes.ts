@@ -4,7 +4,7 @@ import { truncate } from '@shared/text';
 import { siblingOf, type SiblingLead } from '@shared/siblings';
 import { RULE_BY_ID } from '../quality/rules';
 import type { AppContext } from '@main/core/context';
-import { demoForNiche, fixOffers, lintDraft, splitDrafts, voiceFor } from './letter-style';
+import { demoForNiche, fixOffers, isOrderingNiche, lintDraft, momentFor, splitDrafts, voiceFor } from './letter-style';
 import { leadsService } from '../leads/main';
 import { countryOfCity } from '../finder/catalog';
 import { OutboxService } from './outbox';
@@ -407,6 +407,12 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
     skip.push(next.lead.id);
     const l = next.lead;
     if (l.language !== lang) continue;
+    // one letter per lead: a lead whose letter went out or was skipped at review gets no second draft (ingest would drop it)
+    const decided = practice ? null : outbox.decidedFor(l.id);
+    if (decided) {
+      skipped.push(`${l.name}: ${decided}`);
+      continue;
+    }
     // writers of a country work at the same time: the lead is reserved now (before any wait), another writer skips it
     if (!practice && !outbox.holdLead(l.id, box)) {
       skipped.push(`${l.name}: его уже взял другой автор`);
@@ -439,6 +445,8 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
     if (leads.hasOwnSite(l)) {
       try {
         const r = await leads.analyzeSite(l.id);
+        // «book or order» from the check is copied into letters as is (16.11): the writer gets the one word of this niche
+        if (lang === 'en') r.finding = (r.finding ?? '').replace(/book or order/g, isOrderingNiche(l.niche) ? 'order' : 'book');
         site = `проверка сайта ${l.url}: проблемы [${r.problems.join(', ') || 'не найдено'}]${r.builder ? `; сборщик ${r.builder}` : ''}${r.year ? `; © ${r.year}` : ''}; находка: ${r.finding || 'явной проблемы нет, не выдумывай'}${r.evidence ? `; что видела проверка: ${r.evidence}` : ''}`;
         // a business outside the mailbox's country (a Canadian shop found by a search around a US city): no letter, out of the queue
         if (lang === 'en' && r.country && r.country !== 'US') {
@@ -462,7 +470,15 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
           if (l.status === 'queued') leads.update(l.id, { status: 'new' });
           continue;
         }
-        const offers = fixOffers(r.problems, lang === 'pl' ? 'pl' : 'us', l.niche, c.ctx.settings.get().outreach.fixPrices);
+        // 16.11: on a builder (Square/Weebly, Wix, Squarespace, GoDaddy) the weight is the platform's: we cannot make it
+        // fast, so speed is never sold there (9 such letters of 14.11 were held). Nothing else to fix → no letter.
+        const fixable = r.builder ? r.problems.filter((p) => p !== 'slow') : r.problems;
+        if (r.builder && r.problems.includes('slow') && fixable.every((p) => ['dated', 'no_tel'].includes(p))) {
+          skipped.push(`${l.name}: сайт на конструкторе ${r.builder}, медленный, но скорость там не чинится, другой проблемы нет; убран из очереди`);
+          if (l.status === 'queued') leads.update(l.id, { status: 'new' });
+          continue;
+        }
+        const offers = fixOffers(fixable, lang === 'pl' ? 'pl' : 'us', l.niche, c.ctx.settings.get().outreach.fixPrices);
         const offer = offers[0];
         const more = offers.slice(1, 3).map((o) => o.also);
         const v = lang === 'en' ? voiceFor(l.id, [...outbox.recentBodies('us', 12), ...voices], more.length > 0 && !!offer) : null;
@@ -472,9 +488,13 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
           ? `\nПРЕДЛОЖЕНИЕ (путь А, цена из прайса, менять нельзя): ${what} — ${offer.price}`
           : '\nПРЕДЛОЖЕНИЕ: починки из прайса нет → путь Б (простой сайт одной фразой + короткий вопрос, без цены и без обещания превью)';
         if (offer && more.length) site += `\nЕЩЁ ЗАМЕТИЛА (одной фразой, без цен): ${more.join('; ')}`;
+        const quote = offer && r.seen?.[offer.problem as keyof typeof r.seen];
+        if (quote) site += `\nЧТО ВИДНО (цитируй в факте дословно, в кавычках): ${quote}`;
+        const moment = lang === 'en' && offer ? momentFor(offer.problem, isOrderingNiche(l.niche), l.id) : null;
+        if (moment) site += `\nМОМЕНТ (идея для второго предложения, перескажи своими словами): ${moment}`;
         if (v) {
           voices.push(`${v.open} ${v.refresh} ${v.ask} ${what ?? ''}`);
-          site += `\nГОЛОС (бери дословно): начало «${v.open}»${offer ? `; строка про новый сайт «${v.refresh}»` : ''}; вопрос в конце «${v.ask}»`;
+          site += `\nГОЛОС (бери дословно): представление после факта «${v.open}»${offer ? `; строка про новый сайт «${v.refresh}»` : ''}; вопрос в конце «${v.ask}»`;
         }
         c.emit('tool', `сайт ${l.name}: ${r.problems.join(', ') || 'без проблем'}`);
         const moved = await redirectsElsewhere(l.url);
@@ -521,7 +541,7 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
   }
   const ask =
     lang === 'en'
-      ? 'Ниже ОДИН лид США с проверкой его сайта и строкой ПРЕДЛОЖЕНИЕ. Напиши для него ОДИН готовый черновик на английском СТРОГО по стилю США из своих правил: путь А = починка на их текущем сайте за цену из строки ПРЕДЛОЖЕНИЕ (ровно эта цена) и одна строка про full refresh; путь Б = одна фраза, что могу сделать, и короткий вопрос, без цены и без превью. Без ссылок на демо, без комплиментов. Подвал НЕ пиши: система добавит его сама. Причина письма только из «проверки сайта» ЭТОГО лида: не переноси фразы и проблемы с одного лида на другой (если сайт открывается, нельзя писать «does not load»; если заказ/запись найдены, нельзя писать, что их нет). После последнего письма ничего не пиши: ни итогов, ни отчёта. Шаблон REVERSE ниже только справочный: его цены и демо НЕ переноси. Если у лида нет e-mail для письма, так и напиши. Если проверка показала, что сайт перекидывает на другой домен или в заметках есть признак смены названия, добавь «⚠ проверить: возможно, бизнес сменил название/домен» и письмо не пиши. Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».'
+      ? 'Ниже ОДИН лид США с проверкой его сайта и строкой ПРЕДЛОЖЕНИЕ. Напиши для него ОДИН готовый черновик на английском СТРОГО по стилю США из своих правил (16.11): тема 2–6 слов строчными; первое предложение — проверяемый факт про ИХ сайт с доменом (не с себя); второе — что это значит для их клиента в их нише; потом представление из ГОЛОСА; путь А = починка на их текущем сайте за цену из строки ПРЕДЛОЖЕНИЕ (ровно эта цена), «ЕЩЁ ЗАМЕТИЛА» одной фразой и строка про новый сайт из ГОЛОСА — владелец выбирает сам; путь Б = одна фраза, что могу сделать, и короткий вопрос, без цены и без превью. Вопрос из ГОЛОСА последней строкой. Без ссылок на демо, без комплиментов. Подвал НЕ пиши: система добавит его сама. Причина письма только из «проверки сайта» ЭТОГО лида: не переноси фразы и проблемы с одного лида на другой (если сайт открывается, нельзя писать «does not load»; если заказ/запись найдены, нельзя писать, что их нет). После последнего письма ничего не пиши: ни итогов, ни отчёта. Шаблон REVERSE ниже только справочный: его цены и демо НЕ переноси. Если у лида нет e-mail для письма, так и напиши. Если проверка показала, что сайт перекидывает на другой домен или в заметках есть признак смены названия, добавь «⚠ проверить: возможно, бизнес сменил название/домен» и письмо не пиши. Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».'
       : `Ниже ОДИН лид Польши${plCold ? ' (холодное письмо: лид предложений не приглашал; одно короткое письмо без давления, не ссылайся на «zaproszenie do współpracy»)' : ', который сам приглашает предложения,'} с проверкой его сайта, строкой ПРЕДЛОЖЕНИЕ и «демо для ниши». Напиши для него ОДИН черновик по-польски СТРОГО по стилю Польши из своих правил: если есть путь А, предлагай починку за цену из ПРЕДЛОЖЕНИЯ и одной строкой новые strony (без демо); иначе одна причина, одно демо, цена стron одной строкой. Dzień dobry!, подпись, без американского подвала, глаголы без рода. Оценку в Google называй только если она есть в заметках. Последняя строка текста: «Jeśli nie chcą Państwo otrzymywać ode mnie wiadomości, wystarczy odpisać „nie”.» Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».`;
   return { ask, evidence: blocks.join('\n\n') + tail, parts, ...(tail ? { final: tail.trim() } : {}) };
 }

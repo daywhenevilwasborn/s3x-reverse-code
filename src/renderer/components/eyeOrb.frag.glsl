@@ -5,6 +5,10 @@ precision highp float;
 
 uniform vec2 uRes;      // canvas size in pixels
 uniform float uTime;    // seconds
+// phases accumulated on the CPU (speed integrated over time), so a change of speed never jumps the picture
+uniform float uSwirl;      // the vortex turn
+uniform float uRayPhase;   // the rays streaming outward
+uniform float uSparkPhase; // the sparks drifting along them
 uniform float uLevel;   // 0..1 loudness of the voice heard or spoken (smoothed)
 uniform float uSpin;    // vortex speed (idle slow, thinking fast)
 uniform float uPull;    // >0 draws the cloud inward (listening), <0 breathes it out (speaking)
@@ -38,7 +42,7 @@ float nebula(vec2 q, float t) {
   float r = length(q);
   float a = atan(q.y, q.x);
   // a vortex: the angle turns more near the centre, and the whole thing rotates
-  float tw = a + (0.45 + uSpin * 0.35) * (1.0 - r) * 2.0 + t * uSpin * 0.3;
+  float tw = a + (0.45 + uSpin * 0.35) * (1.0 - r) * 2.0 + uSwirl;
   vec2 sw = vec2(cos(tw), sin(tw)) * (r - uPull * 0.08 * sin(t * 1.3 + r * 6.0));
   // cloud: two layers of fbm in the swirled space, folded into soft bright tufts
   float c1 = fbm(sw * 2.4 + vec2(t * 0.05, -t * 0.04));
@@ -47,7 +51,7 @@ float nebula(vec2 q, float t) {
   cloud = pow(cloud, 1.4) * (0.45 + 0.95 * smoothstep(0.2, 0.85, r)); // tufts gather toward the wall, the middle stays deep
   // rays out of the centre: noise stretched along the radius, streaming outward
   float lr = log(max(r, 0.02));
-  float rays = fbm(vec2(tw * 16.0, lr * 1.1 - t * (0.6 + uSpin * 0.5)));
+  float rays = fbm(vec2(tw * 16.0, lr * 1.1 - uRayPhase));
   rays = pow(smoothstep(0.5, 0.95, rays), 3.0) * smoothstep(0.03, 0.4, r) * 1.3;
   // a dense, quieter core with a hot centre
   float core = exp(-r * r * 14.0) * 0.35 + exp(-r * r * 90.0) * 0.7;
@@ -55,7 +59,7 @@ float nebula(vec2 q, float t) {
   float spark = 0.0;
   for (int k = 0; k < 2; k++) {
     float sc = k == 0 ? 1.0 : 2.1;
-    vec2 g = vec2(tw * 14.0 * sc, lr * 9.0 * sc - t * (1.4 + uSpin) * sc);
+    vec2 g = vec2(tw * 14.0 * sc, lr * 9.0 * sc - uSparkPhase * sc);
     vec2 gi = floor(g), gf = fract(g) - 0.5;
     float h = hash(gi + float(k) * 19.0);
     float dd = length(gf - (vec2(hash(gi + 7.1), hash(gi + 3.3)) - 0.5) * 0.6);

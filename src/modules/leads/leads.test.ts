@@ -92,6 +92,32 @@ describe('leads module', () => {
     expect((await leads.get({ id: lead.id })).history).toHaveLength(3);
   });
 
+  it('one letter per lead: without follow-ups a written lead stays «sent» and never gets a second first letter', async () => {
+    const { leads } = boot('2026-10-01T10:00:00');
+    app.ctx.settings.update('outreach', { followUpOffsets: [] });
+    const lead = await leads.create({ name: 'Dental Smile', channel: 'email', status: 'queued' });
+    await leads.markSent({ leadId: lead.id, kind: 'initial' });
+
+    app.clock.set('2026-12-15T10:00:00'); // long past the old reply window and the 30-day cool-down
+    await leads.outreach();
+    const after = (await leads.get({ id: lead.id })).lead;
+    expect(after.status).toBe('sent');
+    expect(after.cooldownUntil).toBeNull();
+
+    await leads.update({ id: lead.id, patch: { status: 'new' } }); // reopened by hand: still written to once
+    expect(await leads.enqueue({ ids: [lead.id] })).toBe(0);
+    await expect(leads.markSent({ leadId: lead.id, kind: 'initial' })).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect((await leads.get({ id: lead.id })).history).toHaveLength(1);
+  });
+
+  it('an address that already bounced a letter («blocked») is not offered as the next lead', async () => {
+    const { leads } = boot('2026-10-01T10:00:00');
+    const lead = await leads.create({ name: 'Harrier Tattoo', channel: 'email', contact: 'a@harrier.example', status: 'queued' });
+    expect((await leads.next({ skip: [] })).lead?.id).toBe(lead.id);
+    app.ctx.db.prepare("UPDATE leads SET email_state = 'blocked' WHERE id = ?").run(lead.id);
+    expect((await leads.next({ skip: [] })).lead).toBeNull();
+  });
+
   it('fires the follow-up digest toast once per day after the digest hour', async () => {
     const { leads } = boot('2026-10-01T10:00:00');
     const lead = await leads.create({ name: 'Fotograf Nowak', channel: 'facebook', status: 'queued' });

@@ -30,8 +30,13 @@ const WEIGHT: Record<SiteProblem, number> = {
   no_tel: 1,
   no_booking: 1,
   raw_code: 4,
+  // 16.11: what a visitor sees broken is a reason on its own
+  placeholder: 4,
+  broken_media: 4,
+  broken_links: 4,
   closed: 0,
   blocked: 0,
+  hijacked: 0,
 };
 
 /** niches where people expect to book or order online: there a missing way to do it is a reason on its own */
@@ -74,6 +79,8 @@ export function screenOf(report: SiteReport, wasReachable: boolean | null, niche
   // a franchise: nothing to write to a single studio about its head office's site
   if (problems.includes('chain')) return { state: 'weak', score: 0, detail };
   if (problems.includes('closed')) return { state: 'gone', score, detail: { ...detail, checkAlive: true } };
+  // the domain shows somebody else's (spam) site now: the business is not there, nothing to write about
+  if (problems.includes('hijacked')) return { state: 'gone', score: 0, detail };
   if (wasReachable === true && dead) return { state: 'gone', score, detail };
   return { state: score >= STRONG_FROM ? 'strong' : 'weak', score, detail };
 }

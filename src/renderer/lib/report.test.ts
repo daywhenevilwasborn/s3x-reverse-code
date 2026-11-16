@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hollowReport, numberOf, paginate, parseReport, worthPresenting, youtubeId } from './report';
-import { easeForm, FORMS, formOf, placeOf } from './presence';
+import { easeForm, FORMS, formOf, placeOf, settledForm, springForm, stillForm, type OrbForm } from './presence';
 
 describe('report blocks', () => {
   it('reads numbers the way people write them', () => {
@@ -89,6 +89,35 @@ describe('presence', () => {
     expect(half.wobble).toBeCloseTo((0.7 + 0.25) / 2);
     expect(half.twist).toBeCloseTo(0.5);
     expect(half.spin).toBeCloseTo((0.22 + 2.2) / 2);
+  });
+
+  it('springs between forms: a gentle start, no overshoot, settled in about a second', () => {
+    let cur = { ...FORMS.sleep };
+    let vel = stillForm();
+    const twists: number[] = [];
+    for (let i = 0; i < 90; i++) {
+      ({ form: cur, vel } = springForm(cur, vel, FORMS.thinking, 1 / 60));
+      twists.push(cur.twist);
+    }
+    // the first frame moves less than the plain ease did (it jumped 4 % of the way at once)
+    expect(twists[0]!).toBeLessThan(0.01);
+    // always rising toward 1, never past it
+    for (let i = 1; i < twists.length; i++) expect(twists[i]!).toBeGreaterThanOrEqual(twists[i - 1]!);
+    expect(Math.max(...twists)).toBeLessThanOrEqual(1);
+    expect(cur.twist).toBeGreaterThan(0.95);
+    // a long frame (window behind others) does not blow up
+    const big = springForm(FORMS.idle, stillForm(), FORMS.speaking, 2);
+    expect(big.form.ripple).toBeGreaterThan(0.9);
+    expect(big.form.ripple).toBeLessThanOrEqual(1);
+  });
+
+  it('a flicker of the state does not reshape the glass', () => {
+    const st: { shown: OrbForm; next: OrbForm; since: number } = { shown: 'idle', next: 'idle', since: 0 };
+    expect(settledForm(st, 'thinking', 1.0)).toBe('idle');
+    expect(settledForm(st, 'idle', 1.05)).toBe('idle');
+    expect(settledForm(st, 'thinking', 1.1)).toBe('idle');
+    expect(settledForm(st, 'thinking', 1.2)).toBe('idle');
+    expect(settledForm(st, 'thinking', 1.26)).toBe('thinking');
   });
 
   it('lives on the stage when the tab is open, in the middle when awake elsewhere, in the corner otherwise', () => {

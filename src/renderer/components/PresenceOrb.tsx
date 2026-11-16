@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import frag from './eyeOrb.frag.glsl?raw';
-import { easeForm, FORMS, formOf, type FormTarget, type OfficeMood } from '../lib/presence';
+import { FORMS, formOf, settledForm, springForm, stillForm, type FormTarget, type OfficeMood, type OrbForm } from '../lib/presence';
 import { useLlivel, type Persona } from '../store/llivel';
 
 const VERT = 'attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }';
@@ -11,7 +11,7 @@ const TINT: Record<Persona, { rgb: [number, number, number]; amt: number }> = {
   llivel: { rgb: [0.63, 0.44, 0.885], amt: 0.925 },
 };
 
-const UNIFORMS = ['uRes', 'uTime', 'uLevel', 'uSpin', 'uPull', 'uGlow', 'uDim', 'uTint', 'uTintAmt', 'uWobble', 'uBreath', 'uRipple', 'uTwist', 'uLobes', 'uStar', 'uSquash'] as const;
+const UNIFORMS = ['uRes', 'uTime', 'uSwirl', 'uRayPhase', 'uSparkPhase', 'uLevel', 'uSpin', 'uPull', 'uGlow', 'uDim', 'uTint', 'uTintAmt', 'uWobble', 'uBreath', 'uRipple', 'uTwist', 'uLobes', 'uStar', 'uSquash'] as const;
 
 /**
  * The presence as the Eye's glass orb (the same material, one fragment shader), made plastic: its outline flows into a
@@ -53,7 +53,11 @@ export function PresenceOrb({ mood = 'idle', className }: { mood?: OfficeMood; c
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     const u = Object.fromEntries(UNIFORMS.map((n) => [n, gl.getUniformLocation(prog, n)])) as Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
 
-    const size = () => {
+    // While the orb glides to another place its box changes every frame; a new canvas bitmap each frame flickered.
+    // The CSS stretches the old bitmap meanwhile and the canvas is resized once the box has settled (at once only when
+    // it is far too small to look sharp).
+    let resizeTimer = 0;
+    const apply = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = Math.max(1, Math.round(el.clientWidth * dpr));
       const h = Math.max(1, Math.round(el.clientHeight * dpr));
@@ -63,11 +67,24 @@ export function PresenceOrb({ mood = 'idle', className }: { mood?: OfficeMood; c
         gl.viewport(0, 0, w, h);
       }
     };
+    const size = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      window.clearTimeout(resizeTimer);
+      if (canvas.width < 4 || el.clientWidth * dpr > canvas.width * 2.5) apply();
+      else resizeTimer = window.setTimeout(apply, 140);
+    };
     const ro = new ResizeObserver(size);
     ro.observe(el);
-    size();
+    apply();
 
     let cur: FormTarget = { ...FORMS.sleep };
+    let vel = stillForm();
+    const hold: { shown: OrbForm; next: OrbForm; since: number } = { shown: 'sleep', next: 'sleep', since: 0 };
+    // the turning of the vortex, the streaming of the rays and the sparks are accumulated frame by frame: as
+    // time × speed, every change of speed spun the whole nebula by hundreds of turns at once
+    let swirl = 0;
+    let rayPhase = 0;
+    let sparkPhase = 0;
     const first = TINT[useLlivel.getState().who];
     const tint = { r: first.rgb[0], g: first.rgb[1], b: first.rgb[2], amt: first.amt };
     let level = 0;
@@ -80,8 +97,9 @@ export function PresenceOrb({ mood = 'idle', className }: { mood?: OfficeMood; c
       const s = useLlivel.getState();
       // an offer waiting for «да» is the attention; the office's queue of approvals is not hers
       const mood = moodRef.current === 'paused' ? 'paused' : s.offer ? 'attention' : 'idle';
-      const form = formOf({ mode: s.mode, mine: true, phase: s.phase, mood, task: !!s.task && s.task.who === s.who });
-      cur = easeForm(cur, FORMS[form], 1 - Math.exp(-dt * 2.4));
+      const want = formOf({ mode: s.mode, mine: true, phase: s.phase, mood, task: !!s.task && s.task.who === s.who });
+      const form = settledForm(hold, want, now / 1000);
+      ({ form: cur, vel } = springForm(cur, vel, FORMS[form], dt));
       level += (s.level - level) * (1 - Math.exp(-dt * 12));
       const tg = TINT[s.who];
       const k = 1 - Math.exp(-dt * 3);
@@ -89,9 +107,16 @@ export function PresenceOrb({ mood = 'idle', className }: { mood?: OfficeMood; c
       tint.g += (tg.rgb[1] - tint.g) * k;
       tint.b += (tg.rgb[2] - tint.b) * k;
       tint.amt += (tg.amt - tint.amt) * k;
-      t += dt * (1 - cur.dim * 0.7);
+      const pace = dt * (1 - cur.dim * 0.7);
+      t += pace;
+      swirl += pace * cur.spin * 0.3;
+      rayPhase += pace * (0.6 + cur.spin * 0.5);
+      sparkPhase += pace * (1.4 + cur.spin);
       gl.uniform2f(u.uRes, canvas.width, canvas.height);
       gl.uniform1f(u.uTime, t);
+      gl.uniform1f(u.uSwirl, swirl);
+      gl.uniform1f(u.uRayPhase, rayPhase);
+      gl.uniform1f(u.uSparkPhase, sparkPhase);
       gl.uniform1f(u.uLevel, level);
       gl.uniform1f(u.uSpin, cur.spin);
       gl.uniform1f(u.uPull, cur.pull);
@@ -114,6 +139,7 @@ export function PresenceOrb({ mood = 'idle', className }: { mood?: OfficeMood; c
     raf = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(raf);
+      window.clearTimeout(resizeTimer);
       ro.disconnect();
       gl.getExtension('WEBGL_lose_context')?.loseContext();
       canvas.remove();

@@ -69,6 +69,47 @@ export function easeForm(cur: FormTarget, target: FormTarget, k: number): FormTa
   return out;
 }
 
+/** The speed of every number of the form while it flows (the spring's own state). */
+export type FormVelocity = Record<keyof FormTarget, number>;
+
+export const stillForm = (): FormVelocity => Object.fromEntries(Object.keys(FORMS.idle).map((k) => [k, 0])) as FormVelocity;
+
+/**
+ * A critically damped spring toward the target form: the change starts gently, never overshoots and settles softly
+ * (the plain exponential ease jumped into full speed on the first frame of every new state). `omega` sets the pace:
+ * ≈ 4 settles in about a second. Stable for any dt, because the spring is solved exactly, not stepped.
+ */
+export function springForm(cur: FormTarget, vel: FormVelocity, target: FormTarget, dt: number, omega = 4): { form: FormTarget; vel: FormVelocity } {
+  const form = { ...cur };
+  const v = { ...vel };
+  const e = Math.exp(-omega * dt);
+  for (const key of Object.keys(target) as (keyof FormTarget)[]) {
+    const x0 = cur[key] - target[key];
+    const v0 = vel[key] ?? 0;
+    const c = v0 + omega * x0;
+    form[key] = target[key] + (x0 + c * dt) * e;
+    v[key] = (v0 - omega * c * dt) * e;
+  }
+  return { form, vel: v };
+}
+
+/**
+ * A new form is taken only after it has held for `hold` seconds, so a flicker of the state (listening → thinking →
+ * listening within a moment) does not shake the glass. Returns the form to flow toward now.
+ */
+export function settledForm(st: { shown: OrbForm; next: OrbForm; since: number }, want: OrbForm, now: number, hold = 0.15): OrbForm {
+  if (want === st.shown) {
+    st.next = want;
+    return st.shown;
+  }
+  if (want !== st.next) {
+    st.next = want;
+    st.since = now;
+  }
+  if (now - st.since >= hold) st.shown = want;
+  return st.shown;
+}
+
 export interface Rect {
   x: number;
   y: number;

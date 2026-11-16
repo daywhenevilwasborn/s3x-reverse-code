@@ -1,5 +1,5 @@
 import { toDayKey, type DayKey } from '@shared/dates';
-import type { Language, LeadChannel, LeadStatus } from '@shared/domain';
+import { canWriteFirst, type Language, type LeadChannel, type LeadStatus } from '@shared/domain';
 import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
 import type { AppContext } from '@main/core/context';
@@ -11,6 +11,7 @@ import { chooseTemplate, pickVariant, renderTemplate } from '@modules/templates/
 import { extractEmail, parseBounce, type BounceReason, type EmailState } from '@shared/email';
 import { checkEmail } from './email-check';
 import { checkSite, type SiteReport, findingFor, isSlow, type SiteSpeed } from './site-check';
+import { claimsOf, judge, type PresendVerdict } from './presend';
 import { parseDetail, screenOf, STALE_DAYS, type ScreenState } from './screen';
 import type { BounceResult, Outcomes, OutcomeRow, ScreenStats, SiteAnalysis, ComposeResult, LeadWork, ImportPreview, ImportReport, Lead, LeadCreate, LeadPatch, LeadQuery, NextLeadResult, OutreachLogEntry, OutreachSnapshot, SendKindValue, VerifyQueueResult } from './contract';
 import { leadIdentity, type LeadImportRow, type ParsedLeads } from './csv';
@@ -112,7 +113,7 @@ export function policyFrom(settings: AppContext['settings']): FollowUpPolicy {
 export function readCandidates(db: ReadOnlyDb): LeadCandidate[] {
   return db
     .all<{ id: number; channel: LeadChannel; status: LeadStatus; followups_sent: number; last_contact_on: string | null; next_followup_on: string | null; cooldown_until: string | null; screen_score: number }>(
-      "SELECT id, channel, status, followups_sent, last_contact_on, next_followup_on, cooldown_until, screen_score FROM leads WHERE status IN ('queued', 'sent') AND do_not_contact = 0 AND email_state != 'bad'",
+      "SELECT id, channel, status, followups_sent, last_contact_on, next_followup_on, cooldown_until, screen_score FROM leads WHERE status IN ('queued', 'sent') AND do_not_contact = 0 AND email_state != 'bad' AND NOT (channel = 'email' AND email_state = 'blocked')",
     )
     .map((r) => ({
       id: r.id,
@@ -391,7 +392,7 @@ export class LeadsService {
     this.db.transaction(() => {
       for (const id of ids) {
         const lead = this.find(id);
-        if (!lead || lead.doNotContact || lead.emailState === 'bad' || !['new', 'paused', 'lost'].includes(lead.status)) continue;
+        if (!lead || lead.emailState === 'bad' || lead.status === 'queued' || !canWriteFirst(lead)) continue;
         this.update(id, { status: 'queued' });
         changed += 1;
       }
@@ -406,6 +407,9 @@ export class LeadsService {
   /** Applies time-based transitions (cool-down after the last follow-up). Idempotent. */
   maintain(today: DayKey = this.today()): number {
     const policy = this.policy();
+    // no follow-ups = one letter per lead: a lead that did not answer stays «sent» (it is never written to again), the
+    // cool-down to «paused» only existed to offer it a new first letter after a month
+    if (policy.offsets.length === 0) return 0;
     const rows = this.db.prepare("SELECT * FROM leads WHERE status = 'sent' AND followups_sent >= ?").all(policy.offsets.length) as LeadRow[];
     let changed = 0;
     for (const row of rows) {
@@ -522,6 +526,9 @@ export class LeadsService {
     if (kind === 'followup' && followUpNumber === null) throw new DeskError('CONFLICT', 'no follow-up is scheduled for this lead');
     if (kind === 'initial' && !['new', 'queued', 'paused', 'lost'].includes(lead.status)) {
       throw new DeskError('CONFLICT', `lead is already ${lead.status}`);
+    }
+    if (kind === 'initial' && !canWriteFirst(lead)) {
+      throw new DeskError('CONFLICT', `this lead was already written to on ${lead.lastContactOn}: one letter per lead`);
     }
     const today = this.today();
     if (!canSend(lead.channel, this.limits(), this.sentOn(today))) {
@@ -713,7 +720,7 @@ export class LeadsService {
   async analyzeSite(id: number, force = false): Promise<SiteAnalysis> {
     const lead = this.get(id);
     if (!this.hasOwnSite(lead)) throw new DeskError('VALIDATION', 'this lead has no website of its own to look at');
-    const report = await this.siteChecker(lead.url);
+    const report = await this.siteChecker(lead.url, undefined, lead.name);
     // the speed is measured by a separate, slower look (speedBatch): a fresh check of the page keeps what it found
     const before = parseDetail((this.db.prepare('SELECT screen_detail FROM leads WHERE id = ?').get(id) as { screen_detail: string } | undefined)?.screen_detail ?? '');
     if (before?.speed) {
@@ -729,7 +736,9 @@ export class LeadsService {
     const manualFinding = !auto && lines.some((l) => /^\s*finding\s*:/i.test(l));
     const kept = lines.filter((l) => !/^site-check\b/i.test(l) && !/^страна сайта:/.test(l) && !(auto && /^\s*finding\s*:/i.test(l)) && !(force && /^\s*finding\s*:/i.test(l)));
     const add = [`site-check [${this.today()}]: ${report.problems.length ? report.problems.join(', ') : 'no problems found'}${report.evidence ? ` (${report.evidence})` : ''}`];
+    if (report.nameSeen === false) add.push('внимание: на странице нет названия этого бизнеса, адрес может быть уже чужим');
     if (report.finding && (!manualFinding || force)) add.push(`finding: ${report.finding}`);
+    if (report.seen) for (const [k, v] of Object.entries(report.seen)) add.push(`site-check видно ${k}: ${v}`);
     // the country the site itself shows: the letter guards read this line (a US mailbox never writes outside the USA)
     if (report.country) add.push(`страна сайта: ${report.country} (${report.countryWhy ?? ''})`);
     const notes = [...kept.filter((l) => l.trim() !== ''), ...add].join('\n').slice(0, 5000);
@@ -743,8 +752,47 @@ export class LeadsService {
       builder: report.builder,
       year: report.year,
       ...(report.evidence ? { evidence: report.evidence } : {}),
+      ...(report.seen ? { seen: report.seen } : {}),
       ...(report.country ? { country: report.country, countryWhy: report.countryWhy ?? '' } : {}),
     };
+  }
+
+  /**
+   * The last look before a letter to this lead goes (see presend.ts): the site is read again and the letter's facts are
+   * checked against it, the speed is measured again when the letter quotes it. A network error counts as «could not
+   * confirm», so the letter waits for a human instead of going out on a guess. The result is written to the lead's notes.
+   */
+  async recheckBeforeSend(id: number, body: string): Promise<PresendVerdict> {
+    const lead = this.get(id);
+    if (!this.hasOwnSite(lead)) return { ok: true, reason: '', checked: 'своего сайта нет, проверять нечего' };
+    let verdict: PresendVerdict;
+    try {
+      const report = await this.siteChecker(lead.url, undefined, lead.name);
+      const speed = claimsOf(body).includes('slow') && !report.problems.some((p) => ['unreachable', 'parked', 'blocked', 'hijacked'].includes(p)) ? await this.measureSpeed(lead.url) : undefined;
+      verdict = judge(body, report, speed);
+    } catch (error) {
+      verdict = { ok: false, reason: `сайт не удалось перепроверить (${String(error instanceof Error ? error.message : error).slice(0, 80)})`, checked: 'ошибка проверки' };
+    }
+    const kept = lead.notes.split('\n').filter((l) => !/^presend\b/i.test(l) && l.trim() !== '');
+    this.update(id, { notes: [...kept, `presend [${this.today()}]: ${verdict.ok ? verdict.checked : `НЕ ОТПРАВЛЕНО: ${verdict.reason}`}`].join('\n').slice(0, 5000) });
+    return verdict;
+  }
+
+  /** One fresh PageSpeed look (phone); undefined when it cannot be had now (no key, quota, Google down). */
+  private async measureSpeed(rawUrl: string): Promise<SiteSpeed | undefined> {
+    const key = this.deps.secrets?.get('pagespeed.key');
+    if (!key) return undefined;
+    const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+    try {
+      const res = await this.deps.http(`https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=mobile&category=performance&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90_000) });
+      if (!res.ok) return undefined;
+      const j = (await res.json()) as { lighthouseResult?: { categories?: { performance?: { score?: number | null } }; audits?: Record<string, { numericValue?: number }> } };
+      const score = j.lighthouseResult?.categories?.performance?.score;
+      const lcp = j.lighthouseResult?.audits?.['largest-contentful-paint']?.numericValue;
+      return typeof score === 'number' && typeof lcp === 'number' ? { score: Math.round(score * 100), lcp: Math.round(lcp / 100) / 10 } : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** An agent's Instagram/Facebook draft for this lead (one at a time); «Следующий лид» starts from it. */
