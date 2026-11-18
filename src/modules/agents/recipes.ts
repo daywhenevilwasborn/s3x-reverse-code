@@ -13,6 +13,8 @@ import { vaultService } from '../notes/main';
 import type { AgentsService } from './service';
 import type { AgentToolbox } from './tools';
 import { CODE_ROOTS } from './tools';
+import { AltarService } from '../altar/service';
+import { hasTable } from '@main/db/util';
 
 /**
  * Recipes: for work a program can do, a program does it. The model is asked once, at the end, to judge
@@ -620,6 +622,58 @@ ${team}`,
   };
 }
 
+/** The interface works on the first page of recent.design's Interface section: `{ id, title }`, newest first, once each. */
+export function parseRecentInterface(html: string): { id: string; title: string }[] {
+  const ids = [...new Set([...html.matchAll(/href="\/i\/([a-z0-9]{7}-[a-z0-9-]+)"/g)].map((m) => m[1]!))];
+  return ids.map((id) => ({ id, title: id.replace(/^[a-z0-9]{7}-/, '').replace(/-/g, ' ') }));
+}
+
+const RD_NOTE = 'recent.design · интерфейсы';
+const RD_UA = 'S3X-REVERSE/0.1 (personal desk; reads public pages)';
+const htmlText = (s: string): string => s.replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+
+/**
+ * The curator's weekly catch (18.11): the new work of recent.design's Interface section goes into one note of the system
+ * folder, with what each piece is and its link. When Lelouch comes back to the look of REVERSE, the references wait there.
+ * Code only: no model, one page and a description per new piece, with a pause between requests.
+ */
+async function interfaceRefs(c: Ctx): Promise<Recipe> {
+  const head = '**Референсы интерфейсов (recent.design)**';
+  const res = await c.ctx.http('https://recent.design/?category=interface', { headers: { 'user-agent': RD_UA }, signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) return { ask: null, evidence: `HTTP ${res.status}`, final: `${head}\n\n- сайт не ответил (HTTP ${res.status}); следующая попытка через неделю` };
+  const items = parseRecentInterface(await res.text()).slice(0, 24);
+  const vault = vaultService(c.ctx);
+  const rel = `${vault.zones().system}/${RD_NOTE}.md`;
+  let note: { content: string; mtimeMs: number } | null = null;
+  try {
+    note = vault.read(rel);
+  } catch {
+    note = null;
+  }
+  const fresh = items.filter((i) => !note?.content.includes(`/i/${i.id}`));
+  c.emit('tool', `на странице ${items.length}, новых для заметки ${fresh.length}`);
+  const lines: string[] = [];
+  for (const [n, item] of fresh.entries()) {
+    if (n > 0 && !process.env['VITEST']) await new Promise((r) => setTimeout(r, 1500));
+    let desc = '';
+    try {
+      const page = await c.ctx.http(`https://recent.design/i/${item.id}`, { headers: { 'user-agent': RD_UA }, signal: AbortSignal.timeout(30_000) });
+      if (page.ok) desc = htmlText(/<meta name="description" content="([^"]+)"/.exec(await page.text())?.[1] ?? '');
+    } catch {
+      desc = '';
+    }
+    lines.push(`- **${item.title}** — ${desc || 'без описания'} · https://recent.design/i/${item.id}`);
+  }
+  const day = c.ctx.clock.now().toISOString().slice(0, 10);
+  if (lines.length) {
+    const block = `\n## ${day}\n\n${lines.join('\n')}\n`;
+    if (note) vault.write(rel, note.content + block, note.mtimeMs);
+    else vault.create(RD_NOTE, `# ${RD_NOTE}\n\nКуратор раз в неделю кладёт сюда новые работы раздела Interface: материал к дизайну REVERSE, когда Lelouch к нему вернётся. Смотреть кадры удобнее на самих страницах.\n${block}`);
+  }
+  const body = lines.length ? lines.slice(0, 12).join('\n') + (lines.length > 12 ? `\n- …и ещё ${lines.length - 12}` : '') : '- новых работ за неделю нет';
+  return { ask: null, evidence: body, final: `${head}\n\n${body}\n\n${lines.length ? `Добавлено в заметку «${RD_NOTE}» (папка системы): ${lines.length}.` : 'Заметка не менялась.'}` };
+}
+
 /** What lies in the references folder, by facts: titles, tags, the opening lines. The model groups it. */
 function referenceInventory(c: Ctx): Recipe {
   const vault = vaultService(c.ctx);
@@ -877,12 +931,43 @@ function weeklyStats(c: Ctx): Recipe {
   return { ask: null, evidence: body, final: `**Цифры недели**\n\n${body}\n\nСравнение без выводов: выводы делает Стратег.` };
 }
 
+/**
+ * The hunter's report ends in a decision, not in text (18.11): the strong fresh Useme orders go on the Altar, one card
+ * each, for the owner's yes or no. A yes means the Eye writes the offer by the price list and shows it before sending.
+ */
+export const GIG_ALTAR_SCORE = 6;
+function gigsToAltar(c: Ctx): number {
+  if (!hasTable(c.ctx.db, 'altar_items')) return 0;
+  const since = new Date(c.ctx.clock.now().getTime() - 36 * 3_600_000).toISOString();
+  const rows = c.ctx.db
+    .prepare("SELECT title, company, budget, url, score, offers, category, summary FROM gigs WHERE source = 'useme' AND status = 'new' AND score >= ? AND fetched_at > ? AND (offers IS NULL OR offers <= 40) ORDER BY score DESC LIMIT 5")
+    .all(GIG_ALTAR_SCORE, since) as { title: string; company: string; budget: string; url: string; score: number; offers: number | null; category: string; summary: string }[];
+  const hunter = c.ctx.db.prepare("SELECT id FROM agents WHERE slug = 'hunter'").get() as { id: number } | undefined;
+  const altar = new AltarService(c.ctx);
+  let put = 0;
+  for (const g of rows) {
+    const body = [
+      `Заказ: ${g.url}`,
+      `Заказчик: ${g.company || '—'} · бюджет: ${g.budget || 'do negocjacji'} · оферт уже: ${g.offers ?? '?'} · оценка ${g.score}/10`,
+      '',
+      truncate(g.summary, 600),
+      '',
+      'Да — Глаз читает задание целиком (и вложения), пишет оферту по прайсу портфолио и показывает её тебе перед отправкой. Нет — заказ пропускаем.',
+    ].join('\n');
+    const item = altar.submit({ kind: 'other', pipeline: 'useme', niche: g.category.toLowerCase().slice(0, 60), title: truncate(`Оферта на Useme: ${g.title}`, 150), body, files: [], price: null, currency: '' }, hunter ? { agentId: hunter.id } : {});
+    if (!item.duplicate) put += 1;
+  }
+  return put;
+}
+
 /** Fresh orders worth a look, scored by the gigs module. */
 function freshGigs(c: Ctx): Recipe {
   const since = new Date(c.ctx.clock.now().getTime() - 36 * 3_600_000).toISOString();
   const rows = c.ctx.db.prepare("SELECT title, company, budget, url, score, source FROM gigs WHERE status = 'new' AND fetched_at > ? ORDER BY score DESC LIMIT 8").all(since) as { title: string; company: string; budget: string; url: string; score: number; source: string }[];
   const body = rows.length ? rows.map((g) => `- [${g.score}] ${g.title}${g.company ? ` · ${g.company}` : ''}${g.budget ? ` · ${g.budget}` : ''} (${g.source}) ${g.url}`).join('\n') : '- свежих заказов за последние сутки нет (или ленты не отвечали)';
-  return { ask: null, evidence: body, final: `**Свежие заказы**\n\n${body}\n\nОценка и фильтр у модуля «Заказы»; отклик отправляет человек.` };
+  const put = gigsToAltar(c);
+  const altar = put ? `\n\nНа Алтарь на «да» положено: ${put} (подходящие заказы Useme). «Да» = Глаз пишет оферту по прайсу и показывает её перед отправкой.` : '';
+  return { ask: null, evidence: body, final: `**Свежие заказы**\n\n${body}${altar}\n\nОценка и фильтр у модуля «Заказы»; отклик отправляет человек.` };
 }
 
 /** What changed in the vault this week: titles only, nothing private is opened. */
@@ -897,9 +982,9 @@ function memoryDigest(c: Ctx): Recipe {
   return { ask: null, evidence: body, final: `**Память за неделю**\n\n${body}\n\nСмотрю только то, что открыто системе. Личное в корне хранилища не читается.` };
 }
 
-/** Florida cities the front office walks first (until the caller's own city is known), and niches with night calls first. */
-const FO_CITY_ORDER = ['Tampa', 'Miami', 'Orlando', 'Jacksonville', 'St. Petersburg', 'Fort Lauderdale', 'West Palm Beach', 'Sarasota', 'Fort Myers', 'Clearwater'];
-const FO_NICHE_ORDER = ['hvac', 'plumber', 'water', 'locksmith', 'carpet', 'roofing', 'pest', 'garage', 'electrician', 'pool', 'cleaning', 'moving'];
+/** Florida cities the front office walks first (the caller lives in Orlando, 18.11), and niches with night calls first. */
+const FO_CITY_ORDER = ['Orlando', 'Tampa', 'Miami', 'Jacksonville', 'St. Petersburg', 'Fort Lauderdale', 'West Palm Beach', 'Sarasota', 'Fort Myers', 'Clearwater'];
+const FO_NICHE_ORDER = ['hvac', 'plumber', 'water', 'locksmith', 'carpet', 'roofing', 'pest', 'garage', 'electrician', 'pool', 'cleaning', 'moving', 'appliance', 'tree', 'towing', 'autorepair', 'mold', 'septic', 'rental', 'autoglass', 'handyman', 'junk', 'lawn', 'washing'];
 
 /**
  * The front office hunter: picks the markets nobody walked this week (a city or niche named in the task first) and runs
@@ -926,6 +1011,9 @@ async function foHunt(c: Ctx): Promise<Recipe> {
     }
     const x = out.result as { asked: number; found: number; added: number; errors: string[] };
     lines.push(`- ${m.niche} / ${m.city}: ИИ спрошен ${x.asked}×, сайтов ${x.found}, добавлено ${x.added}${x.errors.length ? ` (${x.errors[0]})` : ''}`);
+    // real output, not a report: every company the caller can now ring counts (the galaxy shows it as light)
+    const me = c.ctx.db.prepare("SELECT id FROM agents WHERE slug = 'fo-hunter'").get() as { id: number } | undefined;
+    if (me && x.added > 0) c.svc.addXp(me.id, x.added, `компании для звонков: ${m.niche} / ${m.city} +${x.added}`, `fo:${m.niche}:${m.city}:${c.ctx.clock.now().toISOString().slice(0, 10)}`);
   }
   const hot = (c.ctx.db.prepare("SELECT COUNT(*) AS n FROM fo_prospects WHERE need >= 7 AND status IN ('new', 'call') AND flag = ''").get() as { n: number }).n;
   const body = plan.length ? lines.join('\n') : '- все пары ниша+город из списка уже пройдены за неделю: назови в задаче другой город или нишу';
@@ -960,6 +1048,7 @@ async function foAudit(c: Ctx): Promise<Recipe> {
 export function isCodeOnly(slug: string, title: string, brief: string): boolean {
   const text = `${title} ${brief}`.toLowerCase();
   if (slug === 'fo-hunter' || slug === 'fo-auditor') return true;
+  if (slug === 'curator' && /recent\.design|интерфейс/.test(title.toLowerCase())) return true;
   return (slug === 'qa' && /typecheck|run_check|тест/.test(text)) || slug === 'dispatcher' || (slug === 'llivel' && /сводк/.test(text)) || slug === 'auditor' || slug === 'dogfood' || slug === 'janitor' || slug === 'ledger' || slug === 'analyst' || (slug === 'hunter' && /свеж\S* заказ|новые заказы|заказы за сутки/i.test(title)) || (slug === 'memory' && /памят|дайджест/i.test(text)) || (slug === 'border' && /Результат предыдущей стадии/.test(brief)) || (slug === 'llivel' && /Итог конвейера/.test(title));
 }
 
@@ -982,6 +1071,7 @@ export async function pickRecipe(slug: string, c: Ctx): Promise<Recipe | null> {
   if (slug === 'dogfood') return dogfoodRun(c);
   if (slug === 'janitor') return janitorReport(c);
   if (slug === 'strategist') return pivotMemo(c);
+  if (slug === 'curator' && /recent\.design|интерфейс/.test(text)) return interfaceRefs(c);
   if (slug === 'curator' && /библиот|референс|стил/.test(text)) return referenceInventory(c);
   if (slug === 'border') return draftBorderCheck(c, c.taskBrief) ?? leakScan(c);
   if (slug === 'llivel' && /Итог конвейера/.test(c.taskTitle)) return pipelineSummary(c, c.taskBrief);

@@ -8,7 +8,7 @@ import { errorText } from '@renderer/lib/errors';
 import { useQuery } from '@renderer/lib/use-query';
 import { defineUi } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
-import { gigsContract, GIG_STATUSES, type Gig, type GigStatus } from './contract';
+import { gigsContract, GIG_STATUSES, NO_REDDIT_KEY, type Gig, type GigStatus } from './contract';
 
 const gigs = api(gigsContract);
 const shell = api(shellContract);
@@ -171,7 +171,9 @@ function GigsScreen() {
     ['gigs'],
   );
   const labels = new Map((sources.data ?? []).map((s) => [s.id, s.label]));
-  const broken = (sources.data ?? []).filter((s) => s.lastError);
+  // a Reddit board without the app key is waiting for the owner, not broken: it gets its own line with where the key goes
+  const needKey = (sources.data ?? []).filter((s) => s.lastError === NO_REDDIT_KEY);
+  const broken = (sources.data ?? []).filter((s) => s.lastError && s.lastError !== NO_REDDIT_KEY);
 
   const refresh = async () => {
     setBusy(true);
@@ -212,6 +214,11 @@ function GigsScreen() {
         <div className="dim mono" style={{ marginBottom: 8 }}>
           &gt; {z.intro}
         </div>
+        {needKey.length > 0 && (
+          <div className="mono" style={{ marginBottom: 8 }}>
+            &gt; {z.needKey(needKey.map((s) => s.label).join(', '))}
+          </div>
+        )}
         {broken.length > 0 && (
           <div className="mono warn" style={{ marginBottom: 8 }}>
             &gt; {z.broken(broken.map((s) => s.label).join(', '))}

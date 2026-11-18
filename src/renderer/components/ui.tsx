@@ -33,6 +33,51 @@ export function Button({ variant = 'default', small, shortcut, busy, className, 
   );
 }
 
+/**
+ * «Ещё ▾»: the rare actions of a screen behind one button, so its title row keeps only what is used every day (18.11).
+ * Closes on a pick, on Escape and on a click outside. A busy action shows on the button itself.
+ */
+export function MoreMenu({ label = ru.common.moreMenu, items }: { label?: string; items: ({ label: ReactNode; onClick: () => void; busy?: boolean } | null | false)[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const shown = items.filter((i): i is { label: ReactNode; onClick: () => void; busy?: boolean } => !!i);
+  useEscape(open, () => setOpen(false));
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', away);
+    return () => document.removeEventListener('mousedown', away);
+  }, [open]);
+  const busy = shown.some((i) => i.busy);
+  return (
+    <div className="more" ref={ref}>
+      <Button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {label}
+        {busy ? ' …' : ' ▾'}
+      </Button>
+      {open && (
+        <div className="more__list" role="menu">
+          {shown.map((item, i) => (
+            <Button
+              key={i}
+              role="menuitem"
+              busy={item.busy}
+              onClick={() => {
+                setOpen(false);
+                item.onClick();
+              }}
+            >
+              {item.label}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Destructive action in two clicks: the first one arms it for a few seconds. */
 export function ConfirmButton({ onConfirm, children, small = true }: { onConfirm: () => void; children: ReactNode; small?: boolean }) {
   const [armed, setArmed] = useState(false);

@@ -9,12 +9,10 @@
   height: 100%;
   pointer-events: none;
   z-index: 0;
-  opacity: 0.28;
-  mix-blend-mode: screen;
-  filter: blur(0.8px);
+  opacity: 0.7;
 }
 
-/* the whole app breathes: a slow vignette and faint scanlines */
+/* the whole app breathes: a slow vignette (the scanlines went on 18.11: Lelouch finds them ugly) */
 .main::after {
   content: '';
   position: absolute;
@@ -22,8 +20,7 @@
   pointer-events: none;
   z-index: 40;
   background:
-    radial-gradient(ellipse at 50% 40%, transparent 55%, rgba(0, 0, 0, 0.55) 100%),
-    repeating-linear-gradient(0deg, transparent 0 2px, rgba(0, 0, 0, 0.05) 2px 4px);
+    radial-gradient(ellipse at 50% 40%, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
 }
 
 /* titles: light, wide, with a chrome sheen */
@@ -134,4 +131,19 @@ select:focus {
 }
 ::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* «Сегодня» → tasks: one line to add (18.11) */
+.today__taskadd {
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  background: transparent;
+  border: 1px solid var(--hair);
+  color: var(--text);
+  font-size: var(--font-size-mono);
+  outline: none;
+}
+.today__taskadd:focus {
+  border-color: var(--hair2);
 }

@@ -22,6 +22,13 @@ function SysLog() {
 }
 
 /** The side menu in meaning, not in registry order: Лливель first, then work, clients, knowledge, checks, system. */
+/**
+ * Screens taken out of the menu on 18.11 (Lelouch): the Summary (decoration, its numbers live in «Сегодня»), Tasks (now
+ * a panel in «Сегодня»), Templates (the agents write the letters) and System (the Eye and Llivel talk in the office).
+ * They still open from Ctrl+K; docs/archived-screens.md says what each was and how it could come back.
+ */
+export const ARCHIVED_SCREENS = ['dashboard', 'tasks', 'templates', 'system'];
+
 const GROUPS: { title: string; ids: string[] }[] = [
   { title: 'Лливель', ids: ['agents'] },
   { title: 'Работа', ids: ['dashboard', 'today', 'altar', 'market', 'tasks', 'projects'] },
@@ -38,7 +45,7 @@ export function SideNav() {
   const contactable = useApp((s) => s.contactable);
   const restartRequired = useApp((s) => s.restartRequired);
   const hidden = useApp((s) => s.settings?.reverse.hiddenModules ?? []);
-  const shown = uiModules.filter((m) => !hidden.includes(m.id) || m.id === screen);
+  const shown = uiModules.filter((m) => (!hidden.includes(m.id) && !ARCHIVED_SCREENS.includes(m.id)) || m.id === screen);
   const indexOf = (id: string): number => uiModules.findIndex((m) => m.id === id);
 
   const badge = (id: string): string | null => {

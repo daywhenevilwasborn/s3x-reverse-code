@@ -761,3 +761,31 @@
   color: var(--text);
   border-radius: 1px;
 }
+
+/* «Ещё ▾»: the rare actions of a screen (18.11) */
+.more {
+  position: relative;
+  display: inline-flex;
+}
+.more__list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--space-1));
+  z-index: 60;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-1);
+  border: var(--border-width) solid var(--hair2);
+  background: var(--panel);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+}
+.more__list .btn {
+  justify-content: flex-start;
+  width: 100%;
+  border-color: transparent;
+}
+.more__list .btn:hover:not(:disabled) {
+  border-color: var(--hair);
+}

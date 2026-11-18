@@ -19,6 +19,9 @@ interface BridgeState {
  * finds it, starts it when it is not running, and asks it to start or stop a session. The terminal stream itself
  * goes straight from the renderer to the bridge over a loopback WebSocket with the token.
  */
+/** Run by `node -e` with the host path as argv[1]: starts the host detached (no console, out of any job) and exits. */
+const BRIDGE_HOP = "require('child_process').spawn(process.execPath,[process.argv[1]],{detached:true,stdio:'ignore',windowsHide:true}).unref()";
+
 export class BridgeClient {
   constructor(
     private readonly dir: string,
@@ -61,17 +64,26 @@ export class BridgeClient {
     }
   }
 
-  /** Starts the bridge when it does not answer; waits up to ~6 s for it to come up. */
-  async ensure(): Promise<{ st: BridgeState; sessions: BridgeSession[]; version: number } | null> {
+  private starting: Promise<{ st: BridgeState; sessions: BridgeSession[]; version: number } | null> | null = null;
+
+  /** Starts the bridge when it does not answer; waits up to ~6 s for it to come up. Calls made meanwhile share
+   *  the same start, so two windows asking at once never launch two bridges. */
+  ensure(): Promise<{ st: BridgeState; sessions: BridgeSession[]; version: number } | null> {
+    if (!this.starting) this.starting = this.launch().finally(() => (this.starting = null));
+    return this.starting;
+  }
+
+  private async launch(): Promise<{ st: BridgeState; sessions: BridgeSession[]; version: number } | null> {
     const live = await this.ping();
     if (live || !this.installed) return live;
     // On Windows the bridge must not be REVERSE's child: closing the app with its process tree (taskkill /T, as an
-    // install does) would take the conversations with it. `cmd /c start /b` hands it over and exits at once, so the
-    // bridge is left without a parent in REVERSE's tree.
+    // install does) would take the conversations with it. A short-lived node hop starts the bridge and exits at once,
+    // so the bridge is left without a parent in REVERSE's tree. Both are detached, i.e. started with no console at
+    // all: `cmd /c start /b` used to give the bridge a fresh console, which Windows 11 opens as an empty Terminal window.
     const host = join(this.dir, 'host.mjs');
     const child =
       process.platform === 'win32'
-        ? spawn(process.env['ComSpec'] ?? 'cmd.exe', ['/d', '/s', '/c', `"start "" /b "${this.node}" "${host}""`], { cwd: this.dir, detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true })
+        ? spawn(this.node, ['-e', BRIDGE_HOP, host], { cwd: this.dir, detached: true, stdio: 'ignore', windowsHide: true })
         : spawn(this.node, [host], { cwd: this.dir, detached: true, stdio: 'ignore' });
     child.on('error', () => undefined);
     child.unref();

@@ -148,7 +148,11 @@ export function visibleText(html: string): string {
     .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
     .replace(/<noscript\b[\s\S]*?<\/noscript>/gi, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ')
+    // a comment left open hides the rest of the page from a visitor; it is also what a page cut at its size limit ends with
+    // (17.11, gallowaylane.com: the cut fell inside «<!-- For Pages -->» and the open half was taken for visible code)
+    .replace(/<!--[\s\S]*$/, ' ')
     .replace(/<[^>]+>/g, ' ')
+    .replace(/<[a-z/][^>]*$/i, ' ')
     .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')

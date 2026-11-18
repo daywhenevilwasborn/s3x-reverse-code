@@ -72,3 +72,18 @@
 @media (max-width: 900px) { .desk { grid-template-columns: 1fr; } .desk__queue { position: static; max-height: 300px; } }
 .desk__offer { border-left: 2px solid var(--ok); padding-left: var(--space-3); }
 .desk__offer p { margin: 0 0 2px; }
+
+.fo__deskline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; font-size: 13px; }
+
+/* the trades and why they need the front desk (18.11) */
+.fo-niches__group { margin: var(--space-4) 0; }
+.fo-niches__group h3 { font-size: var(--font-size-md, 15px); margin: 0 0 var(--space-2); font-weight: 600; }
+.fo-niches__group h3 .muted { font-weight: 400; font-size: var(--font-size-sm); }
+.fo-niches__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-3); max-width: 1300px; }
+.fo-niche { border: var(--border-width) solid var(--hair-faint); border-left-width: 3px; border-radius: var(--radius); padding: var(--space-3); font-size: var(--font-size-sm); display: flex; flex-direction: column; gap: var(--space-1); }
+.fo-niche p { margin: 0; }
+.fo-niche header { display: flex; justify-content: space-between; gap: var(--space-2); align-items: baseline; }
+.fo-niche header .muted { font-size: var(--font-size-xs); white-space: nowrap; }
+.fo-niche--top { border-left-color: var(--accent); }
+.fo-niche--good { border-left-color: var(--muted); }
+.fo-niche__ask { font-style: italic; margin-top: var(--space-1) !important; }

@@ -81,6 +81,7 @@ export default defineModule({
         bridgeTurn: ({ id, prompt, since }) => readTurn(id, prompt, since),
         feed: ({ agentId, limit }) => svc.feed(limit, agentId),
         overview: () => svc.overview(),
+        galaxy: () => svc.galaxy(),
         detail: ({ id }) => svc.detail(id),
         tasks: ({ status }) => svc.tasks(status),
         taskCreate: ({ agentId, title, brief }) => svc.createTask(agentId, title, brief),

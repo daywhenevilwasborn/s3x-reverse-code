@@ -14,6 +14,7 @@ import { notesContract } from './contract';
 import { seedNotesDemo } from './demo';
 import { NotesService, searchNotes, stripMarks } from './service';
 import { VaultService } from './vault';
+import { buildGalaxy, memoryDir, readMemory, readMemoryNote } from './galaxy';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
@@ -50,6 +51,11 @@ export default defineModule({
         vaultFolders: () => vault.folders(),
         vaultCreate: ({ name, content }) => vault.create(name, content),
         vaultByEntity: ({ type, id }) => vault.byEntity(type, id),
+        galaxy: () => {
+          const dir = memoryDir();
+          return { ...buildGalaxy(readMemory(dir), vault.scan().notes), memoryPath: dir };
+        },
+        galaxyRead: ({ source, path }) => (source === 'memory' ? readMemoryNote(memoryDir(), path) : vault.read(path)),
       }),
     ];
   },

@@ -30,7 +30,7 @@ const PAGE = 6000;
 
 /** Code an agent may read (never write): a virtual prefix → a folder. The brand site is closed to client-work agents. */
 export const CODE_ROOTS: { id: string; dir: string; brand: boolean }[] = [
-  { id: 'reverse', dir: 'D:/cloud-workbench-reverse/s3x-reverse/src', brand: false },
+  { id: 'reverse', dir: 'D:/s3x-reverse/src', brand: false },
   { id: 'demos', dir: 'D:/lab-showcase', brand: false },
   { id: 'site', dir: 'D:/s3x-website', brand: true },
 ];
@@ -396,7 +396,7 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
       run: (a: { name: 'typecheck' | 'test' }) => {
         if (!allowChecks) throw new Error('run_check is not available for this agent');
         return new Promise((resolve) => {
-          execFile('cmd.exe', ['/c', 'npm', 'run', a.name], { cwd: 'D:/cloud-workbench-reverse/s3x-reverse', timeout: 240_000, maxBuffer: 4_000_000, windowsHide: true }, (error, stdout, stderr) => {
+          execFile('cmd.exe', ['/c', 'npm', 'run', a.name], { cwd: 'D:/s3x-reverse', timeout: 240_000, maxBuffer: 4_000_000, windowsHide: true }, (error, stdout, stderr) => {
             const out = `${stdout}
 ${stderr}`.trim();
             resolve({ check: a.name, exit_code: error ? ((error as { code?: number }).code ?? 1) : 0, output_tail: out.slice(-2500) });

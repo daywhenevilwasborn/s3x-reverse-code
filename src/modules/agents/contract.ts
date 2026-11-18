@@ -8,6 +8,24 @@ export type Department = (typeof DEPARTMENTS)[number];
 export const TASK_STATUSES = ['queued', 'running', 'waiting', 'done', 'failed'] as const;
 export type AgentTaskStatus = (typeof TASK_STATUSES)[number];
 
+/** The office as a galaxy (18.11): light = real results of the last 7 days, not the number of reports. */
+export interface GalaxyStar {
+  id: number;
+  /** experience from results in the world over 7 days: letters sent, replies, companies for the caller, deals */
+  light: number;
+  /** finished tasks over 7 days (reports included) */
+  done: number;
+  failed: number;
+  lastAt: string | null;
+  lastTitle: string;
+  /** the latest results that gave light, newest first */
+  deeds: string[];
+}
+export interface Galaxy {
+  stars: GalaxyStar[];
+  totals: { light: number; done: number; waitingYes: number; sent: number; companies: number; offers: number };
+}
+
 export interface AgentInfo {
   id: number;
   slug: string;
@@ -224,6 +242,7 @@ export const agentsContract = defineContract('agents', {
   /** The live feed, newest first; one agent's own events when agentId is given. */
   feed: query(z.object({ agentId: zId.optional(), limit: z.number().int().min(1).max(300).prefault(80) }).prefault({})).returns<AgentEvent[]>(),
   overview: query(NoInput).returns<AgentInfo[]>(),
+  galaxy: query(NoInput).returns<Galaxy>(),
   detail: query(z.object({ id: zId })).returns<AgentDetail>(),
   tasks: query(z.object({ status: z.enum(TASK_STATUSES).optional() }).prefault({})).returns<AgentTask[]>(),
   taskCreate: mutation(

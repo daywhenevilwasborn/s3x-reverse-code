@@ -56,7 +56,7 @@ const PLURALS: [RegExp, string | ((...m: string[]) => string)][] = [
   [/^> (\d+) (?:лид|лида|лидов) жд(?:ёт|ут) контакт\S*$/, '> $1 leadów czeka na kontakt'],
   [/^(\d+) жд(?:ёт|ут) «да»$/, '$1 czeka na «tak»'],
   [/^(\d+) (янв|фев|мар|апр|мая|май|июн|июл|авг|сен|окт|ноя|дек)\S*$/, (_, d, m) => `${d} ${MONTHS[m!] ?? m}`],
-  [/^ожидаемо ≈ (.+) PLN на руки$/, 'oczekiwane ≈ $1 PLN na rękę'],
+  [/^на кону ≈ (.+) PLN на руки$/, 'w grze ≈ $1 PLN na rękę'],
   [/^Лиды: (\d+) follow-up на сегодня — пройти «Следующий лид»$/, 'Leady: $1 follow-upów na dziś — przejdź «Następny lead»'],
 ];
 

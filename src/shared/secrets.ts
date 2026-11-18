@@ -36,6 +36,8 @@ export const SECRET_KEYS = [
   'pagespeed.key',
   'companieshouse.key',
   'etsy.key',
+  'calldesk.secret',
+  'reddit.app',
 ] as const;
 export type SecretKey = (typeof SECRET_KEYS)[number];
 export type SecretStatus = Record<SecretKey, boolean>;
@@ -60,6 +62,10 @@ export const SECRET_SCHEMAS: Record<SecretKey, z.ZodType<string>> = {
   'pagespeed.key': token,
   'companieshouse.key': token,
   'etsy.key': token,
+  // the online caller's desk (Cloudflare secret DESK_SECRET): the same value in both places
+  'calldesk.secret': z.string().trim().min(24, { message: 'secretTooShort' }).max(256).regex(/^\S+$/, { message: 'noSpaces' }),
+  // a Reddit «script» or «web» app: client_id:secret (app-only, read-only access to public posts)
+  'reddit.app': z.string().trim().max(200).regex(/^[\w-]{10,40}:[\w-]{10,60}$/, { message: 'redditApp' }),
   'agents.key.1': token,
   'agents.key.2': token,
   'agents.key.3': token,

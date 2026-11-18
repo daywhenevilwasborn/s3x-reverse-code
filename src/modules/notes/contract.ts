@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { command, defineContract, mutation, NoInput, query } from '@shared/ipc';
 import type { ParsedNote } from '@shared/vault';
 import type { VaultZone } from '@shared/vault-zones';
+import type { MemoryGalaxy } from './galaxy';
 import { zId, zTitle } from '@shared/schemas';
 
 export interface Note {
@@ -94,4 +95,8 @@ export const notesContract = defineContract('notes', {
   vaultCreate: mutation(z.object({ name: z.string().trim().min(1).max(120), content: z.string().max(200_000) })).returns<{ path: string }>(),
   /** Notes whose `desk:` frontmatter points at an entity. */
   vaultByEntity: query(z.object({ type: z.enum(['lead', 'project', 'task', 'client']), id: zId })).returns<{ path: string; title: string }[]>(),
+  /** The memory as a galaxy: the shared memory of the Eye and Llivel plus the open vault notes, with their links. */
+  galaxy: query(NoInput).returns<MemoryGalaxy>(),
+  /** One star's text: a memory note (read only) or a vault note. */
+  galaxyRead: query(z.object({ source: z.enum(['memory', 'vault']), path: z.string().min(1).max(500) })).returns<{ path: string; content: string; mtimeMs: number }>(),
 });

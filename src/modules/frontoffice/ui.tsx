@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Badge, Button, Chip, Empty, Input, ScreenHeader, Select, Tabs } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
+import { shellContract } from '@shared/contracts/core';
 import { errorText } from '@renderer/lib/errors';
 import { formatDateTime } from '@renderer/lib/format';
 import { useQuery } from '@renderer/lib/use-query';
@@ -15,10 +16,13 @@ import { CallerDesk } from './caller';
 import { FO_STATUSES, frontofficeContract, type FoProspect, type FoStatus } from './contract';
 import { callSheet, demoUrl, FO_CITIES, FO_NICHES, FO_OFFERS, nicheOf } from './logic';
 import { callerPage } from './desk-page';
+import { NICHE_NOTES, type NicheNote } from './niches';
 import './frontoffice.css';
 
 const fo = api(frontofficeContract);
 const agentsApi = api(agentsContract);
+// the system clipboard through the main process: the page's own clipboard is refused when the window is not focused
+const shell = api(shellContract);
 
 const STATUS: Record<FoStatus, string> = { new: 'новая', call: 'позвонить', callback: 'перезвонить', interested: 'интересно', demo: 'демо отправлено', won: 'клиент', no: 'отказ' };
 const SIGNALS: [keyof FoProspect['signals'], string][] = [
@@ -131,7 +135,7 @@ function ProspectRow({ p, onChange }: { p: FoProspect; onChange: () => void }) {
               <a href={demoUrl(p)} onClick={(e) => (e.preventDefault(), void openBrowser(demoUrl(p)))}>
                 открыть
               </a>{' '}
-              <Button small variant="ghost" onClick={() => void navigator.clipboard.writeText(demoUrl(p)).then(() => notify('ссылка на демо скопирована'))}>
+              <Button small variant="ghost" onClick={() => void shell.copyText({ text: demoUrl(p) }).then(() => notify('ссылка на демо скопирована'), (e: unknown) => notify(errorText(e), 'warn'))}>
                 копировать ссылку
               </Button>
             </div>
@@ -175,7 +179,7 @@ function AuditTab({ q }: { q: ReturnType<typeof useBoard> }) {
   const copy = async () => {
     const list = rows.filter((p) => !p.flag && (p.status === 'new' || p.status === 'call' || p.status === 'callback'));
     if (!list.length) return notify('в списке нет компаний для звонка', 'warn');
-    await navigator.clipboard.writeText(callSheet(list));
+    await shell.copyText({ text: callSheet(list) });
     notify(`скопировано для друга: ${list.length}`);
   };
   /** One HTML file for the friend who has no REVERSE: tap-to-call cards, the script, marks and notes kept in his browser. */
@@ -287,6 +291,51 @@ function AuditTab({ q }: { q: ReturnType<typeof useBoard> }) {
 
 const useBoard = () => useQuery(() => fo.board(), [], ['frontoffice', 'agents']);
 
+/**
+ * The online caller's desk (18.11): the friend's link and the last exchange. REVERSE pushes the list and takes his marks
+ * every 3 minutes by itself; the button only does it now.
+ */
+function OnlineDesk({ onChange }: { onChange: () => void }) {
+  const q = useQuery(() => fo.deskState(), [], ['frontoffice']);
+  const [busy, setBusy] = useState(false);
+  const d = q.data;
+  if (!d) return null;
+  const now = async () => {
+    setBusy(true);
+    try {
+      const r = await fo.deskSync();
+      if (r.lastError) notify(r.lastError, 'warn');
+      else notify(`кабинет: список ${r.pushed}, отметок друга принято всего ${r.took}`);
+      q.reload();
+      onChange();
+    } catch (e) {
+      notify(errorText(e), 'warn');
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!d.configured)
+    return (
+      <div className="fo__deskline dim">
+        Кабинет друга онлайн ({d.url}) не подключён: нужен секрет кабинета в Настройках → Ключи (тот же, что DESK_SECRET на Cloudflare).
+      </div>
+    );
+  return (
+    <div className="fo__deskline">
+      <span>
+        Кабинет друга онлайн · {d.lastAt ? `обмен ${formatDateTime(d.lastAt)}` : 'ещё не было обмена'} · в списке {d.pushed} · отметок принято {d.took}
+        {d.lastError && <span className="fo__err"> · {d.lastError}</span>}
+      </span>
+      <Button small onClick={() => void shell.copyText({ text: d.link }).then(() => notify('ссылка для друга скопирована: отправь её ему одну, лично'), (e: unknown) => notify(errorText(e), 'warn'))}>
+        ссылка для друга
+      </Button>
+      <Button small variant="ghost" busy={busy} onClick={() => void now()}>
+        обменяться сейчас
+      </Button>
+    </div>
+  );
+}
+
 const BUSY_TEXT = (a: AgentInfo): string => (a.running ? 'работает' : a.open ? `в очереди ${a.open}` : a.waiting ? `ждёт «да» ${a.waiting}` : 'свободен');
 
 /** The front office's own agents (they live in the general office): state, a quick job, and the way to their room. */
@@ -349,9 +398,56 @@ function AgentsStrip({ coach }: { coach: { ok: number; bad: number; trusted: boo
   );
 }
 
+const FIT: [NicheNote['fit'], string, string][] = [
+  ['top', 'Главные: срочные звонки', 'пропущенный звонок = потерянный заказ, клиент сразу звонит следующему'],
+  ['good', 'Хорошие: владелец весь день на работе', 'подписки и мастера-одиночки: звонок уходит в автоответчик'],
+  ['later', 'Запасные', 'заказы мельче или у многих уже есть администратор'],
+];
+
+/** Why each trade needs the front desk: the same notes the caller reads on his desk, in Russian. */
+function NichesTab({ prospects }: { prospects: FoProspect[] }) {
+  const live = (id: string) => prospects.filter((p) => p.niche === id && !p.flag && !['won', 'no'].includes(p.status)).length;
+  return (
+    <div className="fo-niches">
+      <p className="fo__about muted">
+        Общий принцип: владелец или бригада на выезде, телефон звонит, ответить некому, клиент звонит следующей фирме. Наш ресепшн ($297 в месяц) окупается одним спасённым заказом в месяц. Суммы заказов — примерные, по рынку США. Те же заметки на английском друг видит в кабинете справа.
+      </p>
+      {FIT.map(([fit, title, hint]) => (
+        <section key={fit} className="fo-niches__group">
+          <h3>
+            {title} <span className="muted">· {hint}</span>
+          </h3>
+          <div className="fo-niches__grid">
+            {Object.entries(NICHE_NOTES)
+              .filter(([, n]) => n.fit === fit)
+              .map(([id, n]) => (
+                <article key={id} className={`fo-niche fo-niche--${fit}`}>
+                  <header>
+                    <b>{n.ru.name}</b>
+                    <span className="muted">{live(id) ? `в списке ${live(id)}` : 'ещё не собраны'}</span>
+                  </header>
+                  <p>{n.ru.what}</p>
+                  <p>
+                    <span className="muted">Почему нужен ресепшн: </span>
+                    {n.ru.why}
+                  </p>
+                  <p>
+                    <span className="muted">Заказ: </span>
+                    {n.ru.worth}
+                  </p>
+                  <p className="fo-niche__ask">«{n.ru.ask}»</p>
+                </article>
+              ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 function FrontOfficeScreen({ params }: ScreenProps) {
   const q = useBoard();
-  const [tab, setTab] = useState<'audit' | 'desk'>(params.tab === 'desk' ? 'desk' : 'audit');
+  const [tab, setTab] = useState<'audit' | 'desk' | 'niches'>(params.tab === 'desk' ? 'desk' : params.tab === 'niches' ? 'niches' : 'audit');
   const b = q.data;
   const toCall = (b?.prospects ?? []).filter((p) => !p.flag && ['new', 'call', 'callback', 'interested', 'demo'].includes(p.status)).length;
   return (
@@ -370,6 +466,7 @@ function FrontOfficeScreen({ params }: ScreenProps) {
           tabs={[
             { id: 'audit' as const, label: 'Ревизор и список' },
             { id: 'desk' as const, label: 'Рабочее место звонящего', count: toCall },
+            { id: 'niches' as const, label: 'Ниши: почему им это нужно' },
           ]}
           value={tab}
           onChange={setTab}
@@ -377,7 +474,16 @@ function FrontOfficeScreen({ params }: ScreenProps) {
       </div>
       <div className="screen__body">
         <AgentsStrip coach={b?.coach} />
-        {tab === 'desk' ? <CallerDesk prospects={b?.prospects ?? []} onChange={q.reload} /> : <AuditTab q={q} />}
+        {tab === 'desk' ? (
+          <>
+            <OnlineDesk onChange={q.reload} />
+            <CallerDesk prospects={b?.prospects ?? []} onChange={q.reload} />
+          </>
+        ) : tab === 'niches' ? (
+          <NichesTab prospects={b?.prospects ?? []} />
+        ) : (
+          <AuditTab q={q} />
+        )}
       </div>
     </div>
   );

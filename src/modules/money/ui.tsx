@@ -118,7 +118,7 @@ function MoneyScreen() {
     setBusy(true);
     money
       .refreshRates()
-      .then((r) => notify(`> курс NBP ${r.onDate}: 1 USD = ${r.pln} zł`, 'ok'))
+      .then((r) => notify(`> курс NBP ${r.onDate}: 1 USD = ${r.pln?.toFixed(2) ?? '—'} zł`, 'ok'))
       .catch((e: unknown) => notify(errorText(e), 'warn'))
       .finally(() => setBusy(false));
   };
@@ -127,7 +127,7 @@ function MoneyScreen() {
     <div className="screen">
       <ScreenHeader
         title="Деньги"
-        meta={s ? `курс NBP ${s.rates.onDate ?? '—'}: 1 USD = ${s.rates.pln ?? '—'} zł · 1 EUR = ${s.rates.eur ? (1 / s.rates.eur).toFixed(3) : '—'} USD` : '…'}
+        meta={s ? `курс NBP ${s.rates.onDate ?? '—'}: 1 USD = ${s.rates.pln?.toFixed(2) ?? '—'} zł · 1 EUR = ${s.rates.eur ? (1 / s.rates.eur).toFixed(3) : '—'} USD` : '…'}
         actions={
           <div className="row" style={{ gap: 8 }}>
             <Button busy={busy} onClick={refresh}>

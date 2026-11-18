@@ -3,7 +3,7 @@ import { LEAD_CHANNELS, LEAD_STATUSES, type LeadChannel, type LeadStatus } from 
 import { leadArchetype } from '@shared/graph';
 import { ChannelBadge } from './ChannelBadge';
 import { ArchetypeIcon } from '@renderer/components/glyphs';
-import { Button, Chip, Empty, Input, Modal, ScreenHeader } from '@renderer/components/ui';
+import { Button, Chip, Empty, Input, Modal, MoreMenu, ScreenHeader } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
@@ -136,15 +136,16 @@ function LeadsScreen({ params }: ScreenProps) {
         meta={list.data ? ru.leads.shown(items.length, list.data.total) : undefined}
         actions={
           <>
-            {linked.data ? <Button onClick={() => void refreshFromFile()}>{ru.leads.refresh(linked.data.file)}</Button> : null}
-            <Button onClick={() => void importFile()}>{ru.leads.import}</Button>
-            <Button onClick={() => void exportCsv()}>{ru.leads.export}</Button>
-            <Button busy={verifying} onClick={() => void verifyQueue()}>
-              {ru.leads.email.verifyQueue}
-            </Button>
-            <Button busy={siteChecking} onClick={() => void analyzeSites()}>
-              {ru.leads.site.analyzeBatch}
-            </Button>
+            {/* the rare data work lives behind «Ещё»; the title row keeps what is used every day (18.11) */}
+            <MoreMenu
+              items={[
+                !!linked.data && { label: ru.leads.refresh(linked.data.file), onClick: () => void refreshFromFile() },
+                { label: ru.leads.import, onClick: () => void importFile() },
+                { label: ru.leads.export, onClick: () => void exportCsv() },
+                { label: ru.leads.email.verifyQueue, onClick: () => void verifyQueue(), busy: verifying },
+                { label: ru.leads.site.analyzeBatch, onClick: () => void analyzeSites(), busy: siteChecking },
+              ]}
+            />
             <Button onClick={() => setBounceOpen(true)}>{ru.leads.email.bounce}</Button>
             <Button onClick={() => setOutcomesOpen(true)}>{ru.leads.outcomes.button}</Button>
             <Button onClick={() => setOpenId('new')}>+ {ru.leads.add}</Button>
@@ -208,7 +209,7 @@ function LeadsScreen({ params }: ScreenProps) {
             <Empty>{ru.leads.empty}</Empty>
           </div>
         ) : (
-          <table className="table">
+          <table className="table table--leads">
             <thead>
               <tr>
                 <th style={{ width: 32 }}>
@@ -230,12 +231,12 @@ function LeadsScreen({ params }: ScreenProps) {
                   <td onClick={(e) => e.stopPropagation()}>
                     <input type="checkbox" className="check" checked={selected.has(lead.id)} onChange={() => setSelected((s) => new Set(toggle([...s], lead.id)))} />
                   </td>
-                  <td>{lead.name}</td>
+                  <td title={lead.name}>{lead.name}</td>
                   <td>
                     <ChannelBadge lead={lead} />
                   </td>
-                  <td className="muted">{lead.niche}</td>
-                  <td className="muted">{lead.city}</td>
+                  <td className="muted" title={lead.niche}>{lead.niche}</td>
+                  <td className="muted" title={lead.city}>{lead.city}</td>
                   <td>
                     <span className="statuschip">
                       <ArchetypeIcon kind={leadArchetype({ ...lead, followUpsSent: lead.followUpsSent, updatedAt: lead.updatedAt }, today, null)} size={13} />

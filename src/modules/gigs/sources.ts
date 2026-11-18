@@ -27,6 +27,8 @@ export interface GigSource {
   pages?: { count: number; url(n: number): string; pauseMs: number };
   /** not read again sooner than this after a good read (a restart of the app must not hammer the site into HTTP 429) */
   minGapMs?: number;
+  /** read through an API that needs the owner's key: Reddit closed its public feeds to readers without one on 17.11.2026 */
+  auth?: 'reddit';
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
@@ -80,12 +82,39 @@ export function parseWwr(body: string): RawGig[] {
 }
 
 /** r/forhire: only `[Hiring]` posts are requests for work; `[For Hire]` are other freelancers. */
-export function parseForhire(body: string): RawGig[] {
-  return blocks(body, 'entry').flatMap((entry) => {
-    const title = plain(tag(entry, 'title'), 200);
-    const link = /<link[^>]*href="([^"]+)"/i.exec(entry)?.[1];
-    if (!/^\[?\s*hiring/i.test(title) || !link) return [];
-    return [{ extId: tag(entry, 'id') || link, title: title.replace(/^\[?\s*hiring\s*\]?\s*:?\s*/i, ''), company: '', url: link.replace(/&amp;/g, '&'), budget: '', summary: plain(tag(entry, 'content')), kind: 'request' as const, postedAt: isoOrNull(tag(entry, 'updated')) }];
+/**
+ * A Reddit API listing (oauth.reddit.com, `raw_json=1`). With `hiringOnly`, only posts marked [Hiring] by title or flair:
+ * the boards where people offer themselves too. The id keeps the feed's form (t3_…), so posts read before stay one row.
+ */
+export function parseRedditListing(body: string, hiringOnly: boolean): RawGig[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    return [];
+  }
+  const children = (data as { data?: { children?: { data?: Record<string, unknown> }[] } } | null)?.data?.children;
+  if (!Array.isArray(children)) return [];
+  return children.flatMap((c) => {
+    const d = c.data ?? {};
+    const title = plain(str(d['title']), 200);
+    const permalink = str(d['permalink']);
+    const id = str(d['id']);
+    if (!title || !permalink.startsWith('/') || !id) return [];
+    if (hiringOnly && !/^\[?\s*hiring/i.test(title) && !/hiring/i.test(str(d['link_flair_text']))) return [];
+    const created = Number(d['created_utc']);
+    return [
+      {
+        extId: `t3_${id}`,
+        title: title.replace(/^\[?\s*hiring\s*\]?\s*:?\s*/i, ''),
+        company: '',
+        url: `https://www.reddit.com${permalink}`,
+        budget: '',
+        summary: plain(str(d['selftext'])),
+        kind: 'request' as const,
+        postedAt: Number.isFinite(created) && created > 0 ? new Date(created * 1000).toISOString() : null,
+      },
+    ];
   });
 }
 
@@ -252,7 +281,16 @@ export const GIG_SOURCES: readonly GigSource[] = [
   { id: 'remotive-design', label: 'Remotive · дизайн', url: 'https://remotive.com/api/remote-jobs?category=design&limit=100', parse: parseRemotive },
   { id: 'jobicy', label: 'Jobicy', url: 'https://jobicy.com/api/v2/remote-jobs?count=50', parse: parseJobicy },
   { id: 'workingnomads', label: 'Working Nomads', url: 'https://www.workingnomads.com/api/exposed_jobs/', parse: parseWorkingNomads },
-  { id: 'reddit-forhire', label: 'Reddit r/forhire', url: 'https://www.reddit.com/r/forhire/new/.rss', parse: parseForhire },
+  // Reddit through its API with the owner's app key (Настройки → Секреты → «Приложение Reddit»); without a key they wait
+  { id: 'reddit-forhire', label: 'Reddit r/forhire', url: 'https://oauth.reddit.com/r/forhire/new?limit=100&raw_json=1', parse: (b) => parseRedditListing(b, true), auth: 'reddit' },
+  { id: 'reddit-freelance', label: 'Reddit r/freelance_forhire', url: 'https://oauth.reddit.com/r/freelance_forhire/new?limit=100&raw_json=1', parse: (b) => parseRedditListing(b, true), auth: 'reddit' },
+  {
+    id: 'reddit-owners',
+    label: 'Reddit · владельцы ищут сайт (r/smallbusiness, r/sweatystartup, r/Entrepreneur)',
+    url: `https://oauth.reddit.com/r/smallbusiness+sweatystartup+Entrepreneur/search?q=${encodeURIComponent('title:(website OR "web designer" OR "web developer" OR landing OR shopify OR wordpress OR squarespace OR wix)')}&restrict_sr=1&sort=new&t=week&limit=50&raw_json=1`,
+    parse: (b) => parseRedditListing(b, false),
+    auth: 'reddit',
+  },
 ];
 
 /** What we sell: a listing that mentions these is worth a look. Weights: a hit in the title counts double. */

@@ -10,6 +10,7 @@ import { hasTable } from '@main/db/util';
 import { bidsService } from '@modules/bids/main';
 import { gigsContract } from './contract';
 import { draftOffer } from './offer';
+import { intentToAltar } from './intent';
 import { GigsService } from './service';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
@@ -93,7 +94,11 @@ export default defineModule({
     const run = () =>
       void svc
         .refresh()
-        .then(() => ctx.events.emit({ type: 'data:changed', namespace: 'gigs' }))
+        .then(() => {
+          ctx.events.emit({ type: 'data:changed', namespace: 'gigs' });
+          // strong fresh intent posts (Reddit [Hiring]) go on the Altar within the hour, not at the morning round
+          if (intentToAltar(ctx) > 0) ctx.events.emit({ type: 'data:changed', namespace: 'altar' });
+        })
         .catch((error: unknown) => ctx.log.warn('gig refresh failed', error));
     const runUseme = () =>
       void svc

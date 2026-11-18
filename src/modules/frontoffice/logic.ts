@@ -27,6 +27,19 @@ export const FO_NICHES: FoNiche[] = [
   { id: 'cleaning', ru: 'Уборка домов', search: 'house cleaning service', urgent: 'I need a house cleaning service this week' },
   { id: 'electrician', ru: 'Электрики', search: 'electrician', urgent: 'Half of my house has no power and I need an electrician' },
   { id: 'moving', ru: 'Переезды', search: 'moving company', urgent: 'I need movers for this weekend' },
+  // 18.11: more trades where the owner is on a job when the phone rings (the demo knows each one)
+  { id: 'appliance', ru: 'Ремонт техники', search: 'appliance repair', urgent: 'My refrigerator stopped cooling and I need appliance repair' },
+  { id: 'tree', ru: 'Деревья (шторм)', search: 'tree service', urgent: 'A tree fell on my fence after the storm and I need a tree service' },
+  { id: 'towing', ru: 'Эвакуаторы', search: 'towing company', urgent: 'My car broke down on the road and I need a tow truck now' },
+  { id: 'autorepair', ru: 'Автосервисы', search: 'auto repair shop', urgent: 'My car is making a grinding noise and I need a mechanic' },
+  { id: 'handyman', ru: 'Мастер на час', search: 'handyman', urgent: 'I need a handyman to fix a few things at home this week' },
+  { id: 'junk', ru: 'Вывоз мусора', search: 'junk removal', urgent: 'I need old furniture removed from my garage this week' },
+  { id: 'lawn', ru: 'Газоны', search: 'lawn care service', urgent: 'I need someone to take care of my lawn every week' },
+  { id: 'mold', ru: 'Плесень', search: 'mold remediation', urgent: 'I found mold in my bathroom and need it removed' },
+  { id: 'septic', ru: 'Септики', search: 'septic tank service', urgent: 'My septic tank is backing up' },
+  { id: 'rental', ru: 'Управление арендой', search: 'vacation rental management', urgent: 'I own a vacation home near Disney and need a company to manage it' },
+  { id: 'autoglass', ru: 'Автостёкла', search: 'auto glass repair', urgent: 'My windshield cracked and I need it replaced' },
+  { id: 'washing', ru: 'Мойка давлением', search: 'pressure washing', urgent: 'I need my driveway and house pressure washed' },
 ];
 
 export const FO_CITIES = [
@@ -241,8 +254,8 @@ export function offerOf(aiAsked: number, aiMentioned: number, s: SiteSignals): F
   const issues = siteIssues(s);
   const site = issues.reduce((a, x) => a + x.w, 0);
   const vis = (aiAsked > 0 ? (aiMentioned === 0 ? 4 : aiMentioned < aiAsked ? 2 : 0) : 0) + (s.schema ? 0 : 1);
-  const desk = s.answering ? -5 : (s.h24 ? 0 : 2) + (s.booking ? 0 : 1) + (s.chat ? 0 : 1) + 1; // +1: every service business misses calls
-  // a site that is plainly broken is the easiest pain to show; otherwise the front desk is the core product
+  // the front desk is what we sell first (18.11): to everyone who does not answer every call already; the rest is the backup
+  const desk = s.answering ? -5 : 100 + (s.h24 ? 0 : 2) + (s.booking ? 0 : 1) + (s.chat ? 0 : 1);
   const ranked = (
     [
       ['website', site >= 4 ? site + 1 : site - 2],
@@ -255,7 +268,10 @@ export function offerOf(aiAsked: number, aiMentioned: number, s: SiteSignals): F
   const why: Record<FoOfferId, [string, string]> = {
     website: [issues.slice(0, 2).map((x) => x.en).join('; ') || 'the site needs work', issues.slice(0, 2).map((x) => x.ru).join('; ') || 'сайт слабый'],
     visibility: [aiAsked && aiMentioned === 0 ? 'AI assistants recommend competitors, not them' : 'they show up in AI answers only sometimes', aiAsked && aiMentioned === 0 ? 'ИИ советует конкурентов, а их нет' : 'ИИ называет их не всегда'],
-    frontdesk: [s.h24 ? 'calls during jobs still go to voicemail' : 'nothing says calls are answered after hours', s.h24 ? 'звонки во время выездов уходят на автоответчик' : 'не видно, что звонки принимают вечером и ночью'],
+    frontdesk: [
+      s.h24 ? 'the site promises 24/7: ask who really picks up while the crew is on a job' : 'the site says nothing about answering calls at night or on weekends',
+      s.h24 ? 'на сайте обещано 24/7: спросить, кто на самом деле берёт трубку во время выезда' : 'на сайте ни слова о том, что звонки принимают вечером и в выходные',
+    ],
   };
   return { main, backup, whyEn: why[main][0], whyRu: why[main][1] };
 }
@@ -406,7 +422,7 @@ export function readHomepage(html: string, url: string, finalUrl = url, ms?: num
       h24: /24\s*\/\s*7|24 hours|24-hour|around the clock|open 24/i.test(text),
       booking: /book (online|now|an appointment|your)|schedule (online|now|service|your|an)|request an appointment|housecallpro|servicetitan|jobber\.com|calendly|setmore|getjobber|square\.site\/book|book\.servicem8|workiz/i.test(html),
       chat: /intercom|drift\.com|tawk\.to|livechat|podium|hatchapp|leadconnector|tidio|crisp\.chat|zendesk|olark|chatra|smartsupp|birdeye/i.test(html),
-      answering: /smith\.ai|ruby\.com|goodcall|myaifrontdesk|rosie\.ai|dialzara|answerconnect|patlive/i.test(html),
+      answering: /smith\.ai|ruby\.com|goodcall|myaifrontdesk|rosie\.ai|dialzara|answerconnect|patlive|live answer|never (?:get )?(?:a )?voice ?mail|a (?:real|live) (?:person|human) (?:always )?answers|answering service|virtual receptionist|ai receptionist/i.test(html),
       schema: /"@type"\s*:\s*"(LocalBusiness|HomeAndConstructionBusiness|Plumber|HVACBusiness|Electrician|RoofingContractor|Locksmith|HousePainter|GeneralContractor|ProfessionalService|MovingCompany|PestControl|CleaningService)"/i.test(html),
       faq: /frequently asked|\bfaq\b/i.test(text),
       https: finalUrl.startsWith('https:'),
@@ -468,18 +484,21 @@ export function pitchOf(company: string, city: string, service: string, competit
   const rivals = competitors.slice(0, 3);
   const list = rivals.length > 1 ? `${rivals.slice(0, -1).join(', ')} and ${rivals[rivals.length - 1]}` : (rivals[0] ?? 'other companies');
   const article = /^([aeiou]|AC\b|HVAC\b)/i.test(service) ? 'an' : 'a';
+  // what a customer looks for: «a plumber», «a roofing company», but «AC repair» (never «a plumber company»)
+  const person = /^(plumber|electrician|locksmith|handyman)$|(company|shop)$/i.test(service);
+  const sought = person ? `${article} ${service}` : service;
   const aiLine =
     asked === 0
       ? ''
       : mentionedCount === 0
-        ? `I asked an AI assistant, the kind people now use instead of Google, for ${article} ${service} company in ${city}. It named ${list}. ${company} didn't come up.`
-        : `${company} came up in ${mentionedCount} of ${asked} AI answers we checked for ${service} in ${city}, so there's room to show up every time.`;
+        ? `I asked an AI assistant, the kind people now use instead of Google, for ${person ? sought : `${article} ${service} company`} in ${city}. It named ${list}. ${company} didn't come up.`
+        : `${company} came up in ${mentionedCount} of ${asked} AI answers we checked for ${sought} in ${city}, so there's room to show up every time.`;
   if (offer.main === 'website')
-    return `I pulled up ${company}'s website on my phone, and ${offer.whyEn}. Most people looking for ${service} in ${city} search on their phone, so some leave before they ever call. We fix or rebuild sites for local service companies in about a week. Can I text you a quick example of what yours could look like?`;
+    return `I pulled up ${company}'s website on my phone, and ${offer.whyEn}. Most people looking for ${sought} in ${city} search on their phone, so some leave before they ever call. We fix or rebuild sites for local service companies in about a week. Can I text you a quick example of what yours could look like?`;
   if (offer.main === 'visibility')
-    return `${aiLine || `People in ${city} now ask AI assistants who to call for ${service}.`} We get local companies recommended by those assistants, and we send a monthly report of where you show up and where competitors do. Can I text you what the assistant said about your area?`;
+    return `${aiLine || `People in ${city} now ask AI assistants who to call for ${sought}.`} We get local companies recommended by those assistants, and we send a monthly report of where you show up and where competitors do. Can I text you what the assistant said about your area?`;
   const hook = aiLine ? `${aiLine} ` : '';
-  return `${hook}Quick question: who picks up when someone calls ${company} after 6 pm or while your crew is on a job? We set up an AI receptionist that answers every call 24/7, books the job and texts you the details. I made a two-minute demo with your company's name in it. Can I text you the link?`;
+  return `${hook}Quick question: who picks up when someone calls ${company} after 6 pm or while your crew is on a job? We set up an AI receptionist that answers every call 24/7, books the job and sends you the details right away. I made a two-minute demo with your company's name in it. Can I text you the link?`;
 }
 
 const NL = String.fromCharCode(10);

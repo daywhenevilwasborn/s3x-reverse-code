@@ -4,7 +4,7 @@ import { gigsContract } from './contract';
 import { bidsContract } from '@modules/bids/contract';
 import { gigsService } from './main';
 import { draftOffer, offerKindOf, priceFromBudget } from './offer';
-import { parseBaza, parseForhire, parseJobicy, parseRemoteOk, parseRemotive, parseUseme, parseWorkingNomads, parseWwr, plain, scoreGig } from './sources';
+import { parseBaza, parseJobicy, parseRedditListing, parseRemoteOk, parseRemotive, parseUseme, parseWorkingNomads, parseWwr, plain, scoreGig } from './sources';
 
 const useme = (id: number, title: string, offers: number, budget = 'Do negocjacji') => `
 <article class="job">
@@ -26,8 +26,15 @@ const WWR = `<?xml version="1.0"?><rss><channel>
 <item><title>no link here</title></item>
 </channel></rss>`;
 
-const FORHIRE = `<feed><entry><id>t3_abc</id><title>[Hiring] Logo designer for a coffee brand</title><link href="https://www.reddit.com/r/forhire/comments/abc/x/"/><updated>2026-10-17T09:00:00+00:00</updated><content type="html">&lt;p&gt;Budget $200&lt;/p&gt;</content></entry>
-<entry><id>t3_def</id><title>[For Hire] Web developer, 5 years</title><link href="https://www.reddit.com/r/forhire/comments/def/y/"/><updated>2026-10-17T09:00:00+00:00</updated><content type="html"></content></entry></feed>`;
+const FORHIRE = JSON.stringify({
+  kind: 'Listing',
+  data: {
+    children: [
+      { kind: 't3', data: { id: 'abc', title: '[Hiring] Logo designer for a coffee brand', permalink: '/r/forhire/comments/abc/x/', selftext: 'Budget $200', created_utc: 1792227600, link_flair_text: 'Hiring' } },
+      { kind: 't3', data: { id: 'def', title: '[For Hire] Web developer, 5 years', permalink: '/r/forhire/comments/def/y/', selftext: '', created_utc: 1792227600, link_flair_text: 'For Hire' } },
+    ],
+  },
+});
 
 describe('feed parsers', () => {
   it('reads We Work Remotely items and unwraps the HTML', () => {
@@ -36,10 +43,12 @@ describe('feed parsers', () => {
     expect(gig).toMatchObject({ company: 'Acme', title: 'Senior Next.js Developer', kind: 'contract', summary: 'Build a landing page & dashboard', postedAt: '2026-10-17T10:00:00.000Z' });
   });
 
-  it('keeps only [Hiring] posts from r/forhire', () => {
-    const gigs = parseForhire(FORHIRE);
+  it('keeps only [Hiring] posts from a Reddit board, with the old id form so nothing read before doubles', () => {
+    const gigs = parseRedditListing(FORHIRE, true);
     expect(gigs).toHaveLength(1);
-    expect(gigs[0]).toMatchObject({ title: 'Logo designer for a coffee brand', kind: 'request', summary: 'Budget $200' });
+    expect(gigs[0]).toMatchObject({ extId: 't3_abc', title: 'Logo designer for a coffee brand', kind: 'request', summary: 'Budget $200', url: 'https://www.reddit.com/r/forhire/comments/abc/x/', postedAt: '2026-10-17T09:00:00.000Z' });
+    // owners asking for a site carry no tag: every post of a search counts
+    expect(parseRedditListing(FORHIRE, false)).toHaveLength(2);
   });
 
   it('reads the JSON feeds and survives garbage', () => {
@@ -47,7 +56,7 @@ describe('feed parsers', () => {
     expect(parseRemotive(JSON.stringify({ jobs: [{ id: 2, title: 'React dev', company_name: 'Bar', url: 'https://remotive.com/2', job_type: 'contract', publication_date: '2026-10-17T00:00:00' }] }))).toMatchObject([{ kind: 'contract' }]);
     expect(parseJobicy(JSON.stringify({ jobs: [{ id: 3, jobTitle: 'Logo designer', companyName: 'Baz', url: 'https://jobicy.com/3', jobType: ['Freelance'] }] }))).toMatchObject([{ kind: 'contract' }]);
     expect(parseWorkingNomads(JSON.stringify([{ url: 'https://workingnomads.com/4', title: 'Scraper dev', description: '<p>x</p>', tags: 'python' }]))).toHaveLength(1);
-    for (const parse of [parseRemoteOk, parseRemotive, parseJobicy, parseWorkingNomads, parseWwr, parseForhire]) expect(parse('not a feed at all')).toEqual([]);
+    for (const parse of [parseRemoteOk, parseRemotive, parseJobicy, parseWorkingNomads, parseWwr, (b: string) => parseRedditListing(b, true)]) expect(parse('not a feed at all')).toEqual([]);
   });
 
   it('reads the Useme list: id, title, offers, budget, category and skills', () => {
@@ -115,9 +124,11 @@ describe('feed parsers', () => {
 describe('gigs service', () => {
   it('stores new listings once, hides off-topic ones, and keeps working when a feed fails', async () => {
     app = createTestApp({ modules: ['gigs'] });
-    app.http.handler = (url) => {
+    app.ctx.secrets.set('reddit.app', 'abcdefghij12:secretsecret123');
+    app.http.handler = (url, init) => {
       if (url.includes('weworkremotely.com/categories/remote-programming')) return new Response(WWR);
-      if (url.includes('reddit.com')) return new Response(FORHIRE);
+      if (url === 'https://www.reddit.com/api/v1/access_token') return Response.json({ access_token: 'tok', expires_in: 3600 });
+      if (url.startsWith('https://oauth.reddit.com/r/forhire/') && new Headers(init?.headers).get('authorization') === 'bearer tok') return new Response(FORHIRE);
       if (url.includes('remoteok')) return Response.json([{ id: 9, position: 'Truck dispatcher', company: 'X', url: 'https://remoteok.com/9' }]);
       return new Response('down', { status: 503 });
     };
@@ -140,6 +151,15 @@ describe('gigs service', () => {
     const sources = await client.sources();
     expect(sources.find((s) => s.id === 'wwr-programming')).toMatchObject({ count: 1, lastError: null });
     expect(sources.find((s) => s.id === 'jobicy')?.lastError).toBe('HTTP 503');
+  });
+  it('leaves the Reddit boards waiting, without a single request, until the owner enters the app key', async () => {
+    app = createTestApp({ modules: ['gigs'] });
+    app.http.handler = () => new Response('down', { status: 503 });
+    const client = app.client(gigsContract);
+    await client.refresh();
+    expect(app.http.calls.some((c) => c.url.includes('reddit.com'))).toBe(false);
+    const { NO_REDDIT_KEY } = await import('./contract');
+    expect((await client.sources()).find((s) => s.id === 'reddit-forhire')?.lastError).toBe(NO_REDDIT_KEY);
   });
   it('reads Useme (three pages) and only moves the offer count of an order it already has', async () => {
     app = createTestApp({ modules: ['gigs'] });
@@ -195,6 +215,32 @@ describe('gigs service', () => {
     expect(bidsService(app.ctx).linkGigs()).toBe(1);
     expect((await bids.list({})).find((b) => b.id === hand.id)?.gigId).toBe(gig.id);
     expect(bidsService(app.ctx).linkGigs()).toBe(0);
+  });
+});
+
+describe('intent leads', () => {
+  it('puts a strong fresh Reddit request on the Altar once, with its budget, and leaves stale or weak posts alone', async () => {
+    app = createTestApp({ modules: ['gigs', 'altar'] });
+    const { intentToAltar, budgetOf } = await import('./intent');
+    const now = app.ctx.clock.now().getTime();
+    const at = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
+    const add = app.ctx.db.prepare(
+      "INSERT INTO gigs (source, ext_id, title, company, url, budget, summary, kind, score, status, posted_at, fetched_at) VALUES ('reddit-forhire', ?, ?, '', ?, '', ?, 'request', ?, 'new', ?, ?)",
+    );
+    add.run('t3_a', 'UI/UX Designer to redesign a music app + website, $700 design budget', 'https://www.reddit.com/r/forhire/comments/a/', 'The product works, the design does not.', 8, at(2), at(1));
+    add.run('t3_b', 'Website for my bakery', 'https://www.reddit.com/r/forhire/comments/b/', 'Need it soon.', 8, at(30), at(1));
+    add.run('t3_c', 'Chat moderators wanted', 'https://www.reddit.com/r/forhire/comments/c/', '', 2, at(1), at(1));
+    expect(intentToAltar(app.ctx)).toBe(1);
+    const items = app.ctx.db.prepare('SELECT pipeline, niche, title, body FROM altar_items').all() as { pipeline: string; niche: string; title: string; body: string }[];
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ pipeline: 'reddit', niche: 'r/forhire' });
+    expect(items[0]!.title).toMatch(/^Отклик на Reddit: UI\/UX Designer/);
+    expect(items[0]!.body).toContain('бюджет: $700 ·');
+    expect(items[0]!.body).toContain('https://www.reddit.com/r/forhire/comments/a/');
+    // the next hourly round does not repeat the card
+    expect(intentToAltar(app.ctx)).toBe(0);
+    expect(budgetOf('', 'React bug, $1,000 flat', '')).toBe('$1,000 flat');
+    expect(budgetOf('', 'Logo for a clinic', 'no budget given')).toBe('не указан');
   });
 });
 

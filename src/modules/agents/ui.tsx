@@ -1376,6 +1376,9 @@ function AgentsScreen({ params }: ScreenProps) {
   const feedNow = recent.data ?? [];
   const waiting = list.reduce((n, a) => n + a.waiting, 0);
   const busyIds = useMemo(() => new Set(doingNow(list, feedNow).keys()), [list, feedNow]);
+  // who brought a result into the world this week (letters, companies, replies): the light the galaxy used to show
+  const galaxy = useQuery(() => agents.galaxy(), [], ['agents']);
+  const lit = (galaxy.data?.stars ?? []).filter((s) => s.light > 0).length;
   const [officeView, setOfficeView] = useState<'map' | 'cathedral'>(() => {
     try {
       return localStorage.getItem(OFFICE_VIEW_KEY) === 'cathedral' ? 'cathedral' : 'map';
@@ -1396,7 +1399,7 @@ function AgentsScreen({ params }: ScreenProps) {
     <div className="screen">
       <ScreenHeader
         title="Офис агентов"
-        meta={paused.data?.paused ? 'пауза: всё остановлено на безопасном шаге' : waiting ? `${waiting} ждут «да»` : `${list.length} агентов`}
+        meta={paused.data?.paused ? 'пауза: всё остановлено на безопасном шаге' : `${list.length} агентов${lit ? ` · с результатом за неделю: ${lit}` : ''}${waiting ? ` · ${waiting} ждут «да»` : ''}`}
         actions={
           <Button small variant={paused.data?.paused ? 'primary' : 'default'} onClick={() => void run(() => agents.pauseSet({ paused: !paused.data?.paused }), paused.data?.paused ? '> продолжаю' : '> пауза: сохраню шаг и остановлюсь')}>
             {paused.data?.paused ? 'продолжить' : 'пауза'}

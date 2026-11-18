@@ -52,6 +52,11 @@ describe('archetypes', () => {
     expect(g.nodes.find((n) => n.id === 'lead:2')!.anomaly).toBe('duplicate');
     expect(g.nodes.find((n) => n.id === 'lead:3')!.anomaly).toBe('duplicate');
   });
+
+  it('a copy already set aside (paused) does not raise a duplicate', () => {
+    const g = buildGraph(input({ leads: [lead(4, { url: 'https://twin.example' }), lead(5, { url: 'https://twin.example', status: 'paused' })] }));
+    expect(g.nodes.find((n) => n.id === 'lead:4')!.anomaly).toBeNull();
+  });
 });
 
 describe('edges', () => {

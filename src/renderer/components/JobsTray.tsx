@@ -83,13 +83,37 @@ function OfficeRow({ running, queued }: { running: AgentTask[]; queued: number }
   );
 }
 
+/**
+ * Open or folded, as the owner left it (18.11): folded by default, because the office queue is almost always there and
+ * the open card sat over the bottom rows of every list. The folded pill still shows the progress.
+ */
+const TRAY_KEY = 'reverse.jobsTray';
+function trayOpenPref(): boolean {
+  try {
+    return localStorage.getItem(TRAY_KEY) === 'open';
+  } catch {
+    return false;
+  }
+}
+function saveTrayOpen(open: boolean): void {
+  try {
+    localStorage.setItem(TRAY_KEY, open ? 'open' : 'min');
+  } catch {
+    /* private storage: the choice lasts until the window closes */
+  }
+}
+
 /** Background tasks in the corner of every screen: collapse it and keep working, the task goes on. */
 export function JobsTray() {
   const jobs = useQuery(() => finder.jobs(), [], ['finder']);
   const work = useQuery(() => leads.activity(), [], ['leads-work']);
   const agentsRunning = useQuery(() => office.tasks({ status: 'running' }), [], ['agents']);
   const agentsQueued = useQuery(() => office.tasks({ status: 'queued' }), [], ['agents']);
-  const [open, setOpen] = useState(true);
+  const [open, setOpenState] = useState(trayOpenPref);
+  const setOpen = (next: boolean) => {
+    setOpenState(next);
+    saveTrayOpen(next);
+  };
   const running = (jobs.data ?? []).filter(isActive);
   const looking = work.data ?? [];
   const busyAgents = agentsRunning.data ?? [];

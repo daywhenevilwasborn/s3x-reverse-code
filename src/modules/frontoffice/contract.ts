@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { defineContract, mutation, NoInput, query } from '@shared/ipc';
 import { zId } from '@shared/schemas';
 import type { FoOffer, SiteSignals } from './logic';
+import type { DeskState } from './desk-sync';
 
 export const FO_STATUSES = ['new', 'call', 'callback', 'interested', 'demo', 'won', 'no'] as const;
 export type FoStatus = (typeof FO_STATUSES)[number];
@@ -89,4 +90,8 @@ export const frontofficeContract = defineContract('frontoffice', {
   /** take an agent's «not a company to call» back */
   unflag: mutation(z.object({ id: zId })).returns<FoProspect>(),
   remove: mutation(z.object({ id: zId })).returns<{ ok: true }>(),
+  /** the online caller's desk: is it set up, the friend's link, the last exchange */
+  deskState: query(NoInput).returns<DeskState>(),
+  /** exchange with the online desk now (take his marks, push the list) */
+  deskSync: mutation(NoInput).returns<DeskState>(),
 });

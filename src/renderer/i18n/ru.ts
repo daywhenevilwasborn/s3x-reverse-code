@@ -116,6 +116,7 @@ export const ru = {
     isSet: 'задано',
     id: (n: number) => `#${n}`,
     more: 'ещё',
+    moreMenu: 'Ещё',
     back: 'Назад',
     details: 'Подробнее',
     confirmDelete: (what: string) => `Удалить «${what}»? Это нельзя отменить.`,
@@ -157,6 +158,7 @@ export const ru = {
     discordWebhook: 'нужен адрес вида https://discord.com/api/webhooks/…',
     secretTooShort: 'минимум 16 символов',
     noSpaces: 'без пробелов',
+    redditApp: 'два значения через двоеточие: client_id:secret (со страницы reddit.com/prefs/apps)',
     absolutePath: 'нужен полный путь, например D:\\Obsidian\\vault',
     variantsRequired: 'нужен хотя бы один вариант',
     money: 'не больше двух знаков после запятой',
@@ -421,7 +423,7 @@ export const ru = {
 
   /** Memory: the vault graph. */
   vault: {
-    tabs: { graph: 'Граф', desk: 'Заметки Desk' } as Record<string, string>,
+    tabs: { galaxy: 'Галактика', graph: 'Хранилище', desk: 'Заметки Desk' } as Record<string, string>,
     notSet: '> vault is not set.',
     notFound: '> vault folder not found.',
     choose: 'Выбрать папку…',
@@ -773,7 +775,7 @@ export const ru = {
     checkClosed: 'Проверить закрытые',
     closedResult: (checked: number, closed: number, failed: number) => `> проверено: ${checked}${closed ? ` · закрыто: ${closed} (стали «отказ»)` : ' · закрытых нет'}${failed ? ` · не открылось: ${failed}` : ''}`,
     meta: (waiting: number, silent: number, waitingNet: number, wonNet: number) =>
-      `ждём: ${waiting}${silent ? ` · молчат: ${silent}` : ''} · ожидаемо ≈ ${waitingNet.toLocaleString('ru-RU')} PLN на руки${wonNet ? ` · получено ≈ ${wonNet.toLocaleString('ru-RU')} PLN` : ''}`,
+      `ждём: ${waiting}${silent ? ` · молчат: ${silent}` : ''} · на кону ≈ ${waitingNet.toLocaleString('ru-RU')} PLN на руки${wonNet ? ` · получено ≈ ${wonNet.toLocaleString('ru-RU')} PLN` : ''}`,
     payout: (commission: string, tax: string, net: string) => `Useme: комиссия ${commission} · налог ${tax} · на руки ≈ ${net}`,
     statuses: { sent: 'ждём ответа', chosen: 'выбрали нас', won: 'выполнено', lost: 'отказ', withdrawn: 'снята' } as Record<string, string>,
     platforms: { useme: 'Useme', fiverr: 'Fiverr', upwork: 'Upwork', freelancer: 'Freelancer', pph: 'PeoplePerHour', other: 'Другое' } as Record<string, string>,
@@ -958,7 +960,7 @@ export const ru = {
     markRead: 'Прочитано',
     open: 'Открыть',
     unreadOnly: 'только новые',
-    empty: '> no signals.',
+    empty: '> сигналов нет.',
     allSources: 'все источники',
     feed: 'Лента сайта (HTTPS JSON)',
     webhook: 'Локальный webhook',
@@ -1129,7 +1131,9 @@ export const ru = {
         'webhook.secret': 'Секрет локального webhook',
         'site.notifySecret': 'Секрет оператора сайта (NOTIFY_SECRET)',
         'pagespeed.key': 'Ключ Google PageSpeed (бесплатный, для проверки скорости сайтов лидов)',
+        'calldesk.secret': 'Секрет кабинета звонящего (тот же, что DESK_SECRET на Cloudflare; от 24 знаков)',
         'etsy.key': 'Ключ Etsy API (бесплатный, для наблюдения за рынком: keystring:shared_secret)',
+        'reddit.app': 'Приложение Reddit (бесплатно, для заказов [Hiring]: reddit.com/prefs/apps → create app → client_id:secret)',
         'companieshouse.key': 'Ключ Companies House (бесплатный, Великобритания: пишем только компаниям Ltd/PLC)',
         'agents.key.1': 'Ключ движка агентов №1',
         'agents.key.2': 'Ключ движка агентов №2',
@@ -1399,6 +1403,7 @@ export const ru = {
     restore: 'Вернуть',
     empty: '> нет подходящих заказов. нажми «Обновить ленты» или включи «и не по теме».',
     broken: (labels: string) => `ленты не ответили: ${labels}`,
+    needKey: (labels: string) => `ждут ключ Reddit (Настройки → Секреты → «Приложение Reddit»): ${labels}`,
     offer: {
       button: 'Оферта',
       title: 'Оферта на заказ',

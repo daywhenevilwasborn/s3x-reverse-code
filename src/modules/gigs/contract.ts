@@ -73,3 +73,6 @@ export const gigsContract = defineContract('gigs', {
   /** Reads every feed now. */
   refresh: mutation(NoInput).returns<{ added: number; errors: { source: string; message: string }[] }>(),
 });
+
+/** The last error of a Reddit board while the owner has not entered the app key: a missing key, not a broken feed. */
+export const NO_REDDIT_KEY = 'нужен ключ Reddit: Настройки → Секреты → «Приложение Reddit»';

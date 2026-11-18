@@ -3,7 +3,7 @@ import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
 import { toDayKey } from '@shared/dates';
 import type { AppContext } from '@main/core/context';
-import type { AgentDecision, AgentProposal, AgentDetail, AgentEngine, AgentEvent, AgentFeedback, AgentInfo, AgentTask, AgentTaskStatus, Department } from './contract';
+import type { Galaxy, AgentDecision, AgentProposal, AgentDetail, AgentEngine, AgentEvent, AgentFeedback, AgentInfo, AgentTask, AgentTaskStatus, Department } from './contract';
 import { pickPlaybooks } from './playbooks';
 import { FOLLOW_UP_TASKS, INITIAL_TASKS, PIPELINES, ROSTER } from './roster';
 
@@ -247,6 +247,12 @@ export class AgentsService {
     ].join('\n');
   }
 
+  /** a mailbox that is switched on and was checked: only then is a writer's daily letters task worth starting */
+  private mailboxReady(id: string): boolean {
+    const r = this.db.prepare("SELECT enabled, verified_at FROM agent_mailboxes WHERE id = ?").get(id) as { enabled: number; verified_at: string | null } | undefined;
+    return Boolean(r?.enabled && r.verified_at);
+  }
+
   dailyRoutines(): number {
     const now = this.deps.clock.now();
     const day = toDayKey(now);
@@ -255,11 +261,14 @@ export class AgentsService {
       ['dispatcher', 'Отчёт по движкам (ежедневно)', 'Состояние движков и бюджет на сегодня.'],
       ['qa', 'Прогнать typecheck и тесты (ежедневно)', 'run_check typecheck и test.'],
       ['llivel', 'Утренняя сводка по офису (ежедневно)', 'Что в очереди, что ждёт «да», сбои.'],
-      ['letters-pl', 'Письма трём следующим лидам Польши (ежедневно)', 'queue_leads language=pl, только приглашающие предложения. Ничего не отправлять.'],
       ['ledger', 'Учёт отправок (ежедневно)', 'Сколько отправлено, лимиты, follow-up к сроку.'],
       ['hunter', 'Свежие заказы (ежедневно)', 'Новые заказы за сутки по оценке модуля «Заказы».'],
       ['market', 'Рынок: куда входить и что наблюдать дальше (ежедневно)', 'market_board: прочитай замеры. Итог: 3–5 ниш «входить» с цифрами, что изменилось (trend), и добавь market_add 10–15 новых узких фраз рядом с сильными нишами. Ничего не публиковать.'],
     ];
+    // a writer whose mailbox is off writes nothing: its daily task only said so every morning (18.11)
+    if (this.mailboxReady('pl')) jobs.push(['letters-pl', 'Письма трём следующим лидам Польши (ежедневно)', 'queue_leads language=pl, только приглашающие предложения. Ничего не отправлять.']);
+    // the front office's auditor asks the assistants again once a week (Monday): who came into their answers, who fell out
+    if (now.getDay() === 1) jobs.push(['fo-auditor', 'Ревизор ИИ: перепроверить рынки старше недели (еженедельно)', 'fo_ask по рынкам, где ответы старше 7 дней: кто появился, кто пропал.']);
     // demos change rarely: their review is weekly (Sunday), the tokens of the week go to letters and offers
     if (now.getDay() === 0) jobs.push(['demo-reviewer', 'Разобрать следующие три демо-сайта (еженедельно)', 'Следующие демо по кругу: проверка качества и метрики кода.']);
     // the market agent (decided 2026-11-03): every Monday our fix prices against the open market
@@ -269,6 +278,10 @@ export class AgentsService {
       jobs.push(['scriptwriter', 'Идеи постов на неделю (еженедельно)', 'Три идеи для ТГК или рилс: одна строка хука и один смысл на каждую. Только черновик, без публикации.']);
     }
     if (now.getDay() === 0) jobs.push(['janitor', 'Уборка: что копится (еженедельно)', 'Счётчики и предложения, что почистить.']);
+    // two of the silent agents get their week back (18.11): the code of REVERSE read for risky places on Thursday, and the
+    // new interface work of recent.design gathered on Saturday for the day the look of REVERSE is taken up again
+    if (now.getDay() === 4) jobs.push(['security', 'Аудит кода REVERSE по шаблонам риска (еженедельно)', 'Поиск мест риска в коде и оценка каждого: безопасно / проверить / риск.']);
+    if (now.getDay() === 6) jobs.push(['curator', 'Референсы интерфейсов с recent.design (еженедельно)', 'Новые работы раздела Interface — в заметку системы.']);
     let made = 0;
     for (const [slug, title, brief] of jobs) {
       const row = this.db.prepare('SELECT id FROM agents WHERE slug = ?').get(slug) as { id: number } | undefined;
@@ -284,7 +297,12 @@ export class AgentsService {
       this.createTask(r.agentId, `${r.title} (ежедневно)`, r.brief);
       made += 1;
     }
-    for (const slug of healthDay ? ['health', 'letters'] : ['letters']) {
+    // the front office every day (18.11): new companies for the caller in Orlando and around, then the call briefs
+    // the US letters conveyor writes for the first mailbox: while it is off, its run only reported «nothing to do» every day (18.11)
+    const daily = healthDay ? ['health'] : [];
+    if (this.mailboxReady('us')) daily.push('letters');
+    if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fo_prospects'").get()) daily.push('frontoffice');
+    for (const slug of daily) {
       this.startPipeline(slug, 'ежедневный запуск');
       made += 1;
     }
@@ -748,6 +766,40 @@ ${outcome}`;
       this.advancePipeline(id);
     }
     this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+  }
+
+  /** Each agent's light over the last week: results that reached the world, against reports that went nowhere. */
+  galaxy(): Galaxy {
+    const since = new Date(this.deps.clock.now().getTime() - 7 * 86_400_000).toISOString();
+    const has = (t: string) => Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t));
+    const count = (sql: string, ...args: unknown[]) => (this.db.prepare(sql).get(...args) as { n: number | null }).n ?? 0;
+    const agents = this.db.prepare('SELECT id FROM agents ORDER BY sort, id').all() as { id: number }[];
+    const stars = agents.map(({ id }) => {
+      const t = this.db.prepare("SELECT SUM(status = 'done') AS done, SUM(status = 'failed') AS failed FROM agent_tasks WHERE agent_id = ? AND updated_at >= ?").get(id, since) as { done: number | null; failed: number | null };
+      const last = this.db.prepare('SELECT title, updated_at FROM agent_tasks WHERE agent_id = ? ORDER BY updated_at DESC LIMIT 1').get(id) as { title: string; updated_at: string } | undefined;
+      const deeds = (this.db.prepare('SELECT reason FROM agent_xp WHERE agent_id = ? AND delta > 0 AND at >= ? ORDER BY at DESC LIMIT 4').all(id, since) as { reason: string }[]).map((r) => r.reason);
+      return {
+        id,
+        light: count('SELECT SUM(delta) AS n FROM agent_xp WHERE agent_id = ? AND delta > 0 AND at >= ?', id, since),
+        done: t.done ?? 0,
+        failed: t.failed ?? 0,
+        lastAt: last?.updated_at ?? null,
+        lastTitle: last?.title ?? '',
+        deeds,
+      };
+    });
+    const sinceDay = since.slice(0, 10);
+    return {
+      stars,
+      totals: {
+        light: stars.reduce((n, s) => n + s.light, 0),
+        done: stars.reduce((n, s) => n + s.done, 0),
+        waitingYes: count("SELECT COUNT(*) AS n FROM agent_tasks WHERE status = 'waiting'") + (has('altar_items') ? count("SELECT COUNT(*) AS n FROM altar_items WHERE status = 'waiting'") : 0),
+        sent: has('outreach_log') ? count('SELECT COUNT(*) AS n FROM outreach_log WHERE sent_at >= ?', since) : 0,
+        companies: has('fo_prospects') ? count('SELECT COUNT(*) AS n FROM fo_prospects WHERE created_at >= ?', since) : 0,
+        offers: has('bids') ? count('SELECT COUNT(*) AS n FROM bids WHERE sent_on >= ?', sinceDay) : 0,
+      },
+    };
   }
 
   overview(): AgentInfo[] {

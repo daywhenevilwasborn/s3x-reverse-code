@@ -62,6 +62,14 @@ describe('the last look before sending: the letter’s facts against the site no
     expect(quotedSpeed(SLOW)).toEqual({ lcp: 13.8, score: 13 });
   });
 
+  it('reads past an intro that starts with the name and stops at the signature (16.11, Penrow & Vance)', () => {
+    const body =
+      'Hi,\n\nThe x.com homepage still shows filler text from the site template: "Aenean eu leo quam".\n\nLulu here, I build and repair sites for small businesses.\n\nI also noticed the phone number can\'t be tapped to call.\n\nLulu, madetobetouched\nul. Przykładowa 1\n\nIf you\'d rather not hear from me, reply "no" and I won\'t write again.';
+    expect(claimsOf(body)).toEqual(['placeholder', 'no_tel']);
+    expect(claimsOf('Dzień dobry, na stronie widać tekst z szablonu.\n\nPozdrawiam,\nLulu\n\nnie da się kliknąć')).toEqual(['placeholder']);
+    expect(claimsOf("Hi, filler text on x.com.\n\nLulu\n\ncan't be tapped")).toEqual(['placeholder']);
+  });
+
   it('lets a letter go when every fact still holds', () => {
     expect(judge(BOOK, report(['no_booking'], { nameSeen: true })).ok).toBe(true);
     expect(judge(CERT, report(['cert', 'no_mobile'])).ok).toBe(true);

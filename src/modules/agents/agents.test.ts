@@ -7,7 +7,7 @@ import { setMailerFactory } from './outbox';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codeMetrics, DEMO_MAP } from './recipes';
+import { codeMetrics, DEMO_MAP, parseRecentInterface } from './recipes';
 import { agentRunner, agentsService } from './main';
 import { createProvider, providerProblem } from '@main/system/factory';
 import { runTool } from '@main/testing/tools';
@@ -441,10 +441,14 @@ describe('agents module', () => {
     const svc = agentsService(app.ctx);
     const before = (await api.tasks({})).length;
     expect(svc.dailyRoutines()).toBe(0); // autorun is off
+    // the US mailbox is on and checked, the Polish one is not: only the US letters conveyor starts
+    app.ctx.db.prepare("INSERT INTO agent_mailboxes (id, region, preset, host, port, secure, per_day, enabled, verified_at) VALUES ('us', 'us', 'proton', '127.0.0.1', 1025, 0, 5, 1, '2026-10-15T09:00:00Z')").run();
     await api.autorunSet({ on: true });
-    expect(svc.dailyRoutines()).toBe(9); // a Thursday: the demo review is weekly now (Sunday); the market read is daily
+    expect(svc.dailyRoutines()).toBe(9); // a Thursday: the security audit is weekly (Thursday), the demo review Sunday; no Polish mailbox, so no Polish letters task
     expect(svc.dailyRoutines()).toBe(0); // once per day
     expect((await api.tasks({})).length).toBe(before + 9);
+    expect((await api.tasks({})).some((t) => t.title.startsWith('Аудит кода REVERSE'))).toBe(true);
+    expect((await api.tasks({})).some((t) => t.title.includes('Польши'))).toBe(false);
 
     // no engine has a key: the model tasks wait, the code-only ones still run
     app.http.handler = () => {
@@ -712,6 +716,44 @@ describe('agents module', () => {
     expect(hunter.status).toBe('done');
     expect(hunter.result).toContain('Свежие заказы');
   });
+
+  it('lights the galaxy by results in the world, not by reports: a sent letter shines, a report alone is dim', async () => {
+    app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents'] });
+    const api = app.client(agentsContract);
+    const svc = agentsService(app.ctx);
+    const list = await api.overview();
+    const writer = list.find((a) => a.slug === 'letters')!.id;
+    const ledger = list.find((a) => a.slug === 'ledger')!.id;
+    svc.addXp(writer, 5, 'письмо отправлено: Comet Coffee', 'sent:1');
+    svc.addXp(writer, 5, 'старое письмо', 'sent:0');
+    app.ctx.db.prepare("UPDATE agent_xp SET at = '2026-10-01T10:00:00Z' WHERE ekey = 'sent:0'").run(); // older than a week: no light
+    const t = await api.taskCreate({ agentId: ledger, title: 'Учёт отправок', brief: '' });
+    await api.taskSet({ id: t.id, status: 'done' });
+    const g = await api.galaxy();
+    const star = (id: number) => g.stars.find((s) => s.id === id)!;
+    expect(star(writer)).toMatchObject({ light: 5, deeds: ['письмо отправлено: Comet Coffee'] });
+    expect(star(ledger)).toMatchObject({ light: 0, done: 1 });
+    expect(g.stars).toHaveLength(list.length);
+    expect(g.totals.light).toBe(5);
+  });
+
+  it('puts the strong fresh Useme orders on the Altar for a yes, once each, and leaves the weak ones in the report', async () => {
+    app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents', 'gigs', 'altar'] });
+    const api = app.client(agentsContract);
+    app.http.handler = () => {
+      throw new Error('no model call expected');
+    };
+    const gig = app.ctx.db.prepare("INSERT INTO gigs (source, ext_id, title, company, url, budget, summary, kind, score, status, posted_at, fetched_at, offers, category) VALUES ('useme', ?, ?, 'Firma', ?, '', 'Strona z animacjami', 'request', ?, 'new', '2026-10-15T08:00:00Z', '2026-10-15T09:00:00Z', 3, 'Strony internetowe')");
+    gig.run('1', 'Landing z animacjami', 'https://useme.com/pl/jobs/a,1/', 8);
+    gig.run('2', 'Przepisanie tekstów', 'https://useme.com/pl/jobs/b,2/', 2);
+    const list = await api.overview();
+    const hunterId = list.find((a) => a.slug === 'hunter')!.id;
+    const go = async () => api.run({ id: (await api.taskCreate({ agentId: hunterId, title: 'Свежие заказы', brief: '' })).id });
+    expect((await go()).result).toMatch(/На Алтарь на «да» положено: 1/);
+    await go(); // the next morning the same order is not put up twice
+    const items = app.ctx.db.prepare('SELECT title, pipeline, agent_id FROM altar_items').all() as { title: string; pipeline: string; agent_id: number }[];
+    expect(items).toEqual([{ title: 'Оферта на Useme: Landing z animacjami', pipeline: 'useme', agent_id: hunterId }]);
+  });
   it('cancels a task that is not running, and has two letter writers: USA with a footer rule, Poland without one', async () => {
     app = createTestApp({ modules: ['agents'] });
     const api = app.client(agentsContract);
@@ -741,5 +783,16 @@ describe('pinLead', () => {
   it('puts the real lead into the heading and drops what the model wrote before it', () => {
     expect(pinLead('Sure!\n### 1. Лид #5: Other\n**Тема:** x', 7, 'Cafe')).toBe('## Лид #7: Cafe\n**Тема:** x');
     expect(pinLead('⚠ проверить: сайт ведёт на other.com', 7, 'Cafe')).toBe('## Лид #7: Cafe\n⚠ проверить: сайт ведёт на other.com');
+  });
+});
+
+describe('the curator reads recent.design', () => {
+  it('takes each interface work of the page once, newest first, with a readable title', () => {
+    const html = '<a href="/i/1dnw3v5-liquid-glass-terminal">x</a><a href="/i/e58rcty-linear-ui-components"></a><a href="/i/1dnw3v5-liquid-glass-terminal"></a><a href="/websites"></a>';
+    expect(parseRecentInterface(html)).toEqual([
+      { id: '1dnw3v5-liquid-glass-terminal', title: 'liquid glass terminal' },
+      { id: 'e58rcty-linear-ui-components', title: 'linear ui components' },
+    ]);
+    expect(parseRecentInterface('<html>nothing here</html>')).toEqual([]);
   });
 });

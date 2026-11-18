@@ -1347,3 +1347,21 @@
   background: var(--panel-2); color: var(--text); font-size: 11px;
 }
 .job__bar--mini { display: inline-block; width: 70px; margin: 0; }
+
+/* the leads table fits the window it is in (18.11): a narrower window shrinks the columns, long words end in «…»
+   with the full text on hover, instead of the last columns going past the edge */
+.table--leads {
+  table-layout: fixed;
+}
+.table--leads th:nth-child(1) { width: 32px; }
+/* the name takes what is left */
+.table--leads th:nth-child(3) { width: 104px; }
+.table--leads th:nth-child(4) { width: 12%; }
+.table--leads th:nth-child(5) { width: 11%; }
+.table--leads th:nth-child(6) { width: 112px; }
+.table--leads th:nth-child(7) { width: 13%; }
+.table--leads th:nth-child(8) { width: 9%; }
+.table--leads th:nth-child(9) { width: 9%; }
+.table--leads td {
+  max-width: none;
+}

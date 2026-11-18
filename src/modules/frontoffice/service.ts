@@ -290,6 +290,8 @@ export class FrontOfficeService {
         const h = readHomepage(p.value.html, origin, p.value.url, p.value.ms);
         // the friend calls: a company without a phone on its site is no use to him
         if (!h.phone) return;
+        // the search engine sometimes answers with anything (a drug maker, a ticket shop, a New York locksmith): the firm's own page names its city
+        if (!new RegExp(`\\b${city.replace(/\./g, '\\.?')}\\b`, 'i').test(p.value.html)) return;
         // no usable title: the name the assistant used for this domain, if it named it
         if (!h.nameSure) {
           const root = domainRoot(origin);
@@ -367,6 +369,9 @@ export class FrontOfficeService {
   }
 
   private toProspect(r: ProspectRow): FoProspect {
+    const signals = parse<SiteSignals>(r.signals, { h24: false, booking: false, chat: false, answering: false, schema: false, faq: false });
+    const offer = offerOf(r.ai_asked, r.ai_mentioned, signals);
+    const competitors = parse<string[]>(r.competitors, []);
     return {
       id: r.id,
       niche: r.niche,
@@ -375,13 +380,14 @@ export class FrontOfficeService {
       website: r.website,
       phone: r.phone,
       email: r.email,
-      signals: parse<SiteSignals>(r.signals, { h24: false, booking: false, chat: false, answering: false, schema: false, faq: false }),
-      offer: offerOf(r.ai_asked, r.ai_mentioned, parse<SiteSignals>(r.signals, { h24: false, booking: false, chat: false, answering: false, schema: false, faq: false })),
+      signals,
+      offer,
       aiAsked: r.ai_asked,
       aiMentioned: r.ai_mentioned,
-      competitors: parse<string[]>(r.competitors, []),
+      competitors,
       need: r.need,
-      pitch: r.pitch,
+      // written from the offer of today, so a change of what we sell first reaches every card at once
+      pitch: pitchOf(r.name, r.city, nicheOf(r.niche)?.search ?? r.niche, competitors, r.ai_mentioned, r.ai_asked, offer),
       gapsRu: r.gaps_ru,
       status: (FO_STATUSES as readonly string[]).includes(r.status) ? (r.status as FoStatus) : 'new',
       statusBy: r.status_by ?? '',
@@ -520,6 +526,10 @@ export class FrontOfficeService {
     const r = this.db.prepare('SELECT * FROM fo_prospects WHERE id = ?').get(id) as ProspectRow | undefined;
     if (!r) throw new DeskError('NOT_FOUND', `prospect ${id}`);
     return r;
+  }
+
+  has(id: number): boolean {
+    return !!this.db.prepare('SELECT 1 FROM fo_prospects WHERE id = ?').get(id);
   }
 
   get(id: number): FoProspect {

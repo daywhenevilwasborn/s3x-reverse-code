@@ -104,7 +104,7 @@ const DELIVERY_FAILURE = /delivery (failed|failure)|undeliver|bounce|не дос
 export function leadAnomaly(lead: LeadRow, today: string, duplicates: ReadonlySet<string>): string | null {
   if (UNKNOWN_SENDER.test(lead.name)) return 'unknown sender';
   if (DELIVERY_FAILURE.test(lead.notes)) return 'delivery failure';
-  if (duplicates.has(identity(lead)) && lead.status !== 'won' && lead.status !== 'lost') return 'duplicate';
+  if (duplicates.has(identity(lead)) && !['won', 'lost', 'paused'].includes(lead.status)) return 'duplicate';
   if (lead.status === 'sent' && lead.nextFollowUpOn && dayDiff(lead.nextFollowUpOn, today) > OVERDUE_ANOMALY_DAYS) return 'overdue';
   return null;
 }
@@ -135,7 +135,8 @@ export function buildGraph(input: GraphInput): Graph {
   };
 
   const counts = new Map<string, number>();
-  for (const l of input.leads) counts.set(identity(l), (counts.get(identity(l)) ?? 0) + 1);
+  // a copy already set aside (paused, closed) is not a duplicate to worry about: only two live ones are (18.11)
+  for (const l of input.leads) if (!['won', 'lost', 'paused'].includes(l.status)) counts.set(identity(l), (counts.get(identity(l)) ?? 0) + 1);
   const duplicates = new Set([...counts].filter(([, n]) => n > 1).map(([k]) => k));
 
   for (const p of input.projects) {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Select, Textarea } from '@renderer/components/ui';
 import { api } from '@renderer/lib/api';
+import { shellContract } from '@shared/contracts/core';
 import { errorText } from '@renderer/lib/errors';
 import { notify } from '@renderer/store/ui';
 import { openBrowser } from '@renderer/components/BrowserPanel';
@@ -9,6 +10,7 @@ import { demoUrl, FO_OFFERS, nicheOf } from './logic';
 import { OBJECTIONS, SCRIPT } from './script';
 
 const fo = api(frontofficeContract);
+const shell = api(shellContract);
 
 /** The caller's marks, in the order a call goes; the number is the key to press. */
 const MARKS: { status: FoStatus; label: string; key: string; tone?: 'ok' | 'warn' }[] = [
@@ -94,7 +96,7 @@ export function CallerDesk({ prospects, onChange }: { prospects: FoProspect[]; o
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const copy = (text: string, what: string) => void navigator.clipboard.writeText(text).then(() => notify(`copied: ${what}`));
+  const copy = (text: string, what: string) => void shell.copyText({ text }).then(() => notify(`copied: ${what}`), (e: unknown) => notify(errorText(e), 'warn'));
 
   return (
     <div className="desk">

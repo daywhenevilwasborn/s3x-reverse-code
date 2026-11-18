@@ -66,6 +66,13 @@ describe('front office: a homepage', () => {
     expect(mentioned({ name: 'Halverns Best Tampa', website: 'https://halvernsbestcleaningtampa.com/' }, ["Halvern's Best Carpet Cleaning"], '', [], 'Tampa')).toBe(true);
   });
 
+  it('sees an answering service the site promises in words, not only a vendor widget', () => {
+    const html = (t: string) => `<html><body><h1>Copper Plumbing</h1><p>${t}</p></body></html>`;
+    expect(readHomepage(html('Emergency Line: 24/7 live answer — never voicemail'), 'https://x.com/').signals.answering).toBe(true);
+    expect(readHomepage(html('A real person answers every call.'), 'https://x.com/').signals.answering).toBe(true);
+    expect(readHomepage(html('Call us for a free estimate.'), 'https://x.com/').signals.answering).toBe(false);
+  });
+
   it('weighs need: left out by AI and closed at night is the best call; an answering service lowers it', () => {
     const s = { h24: false, booking: false, chat: false, answering: false, schema: false, faq: false };
     expect(needScore(3, 0, s)).toBe(10);
@@ -74,14 +81,19 @@ describe('front office: a homepage', () => {
     const desk = offerOf(3, 0, s);
     expect(desk.main).toBe('frontdesk');
     expect(pitchOf('Sunshine Rug Care', 'Tampa', 'carpet cleaning', ['A', 'B', 'C', 'D'], 0, 3, desk)).toMatch(/for a carpet cleaning company in Tampa\. It named A, B and C\. Sunshine Rug Care didn't come up\. Quick question: who picks up/);
+    expect(pitchOf('Pipe Pros', 'Orlando', 'plumber', ['A', 'B'], 0, 3, desk)).toMatch(/for a plumber in Orlando\. It named A and B\./);
+    expect(pitchOf('Top Roof', 'Orlando', 'roofing company', ['A'], 1, 3, desk)).toMatch(/AI answers we checked for a roofing company in Orlando,/);
+    expect(pitchOf('Fix Co', 'Orlando', 'auto repair shop', ['A'], 1, 3, desk)).toMatch(/checked for an auto repair shop in Orlando,/);
+    expect(pitchOf('Hands', 'Orlando', 'handyman', ['A'], 1, 3, desk)).toMatch(/checked for a handyman in Orlando,/);
   });
 
-  it('picks what to sell: a broken site leads with the website, a good site left out by AI with visibility, an answering service never with the front desk', () => {
+  it('picks what to sell: the front desk first, a broken site as the backup, an answering service never with the front desk', () => {
     const s = { h24: false, booking: false, chat: false, answering: false, schema: false, faq: false };
     const broken = offerOf(3, 0, { ...s, mobile: false, https: false, year: 2019 });
-    expect(broken.main).toBe('website');
-    expect(broken.whyEn).toMatch(/isn't built for phones/);
-    expect(pitchOf('Rug Co', 'Tampa', 'carpet cleaning', [], 0, 3, broken)).toMatch(/on my phone, and the site isn't built for phones/);
+    expect(broken.main).toBe('frontdesk');
+    expect(broken.backup).toBe('website');
+    const site = { main: 'website' as const, backup: 'frontdesk' as const, whyEn: "the site isn't built for phones", whyRu: '' };
+    expect(pitchOf('Rug Co', 'Tampa', 'carpet cleaning', [], 0, 3, site)).toMatch(/on my phone, and the site isn't built for phones/);
     const answered = offerOf(3, 0, { ...s, answering: true, h24: true, booking: true, chat: true, mobile: true, https: true });
     expect(answered.main).toBe('visibility');
     expect(answered.backup).not.toBe('frontdesk');
@@ -114,11 +126,14 @@ describe('front office: the round', () => {
           `<div class="result"><a class="result__a" href="https://www.yelp.com/biz/a">Yelp</a></div>
            <div class="result"><a class="result__a" href="https://sunshinerug.com/tampa-carpet">Sunshine</a></div>
            <div class="result"><a class="result__a" href="https://hydramaxxtampa.com/">HydraMaxx</a></div>
-           <div class="result"><a class="result__a" href="https://nophone.com/">No phone</a></div>`,
+           <div class="result"><a class="result__a" href="https://nophone.com/">No phone</a></div>
+           <div class="result"><a class="result__a" href="https://drugmaker.com/">Elsewhere</a></div>`,
         );
       if (url.startsWith('https://sunshinerug.com')) return new Response(PAGE, { headers: { 'content-type': 'text/html' } });
       if (url.startsWith('https://hydramaxxtampa.com')) return new Response('<title>HydraMaxx Carpet Cleaning Tampa Bay</title><a href="tel:8135550100">x</a> Open 24/7, book online', { headers: { 'content-type': 'text/html' } });
       if (url.startsWith('https://nophone.com')) return new Response('<title>No Phone Co</title>', { headers: { 'content-type': 'text/html' } });
+      // a page the search engine gave by mistake: a phone, but not a word about the city
+      if (url.startsWith('https://drugmaker.com')) return new Response('<title>Drug Maker Inc</title><a href="tel:8135550199">x</a>', { headers: { 'content-type': 'text/html' } });
       return new Response('nope', { status: 404 });
     };
     const svc = new FrontOfficeService(app.ctx, { resolve: async () => ['93.184.216.34'], pauseMs: 0 });

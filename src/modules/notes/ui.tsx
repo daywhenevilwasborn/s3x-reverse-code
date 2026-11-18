@@ -14,6 +14,7 @@ import { notify } from '@renderer/store/ui';
 import { notesContract } from './contract';
 import { MARK_CLOSE, MARK_OPEN } from './fts';
 import { VaultGraphView } from './VaultGraph';
+import { MemoryGalaxyView } from './MemoryGalaxy';
 
 const notes = api(notesContract);
 
@@ -212,7 +213,9 @@ function DeskNotes({ params }: ScreenProps) {
 }
 
 function NotesScreen({ params }: ScreenProps) {
-  const [tab, setTab] = useState<'graph' | 'desk'>('graph');
+  // the galaxy is the face of the memory (18.11); the vault graph stays for editing the Obsidian notes
+  const [tab, setTab] = useState<'galaxy' | 'graph' | 'desk'>('galaxy');
+  const [vaultPath, setVaultPath] = useState<string | null>(null);
   useEffect(() => {
     if (params.id !== undefined || params.action === 'create') setTab('desk');
     if (params.path) setTab('graph');
@@ -222,12 +225,23 @@ function NotesScreen({ params }: ScreenProps) {
       <ScreenHeader title={ru.notes.title} />
       <div className="screen__toolbar">
         <Tabs
-          tabs={(['graph', 'desk'] as const).map((id) => ({ id, label: ru.vault.tabs[id] ?? id }))}
+          tabs={(['galaxy', 'graph', 'desk'] as const).map((id) => ({ id, label: ru.vault.tabs[id] ?? id }))}
           value={tab}
           onChange={setTab}
         />
       </div>
-      {tab === 'graph' ? <VaultGraphView focus={params.path ?? null} /> : <DeskNotes params={params} />}
+      {tab === 'galaxy' ? (
+        <MemoryGalaxyView
+          onOpenVault={(path) => {
+            setVaultPath(path);
+            setTab('graph');
+          }}
+        />
+      ) : tab === 'graph' ? (
+        <VaultGraphView focus={vaultPath ?? params.path ?? null} />
+      ) : (
+        <DeskNotes params={params} />
+      )}
     </div>
   );
 }

@@ -15,7 +15,7 @@ import { Notices } from './components/Notices';
 import { PendingDrawer } from './components/PendingDrawer';
 import { ScreenBoundary } from './components/ScreenBoundary';
 import { QuickAdd } from './components/QuickAdd';
-import { SideNav } from './components/SideNav';
+import { ARCHIVED_SCREENS, SideNav } from './components/SideNav';
 import { Frame, StatusBar } from './components/StatusBar';
 import { Titlebar } from './components/Titlebar';
 import { ru } from './i18n/ru';
@@ -152,7 +152,7 @@ function useHotkeys(): void {
         ui.setQuickAdd(ui.quickAdd ? null : 'task');
       } else if (/^[1-9]$/.test(e.key)) {
         const hidden = useApp.getState().settings?.reverse.hiddenModules ?? [];
-        const module = uiModules.filter((m) => !hidden.includes(m.id))[Number(e.key) - 1];
+        const module = uiModules.filter((m) => !hidden.includes(m.id) && !ARCHIVED_SCREENS.includes(m.id))[Number(e.key) - 1];
         if (module) {
           e.preventDefault();
           useNav.getState().go(module.id);

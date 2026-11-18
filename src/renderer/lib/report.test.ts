@@ -120,15 +120,15 @@ describe('presence', () => {
     expect(settledForm(st, 'thinking', 1.26)).toBe('thinking');
   });
 
-  it('lives on the stage when the tab is open, in the middle when awake elsewhere, in the corner otherwise', () => {
+  it('lives on the stage when the tab is open, bigger in its corner when awake elsewhere, small in the corner otherwise', () => {
     const view = { w: 1600, h: 900 };
     const stage = { x: 500, y: 200, w: 400, h: 400 };
     expect(placeOf('sleep', view, stage)).toEqual(stage);
     expect(placeOf('awake', view, stage)).toEqual(stage);
     expect(placeOf('presenting', view, stage).w).toBeLessThan(100);
-    const mid = placeOf('awake', view, null);
-    expect(mid.w).toBeGreaterThan(300);
-    expect(Math.abs(mid.x + mid.w / 2 - 800)).toBeLessThan(2);
+    const awake = placeOf('awake', view, null);
+    expect(awake.w).toBeGreaterThan(120);
+    expect(awake.x + awake.w).toBeGreaterThan(1500); // the corner, not over the screen's content
     expect(placeOf('working', view, null).x).toBeGreaterThan(1400);
   });
 });

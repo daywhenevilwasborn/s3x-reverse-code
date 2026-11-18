@@ -14,7 +14,7 @@ const CLAIMS: [Claim, RegExp][] = [
   ['cert', /certificate|security warning|certyfikat/i],
   ['no_https', /without HTTPS|bez HTTPS|„?Niezabezpieczona/i],
   ['raw_code', /code (?:shows|showing) (?:up )?as (?:plain )?text|stray code|piece of (?:website )?code|kawałek kodu|kod widoczny/i],
-  ['placeholder', /template text|placeholder|lorem ipsum|leftover (?:template )?text|tekst (?:z szablonu|zastępczy)/i],
+  ['placeholder', /template text|placeholder|lorem ipsum|(?:filler|dummy|sample) text|leftover (?:template )?text|tekst (?:z szablonu|zastępczy|przykładowy)/i],
   ['broken_media', /images? (?:on [^!?\n]{0,40}?)?(?:do ?n[o']t|does ?n[o']t|don'?t|fail to) (?:load|show)|broken images?|empty boxes|obrazki? (?:się )?nie (?:ładują|wyświetlają)/i],
   ['broken_links', /Page not found|broken links?|dead end|links? [^.!?\n]{0,40}(?:lead|go)s? to (?:an? )?(?:error|404)|błąd 404|nie działają linki/i],
   [
@@ -31,8 +31,10 @@ const CLAIMS: [Claim, RegExp][] = [
 
 /** Every fact the letter states, in the order of the list. */
 export function claimsOf(body: string): Claim[] {
-  // the footer and the opt-out line say nothing about the site
-  const text = body.split(/\n\s*\n(?=Lulu|Pozdrawiam|—\s*Lulu)/)[0] ?? body;
+  // the footer and the opt-out line say nothing about the site. The footer is the signature («Lulu, madetobetouched»,
+  // «Lulu» alone, «Pozdrawiam»), not any paragraph that starts with the name: on 16.11 «Lulu here, I build…» in the middle
+  // of a letter cut off everything after it, and a true template-text letter was held as «no fact»
+  const text = body.split(/\n\s*\n(?=Lulu(?:\s*[,·]\s*madetobetouched|[ \t]*(?:\n|$))|Pozdrawiam|—\s*Lulu)/)[0] ?? body;
   return CLAIMS.filter(([, re]) => re.test(text)).map(([c]) => c);
 }
 

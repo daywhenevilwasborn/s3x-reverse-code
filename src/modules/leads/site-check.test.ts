@@ -275,6 +275,9 @@ describe('site check: what the 2026-11-03 sample showed', () => {
   it('a broken comment shown as text is found', () => {
     expect(analyzeHtml(body('!-- Event snippet for Purchase conversion page --> <a href="/shop">Shop</a>'), 2026).problems).toContain('raw_code');
     expect(analyzeHtml(body('<!-- a normal comment --> <a href="/shop">Shop</a>'), 2026).problems).not.toContain('raw_code');
+    // a page cut at the size limit inside a comment or a tag (17.11, gallowaylane.com): nothing a visitor sees
+    expect(analyzeHtml('<html><body><p>Cakes for every wedding</p>\n<div class="x">\n  <!-- For Pages', 2026).problems).not.toContain('raw_code');
+    expect(analyzeHtml('<html><body><p>Cakes for every wedding</p>\n<div class="index-section" data-x="1"', 2026).problems).not.toContain('raw_code');
   });
 
   it('a business that says it is closed is marked', () => {

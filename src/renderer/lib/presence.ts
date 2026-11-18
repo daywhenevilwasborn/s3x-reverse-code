@@ -119,14 +119,14 @@ export interface Rect {
 
 /**
  * Where the orb goes: its home is the stage of the Лливель tab when that tab is open (so it is the same orb there),
- * else the corner. Awake away from that tab it comes to the middle of the window, big; presenting it steps into the
- * corner so the report has the screen.
+ * else the corner. Awake away from that tab it grows in its corner (18.11: in the middle it covered tables and text);
+ * presenting it steps back to the small corner so the report has the screen.
  */
 export function placeOf(phase: Phase, view: { w: number; h: number }, anchor: Rect | null): Rect {
   const corner = { x: view.w - 96, y: view.h - 180, w: 76, h: 76 };
   if (phase === 'awake' && !anchor) {
-    const s = Math.round(Math.min(view.w, view.h) * 0.46);
-    return { x: Math.round((view.w - s) / 2), y: Math.round((view.h - s) / 2) - 24, w: s, h: s };
+    const s = Math.round(Math.min(view.w, view.h) * 0.2);
+    return { x: view.w - s - 28, y: view.h - s - 120, w: s, h: s };
   }
   if (phase === 'presenting') return corner;
   return anchor ?? corner;

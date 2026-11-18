@@ -615,10 +615,29 @@
   min-height: 96px;
 }
 
-/* the voice line now sits left of the orb in the corner */
+/* the voice line sits left of the orb in the corner; at rest only the mic shows, the modes open on hover (18.11:
+   the full row hung over the middle of every screen) */
 .voicehud {
   right: 112px !important;
-  bottom: calc(var(--statusbar-h) + 128px) !important;
+  bottom: calc(var(--statusbar-h) + 56px) !important;
+}
+.voicehud > .pctl {
+  /* out of the row, so the mic itself stays in the corner */
+  position: absolute;
+  right: calc(100% + 8px);
+  bottom: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(10px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.voicehud:hover > .pctl,
+.voicehud:focus-within > .pctl {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

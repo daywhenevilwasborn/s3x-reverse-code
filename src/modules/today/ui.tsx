@@ -10,10 +10,38 @@ import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
 import { leadsContract } from '@modules/leads/contract';
 import { todayContract } from './contract';
+import { tasksContract } from '@modules/tasks/contract';
+import { useState } from 'react';
 
 const today = api(todayContract);
 const shell = api(shellContract);
 const leads = api(leadsContract);
+const tasks = api(tasksContract);
+
+/** Tasks live here now (18.11): the separate screen left the menu; one line adds «позвонить завтра 14:00 !1 #проект». */
+function TaskAdd({ onAdded }: { onAdded: () => void }) {
+  const [text, setText] = useState('');
+  const add = () => {
+    const t = text.trim();
+    if (!t) return;
+    void tasks
+      .quickAdd({ text: t })
+      .then(() => {
+        setText('');
+        onAdded();
+      })
+      .catch((e: unknown) => notify(errorText(e), 'warn'));
+  };
+  return (
+    <input
+      className="today__taskadd mono"
+      value={text}
+      placeholder="> новая задача: позвонить завтра 14:00 !1 #проект"
+      onChange={(e) => setText(e.target.value)}
+      onKeyDown={(e) => e.key === 'Enter' && add()}
+    />
+  );
+}
 const go = (screen: string, params: Record<string, unknown> = {}) => useNav.getState().go(screen, params as never);
 
 function Row({ children, onClick, hint }: { children: React.ReactNode; onClick: () => void; hint?: React.ReactNode }) {
@@ -155,6 +183,7 @@ function TodayScreen() {
             </Panel>
 
             <Panel title={z.tasks(d.tasks.length)} actions={<Button small onClick={() => go('tasks')}>{z.open}</Button>}>
+              <TaskAdd onAdded={q.reload} />
               {d.tasks.length === 0 ? (
                 <Empty>{z.noTasks}</Empty>
               ) : (
