@@ -1,6 +1,7 @@
-import { BrowserWindow, session, WebContentsView } from 'electron';
+import { app, BrowserWindow, session, WebContentsView } from 'electron';
 import type { DeskEvent } from '@shared/events';
 import type { Logger } from './core/logger';
+import { markInAppBrowser } from './security';
 
 export interface BrowserState {
   open: boolean;
@@ -29,8 +30,12 @@ export class BrowserPanel {
     private readonly log: Logger,
   ) {
     const s = session.fromPartition(PARTITION);
-    s.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-    s.setPermissionCheckHandler(() => false);
+    // sites see an ordinary Chrome: with «Electron/…» or the app name in the user agent Google, Discord and others refuse to log in
+    s.setUserAgent(chromeUserAgent(app.userAgentFallback));
+    // only what a normal page needs to work; camera, microphone, location, notifications stay refused
+    const allowed = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock']);
+    s.setPermissionRequestHandler((_wc, permission, callback) => callback(allowed.has(permission)));
+    s.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
   }
 
   state(): BrowserState {
@@ -86,6 +91,17 @@ export class BrowserPanel {
     view.setBackgroundColor('#000000');
     view.setVisible(false);
     const wc = view.webContents;
+    markInAppBrowser(wc); // before any navigation: the app-wide «send links to Chrome» rule must not touch this page
+    // the usual browser keys: F5 / Ctrl+R reload, Alt+← / Alt+→ back and forward
+    wc.on('before-input-event', (e, input) => {
+      if (input.type !== 'keyDown') return;
+      const k = input.key;
+      if (k === 'F5' || ((input.control || input.meta) && k.toLowerCase() === 'r')) wc.reload();
+      else if (input.alt && k === 'ArrowLeft' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+      else if (input.alt && k === 'ArrowRight' && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+      else return;
+      e.preventDefault();
+    });
     // a link that wants a new window opens here, in the same panel
     wc.setWindowOpenHandler(({ url }) => {
       try {
@@ -107,6 +123,16 @@ export class BrowserPanel {
   private push(): void {
     this.send({ type: 'browser:state', state: this.state() });
   }
+}
+
+/** The app's user agent without the «S3X REVERSE/x» and «Electron/x» parts: what plain Chrome sends. */
+export function chromeUserAgent(ua: string): string {
+  // the app name («S3X REVERSE/0.1.0», with a space) sits between «(KHTML, like Gecko)» and «Chrome/»
+  return ua
+    .replace(/(\(KHTML, like Gecko\)).*?(Chrome\/)/, '$1 $2')
+    .replace(/\sElectron\/\S+/, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 /** http(s) only; a bare «site.com» gets https://; anything else becomes a search. */

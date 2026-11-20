@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { leadsContract } from '../leads/contract';
 import { frontofficeContract } from './contract';
 import { callSheet, domainRoot, isDirectory, mentioned, namesIn, needScore, pitchOf, readHomepage, offerOf, gapsOf } from './logic';
-import { FrontOfficeService } from './service';
+import frontofficeModule, { askBackoff } from './main';
+import { BUSY_TEXT, FrontOfficeService, nextAskIn } from './service';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -164,6 +165,48 @@ describe('front office: the round', () => {
     const client = app.client(frontofficeContract);
     expect((await client.setStatus({ id: sun.id, status: 'call', note: 'Mon 10am' })).status).toBe('call');
     expect((await client.board()).counts.call).toBe(1);
+  });
+
+  it('over the limit: the round stops at the first refusal and the background waits longer each time', async () => {
+    expect([1, 2, 3, 4, 5, 6, 9].map((n) => nextAskIn(n) / 60_000)).toEqual([15, 30, 60, 120, 240, 360, 360]);
+    app = createTestApp({ now: '2026-11-12T10:00:00', modules: ['agents', 'frontoffice'] });
+    app.ctx.db.prepare("INSERT OR REPLACE INTO agent_engines (slot, name, base_url, model, enabled) VALUES (9, 'Mistral', 'https://api.mistral.ai/v1', 'm', 1)").run();
+    app.ctx.secrets.set('agents.key.9' as never, 'k-test');
+    let calls = 0;
+    app.http.handler = (url) => {
+      if (url.includes('api.mistral.ai')) calls += 1;
+      return new Response('slow down', { status: 429 });
+    };
+    const svc = new FrontOfficeService(app.ctx, { pauseMs: 0 });
+    await expect(svc.ask('carpet', 'Tampa')).rejects.toThrow(BUSY_TEXT);
+    // one question with its short retries, not all three questions (19.11: 3 × 4 calls every 4 minutes for a day)
+    expect(calls).toBe(4);
+
+    // the background: a market waiting for its answers, the limit refuses, the next try is 15 minutes away
+    app.ctx.db
+      .prepare("INSERT INTO fo_prospects (niche, city, name, website, phone, created_at, updated_at, need) VALUES ('carpet', 'Tampa', 'Co', 'https://co.com/', '(813) 555-0100', '2026-11-12T10:00:00', '2026-11-12T10:00:00', 5)")
+      .run();
+    const before = calls;
+    const tick = frontofficeModule.tick!;
+    const t0 = new Date('2026-11-12T10:00:00');
+    // the module's own service pauses between retries in real seconds: the clock is run forward instead of waited for
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      tick(app.ctx, t0);
+      for (let i = 0; i < 40 && askBackoff().fails === 0; i += 1) await vi.advanceTimersByTimeAsync(5_000);
+      expect(askBackoff().fails).toBe(1);
+      expect(askBackoff().until).toBe(t0.getTime() + 15 * 60_000);
+      const afterFirst = calls;
+      expect(afterFirst).toBeGreaterThan(before);
+      // 5 and 10 minutes later the assistant is left alone (before, every 4 minutes asked again)
+      tick(app.ctx, new Date(t0.getTime() + 5 * 60_000));
+      await vi.advanceTimersByTimeAsync(60_000);
+      tick(app.ctx, new Date(t0.getTime() + 10 * 60_000));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toBe(afterFirst);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says plainly when there is no assistant key', async () => {

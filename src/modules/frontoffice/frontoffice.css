@@ -87,3 +87,10 @@
 .fo-niche--top { border-left-color: var(--accent); }
 .fo-niche--good { border-left-color: var(--muted); }
 .fo-niche__ask { font-style: italic; margin-top: var(--space-1) !important; }
+
+/* the owner's guide (20.11) */
+.fo-guide{display:grid;gap:var(--space-3);max-width:880px}
+.fo-guide__block{border:var(--border-width) solid var(--hair-faint);border-radius:var(--radius);padding:var(--space-3)}
+.fo-guide__block h3{margin:0 0 var(--space-2)}
+.fo-guide__block ul{margin:0;padding-left:18px;display:grid;gap:var(--space-2)}
+.fo-guide__block li{line-height:1.5}

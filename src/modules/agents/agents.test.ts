@@ -377,6 +377,26 @@ describe('agents module', () => {
     expect(await api.proposals()).toHaveLength(0);
   });
 
+  it('scout leaves out lessons on serial work and keeps an unanswered idea on the Altar however old it is', async () => {
+    app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents'] });
+    const api = app.client(agentsContract);
+    const svc = agentsService(app.ctx);
+    for (const t of await api.tasks({ status: 'queued' })) await api.taskSet({ id: t.id, status: 'waiting', result: 'x' });
+    const hunter = (await api.overview()).find((a) => a.slug === 'hunter')!;
+    for (const n of [1, 2]) {
+      const t = await api.taskCreate({ agentId: hunter.id, title: `Учебные письма · тренировка ${n}`, brief: '' });
+      await api.taskSet({ id: t.id, status: 'done', result: 'ок' });
+      await api.feedbackAdd({ agentId: hunter.id, taskId: t.id, verdict: 'good', note: 'так и держать' });
+    }
+    const lesson = await api.taskCreate({ agentId: hunter.id, title: 'Разовый разбор', brief: '' });
+    await api.taskSet({ id: lesson.id, status: 'done', result: 'ок' });
+    await api.feedbackAdd({ agentId: hunter.id, taskId: lesson.id, verdict: 'good', note: '[урок] пиши короче' });
+    expect(svc.scout()).toBe(0);
+    app.ctx.db.prepare("INSERT INTO agent_proposals (fingerprint, agent_id, title, brief, why, created_at) VALUES ('old', ?, 'Развить: старое', '', 'давно', '2026-10-01T00:00:00Z')").run(hunter.id);
+    svc.scout();
+    expect((await api.proposals()).map((p) => p.title)).toEqual(['Развить: старое']);
+  });
+
   it('skill ladder: a job done three times without complaint is offered as a daily routine, never for outbound agents', async () => {
     app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents'] });
     const api = app.client(agentsContract);

@@ -23,6 +23,7 @@ import { loadMainModules } from './modules';
 import { ElectronNotifier } from './notifier';
 import { AgentSignalInbox } from './agent-signals';
 import { ToastNotifier } from './toast';
+import { startLinkGuard } from './link-guard-runtime';
 import { resolveAppPaths } from './paths';
 import { ElectronPlatform, LINK_FLAG } from './platform';
 import { Scheduler } from './scheduler';
@@ -212,6 +213,22 @@ async function start(): Promise<void> {
     },
   });
   const { ctx, router } = booted;
+
+  // the debugging port has no password: watch who connects, check how the app was started, close it when unused
+  const linkGuard = startLinkGuard(ctx, log, {
+    flagOn: existsSync(join(app.getPath('appData'), DATA_DIR_NAME, LINK_FLAG)),
+    closeLink: () => {
+      try {
+        ctx.settings.update('app', { llivelLink: false });
+      } catch (error) {
+        log.warn('link guard: settings not saved', error);
+      }
+      platform.setLink(false);
+      platform.relaunch();
+    },
+  });
+  platform.linkGuard = () => linkGuard.status();
+  app.once('will-quit', () => linkGuard.stop());
 
   // Claude Code sessions on this computer say here when they finish or need an answer
   const agentSignals = new AgentSignalInbox(join(app.getPath('userData'), 'agent-signals'), notifier, log);

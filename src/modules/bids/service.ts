@@ -5,11 +5,15 @@ import { nowIso } from '@main/core/clock';
 import type { AppContext } from '@main/core/context';
 import { defined, hasTable } from '@main/db/util';
 import { offerKindOf } from '@modules/gigs/offer';
-import { SILENT_AFTER_DAYS, type ClosedCheck, type BidOutcomeRow, type BidOutcomes, type Bid, type BidCreate, type BidPatch, type BidStatus, type BidSummary } from './contract';
+import { SILENT_AFTER_DAYS, type ClosedCheck, type ClosedReason, type BidOutcomeRow, type BidOutcomes, type Bid, type BidCreate, type BidPatch, type BidStatus, type BidSummary } from './contract';
+import { readUsemeJobPage, usemeJobId } from './useme-page';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'activity' | 'http' | 'log'>;
 
 const FEED_UA = 'S3X-REVERSE/0.1 (personal desk; reads public feeds)';
+
+/** An order must look closed on two looks at least this far apart before its offer becomes «отказ». */
+export const CLOSED_CONFIRM_HOURS = 2;
 
 interface Row {
   id: number;
@@ -219,31 +223,100 @@ export class BidsService {
     return { ...o, insights: out };
   }
 
-  /** Waiting Useme offers whose order page is gone (404/410) or whose public deadline has passed are marked as lost. Useme shows no "closed" mark to visitors, so an order closed early still needs a look by hand. */
-  async checkClosed(): Promise<ClosedCheck> {
-    const rows = this.db.prepare("SELECT id, title, url FROM bids WHERE platform = 'useme' AND status = 'sent' AND url LIKE '%/jobs/%'").all() as { id: number; title: string; url: string }[];
-    const result: ClosedCheck = { checked: 0, failed: 0, closed: [] };
+  private closedLook: Promise<ClosedCheck> | null = null;
+
+  /**
+   * Looks at the public page of every waiting Useme offer's order (`sent` only: «выбрали нас» is never touched).
+   * - page gone (404/410) or listing deadline passed → «отказ» at once;
+   * - the order stopped taking offers (its «Dodaj ofertę» link is gone, see useme-page.ts) → «отказ» only when a
+   *   second look at least CLOSED_CONFIRM_HOURS later sees the same: a client who edits an order can send it back to
+   *   moderation for a while, and one odd page must not end an offer;
+   * - Useme/Cloudflare refusing a page stops the look at once (knocking on would only prolong the block);
+   * - nearly every order closed at once means Useme more likely changed its page: nothing is marked then.
+   * Pages are opened one by one with a pause (several seconds; a burst of requests got this computer blocked on 19.11).
+   * A look already running is shared instead of starting a second one.
+   */
+  checkClosed(pace: 'background' | 'manual' = 'background'): Promise<ClosedCheck> {
+    this.closedLook ??= this.lookAtClosed(pace).finally(() => {
+      this.closedLook = null;
+    });
+    return this.closedLook;
+  }
+
+  private async lookAtClosed(pace: 'background' | 'manual'): Promise<ClosedCheck> {
+    const rows = this.db
+      .prepare("SELECT id, title, url, closed_seen_at AS closedSeenAt FROM bids WHERE platform = 'useme' AND status = 'sent' AND url LIKE '%/jobs/%' ORDER BY id")
+      .all() as { id: number; title: string; url: string; closedSeenAt: string | null }[];
+    const result: ClosedCheck = { checked: 0, failed: 0, closed: [], pending: 0, stopped: false, suspicious: false };
     const today = this.today();
-    for (const row of rows) {
+    const seenClosed: typeof rows = [];
+    let open = 0;
+    const setSeen = this.db.prepare('UPDATE bids SET closed_seen_at = ? WHERE id = ?');
+    const markLost = (row: { id: number; title: string }, reason: ClosedReason) => {
+      const bid = this.get(row.id);
+      const why = reason === 'removed' ? 'заказ снят с площадки' : reason === 'expired' ? 'срок заказа на Useme истёк' : 'заказ на Useme закрыт, оферты больше не принимаются';
+      this.update(row.id, { status: 'lost', notes: `${bid.notes}${bid.notes ? ' | ' : ''}${today}: ${why} (автопроверка)` });
+      setSeen.run(null, row.id);
+      result.closed.push({ id: row.id, title: row.title, reason });
+    };
+    const pause = () => (pace === 'manual' ? 3_000 : 6_000) + Math.floor(Math.random() * 1_500);
+
+    for (const [index, row] of rows.entries()) {
+      if (index > 0 && !process.env['VITEST']) await new Promise((resolve) => setTimeout(resolve, pause()));
+      let status: number;
+      let html = '';
       try {
-        const response = await this.deps.http(row.url, { headers: { 'user-agent': FEED_UA }, signal: AbortSignal.timeout(15_000), redirect: 'follow' });
-        result.checked += 1;
-        let reason: 'removed' | 'expired' | null = null;
-        if (response.status === 404 || response.status === 410) reason = 'removed';
-        else if (response.status === 200) {
-          const until = /"validThrough"\s*:\s*"(\d{4}-\d{2}-\d{2})"/.exec((await response.text()).slice(0, 400_000))?.[1];
-          if (until && until < today) reason = 'expired';
-        }
-        if (reason) {
-          const bid = this.get(row.id);
-          this.update(row.id, { status: 'lost', notes: `${bid.notes}${bid.notes ? ' | ' : ''}${today}: ${reason === 'removed' ? 'заказ снят с площадки' : 'срок заказа на Useme истёк'} (автопроверка)` });
-          result.closed.push({ id: row.id, title: row.title, reason });
-        }
+        const response = await this.deps.http(row.url, { headers: { 'user-agent': FEED_UA }, signal: AbortSignal.timeout(20_000), redirect: 'follow' });
+        status = response.status;
+        if (status === 200 || status === 503) html = await response.text();
+        else await response.body?.cancel().catch(() => undefined);
       } catch (error) {
         result.failed += 1;
         this.deps.log.warn(`bids: could not look at ${row.url}`, error);
+        continue;
       }
-      if (!process.env['VITEST']) await new Promise((resolve) => setTimeout(resolve, 1_500));
+      if (status === 404 || status === 410) {
+        result.checked += 1;
+        markLost(row, 'removed');
+        continue;
+      }
+      const page = status === 200 ? readUsemeJobPage(html, usemeJobId(row.url)) : null;
+      if (status === 403 || status === 429 || page?.state === 'blocked' || (status === 503 && readUsemeJobPage(html).state === 'blocked')) {
+        result.failed += 1;
+        result.stopped = true;
+        this.deps.log.warn(`bids: Useme refused ${row.url} (HTTP ${status}); the closed-order look stops here`);
+        break;
+      }
+      // a listing whose public deadline has passed is over, whatever else the page shows
+      if (page?.validThrough && page.validThrough < today) {
+        result.checked += 1;
+        markLost(row, 'expired');
+        continue;
+      }
+      if (!page || page.state === 'unknown') {
+        result.failed += 1;
+        continue;
+      }
+      result.checked += 1;
+      if (page.state === 'closed') seenClosed.push(row);
+      else {
+        open += 1;
+        if (row.closedSeenAt) setSeen.run(null, row.id);
+      }
+    }
+
+    if (seenClosed.length >= 8 && seenClosed.length > 0.9 * (seenClosed.length + open)) {
+      result.suspicious = true;
+      return result;
+    }
+    const now = this.deps.clock.now().getTime();
+    for (const row of seenClosed) {
+      const first = row.closedSeenAt ? Date.parse(row.closedSeenAt) : Number.NaN;
+      if (Number.isFinite(first) && now - first >= CLOSED_CONFIRM_HOURS * 3_600_000) markLost(row, 'closed');
+      else {
+        if (!row.closedSeenAt) setSeen.run(nowIso(this.deps.clock), row.id);
+        result.pending += 1;
+      }
     }
     return result;
   }

@@ -10,6 +10,13 @@ const boot = () => {
   return app.client(bidsContract);
 };
 
+// a Useme order page as a visitor sees it (see useme-page.test.ts for the real shapes)
+const orderPage = (until: string, offerLinkOf: string | null) =>
+  `<script type="application/ld+json">{"@type": "JobPosting", "validThrough": "${until}"}</script><dt>Budżet</dt><dd>1000,00 PLN</dd><dt>Ważne przez</dt><dd>30 dni</dd>` +
+  (offerLinkOf ? `<a href="/pl/jobs/${offerLinkOf}/offer/start/">Dodaj ofertę</a><a href="/pl/mesg/compose/${offerLinkOf}/1/">Zapytaj o szczegóły</a>` : '');
+const openPage = (id: string) => orderPage('2026-11-29', id);
+const closedPage = () => orderPage('2026-11-29', null);
+
 describe('bids module', () => {
   it('estimates what is left after Useme and schedules a nudge two days out', async () => {
     const bids = boot();
@@ -74,7 +81,7 @@ describe('bids module', () => {
     app.http.handler = (url) => {
       if (url.includes('/gone,1')) return new Response('nope', { status: 404 });
       if (url.includes('/old,2')) return new Response('<script type="application/ld+json">{"validThrough": "2026-10-01"}</script>');
-      return new Response('<script type="application/ld+json">{"validThrough": "2026-11-29"}</script>');
+      return new Response(openPage('300003'));
     };
     const gone = await bids.create({ title: 'Gone', url: 'https://useme.com/pl/jobs/gone,100001/' });
     const old = await bids.create({ title: 'Old', url: 'https://useme.com/pl/jobs/old,200002/' });
@@ -87,6 +94,70 @@ describe('bids module', () => {
     const status = (id: number) => list.find((b) => b.id === id)!.status;
     expect([status(gone.id), status(old.id), status(open.id), status(hand.id)]).toEqual(['lost', 'lost', 'sent', 'sent']);
     expect(list.find((b) => b.id === gone.id)!.notes).toContain('автопроверка');
+  });
+
+  it('turns an offer into «отказ» when its client closed the order early, but only on a second look hours later', async () => {
+    const bids = boot();
+    const closedIds = new Set(['400004']);
+    app.http.handler = (url) => {
+      const id = /,(\d+)\//.exec(url)![1]!;
+      return new Response(closedIds.has(id) ? closedPage() : openPage(id));
+    };
+    const early = await bids.create({ title: 'Strona hydraulika', url: 'https://useme.com/pl/jobs/strona-internetowa,400004/' });
+    const open = await bids.create({ title: 'Audyt', url: 'https://useme.com/pl/jobs/audyt,500005/' });
+    const chosen = await bids.create({ title: 'Wybrali nas', url: 'https://useme.com/pl/jobs/wybrali,600006/' });
+    await bids.update({ id: chosen.id, patch: { status: 'chosen' } });
+
+    // first sight of the closed order: nothing changes yet
+    const first = await bids.checkClosed();
+    expect(first).toMatchObject({ checked: 2, failed: 0, closed: [], pending: 1, stopped: false, suspicious: false });
+    expect(app.http.calls.some((c) => c.url.includes('600006'))).toBe(false);
+    // an hour later it is still too early to be sure
+    app.clock.set('2026-10-20T11:00:00');
+    expect(await bids.checkClosed()).toMatchObject({ closed: [], pending: 1 });
+    // past the confirmation gap the second look decides
+    app.clock.set('2026-10-20T12:30:00');
+    const third = await bids.checkClosed();
+    expect(third.closed).toEqual([{ id: early.id, title: 'Strona hydraulika', reason: 'closed' }]);
+    expect(third.pending).toBe(0);
+    const list = await bids.list({});
+    const byId = (id: number) => list.find((b) => b.id === id)!;
+    expect([byId(early.id).status, byId(open.id).status, byId(chosen.id).status]).toEqual(['lost', 'sent', 'chosen']);
+    expect(byId(early.id).notes).toContain('заказ на Useme закрыт');
+  });
+
+  it('forgets a closed look when the order is seen open again (a client editing it can send it to moderation for a while)', async () => {
+    const bids = boot();
+    let closed = true;
+    app.http.handler = () => new Response(closed ? closedPage() : openPage('700007'));
+    const bid = await bids.create({ title: 'Edytowane', url: 'https://useme.com/pl/jobs/edytowane,700007/' });
+    expect((await bids.checkClosed()).pending).toBe(1);
+    closed = false;
+    app.clock.set('2026-10-20T13:00:00');
+    expect(await bids.checkClosed()).toMatchObject({ closed: [], pending: 0 });
+    // closed again later: the gap starts over, so the first look after that does not decide
+    closed = true;
+    app.clock.set('2026-10-20T17:00:00');
+    expect(await bids.checkClosed()).toMatchObject({ closed: [], pending: 1 });
+    expect((await bids.list({})).find((b) => b.id === bid.id)!.status).toBe('sent');
+  });
+
+  it('stops at once when Useme refuses the pages, and marks nothing when nearly every order looks closed at once', async () => {
+    const bids = boot();
+    app.http.handler = (url) => (url.includes(',800002/') ? new Response('<title>Access denied | useme.com used Cloudflare to restrict access</title>', { status: 403 }) : new Response(openPage(/,(\d+)\//.exec(url)![1]!)));
+    for (let i = 1; i <= 3; i++) await bids.create({ title: `Zlecenie ${i}`, url: `https://useme.com/pl/jobs/zlecenie,80000${i}/` });
+    const refused = await bids.checkClosed();
+    expect(refused).toMatchObject({ checked: 1, failed: 1, stopped: true });
+    expect(app.http.calls.some((c) => c.url.includes(',800003/'))).toBe(false);
+
+    // a renamed link at Useme would make every order look closed: nothing is marked, not even as «looks closed»
+    app.http.handler = () => new Response(closedPage());
+    for (let i = 4; i <= 9; i++) await bids.create({ title: `Zlecenie ${i}`, url: `https://useme.com/pl/jobs/zlecenie,80000${i}/` });
+    const odd = await bids.checkClosed();
+    expect(odd).toMatchObject({ checked: 9, suspicious: true, pending: 0, closed: [] });
+    app.clock.set('2026-10-20T18:00:00');
+    expect(await bids.checkClosed()).toMatchObject({ suspicious: true, closed: [] });
+    expect((await bids.list({ statuses: ['lost'] })).length).toBe(0);
   });
 
   it('says in words what the numbers show, and only when there are enough offers behind them', async () => {

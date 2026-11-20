@@ -1,0 +1,24 @@
+/* «Сайт с портфолио» (20.11.2026) */
+.pf-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-3); }
+.pf-tile { display: flex; flex-direction: column; gap: 4px; padding: var(--space-3); border: 1px solid var(--line, rgba(255, 255, 255, 0.08)); border-radius: var(--radius, 8px); }
+.pf-tile b { font-size: var(--font-size-xl, 26px); font-weight: 600; }
+.pf-chart { display: flex; align-items: flex-end; gap: 3px; height: 120px; }
+.pf-chart__col { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.pf-chart__bar { width: 100%; min-height: 2px; background: var(--accent, #e8ecf1); opacity: 0.75; border-radius: 2px 2px 0 0; }
+.pf-chart__axis { margin-top: 6px; font-size: 11px; }
+.pf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--space-3); }
+.pf-counts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pf-counts li { display: grid; grid-template-columns: minmax(0, 1.3fr) 1fr auto; gap: 8px; align-items: center; }
+.pf-counts__bar { height: 6px; background: rgba(255, 255, 255, 0.06); border-radius: 3px; overflow: hidden; }
+.pf-counts__bar span { display: block; height: 100%; background: var(--accent, #99a2ad); }
+.pf-visits, .pf-watch { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.pf-visit { padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+.pf-visit:hover, .pf-visit--open { background: rgba(255, 255, 255, 0.04); }
+.pf-visit--match { box-shadow: inset 2px 0 0 var(--accent, #e8ecf1); }
+.pf-visit__more { margin-top: 8px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; opacity: 0.85; }
+.pf-watch li { padding: 6px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+.pf-hot { color: var(--accent, #e8ecf1); }
+.pf-error { color: var(--warn, #e0b25c); }
+.pf-steps { margin: 8px 0 12px; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.pf-foot { margin-top: var(--space-3); font-size: 12px; }
+.pf-foot .link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }

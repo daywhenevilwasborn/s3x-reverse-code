@@ -87,6 +87,7 @@ describe('the last look before sending: the letter’s facts against the site no
     expect(judge(BOOK, report(['unreachable'])).reason).toMatch(/не открывается/);
     expect(judge(CERT, report(['no_mobile'])).ok).toBe(false);
     expect(judge(SLOW, report([]), { score: 71, lcp: 2.4 }).reason).toMatch(/уже не медленный/);
+    expect(judge(SLOW, report([]), { score: 41, lcp: 9.3 }).reason).not.toMatch(/уже не медленный/); // 41/100 at 9.3 s is still slow
     expect(judge(SLOW, report([]), { score: 30, lcp: 6.1 }).reason).toMatch(/цифры в письме устарели/);
     expect(judge('Hi, I can build you a new site. Interested?', report([])).reason).toMatch(/не понял/);
   });

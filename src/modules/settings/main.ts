@@ -138,6 +138,20 @@ export default defineModule({
           };
         },
         relaunch: () => ctx.platform.relaunch(),
+        linkStatus: () => ctx.platform.linkGuard?.() ?? null,
+        linkTrust: ({ path, trust }) => {
+          const now = ctx.settings.section('app').linkTrusted.filter((p) => p.toLowerCase() !== path.toLowerCase());
+          const next = trust ? [...now, path] : now;
+          ctx.settings.update('app', { linkTrusted: next });
+          ctx.activity.add('settings', trust ? 'link.trust' : 'link.untrust', { path });
+          return next;
+        },
+        linkCloseNow: () => {
+          ctx.settings.update('app', { llivelLink: false });
+          ctx.platform.setLink(false);
+          ctx.activity.add('settings', 'link.closed', {});
+          ctx.platform.relaunch();
+        },
       }),
     ];
   },

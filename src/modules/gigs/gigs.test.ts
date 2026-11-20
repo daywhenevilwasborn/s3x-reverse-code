@@ -152,14 +152,15 @@ describe('gigs service', () => {
     expect(sources.find((s) => s.id === 'wwr-programming')).toMatchObject({ count: 1, lastError: null });
     expect(sources.find((s) => s.id === 'jobicy')?.lastError).toBe('HTTP 503');
   });
-  it('leaves the Reddit boards waiting, without a single request, until the owner enters the app key', async () => {
+  // changed 20.11.2026: the Reddit boards used to wait for a key; the owner cannot get one (Reddit asks for an
+  // application), so they are switched off and not listed at all
+  it('reads no Reddit board and does not list them: they are off without an API key the owner can get', async () => {
     app = createTestApp({ modules: ['gigs'] });
     app.http.handler = () => new Response('down', { status: 503 });
     const client = app.client(gigsContract);
     await client.refresh();
     expect(app.http.calls.some((c) => c.url.includes('reddit.com'))).toBe(false);
-    const { NO_REDDIT_KEY } = await import('./contract');
-    expect((await client.sources()).find((s) => s.id === 'reddit-forhire')?.lastError).toBe(NO_REDDIT_KEY);
+    expect((await client.sources()).some((s) => s.id.startsWith('reddit-'))).toBe(false);
   });
   it('reads Useme (three pages) and only moves the offer count of an order it already has', async () => {
     app = createTestApp({ modules: ['gigs'] });

@@ -77,6 +77,10 @@ export const AppBehaviorSettingsSchema = z.object({
   autostart: z.boolean().default(false),
   /** Local debugging port 127.0.0.1:9222 so Llivel can see and drive the running app; the app restarts to apply it. */
   llivelLink: z.boolean().default(false),
+  /** Programs (full .exe paths) the port guard lets connect without an alarm; Claude Code is trusted on its own. */
+  linkTrusted: z.array(z.string().max(500)).max(50).default([]),
+  /** The link turns itself off after this many hours without a connection (0 = never). */
+  linkAutoOffHours: z.number().int().min(0).max(168).default(12),
   reducedMotion: z.boolean().default(false),
   /** «Посмотри на меня»: lets the app take one camera frame when asked. Off by default; without it the app has no camera access at all. */
   camera: z.boolean().default(false),

@@ -1,4 +1,5 @@
 import type { SiteProblem, SiteReport, SiteSpeed } from './site-check';
+import type { SiteSignals } from './signals-shared';
 
 /**
  * How strong a reason there is to write to a lead, from what its site really looks like. The aim is not to throw leads away:
@@ -56,6 +57,8 @@ export interface ScreenDetail {
   checkAlive: boolean;
   /** Google PageSpeed on a phone, once measured */
   speed?: SiteSpeed;
+  /** buying signals of the home page (20.11): ads, AI readiness, who made the site */
+  signals?: SiteSignals;
 }
 
 export interface ScreenResult {
@@ -73,7 +76,15 @@ export function screenOf(report: SiteReport, wasReachable: boolean | null, niche
   const reachable = !problems.includes('unreachable');
   const dead = problems.some((p) => DEAD.includes(p));
   const score = Math.min(10, problems.reduce((sum, p) => sum + weight(p), 0));
-  const detail: ScreenDetail = { problems: [...problems], builder: report.builder, year: report.year, reachable, checkAlive: dead, ...(report.speed ? { speed: report.speed } : {}) };
+  const detail: ScreenDetail = {
+    problems: [...problems],
+    builder: report.builder,
+    year: report.year,
+    reachable,
+    checkAlive: dead,
+    ...(report.speed ? { speed: report.speed } : {}),
+    ...(report.signals ? { signals: report.signals } : {}),
+  };
   // an error page to our check: look again later, claim nothing
   if (problems.includes('blocked')) return { state: 'error', score: 0, detail };
   // a franchise: nothing to write to a single studio about its head office's site
@@ -88,7 +99,17 @@ export function screenOf(report: SiteReport, wasReachable: boolean | null, niche
 export function parseDetail(json: string): ScreenDetail | null {
   try {
     const raw = JSON.parse(json) as Partial<ScreenDetail>;
-    return Array.isArray(raw.problems) ? { problems: raw.problems, builder: raw.builder ?? null, year: raw.year ?? null, reachable: raw.reachable !== false, checkAlive: raw.checkAlive === true, ...(raw.speed && typeof raw.speed.score === 'number' ? { speed: raw.speed } : {}) } : null;
+    return Array.isArray(raw.problems)
+      ? {
+          problems: raw.problems,
+          builder: raw.builder ?? null,
+          year: raw.year ?? null,
+          reachable: raw.reachable !== false,
+          checkAlive: raw.checkAlive === true,
+          ...(raw.speed && typeof raw.speed.score === 'number' ? { speed: raw.speed } : {}),
+          ...(raw.signals && typeof raw.signals.words === 'number' ? { signals: raw.signals } : {}),
+        }
+      : null;
   } catch {
     return null;
   }

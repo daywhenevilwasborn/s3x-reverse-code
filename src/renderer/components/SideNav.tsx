@@ -33,7 +33,7 @@ const GROUPS: { title: string; ids: string[] }[] = [
   { title: 'Лливель', ids: ['agents'] },
   { title: 'Работа', ids: ['dashboard', 'today', 'altar', 'market', 'tasks', 'projects'] },
   { title: 'Клиенты', ids: ['leads', 'finder', 'frontoffice', 'templates', 'bids', 'gigs'] },
-  { title: 'Знания и показ', ids: ['notes', 'signals', 'content', 'works', 'site'] },
+  { title: 'Знания и показ', ids: ['notes', 'signals', 'content', 'works', 'site', 'portfolio'] },
   { title: 'Проверка', ids: ['quality'] },
   { title: 'Система', ids: ['system', 'settings'] },
 ];

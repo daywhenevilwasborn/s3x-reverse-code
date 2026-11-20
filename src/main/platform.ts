@@ -17,6 +17,8 @@ export class ElectronPlatform implements Platform {
   teamRuntime?: () => TeamRuntime;
   /** set by main/index.ts: the floating presence window */
   presence?: import('./core/context').Platform['presence'];
+  /** set by main/index.ts: the guard of the debugging port */
+  linkGuard?: () => import('@shared/link-guard').LinkStatus | null;
   /** set by main/index.ts: the browser panel inside the main window */
   browser?: import('./core/context').Platform['browser'];
 

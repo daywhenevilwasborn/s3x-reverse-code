@@ -86,18 +86,27 @@ export interface BidOutcomes {
   insights: string[];
 }
 
-/** What the daily look at the orders of waiting offers found. */
+/** Why a waiting offer became «отказ»: its order was taken down, its listing ran out, or the client closed it early. */
+export type ClosedReason = 'removed' | 'expired' | 'closed';
+
+/** What a look at the orders of waiting offers found. */
 export interface ClosedCheck {
   checked: number;
   failed: number;
-  closed: { id: number; title: string; reason: 'removed' | 'expired' }[];
+  closed: { id: number; title: string; reason: ClosedReason }[];
+  /** orders seen closed for the first time: their offers become «отказ» when the next look, hours later, sees the same */
+  pending: number;
+  /** Useme (Cloudflare) refused the pages, so the look stopped early instead of knocking again */
+  stopped: boolean;
+  /** nearly every order looked closed at once: more likely Useme changed its page, so nothing was marked */
+  suspicious: boolean;
 }
 
 export const bidsContract = defineContract('bids', {
   list: query(z.object({ statuses: z.array(z.enum(BID_STATUSES)).max(5).optional() }).prefault({})).returns<Bid[]>(),
   summary: query(NoInput).returns<BidSummary>(),
   outcomes: query(NoInput).returns<BidOutcomes>(),
-  /** Opens the public page of every waiting Useme offer and marks the ones whose order is gone or has run out. */
+  /** Opens the public page of every waiting Useme offer and marks the ones whose order is gone, has run out, or was closed by the client. */
   checkClosed: mutation(NoInput).returns<ClosedCheck>(),
   create: mutation(BidCreateSchema).returns<Bid>(),
   update: mutation(z.object({ id: zId, patch: BidPatchSchema })).returns<Bid>(),

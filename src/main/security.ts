@@ -8,6 +8,16 @@ export async function openExternalSafely(url: string): Promise<void> {
   await shell.openExternal(url);
 }
 
+/**
+ * The page of the browser inside REVERSE (BrowserPanel) is a web page on purpose: it may go anywhere on the web, so the
+ * app-wide «no navigation away, links go to Chrome» rule below must leave it alone (19.11: logging in to the brand site
+ * threw Lelouch out to Chrome at the first redirect). The panel marks its page here the moment it creates it.
+ */
+const inAppBrowser = new WeakSet<WebContents>();
+export function markInAppBrowser(contents: WebContents): void {
+  inAppBrowser.add(contents);
+}
+
 /** The camera is closed unless the owner switched it on in Settings (app.camera); the microphone is always allowed for the app's own page. */
 let cameraAllowed = false;
 export function setCameraAllowed(on: boolean): void {
@@ -35,10 +45,12 @@ export function hardenApp(isAppUrl: (url: string) => boolean, log: Logger): void
 
   app.on('web-contents-created', (_event, contents: WebContents) => {
     contents.setWindowOpenHandler(({ url }) => {
+      if (inAppBrowser.has(contents)) return { action: 'deny' }; // the panel sets its own handler (same view)
       if (isHttpUrl(url)) void openExternalSafely(url).catch((error) => log.warn('openExternal failed', error));
       return { action: 'deny' };
     });
     contents.on('will-navigate', (event, url) => {
+      if (inAppBrowser.has(contents)) return; // the in-app browser checks its own navigation (http(s) only)
       if (!isAppUrl(url)) {
         event.preventDefault();
         if (isHttpUrl(url)) void openExternalSafely(url).catch((error) => log.warn('openExternal failed', error));

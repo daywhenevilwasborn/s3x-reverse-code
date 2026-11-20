@@ -48,6 +48,8 @@ export interface Platform {
   setAutostart(enabled: boolean): { applied: boolean; reason?: string };
   /** The debugging port is chosen before Electron is ready, so a flag file next to the data carries the setting. */
   setLink(enabled: boolean): void;
+  /** What the debugging port guard sees (absent in tests and while the guard is not running). */
+  linkGuard?(): import('@shared/link-guard').LinkStatus | null;
   /** Opens or closes the camera for the app's own page (Settings → app.camera). Absent in tests. */
   setCamera?(enabled: boolean): void;
   windowControl(action: 'minimize' | 'toggleMaximize' | 'close'): void;

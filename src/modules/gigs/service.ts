@@ -4,7 +4,6 @@ import type { AppContext } from '@main/core/context';
 import { hasTable, likePattern } from '@main/db/util';
 import type { Gig, GigKind, GigQuery, GigSourceInfo, GigStatus } from './contract';
 import { GIG_SOURCES, scoreGig, type RawGig } from './sources';
-import { NO_REDDIT_KEY } from './contract';
 
 interface GigRow {
   id: number;
@@ -147,7 +146,9 @@ export class GigsService {
   sources(): GigSourceInfo[] {
     const state = new Map((this.db.prepare('SELECT * FROM gig_sources').all() as { source: string; last_ok_at: string | null; last_error: string | null }[]).map((r) => [r.source, r]));
     const counts = new Map((this.db.prepare("SELECT source, COUNT(*) AS n FROM gigs WHERE score > 0 GROUP BY source").all() as { source: string; n: number }[]).map((r) => [r.source, r.n]));
-    return GIG_SOURCES.map((s) => ({ id: s.id, label: s.label, count: counts.get(s.id) ?? 0, lastOkAt: state.get(s.id)?.last_ok_at ?? null, lastError: state.get(s.id)?.last_error ?? null }));
+    // without the owner's Reddit key the Reddit boards are not part of the list at all (he cannot get one)
+    const reddit = !!this.deps.secrets?.get('reddit.app');
+    return GIG_SOURCES.filter((s) => reddit || s.auth !== 'reddit').map((s) => ({ id: s.id, label: s.label, count: counts.get(s.id) ?? 0, lastOkAt: state.get(s.id)?.last_ok_at ?? null, lastError: state.get(s.id)?.last_error ?? null }));
   }
 
   /** The rules of the score change over time; keeping every row on the current rules is cheap. */
@@ -184,11 +185,8 @@ export class GigsService {
         const last = (this.db.prepare('SELECT last_ok_at FROM gig_sources WHERE source = ?').get(source.id) as { last_ok_at: string | null } | undefined)?.last_ok_at;
         if (last && this.deps.clock.now().getTime() - Date.parse(last) < source.minGapMs) continue;
       }
-      // a Reddit board without the owner's app key waits quietly: it is a missing key, not a broken feed
-      if (source.auth === 'reddit' && !this.deps.secrets?.get('reddit.app')) {
-        mark.run(source.id, null, NO_REDDIT_KEY);
-        continue;
-      }
+      // a Reddit board without the owner's app key is simply off (20.11: he cannot get a key): no request, no note
+      if (source.auth === 'reddit' && !this.deps.secrets?.get('reddit.app')) continue;
       try {
         const auth: Record<string, string> = {};
         if (source.auth === 'reddit') {

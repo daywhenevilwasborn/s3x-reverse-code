@@ -69,6 +69,7 @@ export const ru = {
     gigs: 'Заказы',
     bids: 'Оферты',
     site: 'Сайт',
+    portfolio: 'Сайт с портфолио',
     works: 'Работы',
     quality: 'Контроль качества',
     agents: 'Офис агентов',
@@ -195,6 +196,13 @@ export const ru = {
   },
 
   toasts: {
+    portfolioVisit: (n: { matchName: string; src: string; city: string; country: string; device: string }) => ({
+      title: n.matchName ? `> ${n.matchName} открыли портфолио` : `> портфолио открыли по ссылке «${n.src}»`,
+      body:
+        [[n.city, n.country].filter(Boolean).join(', '), n.device === 'mobile' ? 'с телефона' : n.device ? 'с компьютера' : '', n.matchName && n.src ? `ссылка «${n.src}»` : ''].filter(Boolean).join(' · ') ||
+        'подробности в «Сайт с портфолио»',
+    }),
+    portfolioMore: (n: number) => ({ title: `> ещё ${n} заметных посещений портфолио`, body: 'всё в «Сайт с портфолио»' }),
     siteUser: (designation: string, nickname: string) => ({ title: '> новый аккаунт на сайте', body: `${designation} · ${nickname}` }),
     gigUseme: (n: number, title: string, offers: number | null, budget: string) => ({
       title: n === 1 ? '> новый заказ на Useme' : `> новых заказов на Useme: ${n}`,
@@ -203,6 +211,18 @@ export const ru = {
     bidsSilent: (n: number) => ({
       title: '> оферты без ответа',
       body: `${count(n, 'оферта ждёт', 'оферты ждут', 'оферт ждут')} ответа заказчика: пора напомнить или снизить цену`,
+    }),
+    callerHot: (items: readonly { name: string; status: string; note: string }[]) => {
+      const word: Record<string, string> = { interested: 'интересно', demo: 'хочет демо', won: 'согласен' };
+      const first = items[0]!;
+      return {
+        title: items.length === 1 ? `> друг: ${word[first.status] ?? first.status} — ${first.name}` : `> друг: тёплых клиентов ${items.length}`,
+        body: `${items.length === 1 ? (first.note ? `«${first.note}» · ` : '') : `${items.map((i) => `${i.name} (${word[i.status] ?? i.status})`).join(', ')} · `}ответь сегодня: демо, цена, следующий шаг`.slice(0, 240),
+      };
+    },
+    bidsClosed: (titles: readonly string[]) => ({
+      title: titles.length === 1 ? '> заказ на Useme закрылся без нас' : `> заказы на Useme закрылись без нас: ${titles.length}`,
+      body: `${titles.slice(0, 2).join(' · ')}${titles.length > 2 ? ` и ещё ${titles.length - 2}` : ''} → «отказ». Если Useme написал, что выбрали нас, поставь «выбрали нас»`.slice(0, 240),
     }),
     followUpsDue: (n: number) => ({
       title: '> follow-up',
@@ -658,6 +678,27 @@ export const ru = {
       step: (done: number, total: number) => `${done} из ${total}`,
       pill: (label: string) => label,
     },
+    seo: {
+      title: 'Сигналы и SEO',
+      run: 'SEO/GEO-аудит (claude-seo)',
+      again: 'повторить аудит',
+      runHint: '47 проверок страницы и проверка, что видят ИИ-ассистенты; около 10 секунд, без нейросети',
+      done: (page: number, agent: number) => `> аудит готов: на странице замечаний ${page}, для ИИ ${agent}`,
+      notYet: 'сигналы ещё не прочитаны: фоновая проверка дойдёт до этого лида сама',
+      googleAds: 'реклама в Google',
+      metaAds: 'реклама в Meta',
+      thin: (n: number) => `без JS ${n} слов: ИИ не видит страницу`,
+      aiBlocked: (n: number) => `ИИ-боты закрыты (${n})`,
+      noSchema: 'нет разметки schema',
+      schema: (n: number) => `разметка: ${n} тип.`,
+      noH1: 'нет H1',
+      agency: (name: string) => `делал: ${name}`,
+      agencyHint: 'подпись в подвале сайта: у них уже есть подрядчик',
+      clean: 'явных сигналов нет',
+      reportHead: (at: string, checks: number) => `claude-seo · ${at} · проверок ${checks}`,
+      forAi: 'для ИИ',
+      allGood: 'claude-seo замечаний не нашёл',
+    },
     site: {
       analyze: 'Проверить сайт',
       analyzeBatch: 'Проверить сайты',
@@ -773,7 +814,10 @@ export const ru = {
     empty: '> нет оферт. Отправили заявку на площадке: запишите её здесь.',
     silent: 'молчит',
     checkClosed: 'Проверить закрытые',
-    closedResult: (checked: number, closed: number, failed: number) => `> проверено: ${checked}${closed ? ` · закрыто: ${closed} (стали «отказ»)` : ' · закрытых нет'}${failed ? ` · не открылось: ${failed}` : ''}`,
+    closedResult: (r: { checked: number; closed: readonly unknown[]; failed: number; pending: number; stopped: boolean; suspicious: boolean }) =>
+      r.suspicious
+        ? `> проверено: ${r.checked} · почти все заказы выглядят закрытыми сразу: похоже, Useme поменял страницу, ничего не отмечено`
+        : `> проверено: ${r.checked}${r.closed.length ? ` · закрыто: ${r.closed.length} (стали «отказ»)` : ' · закрытых нет'}${r.pending ? ` · похоже на закрытые: ${r.pending} (подтвержу следующей проверкой, через пару часов)` : ''}${r.failed ? ` · не открылось: ${r.failed}` : ''}${r.stopped ? ' · Useme перестал пускать, проверка остановлена: повторю позже' : ''}`,
     meta: (waiting: number, silent: number, waitingNet: number, wonNet: number) =>
       `ждём: ${waiting}${silent ? ` · молчат: ${silent}` : ''} · на кону ≈ ${waitingNet.toLocaleString('ru-RU')} PLN на руки${wonNet ? ` · получено ≈ ${wonNet.toLocaleString('ru-RU')} PLN` : ''}`,
     payout: (commission: string, tax: string, net: string) => `Useme: комиссия ${commission} · налог ${tax} · на руки ≈ ${net}`,
@@ -1110,7 +1154,26 @@ export const ru = {
       camera: 'Камера: «посмотри на меня»',
       cameraNote: 'один кадр и только когда попросишь («посмотри на меня», «что у меня в руке»); выключено — доступа к камере у программы нет',
       llivelLink: 'Лливель: доступ к программе (приложение перезапустится)',
-      llivelLinkNote: 'открывает локальный порт 127.0.0.1:9222, только этот компьютер; выключи — и доступа нет',
+      llivelLinkNote: 'открывает локальный порт на 127.0.0.1: только этот компьютер, но без пароля; сторож ниже следит, кто подключается. Выключи, и доступа нет',
+      linkAutoOff: 'Выключать доступ через N часов без подключений (0 = никогда)',
+      guard: {
+        title: 'Сторож порта',
+        closed: 'порт закрыт',
+        closedNote: 'к программе снаружи не подключиться',
+        open: (port: number) => `порт открыт · 127.0.0.1:${port}`,
+        exposed: 'порт открыт в сеть!',
+        clients: (n: number) => (n === 0 ? 'сейчас никто не подключён' : `подключено: ${n}`),
+        autoOffAt: (when: string) => `выключится сам ${when}, если никто не подключится`,
+        closeNow: 'Закрыть сейчас',
+        trust: 'Доверять',
+        untrust: 'Убрать',
+        trusted: 'Программа в доверенных',
+        untrusted: 'Программа убрана из доверенных',
+        trustedList: 'Доверенные программы (Claude Code доверен сам):',
+        journal: 'Журнал:',
+        empty: 'подключений не было',
+        honest: 'сторож видит подключения к порту, но не запирает его; программа, которая читает файлы базы напрямую, мимо порта, ему не видна',
+      },
     },
     feeds: {
       pollEnabled: 'Опрашивать HTTPS-ленту сайта',
@@ -1132,6 +1195,7 @@ export const ru = {
         'site.notifySecret': 'Секрет оператора сайта (NOTIFY_SECRET)',
         'pagespeed.key': 'Ключ Google PageSpeed (бесплатный, для проверки скорости сайтов лидов)',
         'calldesk.secret': 'Секрет кабинета звонящего (тот же, что DESK_SECRET на Cloudflare; от 24 знаков)',
+        'portfolio.secret': 'Секрет счётчика сайта с портфолио (тот же, что VISITS_SECRET на Cloudflare; от 24 знаков)',
         'etsy.key': 'Ключ Etsy API (бесплатный, для наблюдения за рынком: keystring:shared_secret)',
         'reddit.app': 'Приложение Reddit (бесплатно, для заказов [Hiring]: reddit.com/prefs/apps → create app → client_id:secret)',
         'companieshouse.key': 'Ключ Companies House (бесплатный, Великобритания: пишем только компаниям Ltd/PLC)',
@@ -1403,7 +1467,7 @@ export const ru = {
     restore: 'Вернуть',
     empty: '> нет подходящих заказов. нажми «Обновить ленты» или включи «и не по теме».',
     broken: (labels: string) => `ленты не ответили: ${labels}`,
-    needKey: (labels: string) => `ждут ключ Reddit (Настройки → Секреты → «Приложение Reddit»): ${labels}`,
+    needKey: (labels: string) => `Reddit на паузе: новые приложения он пускает только по заявке. Если ключ появится — Настройки → Секреты → «Приложение Reddit» (${labels})`,
     offer: {
       button: 'Оферта',
       title: 'Оферта на заказ',
@@ -1565,6 +1629,77 @@ export const ru = {
     nichesEmpty: 'Пока ни одной работы на Алтаре.',
     letterNote: 'Да = письмо уходит в очередь отправки, Нет = письмо пропускается.',
     actionNote: 'Да = действие выполнится сейчас.',
+  },
+
+  portfolio: {
+    meta: (today: number, week: number, all: number) => `сегодня ${today} · за неделю ${week} · всего ${all}`,
+    openSite: 'открыть сайт ↗',
+    refresh: 'обновить',
+    none: 'пока пусто',
+    unknownPlace: 'место неизвестно',
+    direct: 'напрямую (адрес ввели или ссылка без источника)',
+    matched: (name: string) => name,
+    srcBadge: (src: string) => `ссылка: ${src}`,
+    chart: 'Посещения за 30 дней',
+    recent: 'Последние посещения',
+    emptyYet: 'посещений пока нет: как только кто-то откроет сайт, они появятся здесь (проверка раз в 5 минут)',
+    emptySetup: 'сначала включи счётчик: шаги выше',
+    lastSync: (at: string) => `последняя проверка ${at}.`,
+    privacy: 'IP-адреса не хранятся: только страна, город, сеть и откуда пришли. Компанию видно, если сайт открыли из её офисной сети.',
+    tiles: {
+      today: 'сегодня',
+      week: '7 дней',
+      month: '30 дней',
+      visitors: (n: number) => `посетителей ${n}`,
+      time: 'время на сайте',
+      timeHint: 'медиана за 30 дней',
+      contact: 'дошли до контактов',
+      contactHint: 'доля посещений',
+    },
+    lists: {
+      refs: 'Откуда пришли',
+      srcs: 'Метки наших ссылок (?src=)',
+      srcsEmpty: 'добавь к ссылке в CV или письме ?src=название, например …pages.dev/?src=nordwave: тогда видно, какое CV открыли',
+      places: 'Города',
+      orgs: 'Сети и организации',
+      devices: 'Устройства',
+      clicks: 'Что открывали',
+    },
+    detail: {
+      from: 'откуда',
+      device: 'устройство',
+      read: 'читал',
+      scrolled: (p: number) => `пролистал ${p}%`,
+      sections: 'разделы',
+      opened: 'открыл',
+      lang: 'язык',
+    },
+    sections: { prices: 'цены', contact: 'контакты' } as Record<string, string>,
+    mine: {
+      button: 'это был я',
+      done: (n: number) => `> не считается: ${n} ${n === 1 ? 'визит' : 'визита(ов)'} с этого браузера`,
+      hint: 'Свои устройства: открой на каждом один раз madetobetouched.pages.dev/?me=1 — с них заходы перестанут считаться (?me=0 вернёт).',
+      hidden: (n: number) => `Твоих визитов скрыто: ${n}.`,
+      undo: 'вернуть в счёт',
+    },
+    watch: {
+      title: 'Компании, которым я писал',
+      hint: 'Если сайт откроют из сети одной из этих компаний, придёт уведомление. Лиды, которым уже ушло письмо, проверяются сами.',
+      name: 'компания',
+      note: 'заметка (вакансия, CV)',
+      seen: (n: number, at: string) => `заходили ${n} раз · ${at}`,
+      notYet: 'ещё не заходили',
+    },
+    setup: {
+      title: 'Включить счётчик',
+      text: 'Счётчик на сайте уже стоит. Чтобы посещения шли сюда, нужен один общий секрет: на Cloudflare и здесь.',
+      steps: [
+        '1. придумай длинный ключ от 24 знаков (или: node -e "console.log(require(\'crypto\').randomBytes(24).toString(\'hex\'))")',
+        '2. в папке D:\\lab-showcase\\portfolio-v2: npx wrangler pages secret put VISITS_SECRET --project-name madetobetouched',
+        '3. тот же ключ: Настройки → Секреты → «Секрет счётчика сайта с портфолио»',
+      ],
+      toSecrets: 'открыть Секреты →',
+    },
   },
 
   market: {

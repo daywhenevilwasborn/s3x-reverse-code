@@ -4,6 +4,7 @@ import { SECRET_KEYS, type SecretStatus } from '@shared/secrets';
 import { SETTINGS_SECTIONS, type Settings } from '@shared/settings';
 import type { ThemeOverrides } from '@shared/theme';
 import type { AppInfo } from '@shared/types';
+import type { LinkStatus } from '@shared/link-guard';
 
 export interface AboutInfo extends AppInfo {
   modules: string[];
@@ -48,4 +49,10 @@ export const settingsContract = defineContract('settings', {
 
   about: query(NoInput).returns<AboutInfo>(),
   relaunch: command(NoInput).returns<void>(),
+  /** The debugging port guard: open or not, who is connected, the last events (null = no guard in this build). */
+  linkStatus: query(NoInput).returns<LinkStatus | null>(),
+  /** Trust (or stop trusting) a program by its .exe path: it connects without an alarm. */
+  linkTrust: mutation(z.object({ path: z.string().min(1).max(500), trust: z.boolean() })).returns<string[]>(),
+  /** Turns the link off and restarts the app without the port. */
+  linkCloseNow: command(NoInput).returns<void>(),
 });

@@ -10,6 +10,8 @@ import {
   type TemplatePurpose,
 } from '@shared/domain';
 import { command, defineContract, mutation, NoInput, query } from '@shared/ipc';
+import type { SiteSignals } from './signals-shared';
+import type { SeoReport } from './seo-audit';
 import { zDayKey, zId, zSearch, zTitle, zUrlOrEmpty } from '@shared/schemas';
 import { BOUNCE_REASONS, type BounceReason, type EmailState } from '@shared/email';
 import type { OutreachMeter } from '@shared/types';
@@ -45,6 +47,8 @@ export interface Lead {
   screenCheckedAt: string | null;
   /** the site is dead: the business may have closed, find out it is open before writing */
   checkAlive: boolean;
+  /** buying signals read from the lead's own site (ads, AI readiness, who made it); null = not read yet */
+  signals: SiteSignals | null;
   /** our letter got an automatic reply (nobody read it); the lead stays open */
   autoReplyAt: string | null;
   /** another channel to write to, found in the auto-reply: '' | facebook | instagram | email */
@@ -280,6 +284,10 @@ export const leadsContract = defineContract('leads', {
   ).returns<BounceResult>(),
   /** Opens the lead's website like a visitor would and writes what is wrong with it into the notes (`finding:` line for the letter). */
   analyzeSite: mutation(z.object({ id: zId, force: z.boolean().optional() })).returns<SiteAnalysis>(),
+  /** A deeper look through claude-seo (page checks + AI readiness), kept per lead; about ten seconds. */
+  seoAudit: mutation(z.object({ id: zId })).returns<SeoReport>(),
+  /** The lead's latest claude-seo report, or null. */
+  seoReport: query(z.object({ id: zId })).returns<SeoReport | null>(),
   /** Does the same for the new / queued leads that have a website and have not been looked at yet. */
   analyzeBatch: mutation(NoInput).returns<{ checked: number; withFinding: number; strong: number }>(),
   /** How many of the leads still in play were looked at, and what was found. */

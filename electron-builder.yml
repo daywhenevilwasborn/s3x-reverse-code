@@ -15,6 +15,12 @@ files:
 asarUnpack:
   - resources/**
   - '**/*.node'
+# Closed doors (see src/main/link-guard.ts): the installed exe cannot be started as plain Node, with --inspect or with
+# NODE_OPTIONS: each would give any program on the computer full access past the app. The bridge uses the system node.
+electronFuses:
+  runAsNode: false
+  enableNodeCliInspectArguments: false
+  enableNodeOptionsEnvironmentVariable: false
 # better-sqlite3 ships Node-API prebuilds that load in Electron as-is: never rebuild from source.
 npmRebuild: false
 # Updates: electron-updater reads latest.yml from the team's update feed (an R2 bucket). The address is set in the app

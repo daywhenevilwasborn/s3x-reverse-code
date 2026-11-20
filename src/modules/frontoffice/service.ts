@@ -5,11 +5,28 @@ import type { Db } from '@main/db/connection';
 import { resolveKey } from '../agents/keypool';
 import { assertPublicUrl, webSearch } from '../agents/web-research';
 import { FO_STATUSES, type FoActor, type FoAnswer, type FoBoard, type FoBriefState, type FoCoachTrust, type FoProspect, type FoRunResult, type FoStatus } from './contract';
+import { searchText } from '@main/db/util';
+import { deskLeads, setLeadMark, type DeskLead, type LeadMark } from './desk-leads';
+import type { MailInfo } from './desk-sync';
 import { brandPart, compactName, domainRoot, gapsOf, isDirectory, mentioned, namesIn, needScore, nicheOf, notLocalReason, offerOf, pitchOf, promptsFor, readHomepage, type SiteSignals } from './logic';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'secrets'>;
 
 const ENGINE = 'mistral-medium-latest';
+
+/** Mistral said «too many requests» even after the short retries: the free tier is spent for now. */
+export class AssistantBusyError extends Error {
+  constructor() {
+    super('assistant is over its limit (429)');
+  }
+}
+/** what the background and the button say when the whole round hit the limit (main.ts reads it to wait longer) */
+export const BUSY_TEXT = 'ассистент упёрся в лимит Mistral — подожду и спрошу позже';
+
+/** after the n-th refusal in a row the next background try waits 15 min, 30, 1 h, 2 h, 4 h, then 6 h at most */
+export function nextAskIn(fails: number): number {
+  return Math.min(6 * 3_600_000, 15 * 60_000 * 2 ** Math.max(0, fails - 1));
+}
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 const MAX_HTML = 1_500_000;
 const PARALLEL = 5;
@@ -130,7 +147,7 @@ export class FrontOfficeService {
         await this.wait(backoff[attempt]!);
         continue;
       }
-      if (!res.ok) throw new Error(`assistant HTTP ${res.status}`);
+      if (!res.ok) throw res.status === 429 ? new AssistantBusyError() : new Error(`assistant HTTP ${res.status}`);
       const j = (await res.json()) as { outputs?: { type?: string; content?: unknown }[] };
       let answer = '';
       const sources: { title: string; url: string }[] = [];
@@ -145,7 +162,7 @@ export class FrontOfficeService {
       }
       return { answer, sources };
     }
-    throw new Error('assistant is busy (429)');
+    throw new AssistantBusyError();
   }
 
   /** Ask the assistant the market's questions; the answers are kept and every known company of the market is compared again. */
@@ -157,6 +174,7 @@ export class FrontOfficeService {
     const at = this.now();
     const put = this.db.prepare('INSERT INTO fo_answers (niche, city, prompt, engine, answer, names, sources, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     let asked = 0;
+    let busy = false;
     const all: string[] = [];
     for (const prompt of promptsFor(niche, city)) {
       if (asked) await this.wait(this.pause * 2);
@@ -167,10 +185,17 @@ export class FrontOfficeService {
         asked += 1;
         for (const n of names) if (!all.includes(n)) all.push(n);
       } catch (e) {
+        // over the limit: the other questions of the round would only be refused too (and the key is the office's),
+        // so the round stops here. 19.11 the rest kept going: 958 refusals in a day for the same three questions
+        if (e instanceof AssistantBusyError) {
+          busy = true;
+          this.ctx.log.warn(`frontoffice: the assistant is over its limit, the round for ${nicheId} / ${city} stops (${asked} answered)`);
+          break;
+        }
         this.ctx.log.warn(`frontoffice: the assistant did not answer «${prompt.slice(0, 60)}»`, e);
       }
     }
-    if (!asked) throw new DeskError('UNAVAILABLE', 'ассистент не ответил ни на один вопрос (лимит Mistral или сеть) — попробуй через минуту');
+    if (!asked) throw new DeskError('UNAVAILABLE', busy ? BUSY_TEXT : 'ассистент не ответил ни на один вопрос (сеть или сбой Mistral) — попробуй через минуту');
     this.reaudit(nicheId, city);
     return { asked, recommended: all };
   }
@@ -445,10 +470,10 @@ export class FrontOfficeService {
    */
   private mirrorLeads(): void {
     if (!this.hasLeads()) return;
-    const unlinked = this.db.prepare('SELECT id, website, phone FROM fo_prospects WHERE lead_id IS NULL').all() as { id: number; website: string; phone: string }[];
+    const unlinked = this.db.prepare('SELECT * FROM fo_prospects WHERE lead_id IS NULL').all() as ProspectRow[];
     const link = this.db.prepare('UPDATE fo_prospects SET lead_id = ? WHERE id = ?');
     for (const p of unlinked) {
-      const lead = this.findLead(p.website, p.phone);
+      const lead = this.findLead(p.website, p.phone) ?? (p.flag ? null : this.addLead(p));
       if (lead) link.run(lead, p.id);
     }
     const rows = this.db
@@ -462,6 +487,55 @@ export class FrontOfficeService {
       if (r.lead_status === 'won') set.run('won', 'клиент в общих лидах', this.now(), r.id);
       else if (r.lead_status === 'lost' || r.dnc) set.run('no', r.dnc ? 'в общих лидах: не писать / не звонить' : 'в общих лидах: отказ', this.now(), r.id);
     }
+  }
+
+  /**
+   * One base (20.11, Lelouch): a front-office company that is not a general lead yet becomes one, so the leads list holds
+   * every US company we work with. Channel «other» (a phone, not a mailbox): the letter writers take only e-mail leads, so
+   * nothing is written to it by itself; its status follows the caller's marks both ways. Flagged ones (franchises, lead
+   * sellers) are not companies to keep.
+   */
+  private addLead(p: ProspectRow): number | null {
+    const contact = [p.phone, p.email].filter(Boolean).join('  ');
+    if (!contact) return null;
+    const niche = nicheOf(p.niche)?.search ?? p.niche;
+    const city = `${p.city}, FL`;
+    const notes = `[фронт-офис ${this.now().slice(0, 10)}] компания из «Фронт-офис США» (${nicheOf(p.niche)?.ru ?? p.niche}); звонит друг`;
+    const now = this.now();
+    const r = this.db
+      .prepare(
+        `INSERT INTO leads (name, channel, url, contact, niche, city, language, status, notes, search_text, created_at, updated_at)
+         VALUES (?, 'other', ?, ?, ?, ?, 'en', 'new', ?, ?, ?, ?)`,
+      )
+      .run(p.name, p.website, contact, niche, city, notes, searchText(p.name, p.website, contact, niche, city, notes), now, now);
+    return Number(r.lastInsertRowid);
+  }
+
+  /** every US lead with a phone, for the caller's desk */
+  deskLeads(): DeskLead[] {
+    if (!this.hasLeads()) return [];
+    return deskLeads(this.db, new Date(this.now()));
+  }
+
+  /** what the letters did with these leads (the front-office companies that are leads too) */
+  mailOf(leadIds: number[]): Record<number, MailInfo> {
+    const out: Record<number, MailInfo> = {};
+    if (!this.hasLeads() || !leadIds.length) return out;
+    const one = this.db.prepare(
+      `SELECT l.status, (SELECT MIN(o.sent_at) FROM outreach_log o WHERE o.lead_id = l.id) AS first_sent,
+              (SELECT o.channel FROM outreach_log o WHERE o.lead_id = l.id ORDER BY o.sent_at LIMIT 1) AS sent_by FROM leads l WHERE l.id = ?`,
+    );
+    for (const id of leadIds) {
+      const r = one.get(id) as { status: string; first_sent: string | null; sent_by: string | null } | undefined;
+      if (r?.first_sent) out[id] = { emailed: r.first_sent.slice(0, 10), emailedBy: r.sent_by ?? 'other', emailSubject: '', replied: r.status === 'replied' };
+    }
+    return out;
+  }
+
+  /** the caller's mark on a general lead (from the desk) */
+  setLeadMark(leadId: number, mark: LeadMark, note: string): { name: string; before: LeadMark } | null {
+    if (!this.hasLeads()) return null;
+    return setLeadMark(this.db, leadId, mark, note, this.now());
   }
 
   /** The caller's or the owner's mark reaches the general leads list: a refusal closes the lead and stops the letters. */

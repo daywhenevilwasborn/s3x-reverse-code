@@ -497,11 +497,17 @@ export class AgentsService {
       const done = this.db.prepare('INSERT OR IGNORE INTO agent_proposals (fingerprint, agent_id, title, brief, why, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(fp, agentId, title.slice(0, 200), brief.slice(0, 2000), why.slice(0, 400), nowIso(this.deps.clock));
       return done.changes > 0;
     };
+    // 19.11 (Lelouch): an unanswered idea stays on the Altar until he answers it; nothing expires on its own
     let made = 0;
     const liked = this.db
       .prepare("SELECT f.agent_id AS agentId, f.note, t.title FROM agent_feedback f JOIN agent_tasks t ON t.id = f.task_id WHERE f.verdict = 'good' AND f.created_at >= ? ORDER BY f.id DESC LIMIT 6")
       .all(since(30)) as { agentId: number; note: string; title: string }[];
-    for (const l of liked) if (stage(l.agentId, `Развить: ${l.title.replace(/^Развить: /, '')}`, `Ты отметил прошлый результат «${l.title}» как хороший: «${l.note}». Сделай следующий шаг в том же направлении, не повторяя сделанное.`, `ты отметил «${l.title}» как хорошее: «${l.note.slice(0, 120)}»`)) made += 1;
+    // A lesson on serial work («Учебные письма · тренировка 4», «Письма следующим лидам · сегодня 3») is already a rule and the
+    // next batch comes anyway: «develop it» would only repeat the series. Only a one-off piece of work is offered further.
+    const stem = (t: string): string => norm(t.replace(/\([^)]*\)/g, ' ').replace(/\d+|сегодня|догоняем день|тренировка/gi, ' '));
+    const serial = (agentId: number, title: string): boolean =>
+      (this.db.prepare('SELECT title FROM agent_tasks WHERE agent_id = ?').all(agentId) as { title: string }[]).filter((r) => stem(r.title) === stem(title)).length > 1;
+    for (const l of liked) if (!/^\s*\[урок/i.test(l.note) && !serial(l.agentId, l.title) && stage(l.agentId, `Развить: ${l.title.replace(/^Развить: /, '')}`, `Ты отметил прошлый результат «${l.title}» как хороший: «${l.note}». Сделай следующий шаг в том же направлении, не повторяя сделанное.`, `ты отметил «${l.title}» как хорошее: «${l.note.slice(0, 120)}»`)) made += 1;
     const failed = this.db
       .prepare("SELECT agent_id AS agentId, title, brief, id FROM agent_tasks WHERE status = 'failed' AND updated_at >= ? ORDER BY updated_at DESC LIMIT 6")
       .all(since(3)) as { agentId: number; title: string; brief: string; id: number }[];
@@ -513,7 +519,7 @@ export class AgentsService {
     const repeated = this.db
       .prepare(
         `SELECT t.agent_id AS agentId, t.title, t.brief, COUNT(*) AS n FROM agent_tasks t JOIN agents a ON a.id = t.agent_id
-         WHERE t.status = 'done' AND a.outbound = 0 AND t.updated_at >= ? AND t.title NOT LIKE '%(ежедневно)%' AND t.title NOT LIKE '%(еженедельно)%'
+         WHERE t.status = 'done' AND a.outbound = 0 AND t.run_id IS NULL AND t.updated_at >= ? AND t.title NOT LIKE '%(ежедневно)%' AND t.title NOT LIKE '%(еженедельно)%'
            AND t.title NOT LIKE 'Сделать рутиной:%' AND t.title NOT LIKE 'Ещё раз:%' AND t.title NOT LIKE 'Развить:%'
            AND NOT EXISTS (SELECT 1 FROM agent_feedback f WHERE f.task_id = t.id AND f.verdict = 'bad')
          GROUP BY t.agent_id, lower(t.title) HAVING COUNT(*) >= 3 ORDER BY n DESC LIMIT 4`,

@@ -28,6 +28,7 @@ export const MODULES = [
   'gigs',
   'bids',
   'site',
+  'portfolio',
   'works',
   'quality',
   'agents',

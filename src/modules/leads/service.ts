@@ -10,7 +10,9 @@ import { TemplatesService } from '@modules/templates/service';
 import { chooseTemplate, pickVariant, renderTemplate } from '@modules/templates/render';
 import { extractEmail, parseBounce, type BounceReason, type EmailState } from '@shared/email';
 import { checkEmail } from './email-check';
-import { checkSite, type SiteReport, findingFor, isSlow, type SiteSpeed } from './site-check';
+import { checkSite, type SiteReport, findingFor, isSlow, readSignals, type SiteSpeed } from './site-check';
+import { signalsLine, type SiteSignals } from './signals';
+import { runSeoAudit, type SeoReport } from './seo-audit';
 import { claimsOf, judge, type PresendVerdict } from './presend';
 import { parseDetail, screenOf, STALE_DAYS, type ScreenState } from './screen';
 import type { BounceResult, Outcomes, OutcomeRow, ScreenStats, SiteAnalysis, ComposeResult, LeadWork, ImportPreview, ImportReport, Lead, LeadCreate, LeadPatch, LeadQuery, NextLeadResult, OutreachLogEntry, OutreachSnapshot, SendKindValue, VerifyQueueResult } from './contract';
@@ -74,6 +76,7 @@ export const toLead = (r: LeadRow): Lead => ({
   screenScore: r.screen_score,
   screenCheckedAt: r.screen_checked_at,
   checkAlive: parseDetail(r.screen_detail)?.checkAlive === true,
+  signals: ((s) => (s && s.words >= 0 ? s : null))(parseDetail(r.screen_detail)?.signals),
   autoReplyAt: r.auto_reply_at ?? null,
   altChannel: r.alt_channel === 'facebook' || r.alt_channel === 'instagram' || r.alt_channel === 'email' ? r.alt_channel : '',
   altContact: r.alt_contact ?? '',
@@ -734,13 +737,16 @@ export class LeadsService {
     const lines = lead.notes.split('\n');
     const auto = lines.some((l) => /^site-check\b/i.test(l));
     const manualFinding = !auto && lines.some((l) => /^\s*finding\s*:/i.test(l));
-    const kept = lines.filter((l) => !/^site-check\b/i.test(l) && !/^страна сайта:/.test(l) && !(auto && /^\s*finding\s*:/i.test(l)) && !(force && /^\s*finding\s*:/i.test(l)));
+    const kept = lines.filter((l) => !/^site-check\b/i.test(l) && !/^страна сайта:/.test(l) && !/^сигналы:/.test(l) && !(auto && /^\s*finding\s*:/i.test(l)) && !(force && /^\s*finding\s*:/i.test(l)));
     const add = [`site-check [${this.today()}]: ${report.problems.length ? report.problems.join(', ') : 'no problems found'}${report.evidence ? ` (${report.evidence})` : ''}`];
     if (report.nameSeen === false) add.push('внимание: на странице нет названия этого бизнеса, адрес может быть уже чужим');
     if (report.finding && (!manualFinding || force)) add.push(`finding: ${report.finding}`);
     if (report.seen) for (const [k, v] of Object.entries(report.seen)) add.push(`site-check видно ${k}: ${v}`);
     // the country the site itself shows: the letter guards read this line (a US mailbox never writes outside the USA)
     if (report.country) add.push(`страна сайта: ${report.country} (${report.countryWhy ?? ''})`);
+    // the buying signals (ads, AI readiness, who made the site): the writers and the office read them from the notes
+    const signalNote = report.signals ? signalsLine(report.signals) : '';
+    if (signalNote) add.push(signalNote);
     const notes = [...kept.filter((l) => l.trim() !== ''), ...add].join('\n').slice(0, 5000);
     this.update(id, { notes });
     this.recordScreen(id, report);
@@ -800,6 +806,77 @@ export class LeadsService {
     const lead = this.get(id);
     const kept = lead.notes.split('\n').filter((l) => !/^dm-draft\b/i.test(l) && l.trim() !== '');
     this.update(id, { notes: [...kept, `dm-draft [${this.today()}]: ${text.replace(/\s+/g, ' ').trim()}`].join('\n').slice(0, 5000) });
+  }
+
+  /**
+   * claude-seo looks at the lead's site (page checks + AI readiness, ~10 s): the report is kept, and the notes get one
+   * short «seo-аудит» line with the top findings, where the letter writers and the office read it.
+   */
+  async seoAudit(id: number, run: (url: string, at: string) => Promise<SeoReport> = (u, at) => runSeoAudit(u, at)): Promise<SeoReport> {
+    const lead = this.get(id);
+    if (!this.hasOwnSite(lead)) throw new DeskError('VALIDATION', 'у этого лида нет своего сайта для аудита');
+    let report: SeoReport;
+    try {
+      report = await run(lead.url, nowIso(this.deps.clock));
+    } catch (e) {
+      throw new DeskError('UNAVAILABLE', String(e instanceof Error ? e.message : e).slice(0, 200));
+    }
+    this.db.prepare('INSERT INTO seo_reports (lead_id, url, at, report) VALUES (?, ?, ?, ?)').run(id, report.url, report.at, JSON.stringify(report));
+    const top = [...report.agent, ...report.page].slice(0, 3).map((f) => f.text.replace(/\s+/g, ' ').slice(0, 90));
+    const line = `seo-аудит [${this.today()}]: на странице замечаний ${report.page.length}, для ИИ ${report.agent.length}${top.length ? ` (${top.join('; ')})` : ''}`;
+    // startsWith, not /\b/: a word boundary never falls after a Cyrillic letter, and the old line stayed
+    const notes = [...lead.notes.split('\n').filter((l) => l.trim() !== '' && !l.startsWith('seo-аудит')), line].join('\n').slice(0, 5000);
+    this.update(id, { notes });
+    this.deps.activity.add('leads', 'lead.seo_audit', { name: lead.name, page: report.page.length, agent: report.agent.length }, id);
+    return report;
+  }
+
+  /** The lead's latest claude-seo report. */
+  seoReport(id: number): SeoReport | null {
+    const row = this.db.prepare('SELECT report FROM seo_reports WHERE lead_id = ? ORDER BY at DESC, id DESC LIMIT 1').get(id) as { report: string } | undefined;
+    if (!row) return null;
+    try {
+      return JSON.parse(row.report) as SeoReport;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The buying signals for leads whose site was looked at before 20.11 (their detail has none yet): a few per pass, the
+   * home page and robots.txt only. The signals go into the detail and one «сигналы:» line into the notes, where the letter
+   * writers and the office read them. A site that does not answer is marked with empty signals so it is not asked again.
+   */
+  async signalsBatch(limit = 4, read: (url: string) => Promise<SiteSignals | null> = readSignals): Promise<number> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, url, notes, screen_detail FROM leads
+          WHERE do_not_contact = 0 AND status IN ('new', 'queued', 'sent', 'replied', 'call') AND screen_state IN ('strong', 'weak')
+            AND screen_detail NOT LIKE '%"signals"%' AND NOT ${LeadsService.NO_SITE_SQL}
+          ORDER BY CASE status WHEN 'queued' THEN 0 WHEN 'new' THEN 1 ELSE 2 END, id LIMIT ?`,
+      )
+      .all(limit) as { id: number; url: string; notes: string; screen_detail: string }[];
+    let done = 0;
+    for (const row of rows) {
+      const detail = parseDetail(row.screen_detail);
+      if (!detail || !this.hasOwnSite({ url: row.url } as Lead)) continue;
+      let signals: SiteSignals | null = null;
+      try {
+        signals = await read(row.url);
+      } catch {
+        signals = null;
+      }
+      // no answer: an empty record (words -1) so the batch moves on; a later full check fills it in
+      const stored: SiteSignals = signals ?? { googleAds: false, metaAds: false, schema: [], aiBlocked: [], agency: null, words: -1, h1: false };
+      this.db.prepare('UPDATE leads SET screen_detail = ? WHERE id = ?').run(JSON.stringify({ ...detail, signals: stored }), row.id);
+      const line = signals ? signalsLine(signals) : '';
+      if (line) {
+        const notes = [...row.notes.split('\n').filter((l) => l.trim() !== '' && !/^сигналы:/.test(l)), line].join('\n').slice(0, 5000);
+        this.update(row.id, { notes });
+      }
+      done += 1;
+    }
+    return done;
   }
 
   /**

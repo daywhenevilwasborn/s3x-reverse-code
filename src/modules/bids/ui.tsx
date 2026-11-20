@@ -109,7 +109,7 @@ function BidsScreen({ params }: ScreenProps) {
     setChecking(true);
     bids
       .checkClosed()
-      .then((r) => notify(ru.bids.closedResult(r.checked, r.closed.length, r.failed), r.closed.length ? 'ok' : undefined))
+      .then((r) => notify(ru.bids.closedResult(r), r.suspicious || r.stopped ? 'warn' : r.closed.length ? 'ok' : undefined))
       .catch((e: unknown) => notify(errorText(e), 'warn'))
       .finally(() => setChecking(false));
   };

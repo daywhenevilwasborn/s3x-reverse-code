@@ -262,7 +262,7 @@ const BAZA_WORK =
   /(stron(?:a|y|ę|ie|ą)\s+(?:internetow|www|sprzeda)|serwis(?:u)?\s+(?:internetow|www)|portal(?:u)?\s+internetow|sklep(?:u|em)?\s+internetow|platform\w*\s+e-?commerce|e-?commerce|landing\s*page|witryn|identyfikacj\w*\s+wizualn|logotyp|logo|księg\w*\s+znaku|brand\s*book)/i;
 const BAZA = (q: string) => `https://bazakonkurencyjnosci.funduszeeuropejskie.gov.pl/api/announcements/search?page=1&limit=50&sort=default&query=${encodeURIComponent(q)}&status%5B0%5D=PUBLISHED`;
 
-export const GIG_SOURCES: readonly GigSource[] = [
+const ALL_SOURCES: readonly GigSource[] = [
   {
     id: 'useme',
     label: 'Useme · zlecenia',
@@ -292,6 +292,12 @@ export const GIG_SOURCES: readonly GigSource[] = [
     auth: 'reddit',
   },
 ];
+
+/**
+ * The feeds REVERSE reads. The Reddit boards need the owner's API key; without one (20.11.2026, Lelouch: Reddit gives
+ * API access only on an application, which he cannot make) they are neither read nor listed — see service.ts.
+ */
+export const GIG_SOURCES: readonly GigSource[] = ALL_SOURCES;
 
 /** What we sell: a listing that mentions these is worth a look. Weights: a hit in the title counts double. */
 const TOPICS: readonly RegExp[] = [

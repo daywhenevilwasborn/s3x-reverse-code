@@ -24,6 +24,9 @@ import { decodeTextFile } from './encoding';
 import { isFollowUpDue } from './followup';
 import { snapshotBefore } from '@main/core/backup';
 import { LeadsService, policyFrom, readCandidates, readSentOn, snapshotOf } from './service';
+import { parseDetail } from './screen';
+import { signalsLine } from './signals';
+import type { SeoReport } from './seo-audit';
 
 interface StagedImport {
   file: string;
@@ -98,6 +101,8 @@ export default defineModule({
         optOut: ({ id }) => svc.optOut(id),
         secondSent: ({ id }) => svc.secondSent(id),
         analyzeSite: ({ id, force }) => svc.checkOne(id, force === true),
+        seoAudit: ({ id }) => svc.seoAudit(id),
+        seoReport: ({ id }) => svc.seoReport(id),
         analyzeBatch: () => svc.analyzeBatch(),
         screenStats: () => svc.screenStats(),
         activity: () => svc.activity(),
@@ -297,7 +302,7 @@ export default defineModule({
       name: 'queue_leads',
       recordType: 'lead',
       description:
-        'The queue of leads worth writing to, best reason first, for ONE language (en = USA, pl = Poland). Only leads that may be contacted: not "do not contact", e-mail not known to be bad, status new or queued, strong or not yet screened. Returns id, name, channel, contact, url, niche, city, language, screen state/score and the notes.',
+        'The queue of leads worth writing to, best reason first, for ONE language (en = USA, pl = Poland). Only leads that may be contacted: not "do not contact", e-mail not known to be bad, status new or queued, strong or not yet screened. Returns id, name, channel, contact, url, niche, city, language, screen state/score, the notes, and `signals`: buying signals read from their own site (paying for Google/Meta ads, a page AI search cannot read, AI crawlers blocked, no schema, who made the site). A paid-ads signal next to a site problem is the strongest reason to write.',
       // loose on purpose: a strict schema makes some engines refuse the whole call («limit» sent as "3", language forgotten), and the task hops engines for nothing
       args: z.object({ language: z.string().optional(), limit: z.union([z.number(), z.string()]).optional() }),
       run: (raw, t) => {
@@ -306,14 +311,43 @@ export default defineModule({
         const n = Math.round(Number(raw.limit ?? 3));
         const args = { language, limit: Number.isFinite(n) ? Math.min(10, Math.max(1, n)) : 3 };
         const rows = t.db.all<Record<string, unknown>>(
-          `SELECT id, name, channel, status, contact, url, niche, city, language, screen_state, screen_score, email_state, substr(notes, 1, 700) AS notes
+          `SELECT id, name, channel, status, contact, url, niche, city, language, screen_state, screen_score, email_state, substr(notes, 1, 700) AS notes, screen_detail
            FROM leads
            WHERE language = ? AND do_not_contact = 0 AND email_state <> 'bad' AND status IN ('new', 'queued') AND screen_state IN ('strong', 'pending', 'nosite')
              AND (channel <> 'email' OR contact <> '')
            ORDER BY (status = 'queued') DESC, screen_score DESC, id ASC LIMIT ?`,
           [args.language, args.limit],
         );
-        return { count: rows.length, leads: rows };
+        // the signals separately: the notes are cut at 700 characters and the «сигналы:» line sits near their end
+        const leads = rows.map(({ screen_detail, ...r }) => {
+          const s = parseDetail(String(screen_detail ?? ''))?.signals;
+          return { ...r, signals: s && s.words >= 0 ? signalsLine(s).replace(/^сигналы:\s*/, '') : '' };
+        });
+        return { count: leads.length, leads };
+      },
+    }),
+    defineTool({
+      name: 'site_signals',
+      recordType: 'lead',
+      description:
+        "What a lead's own website says about why they would buy now: paying for Google/Meta ads, how many words a visitor (or an AI assistant that runs no JavaScript) can read, AI crawlers blocked in robots.txt, schema.org types, who made the site (an agency credit), plus the latest claude-seo report (on-page findings and failed AI-readiness checks) when one was made. Read-only.",
+      args: z.object({ lead_id: z.union([z.number(), z.string()]) }),
+      run: (raw, t) => {
+        const id = Math.round(Number(raw.lead_id));
+        const row = t.db.get<{ id: number; name: string; url: string; screen_detail: string }>('SELECT id, name, url, screen_detail FROM leads WHERE id = ?', [id]);
+        if (!row) return { found: false, id };
+        const s = parseDetail(row.screen_detail)?.signals;
+        const rep = t.db.get<{ report: string }>('SELECT report FROM seo_reports WHERE lead_id = ? ORDER BY at DESC, id DESC LIMIT 1', [id]);
+        let seo: Pick<SeoReport, 'at' | 'title' | 'words' | 'h1' | 'jsonld' | 'page' | 'agent'> | null = null;
+        try {
+          if (rep) {
+            const r = JSON.parse(rep.report) as SeoReport;
+            seo = { at: r.at, title: r.title, words: r.words, h1: r.h1, jsonld: r.jsonld, page: r.page.slice(0, 6), agent: r.agent.slice(0, 6) };
+          }
+        } catch {
+          seo = null;
+        }
+        return { found: true, id: row.id, name: row.name, url: row.url, signals: s && s.words >= 0 ? { ...s, summary: signalsLine(s) } : null, seo_report: seo };
       },
     }),
     defineTool({
@@ -441,6 +475,8 @@ export default defineModule({
         const result = await svc.analyzeBatch(24);
         const speed = await svc.speedBatch(3);
         if (speed.slow > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
+        // the buying signals for leads looked at before 20.11 (ads, AI readiness, who made the site)
+        if ((await svc.signalsBatch(4)) > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
         const lookup = await svc.searchNoSite(3);
         if (lookup.found > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
         if (result.checked > 0) {

@@ -1,5 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
+import { signalsOf, type SiteSignals } from './signals';
 
 /**
  * What is wrong with a lead's website, found by reading it the way a visitor's browser would, and a sentence for the
@@ -37,6 +38,8 @@ export interface SiteReport {
   nameSeen?: boolean;
   /** the exact text, images or links behind a visible problem («"Your Custom Text Here"», «/gallery → 404») */
   seen?: SiteSeen;
+  /** buying signals of the home page and robots.txt (ads, AI readiness, who made the site): see signals.ts */
+  signals?: SiteSignals;
 }
 
 interface Fetched {
@@ -622,6 +625,7 @@ export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear
   }
   const where = siteCountry(fetched.html, fetched.finalUrl);
   const nameSeen = name ? namesBusiness(fetched!.html, name) : undefined;
+  const signals = problems.includes('parked') ? undefined : signalsOf(fetched.html, await robotsOf(fetched.finalUrl));
   return {
     url: rawUrl,
     problems,
@@ -633,5 +637,32 @@ export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear
     ...(fetched.certKind ? { certKind: fetched.certKind } : {}),
     ...(nameSeen !== undefined ? { nameSeen } : {}),
     ...(Object.keys(seen).length ? { seen } : {}),
+    ...(signals ? { signals } : {}),
   };
+}
+
+/** The site's robots.txt (null when there is none or it does not answer): one small request, errors ignored. */
+async function robotsOf(pageUrl: string): Promise<string | null> {
+  try {
+    const r = await request(new URL('/robots.txt', pageUrl).toString(), false);
+    return r.status < 400 && !/<html/i.test(r.html.slice(0, 500)) ? r.html.slice(0, 50_000) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Only the buying signals, for leads looked at before 20.11 (the full check reads inner pages and every link; this reads
+ * the home page and robots.txt). Null when the site does not answer.
+ */
+export async function readSignals(rawUrl: string): Promise<SiteSignals | null> {
+  let host: string;
+  try {
+    host = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`).hostname;
+  } catch {
+    return null;
+  }
+  const fetched = await fetchSite(host);
+  if (!fetched || fetched.status >= 400 || !fetched.html) return null;
+  return signalsOf(fetched.html, await robotsOf(fetched.finalUrl));
 }

@@ -18,6 +18,7 @@ import { reachLabel } from './ChannelBadge';
 import { reachOf } from '@shared/reach';
 import { LinkedNotes } from '@modules/notes/LinkedNotes';
 import { AuditPitch } from './AuditPitch';
+import { SeoPanel } from './SeoPanel';
 
 const leads = api(leadsContract);
 const shell = api(shellContract);
@@ -246,6 +247,7 @@ export function LeadDrawer({ id, onClose }: { id: number | 'new' | null; onClose
           )}
         </div>
       )}
+      {typeof id === 'number' && lead && lead.url && /^https?:\/\//i.test(lead.url) && <SeoPanel lead={lead} />}
       <div className="grid-2">
         <Field label={ru.leads.fields.niche} hint={ru.leads.nicheHint}>
           <Input value={v.niche} onChange={(e) => form.set('niche', e.target.value)} />

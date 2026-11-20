@@ -105,7 +105,7 @@ export function judge(body: string, report: SiteReport, speed?: SiteSpeed | null
   }
   if (claims.includes('slow') && speed && speed.score >= 0) {
     const q = quotedSpeed(body);
-    if (speed.score >= 40 || speed.lcp < 5) return fail(`в письме «сайт медленный», а сейчас PageSpeed ${speed.score}/100, ${speed.lcp} с: сайт уже не медленный`);
+    if (speed.lcp < 4 || speed.score >= 70) return fail(`в письме «сайт медленный», а сейчас PageSpeed ${speed.score}/100, ${speed.lcp} с: сайт уже не медленный`);
     const lcpOff = q.lcp !== null && Math.abs(speed.lcp - q.lcp) / q.lcp > 0.35;
     const scoreOff = q.score !== null && Math.abs(speed.score - q.score) > 12;
     if (lcpOff || scoreOff) return fail(`цифры в письме устарели: сейчас PageSpeed ${speed.score}/100, ${speed.lcp} с (в письме ${q.score ?? '—'}/100, ${q.lcp ?? '—'} с)`);
