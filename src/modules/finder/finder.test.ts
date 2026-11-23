@@ -231,4 +231,41 @@ describe('finder keeps the US letter queue fed (2026-11-04)', () => {
     const cells = (app.ctx.db.prepare('SELECT COUNT(*) AS n FROM finder_auto').get() as { n: number }).n;
     expect(cells).toBe(6);
   }, 30_000);
+
+  it('a queue of leads that already got their letter is no queue: the finder still searches (21.11)', async () => {
+    app = createTestApp({ modules: ['leads', 'finder', 'agents'] });
+    app.http.handler = (url) => (url.includes('overpass') ? Response.json({ elements: [] }) : new Response(''));
+    const db = app.ctx.db;
+    const at = '2026-11-20T10:00:00Z';
+    const add = db.prepare(
+      "INSERT INTO leads (name, channel, contact, city, language, status, screen_state, email_state, search_text, created_at, updated_at) VALUES (?, 'email', ?, 'Austin, TX', 'en', 'queued', 'strong', 'ok', '', ?, ?)",
+    );
+    const letter = db.prepare("INSERT INTO agent_outbox (region, mailbox, lead_id, to_addr, subject, body, status, issues, created_at) VALUES ('us', 'us.2', ?, 'x@x.test', 's', 'b', ?, '', ?)");
+    for (let i = 0; i < 35; i++) {
+      const id = Number(add.run(`Cafe ${i}`, `c${i}@x.test`, at, at).lastInsertRowid);
+      letter.run(id, i % 2 ? 'sent' : 'skipped', at);
+    }
+    const { finderService } = await import('./main');
+    expect(finderService(app.ctx).autoFill()).not.toBeNull();
+  }, 30_000);
+
+  it('counts the stock of first letters: never written, strong reason, no letter of theirs anywhere (21.11)', async () => {
+    app = createTestApp({ modules: ['leads', 'finder', 'agents'] });
+    const db = app.ctx.db;
+    const at = '2026-11-20T10:00:00Z';
+    const add = db.prepare(
+      "INSERT INTO leads (name, channel, contact, city, language, status, screen_state, email_state, last_contact_on, search_text, created_at, updated_at) VALUES (?, 'email', ?, 'Austin, TX', 'en', ?, ?, ?, ?, '', ?, ?)",
+    );
+    const ok = (name: string) => Number(add.run(name, `${name}@x.test`, 'new', 'strong', 'ok', null, at, at).lastInsertRowid);
+    ok('a');
+    ok('b');
+    const sent = ok('c');
+    db.prepare("INSERT INTO agent_outbox (region, mailbox, lead_id, to_addr, subject, body, status, issues, created_at) VALUES ('us', 'us.2', ?, 'x@x.test', 's', 'b', 'held', '', ?)").run(sent, at);
+    add.run('weak', 'w@x.test', 'new', 'weak', 'ok', null, at, at);
+    add.run('bad', 'z@x.test', 'queued', 'strong', 'bad', null, at, at);
+    add.run('written', 'y@x.test', 'sent', 'strong', 'ok', '2026-11-19', at, at);
+    const { writableFirstLetters } = await import('../leads/supply');
+    expect(writableFirstLetters(db, 'en')).toBe(2);
+    expect(writableFirstLetters(db, 'pl')).toBe(0);
+  }, 30_000);
 });

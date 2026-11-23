@@ -86,6 +86,8 @@ export const AppBehaviorSettingsSchema = z.object({
   camera: z.boolean().default(false),
   /** Interface language: Russian (the source) or Polish (a live layer over it, renderer/lib/live-translate.ts). Agents answer in it too. */
   uiLanguage: z.enum(['ru', 'pl']).default('ru'),
+  /** «Тишина»: everything REVERSE does by itself that acts or spends is held (see main/core/silence.ts) */
+  silence: z.boolean().default(false),
 });
 
 export const FeedSettingsSchema = z.object({

@@ -39,6 +39,7 @@ export const SECRET_KEYS = [
   'calldesk.secret',
   'reddit.app',
   'portfolio.secret',
+  'telegram.token',
 ] as const;
 export type SecretKey = (typeof SECRET_KEYS)[number];
 export type SecretStatus = Record<SecretKey, boolean>;
@@ -67,6 +68,8 @@ export const SECRET_SCHEMAS: Record<SecretKey, z.ZodType<string>> = {
   'calldesk.secret': z.string().trim().min(24, { message: 'secretTooShort' }).max(256).regex(/^\S+$/, { message: 'noSpaces' }),
   // the portfolio's visit counter (Cloudflare secret VISITS_SECRET): the same value in both places
   'portfolio.secret': z.string().trim().min(24, { message: 'secretTooShort' }).max(256).regex(/^\S+$/, { message: 'noSpaces' }),
+  // the Eye's own bot (@BotFather → /newbot): «123456789:AA…»; only its owner's phone is listened to
+  'telegram.token': z.string().trim().max(100).regex(/^\d{6,12}:[\w-]{30,60}$/, { message: 'telegramToken' }),
   // a Reddit «script» or «web» app: client_id:secret (app-only, read-only access to public posts)
   'reddit.app': z.string().trim().max(200).regex(/^[\w-]{10,40}:[\w-]{10,60}$/, { message: 'redditApp' }),
   'agents.key.1': token,

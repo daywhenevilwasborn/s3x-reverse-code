@@ -95,18 +95,18 @@ export function fixOffers(problems: readonly string[], region: LetterRegion, nic
 function offerOf(problem: string, region: LetterRegion, ordering: boolean, prices: FixPrices): FixOffer {
   const what: Record<LetterRegion, Record<string, string>> = {
     us: {
-      cert: 'fix the security certificate on your current site, so browsers stop warning your visitors',
-      no_https: 'switch your current site to HTTPS, so browsers stop marking it "Not secure"',
-      raw_code: 'remove the stray code from your homepage and check the rest of the site while I am there',
+      cert: 'fix the security certificate on your current website, so browsers stop warning your visitors',
+      no_https: 'switch your current website to HTTPS, so browsers stop marking it "Not secure"',
+      raw_code: 'remove the stray code from your homepage and check the rest of the website while I am there',
       placeholder: 'replace the leftover template text with real text about your business and check the other pages for the same',
       broken_media: 'bring back the missing images (or replace them) and check every page for more',
-      broken_links: 'fix the broken links so every page opens, and check the whole site for others',
-      no_booking: ordering ? 'set up online ordering on your current site, so customers order themselves' : 'set up online booking on your current site, so clients book themselves without calling',
-      no_mobile: 'make your current site fit phones properly',
+      broken_links: 'fix the broken links so every page opens, and check the whole website for others',
+      no_booking: ordering ? 'set up online ordering on your current website, so customers order themselves' : 'set up online booking on your current website, so clients book themselves without calling',
+      no_mobile: 'make your current website fit phones properly',
       // honest: we do not know yet what the platform lets us change, so no «caching» or other promise we may not keep
-      slow: "find what slows your site down on phones, fix what can be fixed on your platform and send you the PageSpeed numbers before and after",
-      dated: 'update the old copyright year and the outdated bits at the bottom of your site',
-      no_tel: 'make the phone number on your site tap-to-call on phones',
+      slow: "find what slows your website down on phones, fix what can be fixed on your platform and send you the PageSpeed numbers before and after",
+      dated: 'update the old copyright year and the outdated bits at the bottom of your website',
+      no_tel: 'make the phone number on your website tap-to-call on phones',
     },
     pl: {
       cert: 'naprawię certyfikat na obecnej stronie, żeby przeglądarka przestała ostrzegać klientów',
@@ -124,8 +124,8 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
   };
   const also: Record<LetterRegion, Record<string, string>> = {
     us: {
-      cert: 'a browser security warning on the site',
-      no_https: 'the site opens without HTTPS, so browsers say "Not secure"',
+      cert: 'a browser security warning on the website',
+      no_https: 'the website opens without HTTPS, so browsers say "Not secure"',
       raw_code: 'a bit of code showing as text on the homepage',
       placeholder: 'leftover template text on the page',
       broken_media: "some images that don't load",
@@ -133,7 +133,7 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
       no_booking: ordering ? 'no way to order online' : 'no way to book online',
       slow: 'slow loading on phones',
       no_mobile: "the layout doesn't fit phones",
-      dated: 'an old copyright year at the bottom, so the site looks abandoned',
+      dated: 'an old copyright year at the bottom, so the website looks abandoned',
       no_tel: "the phone number can't be tapped to call",
     },
     pl: {

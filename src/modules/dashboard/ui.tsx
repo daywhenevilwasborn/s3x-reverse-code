@@ -22,7 +22,7 @@ import { dashboardContract } from './contract';
 const dashboard = api(dashboardContract);
 const settingsApi = api(settingsContract);
 
-const ORDER = ['leads.toContact', 'leads.followUpsDue', 'actions.pending', 'tasks.open', 'signals.unread', 'gigs.fresh', 'site.newUsers'];
+const ORDER = ['leads.writableUs', 'leads.toContact', 'leads.followUpsDue', 'actions.pending', 'tasks.open', 'signals.unread', 'gigs.fresh', 'site.newUsers'];
 
 /** Counters as one quiet line of numbers; every one still opens its screen. */
 function CounterLine({ counters }: { counters: DashboardCounter[] }) {

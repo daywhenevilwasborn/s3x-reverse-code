@@ -27,6 +27,7 @@ import { LeadsService, policyFrom, readCandidates, readSentOn, snapshotOf } from
 import { parseDetail } from './screen';
 import { signalsLine } from './signals';
 import type { SeoReport } from './seo-audit';
+import { SUPPLY_FLOOR, writableFirstLetters } from './supply';
 
 interface StagedImport {
   file: string;
@@ -372,6 +373,11 @@ export default defineModule({
     return [
       { id: 'leads.toContact', module: 'leads', value: snap.contactable, tone: 'default', target: { screen: 'leads', tab: 'next' } },
       { id: 'leads.followUpsDue', module: 'leads', value: snap.followUpsDue, tone: snap.followUpsDue > 0 ? 'warn' : 'default', target: { screen: 'leads', tab: 'due' } },
+      // 21.11: the US letters stood still for days unseen; the stock of first letters is always in sight, red when low
+      (() => {
+        const n = writableFirstLetters(ctx.db, 'en');
+        return { id: 'leads.writableUs', module: 'leads', value: n, tone: n < SUPPLY_FLOOR ? ('warn' as const) : ('default' as const), target: { screen: 'leads' } };
+      })(),
     ];
   },
 

@@ -32,6 +32,7 @@ export const MODULES = [
   'works',
   'quality',
   'agents',
+  'telegram',
   'system',
   'settings',
 ] as const;

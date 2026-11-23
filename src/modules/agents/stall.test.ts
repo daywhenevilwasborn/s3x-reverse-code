@@ -1,0 +1,115 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { createTestApp, type TestApp } from '@main/testing/harness';
+import { agentsContract } from './contract';
+import { agentsService, stallCheck } from './main';
+import { judgeSeries, seriesKey, type SeriesRun } from './stall';
+import { runSchedulerTick } from '@main/scheduler';
+import { isSilent } from '@main/core/silence';
+
+let app: TestApp;
+afterEach(() => app?.close());
+
+const NOW = new Date('2026-11-22T08:00:00Z');
+let nextId = 1;
+const run = (title: string, status: string, result: string, daysAgo: number, agent = 'letters-us2'): SeriesRun => ({
+  id: nextId++,
+  agent,
+  agentName: 'Автор писем · США 2',
+  title,
+  status,
+  result,
+  updatedAt: new Date(NOW.getTime() - daysAgo * 86_400_000).toISOString(),
+});
+
+describe('the stall guard across runs (22.11)', () => {
+  it('one series per agent and title, whatever the numbers in it', () => {
+    expect(seriesKey({ agent: 'a', title: 'Письма США · партия 3 (ежедневно)' })).toBe(seriesKey({ agent: 'a', title: 'Письма США · партия 12 (ежедневно)' }));
+    expect(seriesKey({ agent: 'a', title: 'x' })).not.toBe(seriesKey({ agent: 'b', title: 'x' }));
+  });
+
+  it('three runs in a row that did nothing are a stall; the newest line that says why is quoted', () => {
+    const t = 'Письма следующим лидам США · утро (ежедневно)';
+    const { stalls } = judgeSeries(
+      [
+        run(t, 'waiting', '## Лид #1: Cafe', 5),
+        run(t, 'done', '**Письма США**\nСегодня писем не готовлю: в очереди нет подходящих лидов.', 3),
+        run(t, 'done', '**Письма США**\nСегодня писем не готовлю: лиды не выбраны.', 2),
+        run(t, 'failed', 'все движки заняты', 1),
+      ],
+      NOW,
+    );
+    expect(stalls).toHaveLength(1);
+    expect(stalls[0]!.runs).toBe(3);
+    expect(stalls[0]!.label).toBe('Автор писем · США 2: Письма следующим лидам США · утро');
+    expect(stalls[0]!.excerpt).toBe('все движки заняты');
+  });
+
+  it('a run that produced breaks the streak and marks the series fine', () => {
+    const t = 'Круг фронт-офиса: новые компании для звонков';
+    const { stalls, fine } = judgeSeries(
+      [run(t, 'done', '- autorepair / Orlando: не вышло — niche: Invalid option', 3, 'fo-hunter'), run(t, 'done', 'не вышло', 2, 'fo-hunter'), run(t, 'done', '- electrician / Orlando: добавлено 4', 1, 'fo-hunter')],
+      NOW,
+    );
+    expect(stalls).toHaveLength(0);
+    expect(fine).toHaveLength(1);
+  });
+
+  it('ordinary reports with «error» in them, old series and pipeline summaries are not stalls', () => {
+    const report = 'Движки\n- №2 Groq: last error HTTP 429, отдыхает 10 мин';
+    const old = 'Подготовить письма трём следующим лидам США';
+    const summary = 'Итог конвейера «Фронт-офис: круг»';
+    const { stalls } = judgeSeries(
+      [
+        run('Отчёт по движкам (ежедневно)', 'done', report, 3, 'dispatcher'),
+        run('Отчёт по движкам (ежедневно)', 'done', report, 2, 'dispatcher'),
+        run('Отчёт по движкам (ежедневно)', 'done', report, 1, 'dispatcher'),
+        run(old, 'done', 'ящик не подключён', 9, 'letters'),
+        run(old, 'done', 'ящик не подключён', 8, 'letters'),
+        run(old, 'done', 'ящик не подключён', 7, 'letters'),
+        run(summary, 'done', 'не вышло', 3, 'llivel'),
+        run(summary, 'done', 'не вышло', 2, 'llivel'),
+        run(summary, 'done', 'не вышло', 1, 'llivel'),
+      ],
+      NOW,
+    );
+    expect(stalls).toHaveLength(0);
+  });
+
+  it('reaches the pulse of background jobs and heals when the job produces again', async () => {
+    app = createTestApp({ modules: ['agents'] });
+    const agent = (await app.client(agentsContract).overview()).find((a) => a.slug === 'hunter')!;
+    const svc = agentsService(app.ctx);
+    const finish = (result: string, at: string) => {
+      const t = svc.createTask(agent.id, 'Свежие заказы (ежедневно)', '');
+      app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done', result = ?, updated_at = ? WHERE id = ?").run(result, at, t.id);
+    };
+    const now = app.ctx.clock.now();
+    const day = (n: number) => new Date(now.getTime() - n * 86_400_000).toISOString();
+    finish('Свежие заказы: не удалось прочитать ленту', day(3));
+    finish('Свежие заказы: не удалось прочитать ленту', day(2));
+    finish('Свежие заказы: не удалось прочитать ленту', day(1));
+    expect(stallCheck(app.ctx, now).stalls).toBe(1);
+    const broken = app.ctx.health.broken();
+    expect(broken.some((b) => b.label.startsWith('застой:') && b.lastError.includes('3 раза подряд'))).toBe(true);
+    finish('- [9] WordPress fix · Acme', new Date(now.getTime() - 60_000).toISOString());
+    expect(stallCheck(app.ctx, now).stalls).toBe(0);
+    expect(app.ctx.health.broken().some((b) => b.label.startsWith('застой:'))).toBe(false);
+  });
+});
+
+describe('«Тишина» (22.11)', () => {
+  it('holds the daily routines while on, and lets them through once lifted', () => {
+    app = createTestApp({ modules: ['agents'], now: '2026-11-23T09:00:00' });
+    const svc = agentsService(app.ctx);
+    svc.setMeta('paused', '1'); // the runner itself stays out of this test: only the routines are watched
+    svc.setMeta('autorun', '1');
+    const routines = () => (app.ctx.db.prepare("SELECT COUNT(*) AS n FROM agent_tasks WHERE title LIKE '%(ежедневно)'").get() as { n: number }).n;
+    app.ctx.settings.update('app', { silence: true });
+    expect(isSilent(app.ctx)).toBe(true);
+    runSchedulerTick(app.ctx);
+    expect(routines()).toBe(0);
+    app.ctx.settings.update('app', { silence: false });
+    runSchedulerTick(app.ctx);
+    expect(routines()).toBeGreaterThan(0);
+  });
+});

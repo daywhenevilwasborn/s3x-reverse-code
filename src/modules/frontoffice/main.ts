@@ -1,3 +1,4 @@
+import { isSilent } from '@main/core/silence';
 import type { AppContext } from '@main/core/context';
 import { perContext } from '@main/core/per-context';
 import { migrationsFromFiles } from '@main/db/migrate';
@@ -85,6 +86,8 @@ export default defineModule({
   tick: (ctx, now) => {
     // only the main computer talks to the desk: two computers would take the same marks twice
     if (sendsOutside(ctx.team) && now.getTime() - desk.tried >= 3 * 60_000) void deskRound(ctx, now);
+    // «Тишина»: the caller's desk still syncs; the AI revisor and the site re-checks wait
+    if (isSilent(ctx)) return;
     if (busy || now.getTime() - lastTry < 4 * 60_000) return;
     const svc = frontofficeService(ctx);
     const m = svc.pendingMarket();

@@ -114,6 +114,26 @@ function Detail({ entry, onDone }: { entry: AltarEntry; onDone: () => void }) {
       {entry.source === 'action' && <div className="dim altar__hint">{t.actionNote}</div>}
       {redo && <Textarea autoFocus rows={3} placeholder={t.redoHint} value={note} onChange={(e) => setNote(e.target.value)} />}
       <div className="row altar__actions">
+        {entry.kind === 'question' &&
+          (entry.options ?? []).map((o) => (
+            <Button
+              key={o}
+              busy={busy}
+              onClick={() => {
+                setBusy(true);
+                void agents
+                  .proposalAnswer({ id: entry.id, choice: o })
+                  .then(() => {
+                    notify(`ответ: ${o}`);
+                    onDone();
+                  })
+                  .catch((e: unknown) => notify(errorText(e), 'warn'))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {o}
+            </Button>
+          ))}
         <Button variant="primary" busy={busy} onClick={() => void act('approve')} shortcut="Y">
           {t.yes}
         </Button>

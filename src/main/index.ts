@@ -1,4 +1,5 @@
 import { app, BrowserWindow, Menu, net, powerMonitor, safeStorage } from 'electron';
+import { startLocalApi, type LocalApi } from './local-api';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { BRAND, DATA_DIR_NAME } from '@shared/brand';
@@ -302,6 +303,13 @@ async function start(): Promise<void> {
   }
   scheduler = new Scheduler(ctx);
   scheduler.start();
+  // the door for Claude Code (local-api.ts): read-only tools and proposals, 127.0.0.1 with a token
+  void startLocalApi(ctx)
+    .then((door) => {
+      localApi = door;
+      log.info(`local api on 127.0.0.1:${door.port}`);
+    })
+    .catch((error: unknown) => log.warn('local api failed to start', error));
   const mirror = defaultMirrorDir();
   const backup = () => {
     // a backup that silently stopped is found only on the day it is needed: say it
@@ -327,6 +335,8 @@ async function start(): Promise<void> {
   powerMonitor.on('shutdown', () => log.info('windows is shutting down'));
 }
 
+let localApi: LocalApi | null = null;
+
 async function shutdown(): Promise<void> {
   log.info('shutting down');
   if (backupTimer) clearInterval(backupTimer);
@@ -338,6 +348,8 @@ async function shutdown(): Promise<void> {
     if (!w.isDestroyed()) w.destroy();
   }
   scheduler?.stop();
+  localApi?.close();
+  localApi = null;
   for (const module of booted?.ctx.modules ?? []) {
     try {
       await module.stop?.();

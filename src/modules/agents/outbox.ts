@@ -267,6 +267,24 @@ interface OutboxRow {
 /** The issue line of a practice draft: held for review, not counted against the mailbox's day. */
 export const PRACTICE_MARK = '[учебный] черновик тренировки: сам не уйдёт, только после проверки';
 
+const words = (text: string): number => text.split(/\s+/).filter(Boolean).length;
+
+/**
+ * A draft whose length is far from the letters that went out (half or less, twice or more of their median): a model that
+ * ran on, or cut itself short, shows first in the length. Needs five sent letters to compare with; no model.
+ */
+export function lengthIssue(body: string, sent: readonly string[]): string | null {
+  if (sent.length < 5) return null;
+  const counts = sent.map(words).sort((a, b) => a - b);
+  const median = counts[Math.floor(counts.length / 2)]!;
+  const n = words(body);
+  if (median <= 0 || (n >= median * 0.5 && n <= median * 2)) return null;
+  return `длина не как у ушедших писем: ${n} слов, обычно около ${median}`;
+}
+
+/** why a draft from a marked task waits (see TAINT_MARK in tools.ts) */
+export const TAINTED_ISSUE = 'задача читала чужой текст (страницы, письма): посмотри перед отправкой';
+
 export class OutboxService {
   constructor(
     private readonly ctx: AppContext,
@@ -641,7 +659,7 @@ export class OutboxService {
     return (this.db.prepare("SELECT body FROM agent_outbox WHERE region = ? AND status IN ('sent', 'ready', 'held') ORDER BY id DESC LIMIT ?").all(region, n) as { body: string }[]).map((r) => r.body);
   }
 
-  ingest(taskId: number, box: MailboxId, text: string, brandHit: (t: string) => boolean): number {
+  ingest(taskId: number, box: MailboxId, text: string, brandHit: (t: string) => boolean, opts: { tainted?: boolean } = {}): number {
     const region = regionOf(box);
     const leads = leadsService(this.ctx);
     let practice = false;
@@ -683,6 +701,9 @@ export class OutboxService {
       // so such a letter waits for Lelouch's look instead of leaving by itself
       if (isAcceptAll(lead.emailState, lead.emailDetail)) issues.push('сервер принимает любой адрес (catch-all): проверка ящика ничего не значит, глянь адрес на сайте');
       // a near copy of a recent letter: spam filters group such letters, so it waits for a rewrite (05.11: 0.89–1.0 alike)
+      // the shape of the letters that went out: one far shorter or far longer waits for the owner's look
+      const shape = lengthIssue(d.body, (this.db.prepare("SELECT body FROM agent_outbox WHERE region = ? AND status = 'sent' ORDER BY id DESC LIMIT 12").all(region) as { body: string }[]).map((r) => r.body));
+      if (shape) issues.push(shape);
       const twin = (this.db.prepare("SELECT id, body FROM agent_outbox WHERE region = ? AND lead_id != ? AND status IN ('sent', 'ready', 'held') ORDER BY id DESC LIMIT 30").all(region, lead.id) as { id: number; body: string }[])
         .map((r) => ({ id: r.id, k: likeness(d.body, r.body) }))
         .sort((a, b) => b.k - a.k)[0];
@@ -694,6 +715,8 @@ export class OutboxService {
       // a draft waits for the owner's eyes unless the writer has earned trust (⟡03 FLOW and the owner keeps approving)
       // a practice draft never goes out by itself, even from a trusted writer: the reviewer releases it or rejects it
       if (practice) issues.unshift(PRACTICE_MARK);
+      // the task that wrote it read text nobody vouched for (a page, a letter): never leaves unseen (22.11)
+      if (opts.tainted) issues.push(TAINTED_ISSUE);
       const status = !issues.length && this.trusted(box) ? 'ready' : 'held';
       if (existing) {
         this.db.prepare('UPDATE agent_outbox SET region = ?, mailbox = ?, task_id = ?, to_addr = ?, subject = ?, body = ?, status = ?, issues = ?, error = ?, created_at = ? WHERE id = ?').run(region, box, taskId, to, d.subject, d.body, status, issues.join('\n'), '', this.now(), existing.id);

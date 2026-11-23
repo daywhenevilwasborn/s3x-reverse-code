@@ -96,7 +96,7 @@ describe('offer for a slow site (2026-11-05)', () => {
     const o = fixOffer(['slow'], 'us', 'hair salon');
     expect(o?.problem).toBe('slow');
     expect(o?.price).toBe('$149');
-    expect(o?.what).toContain('find what slows your site down');
+    expect(o?.what).toContain('find what slows your website down');
     // no promise we may not keep on their platform (05.11)
     expect(o?.what).not.toMatch(/cach/i);
     // 16.11: what the visitor sees (a blank screen) before what only gets in the way (no booking)

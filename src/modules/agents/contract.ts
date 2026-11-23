@@ -305,7 +305,7 @@ export const agentsContract = defineContract('agents', {
   voiceHear: mutation(z.object({ audio: z.string().min(100).max(14_000_000), mime: z.string().max(60).prefault('audio/webm') })).returns<{ text: string; engine: string; ms: number }>(),
   /** Pause the whole office: the running task stops at the next step and saves where it was; everything continues on resume (or on the next start). */
   /** What happened while the person was away (null when nothing to tell). */
-  away: query(NoInput).returns<{ since: string; done: number; waiting: number; failed: number; resumed: number; top: { agent: string; title: string; status: AgentTaskStatus }[] } | null>(),
+  away: query(NoInput).returns<{ since: string; done: number; waiting: number; failed: number; resumed: number; top: { agent: string; title: string; status: AgentTaskStatus }[]; sections: import('./away').AwaySection[]; text: string } | null>(),
   awaySeen: mutation(NoInput).returns<null>(),
   /** The Twitch clip workers (their own folder, outside the office): read-only status for their own column. */
   twitch: query(NoInput).returns<import('./twitch').TwitchStatus | null>(),
@@ -322,6 +322,10 @@ export const agentsContract = defineContract('agents', {
   routines: query(NoInput).returns<{ id: number; agent: string; title: string }[]>(),
   routineOff: mutation(z.object({ id: zId })).returns<{ ok: true }>(),
   proposalAct: mutation(z.object({ id: zId, approve: z.boolean() })).returns<{ ok: true }>(),
+  /** the owner's answer to an agent's question (one of its options or his own words): the task goes on */
+  proposalAnswer: mutation(z.object({ id: zId, choice: z.string().trim().min(1).max(300) })).returns<{ ok: true }>(),
+  /** a word to a task: a running one takes it at its next step, a waiting one in its brief */
+  taskNote: mutation(z.object({ id: zId, text: z.string().trim().min(1).max(2000) })).returns<{ ok: true; live: boolean }>(),
   leash: query(NoInput).returns<{ used: number; cap: number; parallel: number }>(),
   leashSet: mutation(z.object({ cap: z.number().int().min(0).max(1000).optional(), parallel: z.number().int().min(1).max(8).optional() })).returns<{ used: number; cap: number; parallel: number }>(),
   /** The prompt to hand to Claude Code for this agent: role, rules, what it was told before, then the task. */

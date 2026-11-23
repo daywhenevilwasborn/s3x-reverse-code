@@ -226,7 +226,7 @@ export type FoOfferId = 'frontdesk' | 'visibility' | 'website';
 export const FO_OFFERS: Record<FoOfferId, { en: string; ru: string; price: string }> = {
   frontdesk: { en: 'AI Front Desk', ru: 'ИИ-ресепшн', price: '$497 setup + $297/mo' },
   visibility: { en: 'AI Visibility', ru: 'видимость в ИИ', price: '$397 setup + $247/mo' },
-  website: { en: 'Website fix / rebuild', ru: 'починить / переделать сайт', price: 'fix from $39 · new site from $400' },
+  website: { en: 'Website fix / rebuild', ru: 'починить / переделать сайт', price: 'fix from $39 · new website from $400' },
 };
 export interface FoOffer {
   main: FoOfferId;
@@ -241,10 +241,10 @@ const THIS_YEAR = new Date().getFullYear();
 /** The site's own problems, worst first, with how much each weighs for a website offer. */
 function siteIssues(s: SiteSignals): { en: string; ru: string; w: number }[] {
   const out: { en: string; ru: string; w: number }[] = [];
-  if (s.mobile === false) out.push({ en: "the site isn't built for phones", ru: 'сайт не сделан под телефон', w: 4 });
-  if (s.https === false) out.push({ en: 'browsers mark the site "Not secure" (no https)', ru: 'браузер пишет «Не защищено» (нет https)', w: 3 });
-  if (s.ms !== undefined && s.ms > 4000) out.push({ en: `the site takes about ${Math.round(s.ms / 1000)} seconds to open`, ru: `сайт открывается ~${Math.round(s.ms / 1000)} с`, w: 2 });
-  if (s.year && s.year <= THIS_YEAR - 3) out.push({ en: `the site still says © ${s.year}, so it looks abandoned`, ru: `на сайте © ${s.year} — выглядит заброшенным`, w: 2 });
+  if (s.mobile === false) out.push({ en: "the website isn't built for phones", ru: 'сайт не сделан под телефон', w: 4 });
+  if (s.https === false) out.push({ en: 'browsers mark the website "Not secure" (no https)', ru: 'браузер пишет «Не защищено» (нет https)', w: 3 });
+  if (s.ms !== undefined && s.ms > 4000) out.push({ en: `the website takes about ${Math.round(s.ms / 1000)} seconds to open`, ru: `сайт открывается ~${Math.round(s.ms / 1000)} с`, w: 2 });
+  if (s.year && s.year <= THIS_YEAR - 3) out.push({ en: `the website still says © ${s.year}, so it looks abandoned`, ru: `на сайте © ${s.year} — выглядит заброшенным`, w: 2 });
   if (s.thin) out.push({ en: 'the homepage has almost no text about the services', ru: 'на главной почти нет текста об услугах', w: 1 });
   return out;
 }
@@ -266,10 +266,10 @@ export function offerOf(aiAsked: number, aiMentioned: number, s: SiteSignals): F
   const main = ranked[0]![0];
   const backup = ranked[1]![0];
   const why: Record<FoOfferId, [string, string]> = {
-    website: [issues.slice(0, 2).map((x) => x.en).join('; ') || 'the site needs work', issues.slice(0, 2).map((x) => x.ru).join('; ') || 'сайт слабый'],
+    website: [issues.slice(0, 2).map((x) => x.en).join('; ') || 'the website needs work', issues.slice(0, 2).map((x) => x.ru).join('; ') || 'сайт слабый'],
     visibility: [aiAsked && aiMentioned === 0 ? 'AI assistants recommend competitors, not them' : 'they show up in AI answers only sometimes', aiAsked && aiMentioned === 0 ? 'ИИ советует конкурентов, а их нет' : 'ИИ называет их не всегда'],
     frontdesk: [
-      s.h24 ? 'the site promises 24/7: ask who really picks up while the crew is on a job' : 'the site says nothing about answering calls at night or on weekends',
+      s.h24 ? 'the website promises 24/7: ask who really picks up while the crew is on a job' : 'the website says nothing about answering calls at night or on weekends',
       s.h24 ? 'на сайте обещано 24/7: спросить, кто на самом деле берёт трубку во время выезда' : 'на сайте ни слова о том, что звонки принимают вечером и в выходные',
     ],
   };
@@ -453,7 +453,7 @@ export function gapsOf(s: SiteSignals): { en: string[]; ru: string[] } {
   const en: string[] = [];
   const ru: string[] = [];
   if (!s.h24) {
-    en.push('nothing on the site says calls are answered after hours');
+    en.push('nothing on the website says calls are answered after hours');
     ru.push('нигде не сказано, что звонки принимают ночью');
   }
   if (!s.booking) {
@@ -461,11 +461,11 @@ export function gapsOf(s: SiteSignals): { en: string[]; ru: string[] } {
     ru.push('нет онлайн-записи');
   }
   if (!s.chat) {
-    en.push('no chat on the site');
+    en.push('no chat on the website');
     ru.push('нет чата на сайте');
   }
   if (!s.schema) {
-    en.push('the site has no business markup that AI assistants read');
+    en.push('the website has no business markup that AI assistants read');
     ru.push('нет разметки, которую читают ИИ-ассистенты');
   }
   if (s.answering) {
@@ -494,7 +494,7 @@ export function pitchOf(company: string, city: string, service: string, competit
         ? `I asked an AI assistant, the kind people now use instead of Google, for ${person ? sought : `${article} ${service} company`} in ${city}. It named ${list}. ${company} didn't come up.`
         : `${company} came up in ${mentionedCount} of ${asked} AI answers we checked for ${sought} in ${city}, so there's room to show up every time.`;
   if (offer.main === 'website')
-    return `I pulled up ${company}'s website on my phone, and ${offer.whyEn}. Most people looking for ${sought} in ${city} search on their phone, so some leave before they ever call. We fix or rebuild sites for local service companies in about a week. Can I text you a quick example of what yours could look like?`;
+    return `I pulled up ${company}'s website on my phone, and ${offer.whyEn}. Most people looking for ${sought} in ${city} search on their phone, so some leave before they ever call. We fix or rebuild websites for local service companies in about a week. Can I text you a quick example of what yours could look like?`;
   if (offer.main === 'visibility')
     return `${aiLine || `People in ${city} now ask AI assistants who to call for ${sought}.`} We get local companies recommended by those assistants, and we send a monthly report of where you show up and where competitors do. Can I text you what the assistant said about your area?`;
   const hook = aiLine ? `${aiLine} ` : '';
@@ -517,7 +517,7 @@ export function callSheet(rows: { name: string; niche: string; city: string; pho
       const rivals = p.competitors.slice(0, 3).join(', ');
       return [
         `${i + 1}. ${p.name} — ${niche}, ${p.city}, FL`,
-        `   Phone: ${p.phone}   Site: ${p.website}`,
+        `   Phone: ${p.phone}   Website: ${p.website}`,
         ...(p.offer ? [`   Offer: ${FO_OFFERS[p.offer.main].en} (${p.offer.whyEn}); if no: ${FO_OFFERS[p.offer.backup].en}`] : []),
         `   AI check: mentioned in ${p.aiMentioned} of ${p.aiAsked} answers${rivals ? `; AI recommends instead: ${rivals}` : ''}`,
         `   Opening: ${p.pitch}`,

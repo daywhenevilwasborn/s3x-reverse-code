@@ -528,7 +528,7 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
   }
   if (dms) skipped.push(dm ? `лидов с почтой пропущено: ${dms}, им пишет почтовый автор` : `лидов для личных сообщений (Instagram/Facebook) пропущено: ${dms}, почтой их не отправить`);
   if (blocks.length === 0) {
-    const why = state === 'limit' ? 'дневной лимит отправок исчерпан' : state === 'empty' ? 'в очереди нет подходящих лидов' : 'лиды не выбраны';
+    const why = state === 'limit' ? 'дневной лимит отправок исчерпан' : state === 'empty' ? 'в очереди нет подходящих лидов' : 'в очереди не осталось лидов, которым ещё можно написать (поиск новых запускается сам, когда их меньше 30)';
     const extra = skipped.length ? `\n\nПропущено:\n${skipped.map((x) => `- ${x}`).join('\n')}` : '';
     return { ask: null, evidence: why, final: `**Письма ${region}**\n\nСегодня писем не готовлю: ${why}.${extra}` };
   }

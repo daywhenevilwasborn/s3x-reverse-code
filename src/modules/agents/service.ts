@@ -1,3 +1,4 @@
+import { awaySections, awayText, type AwaySection, type BrokenJob } from './away';
 import { FixPricesSchema } from '@shared/settings';
 import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
@@ -322,7 +323,7 @@ export class AgentsService {
   }
 
   /** "While you were away": what the office did since the person last looked. Null when there is nothing to tell. */
-  away(): { since: string; done: number; waiting: number; failed: number; resumed: number; top: { agent: string; title: string; status: AgentTaskStatus }[] } | null {
+  away(broken: readonly BrokenJob[] = []): { since: string; done: number; waiting: number; failed: number; resumed: number; top: { agent: string; title: string; status: AgentTaskStatus }[]; sections: AwaySection[]; text: string } | null {
     const seen = this.meta('last_seen');
     if (!seen) {
       this.setMeta('last_seen', nowIso(this.deps.clock));
@@ -333,11 +334,13 @@ export class AgentsService {
     const waiting = (this.db.prepare("SELECT COUNT(*) AS n FROM agent_tasks WHERE status = 'waiting'").get() as { n: number }).n;
     const failed = count("SELECT COUNT(*) AS n FROM agent_tasks WHERE status = 'failed' AND updated_at > ?");
     const resumed = count("SELECT COUNT(*) AS n FROM agent_events WHERE kind = 'wait' AND text LIKE 'приложение было закрыто%' AND created_at > ?");
-    if (done + failed + resumed === 0 && waiting === 0) return null;
+    // the rest of REVERSE (away.ts): calls, replies, letters, offers, the portfolio, orders, new leads, the Altar, broken jobs
+    const sections = awaySections(this.db, seen, broken);
+    if (done + failed + resumed === 0 && waiting === 0 && sections.length === 0) return null;
     const top = (this.db
       .prepare("SELECT a.name AS agent, t.title, t.status FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE (t.status IN ('done', 'failed') AND t.updated_at > ?) OR t.status = 'waiting' ORDER BY t.updated_at DESC LIMIT 8")
       .all(seen) as { agent: string; title: string; status: AgentTaskStatus }[]);
-    return { since: seen, done, waiting, failed, resumed, top };
+    return { since: seen, done, waiting, failed, resumed, top, sections, text: awayText({ since: seen, done, waiting, failed, sections }) };
   }
 
   markSeen(): void {
@@ -546,7 +549,7 @@ export class AgentsService {
   proposals(): AgentProposal[] {
     const rows = this.db
       .prepare(
-        "SELECT p.id, p.title, p.why, p.brief, p.agent_id AS agentId, p.created_at AS at, a.name AS agent, a.slug, a.role, a.goal FROM agent_proposals p JOIN agents a ON a.id = p.agent_id WHERE p.status = 'proposed' ORDER BY p.id DESC LIMIT 30",
+        "SELECT p.id, p.title, p.why, p.brief, p.agent_id AS agentId, p.created_at AS at, a.name AS agent, a.slug, a.role, a.goal FROM agent_proposals p JOIN agents a ON a.id = p.agent_id WHERE p.status = 'proposed' AND p.kind = 'idea' ORDER BY p.id DESC LIMIT 30",
       )
       .all() as { id: number; title: string; why: string; brief: string; agentId: number; at: string; agent: string; slug: string; role: string; goal: string }[];
     return rows.map((r) => {
@@ -581,7 +584,136 @@ ${outcome}`;
     });
   }
 
+  /**
+   * A lesson from a run that went wrong (22.11, StarNet failreview.js): a candidate only, it waits on the Altar; on «да» it
+   * becomes a correction in the agent's brief («Ошибки, которые тебе уже указывали»). One per agent a day at most.
+   */
+  proposeLesson(agentId: number, taskId: number, lesson: string, why: string): boolean {
+    const day = nowIso(this.deps.clock).slice(0, 10);
+    const today = this.db.prepare("SELECT 1 FROM agent_proposals WHERE agent_id = ? AND kind = 'lesson' AND substr(created_at, 1, 10) = ?").get(agentId, day);
+    if (today) return false;
+    const text = lesson.replace(/\s+/g, ' ').trim().slice(0, 240);
+    const fp = `lesson:${agentId}:${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()}`;
+    const r = this.db
+      .prepare("INSERT OR IGNORE INTO agent_proposals (fingerprint, agent_id, title, brief, why, created_at, kind, task_id) VALUES (?, ?, ?, ?, ?, ?, 'lesson', ?)")
+      .run(fp, agentId, text, text, why.slice(0, 400), nowIso(this.deps.clock), taskId);
+    if (r.changes) this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+    return r.changes > 0;
+  }
+
+  /**
+   * The agent asks instead of guessing (22.11, StarNet Task Briefs): one question, 2–3 options, at most two questions per
+   * task. The task waits; the owner's answer (on the Altar or the phone) goes into its conversation and it continues.
+   */
+  askOwner(agentId: number, taskId: number, question: string, options: string[], recommended: string): { id: number } {
+    const asked = (this.db.prepare("SELECT COUNT(*) AS n FROM agent_proposals WHERE task_id = ? AND kind = 'question'").get(taskId) as { n: number }).n;
+    if (asked >= 2) throw new DeskError('VALIDATION', 'two questions per task at most: decide by yourself and say why in the result');
+    const opts = [...new Set(options.map((o) => o.replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 3);
+    if (opts.length < 2) throw new DeskError('VALIDATION', 'give 2–3 different options');
+    const rec = opts.find((o) => o.toLowerCase() === recommended.trim().toLowerCase()) ?? '';
+    const r = this.db
+      .prepare("INSERT INTO agent_proposals (fingerprint, agent_id, title, brief, why, created_at, kind, options, task_id) VALUES (?, ?, ?, '', ?, ?, 'question', ?, ?)")
+      .run(`question:${taskId}:${asked + 1}`, agentId, question.replace(/\s+/g, ' ').trim().slice(0, 300), rec ? `советую: ${rec}` : '', nowIso(this.deps.clock), JSON.stringify(opts), taskId);
+    this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+    return { id: Number(r.lastInsertRowid) };
+  }
+
+  /**
+   * The task stops to wait for the owner's answer. Not setTaskState('waiting'): that one is for finished work, it clears the
+   * saved conversation and moves the conveyor on, and here the conversation must go on from this very step.
+   */
+  waitForAnswer(taskId: number, text: string): void {
+    this.db.prepare("UPDATE agent_tasks SET status = 'waiting', result = ?, updated_at = ? WHERE id = ?").run(text, nowIso(this.deps.clock), taskId);
+    this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+  }
+
+  /** The question this task waits on, if any. */
+  openQuestion(taskId: number): string | null {
+    return (this.db.prepare("SELECT title FROM agent_proposals WHERE task_id = ? AND kind = 'question' AND status = 'proposed' ORDER BY id DESC").get(taskId) as { title: string } | undefined)?.title ?? null;
+  }
+
+  /** The owner answered: the answer joins the task's conversation and the task is queued to go on from where it stopped. */
+  answerQuestion(id: number, choice: string): void {
+    const row = this.db.prepare("SELECT title, options, task_id AS taskId FROM agent_proposals WHERE id = ? AND kind = 'question' AND status = 'proposed'").get(id) as { title: string; options: string; taskId: number | null } | undefined;
+    if (!row || row.taskId === null) throw new DeskError('NOT_FOUND', 'вопрос уже разобран');
+    const answer = choice.replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (!answer) throw new DeskError('VALIDATION', 'пустой ответ');
+    const say = `Ответ Lelouch на твой вопрос «${row.title}»: ${answer}. Продолжай задачу с этим.`;
+    this.db.prepare("UPDATE agent_proposals SET status = 'approved', why = trim(why || ' · ответ: ' || ?) WHERE id = ?").run(answer, id);
+    this.addToConversation(row.taskId, say);
+    const task = this.task(row.taskId);
+    if (task.status === 'waiting') this.setTaskState(row.taskId, 'queued', task.result);
+    this.appendLog(row.taskId, `ответ Lelouch: ${answer}`, 'say');
+    this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+  }
+
+  /** A line for the task's conversation: into the saved checkpoint when there is one, into its brief otherwise. */
+  private addToConversation(taskId: number, text: string): void {
+    const saved = this.checkpoint(taskId);
+    if (saved) {
+      try {
+        const cp = JSON.parse(saved) as { messages?: { role: string; content: string }[] };
+        if (Array.isArray(cp.messages)) {
+          cp.messages.push({ role: 'user', content: text });
+          this.saveCheckpoint(taskId, JSON.stringify(cp));
+          return;
+        }
+      } catch {
+        /* a broken checkpoint: the brief takes it */
+      }
+    }
+    const task = this.task(taskId);
+    this.db.prepare('UPDATE agent_tasks SET brief = ? WHERE id = ?').run(`${task.brief}\n\n${text}`.trim(), taskId);
+  }
+
+  /**
+   * A word to a task while it runs (22.11, StarNet steer-buffer): a running task takes it at its next step; a task that has
+   * not started yet or waits gets it in its brief. A finished task takes nothing.
+   */
+  steer(taskId: number, text: string): { live: boolean } {
+    const task = this.task(taskId);
+    const note = text.replace(/\s+/g, ' ').trim().slice(0, 2000);
+    if (!note) throw new DeskError('VALIDATION', 'пустая подсказка');
+    if (task.status === 'done' || task.status === 'failed') throw new DeskError('CONFLICT', 'задача уже закончена: поставь новую');
+    if (task.status === 'running') {
+      const key = `steer:${taskId}`;
+      const list = JSON.parse(this.meta(key) || '[]') as string[];
+      list.push(note);
+      this.setMeta(key, JSON.stringify(list.slice(-5)));
+      this.appendLog(taskId, `Lelouch дописал по ходу: ${note}`, 'say');
+      return { live: true };
+    }
+    this.addToConversation(taskId, `Lelouch дописал к задаче: ${note}`);
+    this.appendLog(taskId, `Lelouch дописал к задаче: ${note}`, 'say');
+    return { live: false };
+  }
+
+  /** The words written to a running task since its last step (and forgets them). */
+  drainSteer(taskId: number): string[] {
+    const key = `steer:${taskId}`;
+    const list = JSON.parse(this.meta(key) || '[]') as string[];
+    if (list.length) this.setMeta(key, '');
+    return list;
+  }
+
   proposalAct(id: number, approve: boolean): AgentTask | null {
+    const kind = (this.db.prepare("SELECT kind FROM agent_proposals WHERE id = ? AND status = 'proposed'").get(id) as { kind: string } | undefined)?.kind;
+    if (kind === 'lesson') {
+      const l = this.db.prepare('SELECT agent_id AS agentId, task_id AS taskId, brief FROM agent_proposals WHERE id = ?').get(id) as { agentId: number; taskId: number | null; brief: string };
+      this.db.prepare('UPDATE agent_proposals SET status = ? WHERE id = ?').run(approve ? 'approved' : 'dismissed', id);
+      // the owner's yes makes the lesson one of the corrections every run of this agent carries
+      if (approve) this.db.prepare("INSERT INTO agent_feedback (agent_id, task_id, verdict, note, created_at) VALUES (?, ?, 'bad', ?, ?)").run(l.agentId, l.taskId, l.brief, nowIso(this.deps.clock));
+      this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+      return null;
+    }
+    if (kind === 'question') {
+      const q = this.db.prepare('SELECT options, why FROM agent_proposals WHERE id = ?').get(id) as { options: string; why: string };
+      // «да» = the agent's own recommendation (or its first option); «нет» = «decide by yourself»
+      const opts = JSON.parse(q.options || '[]') as string[];
+      const rec = /советую: (.+)/.exec(q.why)?.[1]?.trim();
+      this.answerQuestion(id, approve ? (rec ?? opts[0] ?? 'как советуешь') : 'реши сама, как считаешь лучше, и в итоге коротко объясни почему');
+      return null;
+    }
     const row = this.db.prepare("SELECT agent_id AS agentId, title, brief FROM agent_proposals WHERE id = ? AND status = 'proposed'").get(id) as { agentId: number; title: string; brief: string } | undefined;
     if (!row) throw new DeskError('NOT_FOUND', 'предложение уже разобрано');
     this.db.prepare('UPDATE agent_proposals SET status = ? WHERE id = ?').run(approve ? 'approved' : 'dismissed', id);
@@ -957,6 +1089,16 @@ ${outcome}`;
     if (agent.outbound) parts.push('Всё, что покидает систему (письма, посты), — только черновик. Финальное «да» даёт Lelouch.');
     if (bad.length) parts.push(`Ошибки, которые тебе уже указывали (не повторять):\n${bad.map((f) => `- ${f.note}`).join('\n')}`);
     if (good.length) parts.push(`Что получилось хорошо (держать планку):\n${good.map((f) => `- ${f.note}`).join('\n')}`);
+    // the work itself the owner rated good (22.11): the level, the tone and the length to keep; its facts belong to its own task
+    const samples = good
+      .filter((f) => f.task_id !== null)
+      .slice(0, 2)
+      .map((f) => this.db.prepare("SELECT title, result FROM agent_tasks WHERE id = ? AND result <> ''").get(f.task_id) as { title: string; result: string } | undefined)
+      .filter((t): t is { title: string; result: string } => !!t);
+    if (samples.length)
+      parts.push(
+        `Образцы работы, которую Lelouch одобрил (держи тот же уровень, тон и длину; факты из них не переносить):\n${samples.map((t) => `«${t.title}»:\n${t.result.slice(0, 600)}${t.result.length > 600 ? '…' : ''}`).join('\n\n')}`,
+      );
     const stock = ROSTER.find((r) => r.slug === agent.slug);
     const taskText = taskId !== undefined ? (() => { const t = this.task(taskId); return `${t.title} ${t.brief}`; })() : '';
     for (const p of pickPlaybooks(stock?.playbooks ?? [], taskText)) parts.push(`Плейбук «${p.name}» (рабочий метод):\n${p.text}`);

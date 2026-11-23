@@ -361,8 +361,15 @@ export class FinderService {
    */
   autoFill(): FinderJob | null {
     if (this.jobs.some((j) => j.status === 'queued' || j.status === 'running')) return null;
+    // only leads that can still get a first letter: a lead whose letter went out, waits in the outbox or was taken off at
+    // review stays «queued» but feeds nobody (21.11: 44 such «waiting» leads kept the finder asleep from 04.11, the writer starved)
+    const outbox = !!this.deps.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_outbox'").get();
     const waiting = (this.deps.db
-      .prepare("SELECT city FROM leads WHERE status = 'queued' AND channel = 'email' AND language = 'en' AND do_not_contact = 0 AND screen_state = 'strong'")
+      .prepare(
+        `SELECT city FROM leads l WHERE status = 'queued' AND channel = 'email' AND language = 'en' AND do_not_contact = 0 AND screen_state = 'strong'
+           AND email_state NOT IN ('bad', 'blocked')
+           ${outbox ? "AND NOT EXISTS (SELECT 1 FROM agent_outbox o WHERE o.lead_id = l.id AND (o.status IN ('sent', 'ready', 'held') OR (o.status = 'skipped' AND o.issues NOT LIKE '%[учебный]%')))" : ''}`,
+      )
       .all() as { city: string }[]).filter((r) => countryOfCity(r.city) !== 'GB').length;
     if (waiting >= AUTO_FLOOR) return null;
     const done = new Set((this.deps.db.prepare('SELECT cell FROM finder_auto').all() as { cell: string }[]).map((r) => r.cell));

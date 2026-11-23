@@ -9,6 +9,7 @@ import { useQuery } from '@renderer/lib/use-query';
 import { defineUi } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
 import { useNav } from '@renderer/store/nav';
+import { openTarget } from '@renderer/lib/navigate';
 import type { ScreenProps } from '@renderer/module-types';
 import { LlivelOrb } from '@renderer/components/LlivelOrb';
 import { LlivelScreen } from './LlivelScreen';
@@ -267,7 +268,9 @@ function AwayCard() {
   const [open, setOpen] = useState(false);
   const a = away.data;
   if (!a) return null;
-  const parts = [a.done ? `готово: ${a.done}` : '', a.waiting ? `ждёт «да»: ${a.waiting}` : '', a.failed ? `сбоев: ${a.failed}` : '', a.resumed ? `продолжено после закрытия: ${a.resumed}` : ''].filter(Boolean);
+  // the office first, then the rest of REVERSE (away.ts): every number is a count of real rows
+  const office = [a.done ? `офис: готово ${a.done}` : '', a.waiting ? `ждёт «да» ${a.waiting}` : '', a.failed ? `сбоев ${a.failed}` : '', a.resumed ? `продолжено после закрытия ${a.resumed}` : ''].filter(Boolean);
+  const parts = [...office, ...a.sections.map((s) => s.title)];
   return (
     <div className="awaycard">
       <div className="awaycard__row">
@@ -282,13 +285,34 @@ function AwayCard() {
         </Button>
       </div>
       {open && (
-        <ul className="awaycard__list">
-          {a.top.slice(0, 6).map((t, i) => (
-            <li key={i}>
-              <b>{t.agent}</b> {truncateText(t.title, 80)} <span className="mono dim">{STATUS_LABEL[t.status]}</span>
-            </li>
+        <div className="awaycard__more">
+          {a.sections.map((s) => (
+            <div key={s.key} className="awaycard__sec">
+              <button type="button" className="awaycard__title" disabled={!s.target} onClick={() => s.target && openTarget(s.target)}>
+                {s.title}
+              </button>
+              {s.lines.length > 0 && (
+                <ul className="awaycard__list">
+                  {s.lines.map((l, i) => (
+                    <li key={i}>{l}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
           ))}
-        </ul>
+          {a.top.length > 0 && (
+            <div className="awaycard__sec">
+              <span className="awaycard__title">офис</span>
+              <ul className="awaycard__list">
+                {a.top.slice(0, 6).map((t, i) => (
+                  <li key={i}>
+                    <b>{t.agent}</b> {truncateText(t.title, 80)} <span className="mono dim">{STATUS_LABEL[t.status]}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
@@ -906,6 +930,9 @@ function TaskCard({ task, onBrief, compact }: { task: AgentTask; onBrief: () => 
   const [returning, setReturning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [moving, setMoving] = useState(false);
+  // a word to the task while it runs (StarNet steer, 22.11)
+  const [steering, setSteering] = useState(false);
+  const [hint, setHint] = useState('');
   const move = (status: AgentTaskStatus) => void run(() => agents.taskSet({ id: task.id, status }));
   const go = async () => {
     setBusy(true);
@@ -930,7 +957,32 @@ function TaskCard({ task, onBrief, compact }: { task: AgentTask; onBrief: () => 
           <Button small variant="ghost" onClick={() => setOpen((v) => !v)}>{open ? 'скрыть' : 'результат'}</Button>
         )}
         <Button small variant="ghost" onClick={() => setMoving((v) => !v)}>{moving ? 'не переносить' : 'перенести ▾'}</Button>
+        {(task.status === 'running' || task.status === 'queued') && (
+          <Button small variant="ghost" onClick={() => setSteering((v) => !v)}>
+            {steering ? 'не дописывать' : 'дописать'}
+          </Button>
+        )}
       </div>
+      {steering && (
+        <div className="taskcard__review">
+          <Textarea rows={2} value={hint} onChange={(e) => setHint(e.target.value)} placeholder="подсказка к задаче: идущая возьмёт её на следующем шаге, ждущая — в бриф" />
+          <Button
+            small
+            variant="primary"
+            disabled={!hint.trim()}
+            onClick={() =>
+              void run(async () => {
+                const r = await agents.taskNote({ id: task.id, text: hint });
+                setHint('');
+                setSteering(false);
+                notify(r.live ? '> возьмёт на следующем шаге' : '> дописано в бриф');
+              })
+            }
+          >
+            отправить
+          </Button>
+        </div>
+      )}
       {moving && (
         <div className="taskcard__move">
           {next.map((s) => (

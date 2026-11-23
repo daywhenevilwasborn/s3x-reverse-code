@@ -45,6 +45,8 @@ export interface Platform {
   /** Native confirmation dialog for destructive local operations (restore backup, change data folder). */
   confirm(options: { title: string; message: string; detail?: string; confirmLabel: string; cancelLabel: string }): Promise<boolean>;
   appInfo(): Omit<AppInfo, 'dataDir'>;
+  /** seconds since the last keyboard or mouse input anywhere on the computer (for «пока тебя не было») */
+  idleSeconds?(): number;
   setAutostart(enabled: boolean): { applied: boolean; reason?: string };
   /** The debugging port is chosen before Electron is ready, so a flag file next to the data carries the setting. */
   setLink(enabled: boolean): void;
@@ -135,6 +137,8 @@ export interface MobileCheck {
 export interface Notifier {
   /** Shows a toast card (S3X Notify); clicking it navigates to `target`. */
   show(notification: ToastInput): void;
+  /** hears every toast (see core/notify-tap.ts); returns the way to stop listening */
+  tap?(listener: (notification: ToastInput) => void): () => void;
 }
 
 export type HttpFetch = (url: string, init?: RequestInit) => Promise<Response>;

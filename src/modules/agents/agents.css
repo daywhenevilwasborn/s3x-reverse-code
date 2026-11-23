@@ -606,6 +606,30 @@
   gap: 4px;
   padding: 6px 10px;
 }
+.awaycard__more {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 6px 16px;
+}
+.awaycard__sec {
+  min-width: 0;
+}
+.awaycard__title {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+.awaycard__title:disabled {
+  cursor: default;
+}
+.awaycard__title:hover:not(:disabled) {
+  color: var(--accent);
+}
 .awaycard__row {
   display: flex;
   align-items: center;

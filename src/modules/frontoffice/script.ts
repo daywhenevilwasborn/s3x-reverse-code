@@ -37,8 +37,8 @@ export const GUIDE: { title: string; items: string[] }[] = [
     title: 'New: two kinds of calls — start with the small ones',
     items: [
       '<b>Big</b> cards are the money: the <b class="o-frontdesk">AI Front Desk</b> for trades in Florida ($497 + $297 a month, every month). One good call there is worth twenty small ones, so we do not want to waste them on our first tries.',
-      '<b>Small jobs</b> are every US business we found with a phone (cafes, salons, dentists, studios…): a site fix from $39, online booking, a new site. Low stakes, quick yes or no. <b>Practice here first</b>: learn the opener, the pause, how to get past "send me an email", what makes an owner say "ok, tell me more". When a small call goes well ten times in a row, the big ones are ready for you.',
-      'Every small card says what is wrong with their site (we checked it) and the exact price. Do not improvise prices: the card has them.',
+      '<b>Small jobs</b> are every US business we found with a phone (cafes, salons, dentists, studios…): a website fix from $39, online booking, a new website. Low stakes, quick yes or no. <b>Practice here first</b>: learn the opener, the pause, how to get past "send me an email", what makes an owner say "ok, tell me more". When a small call goes well ten times in a row, the big ones are ready for you.',
+      'Every small card says what is wrong with their website (we checked it) and the exact price. Do not improvise prices: the card has them.',
       '<b>✉ We wrote to them</b> — some of them already got a short email from us about the same problem. Say so: "we sent you a short note about your website, did you see it?" It makes the call warmer. If they replied, the card says it.',
       '<b>The toolbar</b> at the top stays with you while you scroll: All / Big / Small, a search box, and menus — <b>Status</b>, <b>Offer</b>, <b>Niche</b>, <b>State</b>, <b>City</b>, <b>Written to</b>, <b>Sort</b> (best first, by niche, city, state, name). Long menus have their own search. What you picked shows as chips under the menus: tap a chip to drop it, or "Clear all". "To call" hides the finished and the warm ones so the list is only what to dial now.',
       '<b>Done</b> cards (said yes, not interested, don\'t call) get a banner and leave the "To call" list, so nothing hangs there twice. You can still find them under "Done" for a week.',
@@ -51,15 +51,15 @@ export const GUIDE: { title: string; items: string[] }[] = [
     items: [
       'Colors: <b class="o-frontdesk">blue — AI Front Desk</b>, <b class="o-visibility">purple — AI Visibility</b>, <b class="o-fix">orange — Website fix</b>, <b class="o-newsite">green — New website</b>, <b class="o-refresh">gray — Website refresh</b> (nothing broken found: an easy practice call). The <b>Offer</b> menu filters by them.',
       '<b class="o-frontdesk">AI Front Desk</b> — the main one. An AI receptionist answers the company\'s phone when nobody picks up: at night, on weekends, while the crew is on a job. It talks like a person, says it is an assistant, books the job and sends the owner the details. They keep their number: calls they miss forward to it. Best where a missed call is a lost job: urgent trades (AC, plumbing, water damage, roofing, towing, locksmiths, garage doors, electricians, trees after a storm) and small crews whose owner is on the job all day (appliance repair, pest, pool, handyman, auto shops). Vacation rental managers too: guests call at night.',
-      '<b class="o-visibility">AI Visibility</b> — the backup, and a careful one. We work on what ChatGPT and Google\'s AI read (their Google profile, reviews, directories, site) so the assistants name them more often, and we report every month. It is slow (months) and nobody can promise a spot. Offer it only if the front desk is a no and they care about AI or marketing.',
-      '<b class="o-website">Website</b> — the backup when their site is plainly broken (not made for phones, "Not secure", years old), and the main offer of every small job: the one fix the card names, at its price. "Our work" on a small card opens our portfolio: text it after the call instead of a demo.',
+      '<b class="o-visibility">AI Visibility</b> — the backup, and a careful one. We work on what ChatGPT and Google\'s AI read (their Google profile, reviews, directories, website) so the assistants name them more often, and we report every month. It is slow (months) and nobody can promise a spot. Offer it only if the front desk is a no and they care about AI or marketing.',
+      '<b class="o-website">Website</b> — the backup when their website is plainly broken (not made for phones, "Not secure", years old), and the main offer of every small job: the one fix the card names, at its price. "Our work" on a small card opens our portfolio: text it after the call instead of a demo.',
       'The demo: "their demo" opens a receptionist with their company\'s name. Try it yourself once before the first call, so you know what they will hear.',
     ],
   },
   {
     title: 'Your card, top to bottom',
     items: [
-      '<b>Call</b> dials them. <b>their site</b> — look at it for 20 seconds before calling. <b>text the demo</b> opens a text with their demo link, ready to send.',
+      '<b>Call</b> dials them. <b>their website</b> — look at it for 20 seconds before calling. <b>text the demo</b> opens a text with their demo link, ready to send.',
       '<b>Offer</b> — what to sell this company, the price and why. <b>If no</b> — the backup, in one sentence.',
       '<b>Opening</b> — what to say after the hello, in your own words. <b>AI check</b> — what an AI assistant answered when we asked for their trade in their city.',
       '<b>Note</b> — owner\'s name, best cell, email, when to call back, what they said. It is saved when you leave the field.',

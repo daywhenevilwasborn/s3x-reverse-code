@@ -1,3 +1,4 @@
+import { tappedNotifier } from './notify-tap';
 import type { Db } from '../db/connection';
 import { runMigrations, type AppliedMigration } from '../db/migrate';
 import { readOnlyView, type ReadOnlyDb } from '../db/readonly';
@@ -67,6 +68,8 @@ export function boot(options: BootOptions): Booted {
   const state = new AppState(db);
   const activity = new ActivityLog(db, clock, events);
   const settings = new SettingsStore(db, events, clock, options.deviceSettings ?? null);
+  // every toast can be heard by a module (the phone line): the health pulse's toasts go through the same door
+  const notifier = tappedNotifier(options.notifier);
   const ctx: AppContext = {
     db,
     readDb: options.openReadDb ? options.openReadDb() : readOnlyView(db),
@@ -80,8 +83,8 @@ export function boot(options: BootOptions): Booted {
     activity,
     events,
     notifications: new NotificationLog(db, clock),
-    notifier: options.notifier,
-    health: new JobHealth(db, clock, events, activity, options.notifier),
+    notifier,
+    health: new JobHealth(db, clock, events, activity, notifier),
     demo: new DemoRegistry(db, state),
     log,
     http: options.http,

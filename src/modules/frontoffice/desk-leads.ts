@@ -110,22 +110,22 @@ export function leadOffer(r: Pick<Row, 'name' | 'niche' | 'screen_state' | 'scre
   }
   const fixes = fixOffers(problems, 'us', r.niche, prices);
   // a business whose clients book a time also misses calls: the front desk is its backup; for the rest, a new site
-  const backup = BOOKS.test(r.niche) ? { backup: 'AI Front Desk', backupPrice: '$497 setup + $297/mo' } : { backup: 'New website', backupPrice: 'landing from $150 · site from $400' };
+  const backup = BOOKS.test(r.niche) ? { backup: 'AI Front Desk', backupPrice: '$497 setup + $297/mo' } : { backup: 'New website', backupPrice: 'landing from $150 · website from $400' };
   if (fixes.length) {
     const first = fixes[0]!;
     const more = fixes.slice(1, 3).map((f) => `${f.also} (${f.price})`);
     return { offer: 'Website fix', price: first.price, why: `${first.also}${more.length ? `. Also: ${more.join('; ')}` : ''}`, ...backup };
   }
-  if (r.screen_state === 'nosite') return { offer: 'New website', price: 'landing from $150 · site from $400', why: 'no website of their own, only social pages', ...backup };
+  if (r.screen_state === 'nosite') return { offer: 'New website', price: 'landing from $150 · website from $400', why: 'no website of their own, only social pages', ...backup };
   // nothing broken found: the easiest practice call there is — no problem to prove, one open question
-  return { offer: 'Website refresh', price: 'fix from $39 · new site from $400', why: 'we found nothing broken on their site, so this is an easy practice call: ask what they would like more of (calls, bookings, reviews) and offer that', ...backup };
+  return { offer: 'Website refresh', price: 'fix from $39 · new website from $400', why: 'we found nothing broken on their website, so this is an easy practice call: ask what they would like more of (calls, bookings, reviews) and offer that', ...backup };
 }
 
 function pitchFor(r: Row, o: Pick<DeskLead, 'offer' | 'price' | 'why'>): string {
   const wrote = r.first_sent ? ` We also sent a short email about it on ${day(r.first_sent)}.` : '';
   if (o.offer === 'Website fix') return `I was looking at ${r.name}'s website and noticed ${o.why.split('. Also:')[0]}. We fix exactly that for ${o.price}, usually in a day or two.${wrote}`;
-  if (o.offer === 'New website') return `I couldn't find a website for ${r.name}, only social pages. We build simple sites that bring calls and bookings, a landing page from $150.${wrote}`;
-  return `Quick question about ${r.name}'s website: is it bringing you customers, or is it mostly just there? We help local businesses get more calls and bookings from their site; small fixes start at $39.${wrote}`;
+  if (o.offer === 'New website') return `I couldn't find a website for ${r.name}, only social pages. We build simple websites that bring calls and bookings, a landing page from $150.${wrote}`;
+  return `Quick question about ${r.name}'s website: is it bringing you customers, or is it mostly just there? We help local businesses get more calls and bookings from their website; small fixes start at $39.${wrote}`;
 }
 
 /**

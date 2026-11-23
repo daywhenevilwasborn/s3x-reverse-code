@@ -15,6 +15,7 @@ import { useDock } from '../store/dock';
 import { useLlivel, type Persona } from '../store/llivel';
 import { useStage } from '../store/stage';
 import '../styles/presence.css';
+import { NglEyes, type NglMood } from './NglEyes';
 import { PresenceOrb } from './PresenceOrb';
 import { useOrb } from './LlivelOrb';
 
@@ -196,6 +197,10 @@ export function PresenceLayer() {
   }, []);
 
   const place = placeOf(phase, view, anchor);
+  // on the Eye's own stage his living eyes take the orb's place (the orb fades out behind them)
+  const eyesOn = who === 'eye' && !!anchor && phase !== 'presenting';
+  const eyesMood: NglMood =
+    office.state === 'attention' ? 'alert' : mode !== 'idle' ? 'idle' : office.state === 'paused' ? 'sleep' : task || office.state === 'working' ? 'work' : phase === 'sleep' ? 'sleep' : 'idle';
   const awakeHere = phase === 'awake' && !anchor;
   const small = place.w < 120;
   const label = mode !== 'idle' ? MODE_TEXT[mode] : task ? 'работаю' : phase === 'presenting' ? 'показываю' : phase === 'sleep' ? 'сплю' : 'здесь';
@@ -210,7 +215,7 @@ export function PresenceLayer() {
         {awakeHere && <motion.div key="veil" className="presence__veil" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.4 }} onClick={() => void stopAll()} />}
       </AnimatePresence>
       <motion.div
-        className={cx('presence', small && 'presence--small', `presence--${phase}`)}
+        className={cx('presence', small && 'presence--small', `presence--${phase}`, eyesOn && 'presence--eyes')}
         initial={false}
         animate={{ left: place.x, top: place.y, width: place.w, height: place.h }}
         transition={{ type: 'spring', stiffness: 120, damping: 22, mass: 0.9 }}
@@ -224,6 +229,7 @@ export function PresenceLayer() {
           onDoubleClick={() => void toggleVoice()}
         />
         <PresenceOrb mood={office.state} className="presence__orb" />
+        {eyesOn && <NglEyes mood={eyesMood} className="presence__eyes" />}
         {small && (
           <span className="presence__tag mono">
             {SIGIL[who]} {label}

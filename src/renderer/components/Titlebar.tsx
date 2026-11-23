@@ -8,6 +8,7 @@ import { useApp } from '../store/app';
 import { useEye } from '../store/eye';
 import { useUi } from '../store/ui';
 import { agentsContract } from '@modules/agents/contract';
+import { settingsContract } from '@modules/settings/contract';
 import { useNav } from '../store/nav';
 import { openBrowser, useBrowser } from './BrowserPanel';
 import { Eye } from './Eye/Eye';
@@ -15,6 +16,7 @@ import { Button } from './ui';
 
 const win = api(windowContract);
 const agents = api(agentsContract);
+const settingsApi = api(settingsContract);
 const SIGNAL_FRESH_MS = 90_000;
 
 const pad2 = (n: number): string => String(n).padStart(2, '0');
@@ -54,6 +56,14 @@ export function Titlebar() {
   const back = useNav((s) => s.back);
   const home = useNav((s) => s.home);
   const browserOpen = useBrowser((s) => s.state.open);
+  const silence = useApp((s) => s.settings?.app.silence === true);
+  // «Тишина» (main/core/silence.ts): one click holds everything the app does by itself; it stays on after a restart
+  const toggleSilence = () => {
+    void settingsApi
+      .update({ section: 'app', patch: { silence: !silence } })
+      .then((s) => useApp.getState().setSettings(s))
+      .catch(() => undefined);
+  };
   const toggleBrowser = () => {
     if (browserOpen) void agents.browserNav({ action: 'close' }).then((st) => useBrowser.getState().set(st));
     else void openBrowser(useBrowser.getState().state.url || 'https://duckduckgo.com/');
@@ -71,7 +81,9 @@ export function Titlebar() {
     void win.state().then((s) => useApp.getState().setMaximized(s.maximized)).catch(() => undefined);
   }, []);
 
-  const status = fresh
+  const status = silence
+    ? ru.shell.statusSilence
+    : fresh
     ? ru.shell.statusSignal
     : pending > 0
       ? ru.shell.statusPending(pending)
@@ -89,7 +101,7 @@ export function Titlebar() {
           <em>{ru.reverse.layer}</em>
         </button>
       </div>
-      <div className={cx('titlebar__status', fresh && 'titlebar__status--signal')}>
+      <div className={cx('titlebar__status', fresh && 'titlebar__status--signal', silence && 'titlebar__status--silence')}>
         <span className="truncate">{status}</span>
       </div>
       <div className="titlebar__nav" onDoubleClick={(e) => e.stopPropagation()}>
@@ -102,6 +114,19 @@ export function Titlebar() {
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <circle cx="8" cy="8" r="6.2" />
             <path d="M1.8 8h12.4M8 1.8c1.8 1.7 2.7 3.8 2.7 6.2S9.8 12.5 8 14.2M8 1.8C6.2 3.5 5.3 5.6 5.3 8s.9 4.5 2.7 6.2" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className={cx('navbtn', silence && 'navbtn--silence')}
+          title={silence ? ru.shell.silenceOff : ru.shell.silenceOn}
+          aria-label={ru.shell.silence}
+          aria-pressed={silence}
+          onClick={toggleSilence}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.2" />
+            <path d="M6.5 5.6v4.8M9.5 5.6v4.8" />
           </svg>
         </button>
       </div>

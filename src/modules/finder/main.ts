@@ -6,6 +6,8 @@ import { defineModule } from '@main/module-types';
 import { leadsService } from '../leads/main';
 import { finderContract } from './contract';
 import { FinderService } from './service';
+import { SUPPLY_FLOOR, writableFirstLetters } from '../leads/supply';
+import { isSilent } from '@main/core/silence';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
@@ -32,9 +34,23 @@ export default defineModule({
   start: (ctx) => {
     const tick = () => {
       try {
-        finderService(ctx).autoFill();
+        if (!isSilent(ctx)) finderService(ctx).autoFill();
       } catch (error) {
         ctx.log.warn('finder auto-fill failed', error);
+      }
+      // 21.11: the stock of US first letters runs low → a toast (and every 12 h while it stays low), «снова работает» when it refills;
+      // three low checks in a row (an hour) before it shouts, so one quiet afternoon does not
+      try {
+        const n = writableFirstLetters(ctx.db, 'en');
+        if (n >= SUPPLY_FLOOR) ctx.health.ok('leads.supply.us', 'запас лидов для писем США');
+        else
+          ctx.health.fail('leads.supply.us', 'запас лидов для писем США', {
+            error: `можно написать первым письмом только ${n} (порог ${SUPPLY_FLOOR})`,
+            hint: 'Поиск ищет сам каждые 20 мин; если число не растёт — смотри «Поиск» и проверку сайтов',
+            after: 3,
+          });
+      } catch (error) {
+        ctx.log.warn('lead supply check failed', error);
       }
     };
     timers.add(setTimeout(tick, 3 * 60_000));

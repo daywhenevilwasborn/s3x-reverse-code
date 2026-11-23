@@ -228,11 +228,37 @@ export class AltarService {
     let proposals = 0;
     if (hasTable(db, 'agent_proposals') && hasTable(db, 'agents')) {
       const rows = db
-        .prepare("SELECT p.id, p.title, p.why, p.brief, p.created_at, a.name FROM agent_proposals p JOIN agents a ON a.id = p.agent_id WHERE p.status = 'proposed' ORDER BY p.id LIMIT 50")
-        .all() as { id: number; title: string; why: string; brief: string; created_at: string; name: string }[];
+        .prepare("SELECT p.id, p.title, p.why, p.brief, p.created_at, a.name, p.kind, p.options FROM agent_proposals p JOIN agents a ON a.id = p.agent_id WHERE p.status = 'proposed' ORDER BY (p.kind = 'question') DESC, p.id LIMIT 50")
+        .all() as { id: number; title: string; why: string; brief: string; created_at: string; name: string; kind: string; options: string }[];
       proposals = rows.length;
       for (const r of rows) {
-        entries.push({ source: 'proposal', id: r.id, kind: 'idea', title: r.title, preview: truncate([r.why, r.brief].filter(Boolean).join('\n\n'), 1200), niche: '', pipeline: 'идеи агентов', agent: r.name, issues: [], status: 'waiting', createdAt: r.created_at });
+        const kind = r.kind === 'lesson' || r.kind === 'question' ? r.kind : 'idea';
+        let options: string[] = [];
+        try {
+          options = kind === 'question' ? (JSON.parse(r.options || '[]') as string[]) : [];
+        } catch {
+          options = [];
+        }
+        const preview =
+          kind === 'lesson'
+            ? `Урок для агента: ${r.brief}\n\nОткуда: ${r.why}\n\n«Да» — урок войдёт в правила агента; «нет» — забыть.`
+            : kind === 'question'
+              ? `${r.title}\n\n${options.map((o, i) => `${i + 1}) ${o}`).join('\n')}${r.why ? `\n\n${r.why}` : ''}\n\nЗадача ждёт ответа.`
+              : truncate([r.why, r.brief].filter(Boolean).join('\n\n'), 1200);
+        entries.push({
+          source: 'proposal',
+          id: r.id,
+          kind,
+          ...(options.length ? { options } : {}),
+          title: kind === 'lesson' ? `Урок: ${r.title}` : r.title,
+          preview,
+          niche: '',
+          pipeline: kind === 'question' ? 'вопрос агента' : kind === 'lesson' ? 'уроки агентов' : 'идеи агентов',
+          agent: r.name,
+          issues: [],
+          status: 'waiting',
+          createdAt: r.created_at,
+        });
       }
     }
     let actions = 0;

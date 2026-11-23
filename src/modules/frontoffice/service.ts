@@ -566,11 +566,12 @@ export class FrontOfficeService {
   }
 
   /** A brief from the coach: waits for a look until the coach has earned trust. */
-  setBrief(id: number, brief: string, by: string): FoProspect {
+  setBrief(id: number, brief: string, by: string, review = false): FoProspect {
     const text = brief.trim().slice(0, 600);
     if (text.length < 20) throw new DeskError('VALIDATION', 'шпаргалка слишком короткая');
     if (/[А-Яа-яЁё]/.test(text)) throw new DeskError('VALIDATION', 'шпаргалка для звонка пишется по-английски');
-    const state: FoBriefState = this.coachTrust().trusted ? 'ok' : 'draft';
+    // a brief written after reading text nobody vouched for (a page, a letter) waits for the owner, even from a trusted coach
+    const state: FoBriefState = !review && this.coachTrust().trusted ? 'ok' : 'draft';
     const r = this.db.prepare('UPDATE fo_prospects SET brief = ?, brief_state = ?, brief_by = ?, updated_at = ? WHERE id = ?').run(text, state, by, this.now(), id);
     if (!r.changes) throw new DeskError('NOT_FOUND', `prospect ${id}`);
     return this.get(id);

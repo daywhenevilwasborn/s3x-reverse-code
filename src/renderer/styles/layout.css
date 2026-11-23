@@ -106,6 +106,9 @@
 .navbtn:hover:not(:disabled) { color: var(--text); border-color: var(--hair); }
 .navbtn:disabled { opacity: 0.3; cursor: default; }
 .navbtn--on { color: var(--accent); border-color: var(--hair); }
+/* «Тишина» on: the pulse colour, so a held office is never mistaken for a quiet one */
+.navbtn--silence { color: var(--pulse); border-color: var(--pulse); }
+.titlebar__status--silence { color: var(--pulse); }
 
 .spec {
   display: flex;

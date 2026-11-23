@@ -13,4 +13,4 @@ import type { EyeFrame } from './eye-machine';
 export const EYE_FRAME_URLS: Record<EyeFrame, string> = { open, half, closed, alert };
 export const EYE_HEIGHT_URL = height;
 /** Source size of every frame (px): the pair of eyes, side by side. */
-export const EYE_ASPECT = 1800 / 656;
+export const EYE_ASPECT = 1385 / 617;

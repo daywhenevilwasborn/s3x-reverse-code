@@ -39,7 +39,9 @@ export interface AltarItem {
 export interface AltarEntry {
   source: 'altar' | 'letter' | 'proposal' | 'action';
   id: number;
-  kind: AltarKind | 'letter' | 'idea' | 'action';
+  kind: AltarKind | 'letter' | 'idea' | 'lesson' | 'question' | 'action';
+  /** a question of an agent: the options it gives (the answer resumes its task) */
+  options?: string[];
   title: string;
   preview: string;
   niche: string;

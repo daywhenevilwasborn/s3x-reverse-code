@@ -148,3 +148,40 @@ export function textToolCalls(content: string, known: Set<string>): { calls: { i
 
 /** An «answer» that is really an unfinished tool call (or its leftovers) is not an answer. */
 export const looksLikeToolMarkup = (text: string): boolean => /<tool_call>|<function=[\w.-]+>|<\/function>|<parameter=/.test(text);
+
+
+/** A call's identity: its name and its arguments with the keys in order, so the same call written twice compares equal. */
+export function callKey(name: string, args: string): string {
+  const stable = (v: unknown): string =>
+    Array.isArray(v)
+      ? `[${v.map(stable).join(',')}]`
+      : v && typeof v === 'object'
+        ? `{${Object.keys(v as Record<string, unknown>)
+            .sort()
+            .map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`)
+            .join(',')}}`
+        : JSON.stringify(v);
+  try {
+    return `${name}|${stable(args.trim() ? JSON.parse(args) : {})}`;
+  } catch {
+    return `${name}|${args.replace(/\s+/g, '')}`;
+  }
+}
+
+/**
+ * Calls written as markup INSIDE the data of the task (a page, a letter, a tool result, the task's own text). A model that
+ * «calls» one of them copied it from what it read rather than decided it (22.11, StarNet loop.js: weak models echo tool
+ * markup they saw in file contents or tool output, so executing it would let the data drive the tools). Such a call is
+ * refused, whichever engine wrote it: data are never orders. Tool results are JSON, so escaped quotes are undone first.
+ */
+export function echoedCalls(messages: readonly ChatMessage[], known: ReadonlySet<string>): Set<string> {
+  const keys = new Set<string>();
+  const names = new Set(known);
+  for (const m of messages) {
+    if (m.role !== 'tool' && m.role !== 'user') continue;
+    const text = m.role === 'tool' ? m.content.replace(/\\"/g, '"').replace(/\\n/g, '\n') : m.content;
+    if (!looksLikeToolMarkup(text)) continue;
+    for (const c of textToolCalls(text, names).calls) keys.add(callKey(c.name, c.arguments));
+  }
+  return keys;
+}

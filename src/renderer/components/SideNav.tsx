@@ -35,7 +35,7 @@ const GROUPS: { title: string; ids: string[] }[] = [
   { title: 'Клиенты', ids: ['leads', 'finder', 'frontoffice', 'templates', 'bids', 'gigs'] },
   { title: 'Знания и показ', ids: ['notes', 'signals', 'content', 'works', 'site', 'portfolio'] },
   { title: 'Проверка', ids: ['quality'] },
-  { title: 'Система', ids: ['system', 'settings'] },
+  { title: 'Система', ids: ['system', 'telegram', 'settings'] },
 ];
 
 export function SideNav() {

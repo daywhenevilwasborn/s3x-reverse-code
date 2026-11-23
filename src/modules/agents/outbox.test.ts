@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { leadsContract } from '@modules/leads/contract';
 import { agentsContract } from './contract';
 import { agentsService } from './main';
-import { inWindow, OutboxService, parseDraft, PRACTICE_MARK, setMailerFactory, tidyBody, usDashes } from './outbox';
+import { inWindow, OutboxService, parseDraft, PRACTICE_MARK, setMailerFactory, TAINTED_ISSUE, tidyBody, usDashes } from './outbox';
 import { splitDrafts } from './letter-style';
 
 let app: TestApp;
@@ -186,6 +186,18 @@ ${FOOTER}`);
     expect(body).not.toContain('Пропущены');
     expect(body).toContain('Would you like that?');
     expect(body).toContain('Przykładowa 1');
+  });
+});
+
+describe('a draft from a task that read text nobody vouched for (22.11)', () => {
+  it('waits for the owner even when the writer is trusted', async () => {
+    const { api, svc, lead, task } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    vi.spyOn(svc, 'trusted').mockReturnValue(true);
+    expect(svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false, { tainted: true })).toBe(1);
+    const [row] = svc.items();
+    expect(row!.status).toBe('held');
+    expect(row!.issues).toContain(TAINTED_ISSUE);
   });
 });
 

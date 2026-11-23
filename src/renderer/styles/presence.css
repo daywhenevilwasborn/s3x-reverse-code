@@ -645,3 +645,42 @@
     animation: none;
   }
 }
+
+/* On the Eye's own stage his living eyes replace the orb (23.11: the eyes over the orb did not look right). */
+.presence--eyes .presence__orb {
+  opacity: 0;
+  transition: opacity 600ms ease;
+}
+.ngl {
+  --ngl-gx: 0px;
+  --ngl-gy: 0px;
+  --ngl-rot: 0deg;
+  --ngl-s: 1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6%;
+  pointer-events: none;
+  transform: translate(var(--ngl-gx), var(--ngl-gy)) scale(var(--ngl-s));
+  will-change: transform;
+}
+.ngl__eye {
+  width: 47%;
+  aspect-ratio: 1;
+  display: block;
+}
+.ngl__eye--l {
+  transform: translateX(calc(var(--ngl-gx) * 0.35)) rotate(calc(var(--ngl-rot) * -1));
+}
+.ngl__eye--r {
+  transform: translateX(calc(var(--ngl-gx) * 0.35)) rotate(var(--ngl-rot));
+}
+.presence__eyes {
+  position: absolute;
+  inset: 0;
+  animation: ngl-in 900ms ease both;
+}
+@keyframes ngl-in {
+  from { opacity: 0; filter: blur(6px); }
+  to { opacity: 1; filter: none; }
+}

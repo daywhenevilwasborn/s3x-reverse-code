@@ -2,7 +2,7 @@ import type { TeamRuntime } from './core/context';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BRAND } from '@shared/brand';
-import { app, BrowserWindow, clipboard, dialog, shell, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, powerMonitor, shell, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import type { Platform } from './core/context';
 import type { Logger } from './core/logger';
 import { renderPage } from './page-render';
@@ -91,6 +91,10 @@ export class ElectronPlatform implements Platform {
     const win = this.getWindow();
     const result = win ? await dialog.showMessageBox(win, boxOptions) : await dialog.showMessageBox(boxOptions);
     return result.response === 1;
+  }
+
+  idleSeconds(): number {
+    return powerMonitor.getSystemIdleTime();
   }
 
   appInfo() {
