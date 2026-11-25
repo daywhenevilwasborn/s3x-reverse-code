@@ -274,6 +274,10 @@ function AppSection() {
         <Field label="Язык интерфейса · Język interfejsu">
           <Select value={v.uiLanguage} options={[{ value: 'ru', label: 'Русский' }, { value: 'pl', label: 'Polski' }]} onChange={(x) => s.set('uiLanguage', x as 'ru' | 'pl')} />
         </Field>
+        <Field label={ru.settings.app.skin}>
+          <Select value={v.skin} options={[{ value: 'chrome', label: ru.settings.app.skinChrome }, { value: 'chrome-thin', label: ru.settings.app.skinChromeThin }, { value: 'classic', label: ru.settings.app.skinClassic }]} onChange={(x) => s.set('skin', x as 'chrome' | 'chrome-thin' | 'classic')} />
+        </Field>
+        <span className="dim mono">&gt; {ru.settings.app.skinNote}</span>
         <Toggle checked={v.closeToTray} onChange={(x) => s.set('closeToTray', x)} label={ru.settings.app.closeToTray} />
         <Toggle checked={v.startHidden} onChange={(x) => s.set('startHidden', x)} label={ru.settings.app.startHidden} />
         <Toggle checked={v.autostart} onChange={(x) => s.set('autostart', x)} label={ru.settings.app.autostart} />

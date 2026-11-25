@@ -75,7 +75,10 @@ function showWindow(target?: NavTarget): void {
 }
 
 function openWindow(show: boolean): BrowserWindow {
-  const win = createMainWindow({ show });
+  // the window's shape follows the look chosen in Settings; a change applies on the next start of the window
+  // both chrome looks draw their own window shape (a chrome object, or a rounded panel with a chrome edge)
+  const transparent = (booted?.ctx.settings.section('app').skin ?? 'chrome') !== 'classic';
+  const win = createMainWindow({ show, transparent });
   win.on('close', (event) => {
     const closeToTray = booted?.ctx.settings.section('app').closeToTray ?? false;
     if (!quitting && closeToTray) {

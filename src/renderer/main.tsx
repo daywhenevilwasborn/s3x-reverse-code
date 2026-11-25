@@ -15,6 +15,7 @@ import './styles/ui.css';
 import './styles/eye.css';
 import './styles/screens.css';
 import './styles/skin.css';
+import './styles/chrome.css';
 import { App } from './App';
 import { OverlayApp } from './OverlayApp';
 import { IS_OVERLAY } from './lib/channel';

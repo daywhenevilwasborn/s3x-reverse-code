@@ -82,6 +82,12 @@ export const AppBehaviorSettingsSchema = z.object({
   /** The link turns itself off after this many hours without a connection (0 = never). */
   linkAutoOffHours: z.number().int().min(0).max(168).default(12),
   reducedMotion: z.boolean().default(false),
+  /**
+   * Look of the app (styles/chrome.css, from Lelouch's UI sheets): 'chrome' = the window is a chrome object on the
+   * desktop (transparent window, the frame's thorns over the desktop); 'chrome-thin' = the same chrome controls in an
+   * ordinary window with a thin chrome edge and small corner thorns; 'classic' = the previous hairline look.
+   */
+  skin: z.enum(['chrome', 'chrome-thin', 'classic']).default('chrome'),
   /** «Посмотри на меня»: lets the app take one camera frame when asked. Off by default; without it the app has no camera access at all. */
   camera: z.boolean().default(false),
   /** Interface language: Russian (the source) or Polish (a live layer over it, renderer/lib/live-translate.ts). Agents answer in it too. */

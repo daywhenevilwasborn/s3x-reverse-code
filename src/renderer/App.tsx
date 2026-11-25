@@ -219,6 +219,7 @@ export function App() {
   const ready = useApp((s) => s.ready);
   const bridgeError = useApp((s) => s.bridgeError);
   const reducedMotion = useApp((s) => s.settings?.app.reducedMotion ?? false);
+  const skin = useApp((s) => s.settings?.app.skin ?? 'chrome');
   const uiLang = useApp((s) => s.settings?.app.uiLanguage ?? 'ru');
 
   useEffect(() => {
@@ -235,6 +236,17 @@ export function App() {
     eyeDriver.refreshMotion();
   }, [reducedMotion]);
   useEffect(() => (ready ? runBoot() : undefined), [ready]);
+  // the chrome skin is a stylesheet scoped to this attribute, so switching it back is one attribute away
+  useEffect(() => {
+    const root = document.documentElement;
+    if (skin === 'classic') {
+      delete root.dataset.skin;
+      delete root.dataset.frame;
+    } else {
+      root.dataset.skin = 'chrome';
+      root.dataset.frame = skin === 'chrome-thin' ? 'thin' : 'object';
+    }
+  }, [skin]);
   useEffect(() => setUiLanguage(uiLang), [uiLang, ready]);
   useEffect(() => {
     if (!ready) return;

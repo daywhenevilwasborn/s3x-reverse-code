@@ -13,7 +13,11 @@ export function isAppUrl(url: string): boolean {
   return url.split('#')[0]?.split('?')[0] === pathToFileURL(RENDERER_FILE).href;
 }
 
-export function createMainWindow(options: { show: boolean }): BrowserWindow {
+/**
+ * `transparent`: the chrome skin draws the window itself as a chrome object (styles/chrome.css), so everything
+ * outside its frame must show the desktop; Windows then draws no shadow of its own for it.
+ */
+export function createMainWindow(options: { show: boolean; transparent?: boolean }): BrowserWindow {
   const win = new BrowserWindow({
     width: 1320,
     height: 840,
@@ -21,7 +25,9 @@ export function createMainWindow(options: { show: boolean }): BrowserWindow {
     minHeight: 640,
     show: false,
     frame: false,
-    backgroundColor: '#000000',
+    backgroundColor: options.transparent ? '#00000000' : '#000000',
+    transparent: options.transparent === true,
+    hasShadow: options.transparent !== true,
     title: BRAND.name,
     icon: nativeImage.createFromPath(icon),
     autoHideMenuBar: true,
