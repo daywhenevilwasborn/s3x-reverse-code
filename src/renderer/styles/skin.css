@@ -11,6 +11,14 @@
   z-index: 0;
   opacity: 0.7;
 }
+.ambient--cosmos {
+  opacity: 1;
+  /* under everything in the window (the shell is its own stacking context) */
+  z-index: -1;
+}
+:root[data-skin='chrome'] .shell {
+  isolation: isolate;
+}
 
 /* the whole app breathes: a slow vignette (the scanlines went on 18.11: Lelouch finds them ugly) */
 .main::after {

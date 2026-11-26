@@ -654,6 +654,38 @@
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
+/* the active item's highlight glides from item to item when the section changes (settings/ui.tsx) */
+.settings__nav {
+  position: relative;
+}
+
+.settings__nav > .settings__item {
+  position: relative;
+  z-index: 1;
+}
+
+.settings__glide {
+  position: absolute;
+  left: var(--space-2);
+  right: var(--space-2);
+  z-index: 0;
+  border-radius: var(--radius-sm);
+  background: var(--active);
+  box-shadow: inset 2px 0 0 var(--accent);
+  pointer-events: none;
+}
+
+.settings__glide--moving {
+  transition:
+    top var(--dur-page) var(--ease-out),
+    height var(--dur-page) var(--ease-out);
+}
+
+.settings__nav--glide .settings__item--active {
+  background: transparent;
+  box-shadow: none;
+}
+
 .settings__main {
   overflow-y: auto;
   padding: var(--space-4) var(--space-5) var(--space-6);

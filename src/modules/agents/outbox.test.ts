@@ -218,6 +218,20 @@ describe('practice run of the letter writer (2026-11-04)', () => {
   });
 });
 
+describe('a held draft nobody decided on stops taking the day (2026-11-26)', () => {
+  it('counts a held draft for a day, then frees its place while it keeps waiting', async () => {
+    const { api, svc, lead, task } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    expect(svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false)).toBe(1);
+    const [row] = svc.items();
+    expect(row!.status).toBe('held');
+    expect(svc.draftRoom('us').room).toBe(4);
+    app.ctx.db.prepare('UPDATE agent_outbox SET created_at = ? WHERE id = ?').run(new Date(app.ctx.clock.now().getTime() - 25 * 3_600_000).toISOString(), row!.id);
+    expect(svc.draftRoom('us').room).toBe(5);
+    expect(svc.items()[0]!.status).toBe('held');
+  });
+});
+
 describe('a letter that can never go gives its place back (2026-11-05)', () => {
   it('drops a waiting letter to an address that bounced before, and the region writer is refilled during the day', async () => {
     const { api, svc, lead, task } = await setup();

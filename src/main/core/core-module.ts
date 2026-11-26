@@ -72,6 +72,9 @@ export const coreModule = defineModule({
       },
       close: () => ctx.platform.windowControl('close'),
       state: () => ({ maximized: ctx.platform.isMaximized() }),
+      bounds: () => ctx.platform.windowBounds(),
+      setBounds: (input) => ctx.platform.setWindowBounds(input),
+      passThrough: ({ through }) => ctx.platform.setMousePassThrough(through),
     }),
     implement(shellContract, {
       openExternal: async ({ url }) => {

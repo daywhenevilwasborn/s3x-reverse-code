@@ -11,11 +11,25 @@ export const appContract = defineContract('app', {
   search: query(z.object({ q: z.string().trim().min(1).max(200), limit: z.number().int().min(1).max(50).prefault(20) })).returns<SearchHit[]>(),
 });
 
+export const WINDOW_MIN = { width: 1000, height: 640 } as const;
+const zWindowBounds = z.object({
+  x: z.number().int().min(-100_000).max(100_000),
+  y: z.number().int().min(-100_000).max(100_000),
+  width: z.number().int().min(WINDOW_MIN.width).max(100_000),
+  height: z.number().int().min(WINDOW_MIN.height).max(100_000),
+});
+export type WindowBounds = z.infer<typeof zWindowBounds>;
+
 export const windowContract = defineContract('window', {
   minimize: command(NoInput).returns<void>(),
   toggleMaximize: command(NoInput).returns<boolean>(),
   close: command(NoInput).returns<void>(),
   state: query(NoInput).returns<{ maximized: boolean }>(),
+  /** The window's outer bounds in screen DIPs (the chrome-thin look resizes by its own visible edge). */
+  bounds: query(NoInput).returns<WindowBounds | null>(),
+  setBounds: command(zWindowBounds).returns<void>(),
+  /** Lets clicks through the transparent margin round the chrome-thin panel to the desktop below. */
+  passThrough: command(z.object({ through: z.boolean() })).returns<void>(),
 });
 
 export const shellContract = defineContract('shell', {

@@ -8,6 +8,7 @@ import { errorText } from '@renderer/lib/errors';
 import { formatDateTime } from '@renderer/lib/format';
 import { openCitation } from '@renderer/lib/navigate';
 import { useQuery } from '@renderer/lib/use-query';
+import { useSwapIn } from '@renderer/lib/swap';
 import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
@@ -266,8 +267,11 @@ function SystemScreen({ params }: ScreenProps) {
     if (params.tab === 'errors' || params.tab === 'tools' || params.tab === 'chat') setTab(params.tab);
   }, [params.nonce, params.tab]);
 
+  // the tab's content comes in from the side its tab lies on (lib/swap.ts)
+  const swapRef = useRef<HTMLDivElement>(null);
+  useSwapIn(swapRef, tab, ['chat', 'errors', 'tools']);
   return (
-    <div className="screen">
+    <div className="screen" ref={swapRef}>
       <ScreenHeader
         title={ru.system.title}
         actions={
@@ -288,7 +292,7 @@ function SystemScreen({ params }: ScreenProps) {
           onChange={setTab}
         />
       </div>
-      <div className={cx('screen__body', tab === 'chat' && 'screen__body--flush')}>
+      <div key={tab} className={cx('screen__body', tab === 'chat' && 'screen__body--flush')}>
         {tab === 'chat' && (
           <div className="chat">
             <div className="chat__side">

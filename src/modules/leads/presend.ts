@@ -8,7 +8,7 @@ import type { SiteProblem, SiteReport, SiteSpeed } from './site-check';
  */
 
 /** A fact a letter states about the site, as the site check names it. */
-export type Claim = 'cert' | 'no_https' | 'raw_code' | 'placeholder' | 'broken_media' | 'broken_links' | 'no_booking' | 'slow' | 'no_mobile' | 'dated' | 'no_tel' | 'unreachable' | 'flash';
+export type Claim = 'cert' | 'no_https' | 'raw_code' | 'placeholder' | 'broken_media' | 'broken_links' | 'no_booking' | 'slow' | 'no_mobile' | 'dated' | 'no_tel' | 'unreachable' | 'flash' | 'outdated_cms';
 
 const CLAIMS: [Claim, RegExp][] = [
   ['cert', /certificate|security warning|certyfikat/i],
@@ -27,6 +27,7 @@ const CLAIMS: [Claim, RegExp][] = [
   ['no_tel', /tap(?:-| )to(?:-| )call|can'?t be tapped|cannot be tapped|nie da się kliknąć/i],
   ['unreachable', /does not load right now|doesn'?t load|isn'?t loading|(?:domain )?parking page|parked domain|nie działa|nie otwiera się/i],
   ['flash', /\bFlash\b/],
+  ['outdated_cms', /outdated (?:version|software)|known holes|przestarzał|znan(?:e|ymi) luk/i],
 ];
 
 /** Every fact the letter states, in the order of the list. */
@@ -58,6 +59,7 @@ const HOLDS: Record<Exclude<Claim, 'slow'>, (p: readonly SiteProblem[]) => boole
   no_tel: (p) => p.includes('no_tel'),
   unreachable: (p) => p.includes('unreachable') || p.includes('parked'),
   flash: (p) => p.includes('flash'),
+  outdated_cms: (p) => p.includes('outdated_cms'),
 };
 
 const SAY: Record<Claim, string> = {
@@ -74,6 +76,7 @@ const SAY: Record<Claim, string> = {
   no_tel: 'телефон нельзя нажать',
   unreachable: 'сайт не открывается',
   flash: 'сайт на Flash',
+  outdated_cms: 'устаревшее ПО с известными дырами',
 };
 
 export interface PresendVerdict {

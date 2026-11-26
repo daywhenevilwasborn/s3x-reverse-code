@@ -204,3 +204,45 @@ html.is-overlay #root {
   opacity: 1;
   transform: none;
 }
+
+/* the voice switches in the floating window wear the same chrome plates as in the main window (26.11: they were
+   another kind of plate); lit when on */
+.ovl .pctl--compact { gap: 9px; padding-right: 18px; }
+.ovl .pctl__modes { border: 0; background: none; gap: 9px; }
+.ovl .pctl__modes button,
+.ovl .pctl__over {
+  padding: 4px 12px;
+  color: #c9d2db;
+  background: none;
+  border-style: solid;
+  border-color: transparent;
+  border-image-source: url('../assets/chrome/btn-thin.png');
+  border-image-slice: 0 92 0 92 fill;
+  border-image-width: 0 32.5px 0 32.8px;
+  border-image-outset: 2.8px 16px 2.8px 16.3px;
+  border-image-repeat: stretch;
+}
+/* the modes are chips there too, «ухо» / «поверх» full plates (26.11) */
+.ovl .pctl__mode {
+  padding: 3px 10px;
+  border-image-source: url('../assets/chrome/chip.png');
+  border-image-slice: 0 58 0 57 fill;
+  border-image-width: 0 24.7px 0 24.3px;
+  border-image-outset: 5.1px 10.3px 6.4px 9.9px;
+}
+.ovl .pctl__mode.on {
+  color: #07090d;
+  border-image-source: url('../assets/chrome/chip-on.png');
+  border-image-slice: 0 63 0 62 fill;
+  border-image-width: 0 22.8px 0 22.4px;
+  border-image-outset: 4.4px 8.4px 4px 8px;
+}
+.ovl .pctl__toggles { display: flex; flex-direction: column; gap: 9px; align-items: flex-end; }
+.ovl .pctl__toggle.on,
+.ovl .pctl__over.on {
+  color: #07090d;
+  border-image-source: url('../assets/chrome/btn-glow.png');
+  border-image-slice: 0 140 0 140 fill;
+  border-image-width: 0 25.3px 0 25.2px;
+  border-image-outset: 3.2px 8.8px 3.2px 8.7px;
+}

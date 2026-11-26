@@ -7,7 +7,7 @@ import { signalsOf, type SiteSignals } from './signals';
  * letter that says so. Only things that can be shown are reported: a broken certificate, a site that does not load, Flash,
  * no phone layout, an old copyright year, no way to book or order.
  */
-export type SiteProblem = 'cert' | 'no_https' | 'unreachable' | 'parked' | 'flash' | 'no_mobile' | 'legacy' | 'dated' | 'no_booking' | 'raw_code' | 'slow' | 'chain' | 'closed' | 'blocked' | 'no_tel' | 'hijacked' | 'placeholder' | 'broken_media' | 'broken_links';
+export type SiteProblem = 'cert' | 'no_https' | 'unreachable' | 'parked' | 'flash' | 'no_mobile' | 'legacy' | 'dated' | 'no_booking' | 'raw_code' | 'slow' | 'chain' | 'closed' | 'blocked' | 'no_tel' | 'hijacked' | 'placeholder' | 'broken_media' | 'broken_links' | 'outdated_cms';
 
 /** What a visitor sees, quoted, per problem (16.11): the letter quotes it, so the owner finds it in ten seconds. */
 export type SiteSeen = Partial<Record<SiteProblem, string>>;
@@ -361,13 +361,24 @@ export function pageImages(html: string, base: string, max = 12): string[] {
   return [...out];
 }
 
+/** Character codes (&#x73; &#115;) as the characters they stand for. */
+function numericEntities(s: string): string {
+  return s.replace(/&#(x[0-9a-f]+|\d+);/gi, (_, n: string) => {
+    const code = n[0] === 'x' || n[0] === 'X' ? parseInt(n.slice(1), 16) : parseInt(n, 10);
+    return code > 0 && code < 0x110000 ? String.fromCodePoint(code) : '';
+  });
+}
+
 /** Links of the site to its own pages that a visitor can click (menu, buttons), absolute, with their label, up to `max`. */
 export function pageLinks(html: string, base: string, max = 15): { url: string; label: string }[] {
   const own = hostOf(base);
   const seenPaths = new Set<string>();
   const out: { url: string; label: string }[] = [];
   for (const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
-    const href = m[1]!.match(/href=["']([^"'#]+)/i)?.[1];
+    // a mail address hidden from spam bots as character codes (href="&#x6d;&#x61;…" = mailto:…) is no page: read the
+    // codes first, or the «#» in them cut the address to «&» and the check reported «/&» as a dead link (26.11, rushtonplace.com)
+    const rawHref = m[1]!.match(/href=["']([^"']+)/i)?.[1];
+    const href = rawHref === undefined ? undefined : numericEntities(rawHref).split('#')[0];
     if (!href || /^(?:mailto|tel|javascript|sms):/i.test(href) || /\.(?:pdf|jpe?g|png|gif|webp|svg|mp4|zip|docx?)(?:\?|$)/i.test(href)) continue;
     let url: URL;
     try {
@@ -380,7 +391,7 @@ export function pageLinks(html: string, base: string, max = 15): { url: string; 
     const key = url.pathname.replace(/\/$/, '');
     if (seenPaths.has(key)) continue;
     seenPaths.add(key);
-    out.push({ url: url.origin + url.pathname, label: visibleText(m[2] ?? '').slice(0, 30) });
+    out.push({ url: url.origin + url.pathname, label: numericEntities(visibleText(m[2] ?? '')).slice(0, 30) });
     if (out.length >= max) break;
   }
   return out;
@@ -518,6 +529,7 @@ export function findingFor(problems: readonly SiteProblem[], builder: string | n
   else if (has('slow') && speed) main = `noticed that on a phone your website takes about ${speed.lcp.toFixed(1).replace(/\.0$/, '')} seconds to show its main content (Google PageSpeed gives it ${speed.score} out of 100), so many visitors leave before it loads.`;
   else if (has('flash')) main = 'noticed that your website is built on Flash, which modern browsers no longer show, so it appears blank.';
   else if (has('no_https')) main = 'noticed that your website opens without HTTPS, so browsers label it "Not secure".';
+  else if (has('outdated_cms')) main = 'noticed that your website runs an outdated version of its software with publicly known holes, the kind bots look for automatically.';
   else if (has('dated')) main = `noticed that your website looks a few years old${year ? ` (© ${year}${builder ? `, built on ${builder}` : ''})` : ''}, so a fresher site could win you more customers.`;
   else if (has('no_booking')) main = 'could not find a way to book or order online on your website.';
   if (!main) return '';
@@ -626,6 +638,11 @@ export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear
   const where = siteCountry(fetched.html, fetched.finalUrl);
   const nameSeen = name ? namesBusiness(fetched!.html, name) : undefined;
   const signals = problems.includes('parked') ? undefined : signalsOf(fetched.html, await robotsOf(fetched.finalUrl));
+  // old software the page shows everyone (WordPress, jQuery, Bootstrap with known holes): the «site protection» fix
+  if (signals?.outdated?.length) {
+    problems.push('outdated_cms');
+    seen.outdated_cms = signals.outdated.join(', ');
+  }
   return {
     url: rawUrl,
     problems,

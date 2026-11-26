@@ -21,6 +21,7 @@
     "evals": "node evals/run.mjs",
     "eval:sites": "node evals/site-check/run.mjs",
     "preview:web": "node scripts/preview.mjs",
+    "ui:check": "node scripts/ui-check.cjs",
     "build": "npm run typecheck && electron-vite build",
     "dist:win": "npm run build && electron-builder --win --x64",
     "dist:dir": "npm run build && electron-builder --dir",

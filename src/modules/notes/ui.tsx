@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Markdown } from '@renderer/components/Markdown';
 import { Badge, Button, Chip, ConfirmButton, Empty, Field, Input, ScreenHeader, Tabs, Textarea, Toggle } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
@@ -15,6 +15,7 @@ import { notesContract } from './contract';
 import { MARK_CLOSE, MARK_OPEN } from './fts';
 import { VaultGraphView } from './VaultGraph';
 import { MemoryGalaxyView } from './MemoryGalaxy';
+import { useSwapIn } from '@renderer/lib/swap';
 
 const notes = api(notesContract);
 
@@ -102,6 +103,9 @@ function NoteEditor({ id, onSaved, onDeleted }: { id: number | 'new'; onSaved: (
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   });
+  // the text field and the preview come in from the side of their mode (lib/swap.ts)
+  const modeRef = useRef<HTMLDivElement>(null);
+  useSwapIn(modeRef, mode, ['edit', 'preview', 'split']);
 
   return (
     <div className="stack">
@@ -129,7 +133,7 @@ function NoteEditor({ id, onSaved, onDeleted }: { id: number | 'new'; onSaved: (
         value={mode}
         onChange={setMode}
       />
-      <div className={cx(mode === 'split' && 'editor-split')}>
+      <div ref={modeRef} className={cx(mode === 'split' && 'editor-split')}>
         {mode !== 'preview' && (
           <Field error={form.errors['body']}>
             <Textarea className="editor-area" mono value={v.body} placeholder={ru.notes.fields.body} onChange={(e) => form.set('body', e.target.value)} />
@@ -220,8 +224,10 @@ function NotesScreen({ params }: ScreenProps) {
     if (params.id !== undefined || params.action === 'create') setTab('desk');
     if (params.path) setTab('graph');
   }, [params.nonce, params.id, params.action]);
+  const swapRef = useRef<HTMLDivElement>(null);
+  useSwapIn(swapRef, tab, ['galaxy', 'graph', 'desk']);
   return (
-    <div className="screen">
+    <div className="screen" ref={swapRef}>
       <ScreenHeader title={ru.notes.title} />
       <div className="screen__toolbar">
         <Tabs

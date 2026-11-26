@@ -124,6 +124,9 @@ function warsaw(now: Date): { weekday: number; hour: number } {
 const WINDOWS: Record<Region, [number, number]> = { us: [15, 22], pl: [9, 17] };
 export const windowText = (region: Region): string => `пн–пт, ${WINDOWS[region][0]}:00–${WINDOWS[region][1]}:00 по Варшаве`;
 
+/** How long a held draft keeps its place in the mailbox's day while it waits for the owner's look. */
+export const HELD_KEEPS_PLACE_MS = 24 * 3_600_000;
+
 /** Marks a letter the last look held: once the owner releases it, it is not looked at again. */
 export const PRESEND_MARK = '[перепроверка]';
 
@@ -409,7 +412,14 @@ export class OutboxService {
   /** The mailbox's own room today, without looking at the others: its day, minus what it sent and what waits. */
   private ownRoom(r: MailboxRow): { room: number; cap: number; open: number } {
     this.sweepDead(r.id);
-    const open = (this.db.prepare(`SELECT COUNT(*) AS n FROM agent_outbox WHERE mailbox = ? AND status IN ('ready', 'held') AND issues NOT LIKE '%${PRACTICE_MARK}%'`).get(r.id) as { n: number }).n;
+    // a held draft nobody has decided on for a day stops taking a place: 21–26.11 seventeen of them filled the whole day
+    // of studio@, its writer answered «mailbox full» 36 times running and 4–5 letters a day went instead of 20
+    const stale = new Date(this.ctx.clock.now().getTime() - HELD_KEEPS_PLACE_MS).toISOString();
+    const open = (
+      this.db
+        .prepare(`SELECT COUNT(*) AS n FROM agent_outbox WHERE mailbox = ? AND (status = 'ready' OR (status = 'held' AND created_at >= ?)) AND issues NOT LIKE '%${PRACTICE_MARK}%'`)
+        .get(r.id, stale) as { n: number }
+    ).n;
     const cap = this.dayOf(r);
     return { room: Math.max(0, cap - this.sentToday(r.id) - open), cap, open };
   }

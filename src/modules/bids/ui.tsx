@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
 import { usemePayout } from '@shared/payout';
-import { Badge, Button, Chip, Empty, Field, Input, Modal, NumberInput, ScreenHeader, Select, Textarea } from '@renderer/components/ui';
+import { Badge, Button, Chip, DateInput, Empty, Field, Input, Modal, NumberInput, ScreenHeader, Select, Textarea } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
@@ -87,7 +87,7 @@ function BidModal({ open, bid, onClose }: { open: boolean; bid: Bid | null; onCl
           </div>
         )}
         <Field label={ru.bids.fields.sentOn}>
-          <Input type="date" value={f.sentOn} onChange={(e) => set('sentOn', e.target.value)} />
+          <DateInput value={f.sentOn} onChange={(v) => set('sentOn', v)} />
         </Field>
         <Field label={ru.bids.fields.notes}>
           <Textarea rows={3} value={f.notes} onChange={(e) => set('notes', e.target.value)} />

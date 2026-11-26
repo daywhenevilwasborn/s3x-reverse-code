@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { actionsContract, appContract } from '@shared/contracts/core';
+import { actionsContract, appContract, windowContract } from '@shared/contracts/core';
 import { DeskError, defineContract, mutation, query } from '@shared/ipc';
 import { createTestApp } from '../testing/harness';
 import { openMemoryDatabase } from '../db/connection';
@@ -284,5 +284,19 @@ describe('core ipc', () => {
     expect(await api.modules()).toEqual([]);
     expect(await api.search({ q: 'кофейня' })).toEqual([]);
     app.close();
+  });
+});
+
+describe('window edges (chrome-thin look)', () => {
+  it('reads and sets the bounds, lets clicks through the margin, and refuses a window under the minimum', async () => {
+    const t = createTestApp();
+    const win = t.client(windowContract);
+    expect(await win.bounds()).toEqual({ x: 0, y: 0, width: 1320, height: 840 });
+    await win.setBounds({ x: 40, y: 30, width: 1200, height: 700 });
+    expect(t.platform.bounds).toEqual({ x: 40, y: 30, width: 1200, height: 700 });
+    await expect(win.setBounds({ x: 0, y: 0, width: 200, height: 700 })).rejects.toThrow();
+    await win.passThrough({ through: true });
+    expect(t.platform.passThrough).toBe(true);
+    t.close();
   });
 });

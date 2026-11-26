@@ -298,6 +298,7 @@
 
 .tab {
   height: 30px;
+  white-space: nowrap;
   padding: 0;
   border: 0;
   border-bottom: 1px solid transparent;
@@ -382,6 +383,10 @@
 
 .panel__body {
   padding: var(--space-1) 0 var(--space-3);
+}
+
+.panel__body:has(> table, > .table) {
+  overflow-x: auto;
 }
 
 .empty,
@@ -788,4 +793,259 @@
 }
 .more__list .btn:hover:not(:disabled) {
   border-color: var(--hair);
+}
+
+/* ---- the app's own dropdowns and pickers (components/pickers.tsx); the chrome skin dresses them in chrome.css */
+.select--menu {
+  display: inline-flex;
+  align-items: center;
+  text-align: left;
+  font: inherit;
+  cursor: default;
+  overflow: hidden;
+}
+
+.select__label,
+.pickfield__value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pickfield {
+  display: inline-flex;
+  align-items: center;
+  text-align: left;
+  font: inherit;
+  cursor: default;
+}
+
+.pickfield.is-empty .pickfield__value {
+  color: var(--dim);
+}
+
+.pop {
+  position: fixed;
+  z-index: 200;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 4px;
+  border: var(--border-width) solid var(--hair2);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  animation: pop-in 170ms var(--ease-out) both;
+}
+
+.pop--up {
+  animation-name: pop-in-up;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes pop-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+:root[data-motion='reduced'] .pop {
+  animation-duration: 1ms;
+}
+
+.picklist__row,
+.timelist__row {
+  position: relative;
+  padding: 6px 10px 6px 26px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: default;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.timelist__row {
+  padding-left: 12px;
+  font-family: var(--font-mono);
+}
+
+.picklist__row.is-active,
+.timelist__row.is-active {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.picklist__row.is-chosen,
+.timelist__row.is-chosen {
+  color: var(--text);
+}
+
+.picklist__row.is-chosen::before {
+  content: '✓';
+  position: absolute;
+  left: 9px;
+  color: var(--accent);
+}
+
+.cal {
+  display: grid;
+  gap: 6px;
+  padding: 4px;
+  user-select: none;
+}
+
+.cal__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cal__month {
+  flex: 1;
+  text-align: center;
+  color: var(--text);
+  text-transform: capitalize;
+}
+
+.cal__nav {
+  width: 26px;
+  height: 26px;
+  border: var(--border-width) solid var(--hair);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: default;
+}
+
+.cal__nav--prev::before {
+  content: '‹';
+}
+
+.cal__nav--next::before {
+  content: '›';
+}
+
+.cal__week,
+.cal__grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+  text-align: center;
+}
+
+.cal__week span {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.cal__day {
+  position: relative;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: default;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.cal__day.is-other {
+  color: var(--dim);
+}
+
+.cal__day.is-active {
+  background: var(--hover);
+}
+
+.cal__day.is-today {
+  box-shadow: inset 0 0 0 1px var(--hair2);
+}
+
+.cal__day.is-on {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.cal__foot {
+  display: flex;
+  justify-content: space-between;
+}
+
+.cal__link {
+  padding: 2px 6px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  cursor: default;
+}
+
+.cal__link:hover {
+  color: var(--text);
+}
+
+.timelist {
+  max-height: 260px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.timelist__clear {
+  display: block;
+  margin: 4px auto 0;
+}
+
+.swatchfield {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: default;
+}
+
+.swatch {
+  position: relative;
+  display: block;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: var(--border-width) solid var(--hair2);
+  border-radius: 50%;
+  background: var(--c, #000);
+  cursor: default;
+}
+
+.swatch.is-on {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(6, 28px);
+  gap: 8px;
+  justify-content: center;
+  padding: 6px;
+}
+
+.swatches__hex {
+  width: calc(100% - 12px);
+  margin: 4px 6px 6px;
 }

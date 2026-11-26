@@ -37,6 +37,11 @@
   border: 1px solid rgba(232, 236, 241, 0.18);
   padding: 5px 10px;
   cursor: pointer;
+  /* the chosen one lights up, never at once */
+  transition:
+    color 0.3s ease,
+    background-color 0.3s ease,
+    border-color 0.3s ease;
 }
 .sdock__tabs button.is-on {
   color: #07060b;

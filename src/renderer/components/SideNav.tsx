@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { ru } from '../i18n/ru';
 import { cx } from '../lib/cx';
 import { uiModules } from '../modules';
@@ -6,6 +6,7 @@ import { useApp } from '../store/app';
 import { useNav } from '../store/nav';
 import { useSyslog } from '../store/syslog';
 import { Sigil } from './glyphs';
+import { LiveNavPlate, LivePlateLayer } from './LiveNavPlate';
 
 /** The last four lines of the system log, typed in (bottom-left). */
 function SysLog() {
@@ -38,7 +39,45 @@ const GROUPS: { title: string; ids: string[] }[] = [
   { title: 'Система', ids: ['system', 'telegram', 'settings'] },
 ];
 
+/**
+ * The lit plate of the active section (drawn only by the chrome skin). It is one element that glides to the section
+ * picked, instead of a glow switching off in one place and on in another; its stars flare once on arrival.
+ */
+function NavGlow({ scrollRef, screen, count }: { scrollRef: React.RefObject<HTMLDivElement | null>; screen: string; count: number }) {
+  const [y, setY] = useState<number | null>(null);
+  const first = useRef(true);
+  useLayoutEffect(() => {
+    const box = scrollRef.current;
+    if (!box) return;
+    const place = () => {
+      const item = box.querySelector<HTMLElement>('.navitem--active');
+      if (!item) return setY(null);
+      setY(item.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop);
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [scrollRef, screen, count]);
+  useLayoutEffect(() => {
+    if (y !== null) requestAnimationFrame(() => (first.current = false));
+  }, [y]);
+  return (
+    <span
+      className={cx('navglow', y === null && 'navglow--off')}
+      aria-hidden="true"
+      data-still={first.current ? '' : undefined}
+      style={{ '--glow-y': `${y ?? 0}px` } as CSSProperties}
+    >
+      <span key={screen} className="navglow__stars" />
+    </span>
+  );
+}
+
 export function SideNav() {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // live plates: chrome skin with Settings → «Плашки меню» → «Живые»
+  const live = useApp((s) => (s.settings?.app.skin ?? 'chrome') !== 'classic' && (s.settings?.app.plates ?? 'live') === 'live');
   const screen = useNav((s) => s.screen);
   const go = useNav((s) => s.go);
   const unread = useApp((s) => s.unread);
@@ -59,39 +98,53 @@ export function SideNav() {
   const known = new Set(GROUPS.flatMap((g) => g.ids));
   const groups = [...GROUPS, { title: 'Ещё', ids: shown.filter((m) => !known.has(m.id)).map((m) => m.id) }];
 
+  const sections = (
+    <>
+      {groups.map((g) => {
+        const items = g.ids.map((id) => shown.find((m) => m.id === id)).filter((m): m is NonNullable<typeof m> => !!m);
+        if (items.length === 0) return null;
+        return (
+          <div key={g.title} className="navgroup">
+            <div className="navgroup__title mono">{g.title}</div>
+            <ul className="sidenav__list">
+              {items.map((m) => {
+                const i = indexOf(m.id);
+                return (
+                  <li key={m.id}>
+                    <button
+                      type="button"
+                      className={cx('navitem', screen === m.id && 'navitem--active')}
+                      data-accent={m.sigil}
+                      onClick={() => go(m.id)}
+                      title={i < 9 ? `Ctrl+${i + 1}` : undefined}
+                      aria-current={screen === m.id ? 'page' : undefined}
+                    >
+                      {live && <LiveNavPlate active={screen === m.id} />}
+                      <Sigil name={m.sigil} className="navitem__sigil" />
+                      <span className="navitem__label">{m.title}</span>
+                      {badge(m.id) && <span className="navitem__badge">{badge(m.id)}</span>}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
+    </>
+  );
+
   return (
     <nav className="sidenav">
-      <div className="sidenav__scroll">
-        {groups.map((g) => {
-          const items = g.ids.map((id) => shown.find((m) => m.id === id)).filter((m): m is NonNullable<typeof m> => !!m);
-          if (items.length === 0) return null;
-          return (
-            <div key={g.title} className="navgroup">
-              <div className="navgroup__title mono">{g.title}</div>
-              <ul className="sidenav__list">
-                {items.map((m) => {
-                  const i = indexOf(m.id);
-                  return (
-                    <li key={m.id}>
-                      <button
-                        type="button"
-                        className={cx('navitem', screen === m.id && 'navitem--active')}
-                        data-accent={m.sigil}
-                        onClick={() => go(m.id)}
-                        title={i < 9 ? `Ctrl+${i + 1}` : undefined}
-                        aria-current={screen === m.id ? 'page' : undefined}
-                      >
-                        <Sigil name={m.sigil} className="navitem__sigil" />
-                        <span className="navitem__label">{m.title}</span>
-                        {badge(m.id) && <span className="navitem__badge">{badge(m.id)}</span>}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          );
-        })}
+      <div className="sidenav__scroll" ref={scrollRef}>
+        {live ? (
+          <LivePlateLayer>{sections}</LivePlateLayer>
+        ) : (
+          <>
+            <NavGlow scrollRef={scrollRef} screen={screen} count={shown.length} />
+            {sections}
+          </>
+        )}
       </div>
       <SysLog />
     </nav>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Badge, Button, Chip, Empty, Input, ScreenHeader, Select, Tabs } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
@@ -6,6 +6,7 @@ import { shellContract } from '@shared/contracts/core';
 import { errorText } from '@renderer/lib/errors';
 import { formatDateTime } from '@renderer/lib/format';
 import { useQuery } from '@renderer/lib/use-query';
+import { useSwapIn } from '@renderer/lib/swap';
 import { defineUi } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
 import { openBrowser } from '@renderer/components/BrowserPanel';
@@ -522,6 +523,9 @@ function FrontOfficeScreen({ params }: ScreenProps) {
   const [tab, setTab] = useState<'audit' | 'desk' | 'niches' | 'guide'>(params.tab === 'desk' ? 'desk' : params.tab === 'niches' ? 'niches' : params.tab === 'guide' ? 'guide' : 'audit');
   const b = q.data;
   const toCall = (b?.prospects ?? []).filter((p) => !p.flag && ['new', 'call', 'callback', 'interested', 'demo'].includes(p.status)).length;
+  // the tab's content comes in from the side its tab lies on (lib/swap.ts)
+  const swapRef = useRef<HTMLDivElement>(null);
+  useSwapIn(swapRef, tab, ['audit', 'desk', 'niches', 'guide']);
   return (
     <div className="screen fo">
       <ScreenHeader
@@ -545,7 +549,7 @@ function FrontOfficeScreen({ params }: ScreenProps) {
           onChange={setTab}
         />
       </div>
-      <div className="screen__body">
+      <div className="screen__body" ref={swapRef}>
         <AgentsStrip coach={b?.coach} />
         {tab === 'desk' ? (
           <>

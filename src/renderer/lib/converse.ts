@@ -8,13 +8,15 @@ import { showMarks } from './presence';
 import { IS_OVERLAY, post } from './channel';
 import type { StageReport } from '../store/stage';
 import { openBrowser } from '../components/BrowserPanel';
-import { askSession, sessionRunning, Superseded } from './session-voice';
+import { askSession, readScreen, sessionRunning, Superseded } from './session-voice';
+import { trustPending } from './session-screen';
 import { listenOnce, playAck, speak, stopSpeaking, type Listening } from './voice';
 import { useDock } from '../store/dock';
 import { useApp } from '../store/app';
 import { cameraFrame } from './camera';
 import { useLlivel, type Persona } from '../store/llivel';
 import { useNav } from '../store/nav';
+import { useSessions } from '../store/sessions';
 import { useStage } from '../store/stage';
 import { notify } from '../store/ui';
 
@@ -74,6 +76,61 @@ export const spokenPart = (text: string): string => {
 let turn = 0;
 
 /** `shown` is what the task card and the report title say when the request itself carries service text (a file path). */
+/*
+ * One conversation, and it is always Claude (26.11, Lelouch: «чтобы была именно ТЫ там (клод версия) и именно ГЛАЗ»):
+ * what is said or typed to Лливель or the Eye goes to their Claude Code session in the bridge. When the session is not
+ * running it is started (a new conversation: the memory files make it the same Лливель / Eye) and the words follow;
+ * no other model answers in their name. The session window (♠ 𓂀) shows the same conversation as a terminal.
+ */
+/*
+ * In the home folder Claude Code asks «trust this folder?» for every new session (its «Yes» lasts one session). That
+ * answer is Lelouch's, never typed for him: the session window opens, and the words go in by themselves once he has
+ * answered. False when he has not answered in three minutes.
+ */
+async function trustAnswered(who: Persona, name: string): Promise<boolean> {
+  if (!trustPending(await readScreen(who).catch(() => ''))) return true;
+  useSessions.getState().show(who);
+  useLlivel.getState().setHud(`${name}: ответь в окне сессий «Yes, I trust this folder» — и я сразу передам твои слова`);
+  const wait = Date.now() + 3 * 60_000;
+  while (Date.now() < wait && trustPending(await readScreen(who).catch(() => ''))) await new Promise((r) => setTimeout(r, 1500));
+  if (trustPending(await readScreen(who).catch(() => ''))) {
+    await say(`${name} ждёт ответа «доверять этой папке?» в окне сессий. Ответь там и повтори.`);
+    return false;
+  }
+  await new Promise((r) => setTimeout(r, 2000));
+  return true;
+}
+
+async function answerAsClaude(text: string, shown = text): Promise<void> {
+  const store = useLlivel.getState();
+  const who = store.who;
+  const name = who === 'eye' ? 'Глаз' : 'Лливель';
+  if ((await sessionRunning(who).catch(() => false)) && !(await trustAnswered(who, name))) return;
+  if (await answerFromSession(text, shown)) return;
+  store.setMode('thinking');
+  store.setHud(`${name}: запускаю сессию Claude…`);
+  try {
+    const info = await agents.bridgeInfo();
+    if (!info.installed || !info.running) {
+      await say(`Мост сессий не отвечает, поэтому ${name} (Claude) сейчас не может ответить. Открой окно сессий ♠ 𓂀: там видно, что с ним.`);
+      useSessions.getState().show(who);
+      return;
+    }
+    await agents.bridgeStart({ id: who, mode: 'new' });
+    const until = Date.now() + 45_000;
+    while (Date.now() < until && !(await sessionRunning(who).catch(() => false))) await new Promise((r) => setTimeout(r, 1200));
+    // Claude Code needs a moment after start before it takes words
+    await new Promise((r) => setTimeout(r, 2500));
+    if (!(await trustAnswered(who, name))) return;
+  } catch (error) {
+    await say(`Не получилось запустить сессию: ${errorText(error)}`);
+    return;
+  }
+  if (await answerFromSession(text, shown)) return;
+  await say(`${name} (Claude) не запустил${who === 'eye' ? 'ся' : 'ась'}. Открыла окно сессий: посмотри, что там.`);
+  useSessions.getState().show(who);
+}
+
 async function answerFromSession(text: string, shown = text): Promise<boolean> {
   const store = useLlivel.getState();
   const mine = ++turn;
@@ -284,9 +341,7 @@ export async function converse(raw: string): Promise<void> {
       case 'yes':
       case 'no':
         // «да» / «нет» with nothing offered: an ordinary question
-        if (await answerFromSession(text)) return;
-        store.setMode('thinking');
-        await say((await system.ask({ conversation: useDock.getState().conversation, text, context: { screen: useNav.getState().screen } })).content);
+        await answerAsClaude(text);
         return;
       case 'hush':
         stopSpeaking();
@@ -346,10 +401,7 @@ export async function converse(raw: string): Promise<void> {
         const list = await agents.overview();
         const who = list.find((a) => a.slug === intent.agent);
         if (!who) {
-          if (await answerFromSession(intent.text)) return;
-          store.setMode('thinking');
-          const answer = await system.ask({ conversation: useDock.getState().conversation, text: intent.text, context: { screen: useNav.getState().screen } });
-          store.setHud(answer.content);
+          await answerAsClaude(intent.text);
           return;
         }
         await agents.taskCreate({ agentId: who.id, title: intent.title, brief: `Голосовая/чатовая просьба Lelouch: ${intent.text}` });
@@ -357,15 +409,7 @@ export async function converse(raw: string): Promise<void> {
         return;
       }
       case 'ask': {
-        if (await answerFromSession(intent.text)) return;
-        store.setMode('thinking');
-        const answer = await system.ask({ conversation: useDock.getState().conversation, text: intent.text, context: { screen: useNav.getState().screen } });
-        if (answer.content.trim() === '> отменено') {
-          store.setHud('Остановила.');
-          return;
-        }
-        store.setHud(answer.content);
-        if (store.speakBack) await speak(answer.content);
+        await answerAsClaude(intent.text);
         return;
       }
     }

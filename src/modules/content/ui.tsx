@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { addMonths, monthGrid, startOfMonth } from '@shared/dates';
 import { CONTENT_PLATFORMS, CONTENT_STATUSES, type ContentPlatform, type ContentStatus } from '@shared/domain';
-import { Badge, Button, Chip, ConfirmButton, Drawer, Empty, Field, Input, NumberInput, ScreenHeader, Select, Tabs, Textarea } from '@renderer/components/ui';
+import { Badge, Button, Chip, ConfirmButton, DateInput, Drawer, Empty, Field, Input, NumberInput, ScreenHeader, Select, Tabs, Textarea, TimeInput } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
@@ -10,6 +10,7 @@ import { formatDateTime, formatDay, formatMonth, todayKey } from '@renderer/lib/
 import { useForm } from '@renderer/lib/form';
 import { useQuery } from '@renderer/lib/use-query';
 import { useRowCursor } from '@renderer/lib/use-row-cursor';
+import { useSwapIn } from '@renderer/lib/swap';
 import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
@@ -89,10 +90,10 @@ function PostDrawer({ open, onClose }: { open: { id: number } | { date: string |
       </div>
       <div className="grid-3">
         <Field label={ru.content.fields.plannedOn} error={form.errors['plannedOn']}>
-          <Input type="date" value={v.plannedOn ?? ''} onChange={(e) => form.set('plannedOn', e.target.value || null)} />
+          <DateInput value={v.plannedOn} onChange={(d) => form.set('plannedOn', d || null)} />
         </Field>
         <Field label={ru.content.fields.plannedTime} error={form.errors['plannedTime']}>
-          <Input type="time" value={v.plannedTime ?? ''} onChange={(e) => form.set('plannedTime', e.target.value || null)} />
+          <TimeInput value={v.plannedTime} onChange={(t) => form.set('plannedTime', t || null)} />
         </Field>
         <Field label={ru.content.fields.signalNumber} error={form.errors['signalNumber']}>
           <div className="row">
@@ -183,8 +184,11 @@ function ContentScreen({ params }: ScreenProps) {
   const unscheduled = posts.filter((p) => !p.plannedOn);
   const nav = useRowCursor(mode === 'list' ? posts.length : 0, { onOpen: (i) => posts[i] && setOpen({ id: posts[i]!.id }) });
 
+  // the tab's content comes in from the side its tab lies on (lib/swap.ts)
+  const swapRef = useRef<HTMLDivElement>(null);
+  useSwapIn(swapRef, mode, ['calendar', 'list']);
   return (
-    <div className="screen">
+    <div className="screen" ref={swapRef}>
       <ScreenHeader
         title={ru.content.title}
         meta={mode === 'calendar' ? formatMonth(month) : undefined}
@@ -224,7 +228,7 @@ function ContentScreen({ params }: ScreenProps) {
           ))}
         </div>
       </div>
-      <div className={cx('screen__body', mode === 'list' && 'screen__body--flush')} tabIndex={mode === 'list' ? 0 : undefined} onKeyDown={mode === 'list' ? nav.onKeyDown : undefined}>
+      <div key={mode} className={cx('screen__body', mode === 'list' && 'screen__body--flush')} tabIndex={mode === 'list' ? 0 : undefined} onKeyDown={mode === 'list' ? nav.onKeyDown : undefined}>
         {mode === 'calendar' ? (
           <div className="stack">
             <div className="calendar">

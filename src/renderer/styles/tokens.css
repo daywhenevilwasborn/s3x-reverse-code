@@ -12,7 +12,7 @@
   --panel-2: #0c0d10;
   --text: #e8ecf1;
   --muted: #99a2ad;
-  --dim: #5c6572;
+  --dim: #76808c; /* ~5:1 on the dark (26.11: #5c6572, 3.4:1, read badly) */
   /* hairlines are the hair colour at two strengths: rgba(153,162,173,.2) / .45 by default */
   --hair-color: #99a2ad;
   --hair: color-mix(in srgb, var(--hair-color) 20%, transparent);

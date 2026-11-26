@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useOrb } from '@renderer/components/LlivelOrb';
-import { Button, Empty, Input } from '@renderer/components/ui';
+import { MicButton, StartButton, StopButton } from '@renderer/components/scene-buttons';
+import { Button, Empty, Input, Select } from '@renderer/components/ui';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
+import { useLiveControl } from '@renderer/lib/use-live-control';
 import { converse, stopAll, toggleVoice } from '@renderer/lib/converse';
 import { speak, stopSpeaking } from '@renderer/lib/voice';
 import { useQuery } from '@renderer/lib/use-query';
@@ -40,6 +42,9 @@ export function LlivelScreen() {
   const lines = useLlivel((s) => s.lines);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  // the switch: the knob rides from Лливель (left) to the Eye (right), drawn live with the live controls on
+  const personaRef = useRef<HTMLDivElement>(null);
+  useLiveControl(personaRef, 'persona', { on: who === 'eye', rest: 1 });
   const log = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -89,7 +94,7 @@ export function LlivelScreen() {
               {trim(l.text, 600)}
             </div>
           ))}
-          {busy && <div className="say say--her mono dim">думаю…</div>}
+          {busy && <div className="say say--her say--think mono dim">думаю…</div>}
         </div>
       </aside>
 
@@ -98,9 +103,13 @@ export function LlivelScreen() {
         <span className="bracket bracket--tr" />
         <span className="bracket bracket--bl" />
         <span className="bracket bracket--br" />
-        <div className="persona" role="tablist" aria-label="Кто отвечает">
+        <div ref={personaRef} className="persona" role="tablist" aria-label="Кто отвечает" data-who={who}>
+          {/* the chrome skin draws the switch from Lelouch's sheet: a rail, Лливель's violet glass, a knob that slides */}
+          <span className="persona__rail" aria-hidden />
+          <span className="persona__fill" aria-hidden />
+          <span className="persona__knob" aria-hidden />
           {(['llivel', 'eye'] as const).map((p) => (
-            <button key={p} type="button" role="tab" aria-selected={who === p} className={cx('persona__btn mono', who === p && 'persona__btn--on')} onClick={() => useLlivel.getState().setWho(p)}>
+            <button key={p} type="button" role="tab" aria-selected={who === p} aria-label={NAME[p]} title={NAME[p]} className={cx('persona__btn mono', who === p && 'persona__btn--on')} onClick={() => useLlivel.getState().setWho(p)}>
               <span className="persona__sigil">{SIGIL[p]}</span> {NAME[p]}
             </button>
           ))}
@@ -118,10 +127,8 @@ export function LlivelScreen() {
           <span className={cx(live ? 'persona__live' : 'persona__off')}>
             сессия {live ? 'живая' : 'не запущена'}
             {!live && bridge.data?.running !== undefined && (
-              <button
-                type="button"
-                className="persona__start mono"
-                disabled={starting}
+              <StartButton
+                starting={starting}
                 title="новый разговор в мосте (память общая, это та же Лливель / тот же Глаз); старый разговор из терминала не трогается"
                 onClick={() => {
                   setStarting(true);
@@ -136,9 +143,7 @@ export function LlivelScreen() {
                     })
                     .finally(() => setStarting(false));
                 }}
-              >
-                {starting ? '…' : 'запустить'}
-              </button>
+              />
             )}
           </span>
         </div>
@@ -157,14 +162,10 @@ export function LlivelScreen() {
         )}
         <div className={cx('llivel__label mono', `llivel__label--${mode}`)}>{label}</div>
         <div className="llivel__controls">
-          <button type="button" className={cx('mic', mode === 'listening' && 'mic--on')} onClick={() => void toggleVoice()} title="Голосом: нажми, говори, пауза отправит" aria-pressed={mode === 'listening'}>
-            <span className="mic__dot" />
-          </button>
-          {(
-            <button type="button" className={cx('stopbtn', mode === 'idle' && !busy && 'stopbtn--idle')} onClick={() => void stopAll().then(() => setBusy(false))} title="Стоп: замолчать и отменить запрос (Esc)">
-              ■ стоп
-            </button>
-          )}
+          <MicButton on={mode === 'listening'} onClick={() => void toggleVoice()} title="Голосом: нажми, говори, пауза отправит" label="Говорить голосом" />
+          <StopButton active={mode !== 'idle' || busy} onClick={() => void stopAll().then(() => setBusy(false))}>
+            ■ стоп
+          </StopButton>
           <Input
             value={text}
             placeholder={who === 'eye' ? 'написать Глазу…' : 'написать Лливель…'}
@@ -177,30 +178,27 @@ export function LlivelScreen() {
           <Button variant="primary" small disabled={!text.trim() || busy} onClick={() => void ask(text)}>
             →
           </Button>
-          <select
+          <Select
             className="llivel__speaker mono"
             value={info.data?.speaker ?? (who === 'eye' ? 'dmitry' : 'svetlana')}
             title={info.data ? `${info.data.tts.voice} · ${info.data.tts.engine}` : ''}
-            onChange={(e) => {
-              void agents.voiceSet({ speaker: e.target.value as 'svetlana' | 'xenia' | 'kseniya' | 'baya' | 'dmitry' | 'aidar' | 'eugene', who }).then(() => {
+            aria-label="голос"
+            options={(info.data?.speakers ?? ['xenia']).map((sp) => ({ value: sp, label: sp }))}
+            onChange={(sp) => {
+              void agents.voiceSet({ speaker: sp as 'svetlana' | 'xenia' | 'kseniya' | 'baya' | 'dmitry' | 'aidar' | 'eugene', who }).then(() => {
                 info.reload();
                 void speak(who === 'eye' ? 'Так звучит Глаз.' : 'Так я теперь звучу.');
               });
             }}
-          >
-            {(info.data?.speakers ?? ['xenia']).map((sp) => (
-              <option key={sp} value={sp}>
-                {sp}
-              </option>
-            ))}
-          </select>
-          <select className="llivel__speaker mono" value={String(rate)} title="скорость речи (тембр не меняется)" onChange={(e) => useLlivel.getState().setRate(Number(e.target.value))}>
-            {[1, 1.15, 1.3, 1.5, 1.75].map((r) => (
-              <option key={r} value={String(r)}>
-                ×{r}
-              </option>
-            ))}
-          </select>
+          />
+          <Select
+            className="llivel__speaker mono"
+            value={String(rate)}
+            title="скорость речи (тембр не меняется)"
+            aria-label="скорость речи"
+            options={[1, 1.15, 1.3, 1.5, 1.75].map((r) => ({ value: String(r), label: `×${r}` }))}
+            onChange={(r) => useLlivel.getState().setRate(Number(r))}
+          />
           <label className="llivel__speak mono" title={info.data ? `${info.data.tts.voice}. ${info.data.stt.note}` : ''}>
             <input type="checkbox" checked={speakBack} onChange={(e) => useLlivel.getState().setSpeakBack(e.target.checked)} /> голос
           </label>

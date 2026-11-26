@@ -174,25 +174,37 @@ export function PresenceLayer() {
     return () => clearTimeout(t);
   }, [mode, task, offer, stageOpen, phase]);
 
-  // follow the window and the anchor (the tab can open, close or resize at any time)
+  // follow the window and the anchor (the tab can open, close or resize at any time). Looked at ten times a second and
+  // at once on a scroll or a resize: every frame, the measuring made the browser lay the page out again whenever
+  // anything on it moved (about 5% of the time on an idle «Офис агентов», 26.11)
   useEffect(() => {
     let raf = 0;
     let last = '';
     const check = () => {
+      raf = 0;
       const a = anchorRect();
       const key = a ? `${a.x},${a.y},${a.w}` : '-';
       if (key !== last) {
         last = key;
         setAnchor(a);
       }
-      raf = requestAnimationFrame(check);
     };
-    const onResize = () => setView({ w: window.innerWidth, h: window.innerHeight });
+    const soon = () => {
+      if (!raf) raf = requestAnimationFrame(check);
+    };
+    const onResize = () => {
+      setView({ w: window.innerWidth, h: window.innerHeight });
+      soon();
+    };
     window.addEventListener('resize', onResize);
-    raf = requestAnimationFrame(check);
+    window.addEventListener('scroll', soon, { capture: true, passive: true });
+    const timer = window.setInterval(soon, 100);
+    soon();
     return () => {
       cancelAnimationFrame(raf);
+      window.clearInterval(timer);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', soon, { capture: true });
     };
   }, []);
 

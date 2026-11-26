@@ -35,6 +35,13 @@ export function Frame() {
       <i className="frame__br frame__br--bl" />
       <i className="frame__br frame__br--br" />
       <i className="frame__ruler" />
+      {/* the chrome edge of the thin skin: a ring and its glow, each holding a layer that turns (chrome.css) */}
+      <i className="frame__edge">
+        <i className="frame__spin" />
+      </i>
+      <i className="frame__glow">
+        <i className="frame__spin" />
+      </i>
     </div>
   );
 }

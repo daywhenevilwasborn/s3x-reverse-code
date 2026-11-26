@@ -1,13 +1,13 @@
-import { useEffect, useState, type ComponentType } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from 'react';
 import { shellContract, teamContract, type TeamStateDto } from '@shared/contracts/core';
 import { LEAD_CHANNELS } from '@shared/domain';
 import { DeskError } from '@shared/ipc';
 import { SECRET_KEYS, type SecretKey } from '@shared/secrets';
 import { ASSISTANT_PROVIDERS, FIX_PROBLEMS, type Settings, type SettingsSection } from '@shared/settings';
 
-const FIX_LABELS: Record<(typeof FIX_PROBLEMS)[number], string> = { no_booking: 'нет записи / заказа', cert: 'сломан сертификат', no_https: 'нет HTTPS', raw_code: 'код виден как текст', placeholder: 'текст-заглушка шаблона', broken_media: 'не грузятся картинки', broken_links: 'ссылки на «Page not found»', no_mobile: 'не под телефон', slow: 'медленно грузится', dated: 'старый год © (только в довесок)', no_tel: 'на номер нельзя нажать (только в довесок)' };
+const FIX_LABELS: Record<(typeof FIX_PROBLEMS)[number], string> = { no_booking: 'нет записи / заказа', cert: 'сломан сертификат', no_https: 'нет HTTPS', raw_code: 'код виден как текст', placeholder: 'текст-заглушка шаблона', broken_media: 'не грузятся картинки', broken_links: 'ссылки на «Page not found»', no_mobile: 'не под телефон', slow: 'медленно грузится', dated: 'старый год © (только в довесок)', no_tel: 'на номер нельзя нажать (только в довесок)', outdated_cms: 'устаревший движок / библиотеки (защита сайта)' };
 import { THEME_COLOR_TOKENS, THEME_SIZE_TOKENS, type ThemeOverrides } from '@shared/theme';
-import { Badge, Button, ConfirmButton, Empty, Field, Input, NumberInput, Panel, ScreenHeader, Select, Textarea, Toggle } from '@renderer/components/ui';
+import { Badge, Button, ColorInput, ConfirmButton, Empty, Field, Input, NumberInput, Panel, ScreenHeader, Select, Textarea, Toggle } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
@@ -23,6 +23,7 @@ import { notesContract } from '@modules/notes/contract';
 import { systemContract } from '@modules/system/contract';
 import { settingsContract } from './contract';
 import { ZonePicker } from './ZonePicker';
+import { useSwapIn } from '@renderer/lib/swap';
 
 const settingsApi = api(settingsContract);
 const systemApi = api(systemContract);
@@ -278,6 +279,12 @@ function AppSection() {
           <Select value={v.skin} options={[{ value: 'chrome', label: ru.settings.app.skinChrome }, { value: 'chrome-thin', label: ru.settings.app.skinChromeThin }, { value: 'classic', label: ru.settings.app.skinClassic }]} onChange={(x) => s.set('skin', x as 'chrome' | 'chrome-thin' | 'classic')} />
         </Field>
         <span className="dim mono">&gt; {ru.settings.app.skinNote}</span>
+        <Field label={ru.settings.app.plates}>
+          <Select value={v.plates} options={[{ value: 'live', label: ru.settings.app.platesLive }, { value: 'image', label: ru.settings.app.platesImage }]} onChange={(x) => s.set('plates', x as 'live' | 'image')} />
+        </Field>
+        <Field label={ru.settings.app.controls}>
+          <Select value={v.controls} options={[{ value: 'live', label: ru.settings.app.controlsLive }, { value: 'image', label: ru.settings.app.controlsImage }]} onChange={(x) => s.set('controls', x as 'live' | 'image')} />
+        </Field>
         <Toggle checked={v.closeToTray} onChange={(x) => s.set('closeToTray', x)} label={ru.settings.app.closeToTray} />
         <Toggle checked={v.startHidden} onChange={(x) => s.set('startHidden', x)} label={ru.settings.app.startHidden} />
         <Toggle checked={v.autostart} onChange={(x) => s.set('autostart', x)} label={ru.settings.app.autostart} />
@@ -664,7 +671,7 @@ function ThemeSection() {
         <div className="token-grid">
           {THEME_COLOR_TOKENS.map((t) => (
             <label key={t} className="token">
-              <input type="color" value={/^#[0-9a-f]{6}$/i.test(values[t] ?? '') ? values[t] : '#000000'} onChange={(e) => update(t, e.target.value)} />
+              <ColorInput value={/^#[0-9a-f]{6}$/i.test(values[t] ?? '') ? values[t]! : '#000000'} onChange={(c) => update(t, c)} />
               <span className="stack stack--tight" style={{ gap: 0 }}>
                 <span className="token__name">{ru.settings.theme.tokens[t] ?? t}</span>
                 <span className="token__var">{t}</span>
@@ -1064,20 +1071,31 @@ function SettingsScreen({ params }: ScreenProps) {
   }, [params.nonce, params.tab]);
   const visible = SECTIONS.filter((s) => (s === 'persona' || s === 'assistant' ? modules.includes('system') : true));
   const Body = RENDER[section];
+  // switching a section is animated like the main menu's (26.11, «в настройках нет анимации»): the section comes in
+  // from the side it lies on (lib/swap.ts) and the lit plate glides from the old item to the new one
+  const mainRef = useRef<HTMLDivElement>(null);
+  useSwapIn(mainRef, section, visible);
+  const navRef = useRef<HTMLElement>(null);
+  const [glide, setGlide] = useState<{ top: number; height: number; moved: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const btn = navRef.current?.querySelector<HTMLElement>('.settings__item--active');
+    if (btn) setGlide((g) => ({ top: btn.offsetTop, height: btn.offsetHeight, moved: g !== null }));
+  }, [section, visible.length]);
   return (
     <div className="screen">
       <ScreenHeader title={ru.settings.title} />
       <div className="screen__body screen__body--flush">
         <div className="settings">
-          <nav className="settings__nav">
+          <nav ref={navRef} className={cx('settings__nav', glide && 'settings__nav--glide')}>
+            {glide && <span className={cx('settings__glide', glide.moved && 'settings__glide--moving')} style={{ top: glide.top, height: glide.height }} aria-hidden />}
             {visible.map((s) => (
               <button key={s} type="button" className={cx('settings__item', s === section && 'settings__item--active')} onClick={() => setSection(s)}>
                 {ru.settings.sections[s]}
               </button>
             ))}
           </nav>
-          <div className="settings__main">
-            <div className="settings__section">
+          <div className="settings__main" ref={mainRef}>
+            <div key={section} className="settings__section">
               <h2 style={{ fontSize: 'var(--font-size-lg)' }}>{ru.settings.sections[section]}</h2>
               <Body />
             </div>

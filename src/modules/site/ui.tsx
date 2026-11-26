@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
 import { settingsContract } from '@modules/settings/contract';
 import { Badge, Button, Empty, Field, Input, NumberInput, Panel, ScreenHeader, Select, Tabs } from '@renderer/components/ui';
@@ -6,6 +6,7 @@ import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
 import { useQuery } from '@renderer/lib/use-query';
+import { useSwapIn } from '@renderer/lib/swap';
 import { defineUi } from '@renderer/module-types';
 import { useApp } from '@renderer/store/app';
 import { notify } from '@renderer/store/ui';
@@ -331,8 +332,11 @@ function SiteScreen() {
     }
   };
 
+  // the tab's content comes in from the side its tab lies on (lib/swap.ts)
+  const swapRef = useRef<HTMLDivElement>(null);
+  useSwapIn(swapRef, tab, ['site', 'cards', 'tickets', 'coupons']);
   return (
-    <div className="screen">
+    <div className="screen" ref={swapRef}>
       <ScreenHeader title={z.title} actions={<Button small variant="ghost" onClick={() => { status.reload(); users.reload(); }}>{z.refresh}</Button>} />
       <div className="screen__toolbar">
         <Tabs
@@ -346,7 +350,7 @@ function SiteScreen() {
           onChange={setTab}
         />
       </div>
-      <div className="screen__body">
+      <div key={tab} className="screen__body">
         {tab === 'cards' && <CardsTab siteUrl={s?.url ?? ''} up={!!s?.up} hasSecret={!!s?.hasSecret} />}
         {tab === 'tickets' && <TicketsTab up={!!s?.up} hasSecret={!!s?.hasSecret} />}
         {tab === 'coupons' && <CouponsTab up={!!s?.up} hasSecret={!!s?.hasSecret} />}
@@ -384,7 +388,7 @@ function SiteScreen() {
               title={z.users}
               actions={
                 <span className="row">
-                  <span className="dim mono">{z.hours}</span>
+                  <span className="dim mono" style={{ whiteSpace: 'nowrap' }}>{z.hours}</span>
                   <NumberInput value={hours} onChange={setHours} />
                 </span>
               }

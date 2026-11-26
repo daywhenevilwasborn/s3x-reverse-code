@@ -196,10 +196,20 @@ export class LinkGuard {
       }
 
       const live: LinkStatus['clients'] = [];
+      // a client seen connected but gone before it could be read (the lookup takes a second or two): its owner is as
+      // unknown as a short connection's, and it is treated like one below
+      const vanished: number[] = [];
       for (const c of view.clients) {
         let info = this.known.get(c.pid);
         if (!info) {
-          const proc = (await this.d.lookup(c.pid)) ?? { pid: c.pid, name: `pid ${c.pid}`, path: '', parents: [] };
+          const proc = await this.d.lookup(c.pid);
+          if (!proc) {
+            if (!this.seenPorts.has(c.port)) {
+              this.seenPorts.add(c.port);
+              vanished.push(c.port);
+            }
+            continue;
+          }
           info = { ...proc, trusted: isTrusted(proc, this.d.trustedPaths()) };
           this.known.set(c.pid, info);
         }
@@ -224,7 +234,7 @@ export class LinkGuard {
       this.live = live;
 
       // a connection that came and went between two looks: the owner cannot be read any more
-      const unseen = view.closed.filter((p) => !this.seenPorts.has(p));
+      const unseen = view.closed.filter((p) => !this.seenPorts.has(p)).concat(vanished);
       for (const p of unseen) this.seenPorts.add(p);
       if (unseen.length) {
         // Claude Code's quick scripts look exactly like this; while it works here a short one only goes to the journal

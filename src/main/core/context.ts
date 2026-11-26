@@ -56,6 +56,9 @@ export interface Platform {
   setCamera?(enabled: boolean): void;
   windowControl(action: 'minimize' | 'toggleMaximize' | 'close'): void;
   isMaximized(): boolean;
+  windowBounds(): import('@shared/contracts/core').WindowBounds | null;
+  setWindowBounds(bounds: import('@shared/contracts/core').WindowBounds): void;
+  setMousePassThrough(through: boolean): void;
   relaunch(): void;
   /** Opens a page in a hidden browser window and measures it (absent in tests). */
   renderPage?(url: string): Promise<RenderedPage>;

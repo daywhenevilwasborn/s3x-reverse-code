@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Badge, Button, Chip, Empty, Input, ScreenHeader, Toggle } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
 import { useQuery } from '@renderer/lib/use-query';
+import { useSwapIn } from '@renderer/lib/swap';
 import { defineUi } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
 import { qualityContract, type Finding, type QualityReport, type Rule, type RuleArea, type Severity } from './contract';
@@ -171,12 +172,15 @@ function QualityScreen() {
 
   const past = (history.data ?? []).filter((r) => r.id !== current?.id);
   const shown = current ?? history.data?.[0] ?? null;
+  // report ⇄ rules: the other one comes in from its chip's side (lib/swap.ts)
+  const swapRef = useRef<HTMLDivElement>(null);
+  useSwapIn(swapRef, tab, ['report', 'rules']);
 
   return (
     <>
       <ScreenHeader title={z.title} meta={z.intro} />
       <div className="screen__body" style={{ padding: 'var(--space-6)' }}>
-        <div className="stack" style={{ gap: 16 }}>
+        <div className="stack" style={{ gap: 16 }} ref={swapRef}>
           <div className="row" style={{ gap: 10, maxWidth: 900 }}>
             <Input mono style={{ flex: 1 }} value={target} placeholder={z.placeholder} onChange={(e) => setTarget(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && run()} />
             <Button variant="primary" busy={busy} disabled={target.trim().length < 3} onClick={run}>

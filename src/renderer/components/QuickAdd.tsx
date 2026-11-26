@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { leadsContract } from '@modules/leads/contract';
 import { detectChannel } from '@modules/leads/csv';
 import { notesContract } from '@modules/notes/contract';
@@ -12,6 +12,8 @@ import { formatDay, todayKey } from '../lib/format';
 import { useApp } from '../store/app';
 import { useUi, type QuickAddKind } from '../store/ui';
 import { Badge, Button, Field, Input, Modal, Tabs, Textarea } from './ui';
+import { swapIn } from '../lib/swap';
+import { transitionDirection } from '../lib/transition';
 
 const tasks = api(tasksContract);
 const leads = api(leadsContract);
@@ -30,6 +32,14 @@ export function QuickAdd() {
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
   const firstRef = useRef<HTMLInputElement>(null);
+  // the fields of the chosen kind come in from the side of its tab (lib/swap.ts)
+  const fieldsRef = useRef<HTMLDivElement>(null);
+  const shownKind = useRef(kind);
+  useLayoutEffect(() => {
+    const prev = shownKind.current;
+    shownKind.current = kind;
+    if (prev && kind && prev !== kind && fieldsRef.current) swapIn([fieldsRef.current], transitionDirection(['task', 'lead', 'note'], prev, kind));
+  }, [kind]);
 
   useEffect(() => {
     if (!kind) return;
@@ -82,6 +92,7 @@ export function QuickAdd() {
       }
     >
       <Tabs tabs={kinds.map((k) => ({ id: k, label: ru.quickAdd.kinds[k] ?? k }))} value={kind} onChange={(k) => setKind(k)} />
+      <div key={kind} ref={fieldsRef} className="stack">
       {kind === 'task' && (
         <>
           <Input ref={firstRef} mono value={text} placeholder={ru.quickAdd.taskPlaceholder} onChange={(e) => setText(e.target.value)} onKeyDown={onEnter} />
@@ -118,6 +129,7 @@ export function QuickAdd() {
           </Field>
         </>
       )}
+      </div>
     </Modal>
   );
 }

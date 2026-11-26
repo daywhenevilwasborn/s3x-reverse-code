@@ -2,17 +2,18 @@ import {
   forwardRef,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
-  type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react';
 import { ru } from '../i18n/ru';
 import { cx } from '../lib/cx';
 import { ModuleSigil } from '../lib/module-context';
+import { useLiveControl } from '../lib/use-live-control';
 import { Sigil } from './glyphs';
 
 /* ---------------------------------- buttons ---------------------------------- */
@@ -25,8 +26,17 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 export function Button({ variant = 'default', small, shortcut, busy, className, children, disabled, type = 'button', ...rest }: ButtonProps) {
+  const ref = useRef<HTMLButtonElement>(null);
+  // live chrome (Settings → «Кнопки, чипы, переключатели»): the primary button is the sheet's big thorned one and
+  // lights up under the cursor; the others are the thin one, a ghost button only faintly there until hovered
+  useLiveControl(ref, variant === 'primary' ? 'btn' : 'btn-thin', {
+    on: false,
+    rest: variant === 'ghost' ? 0.45 : 1,
+    disabled: disabled || busy,
+    hoverOn: variant === 'primary',
+  });
   return (
-    <button type={type} className={cx('btn', variant !== 'default' && `btn--${variant}`, small && 'btn--small', className)} disabled={disabled || busy} {...rest}>
+    <button ref={ref} type={type} className={cx('btn', variant !== 'default' && `btn--${variant}`, small && 'btn--small', className)} disabled={disabled || busy} {...rest}>
       {children}
       {shortcut && <span className="btn__key">{shortcut}</span>}
     </button>
@@ -128,33 +138,19 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
   return <textarea ref={ref} className={cx('textarea', mono && 'textarea--mono', className)} aria-invalid={invalid || undefined} spellCheck={false} {...rest} />;
 });
 
-export interface Option<T extends string> {
-  value: T;
-  label: string;
-}
-
-export function Select<T extends string>({
-  value,
-  options,
-  onChange,
-  className,
-  ...rest
-}: { value: T; options: readonly Option<T>[]; onChange: (value: T) => void } & Omit<SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'onChange'>) {
-  return (
-    <select className={cx('select', className)} value={value} onChange={(e) => onChange(e.target.value as T)} {...rest}>
-      {options.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.label}
-        </option>
-      ))}
-    </select>
-  );
-}
+// the dropdown is the app's own (pickers.tsx): the native one opened a list drawn by Windows
+export { ColorInput, DateInput, Select, TimeInput, type Option } from './pickers';
 
 export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (value: boolean) => void; label: ReactNode; disabled?: boolean }) {
+  const row = useRef<HTMLLabelElement>(null);
+  const box = useRef<HTMLSpanElement>(null);
+  // live: the knob slides and drags the light behind it; the whole row (label included) is under the cursor
+  useLiveControl(box, 'toggle', { on: checked, rest: 1, disabled }, row);
   return (
-    <label className="toggle">
-      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+    <label className="toggle" ref={row}>
+      <span className="toggle__box" ref={box}>
+        <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      </span>
       <span>{label}</span>
     </label>
   );
@@ -207,20 +203,73 @@ export function NumberInput({
 /* ------------------------------ chips, tabs, badges ----------------------------- */
 
 export function Chip({ active, onClick, children, count }: { active?: boolean; onClick?: () => void; children: ReactNode; count?: number }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  // live: like a menu section, the plate shows under the cursor and the active chip is lit glass
+  useLiveControl(ref, 'chip', { on: !!active, rest: 0 });
   return (
-    <button type="button" className={cx('chip', active && 'chip--active')} onClick={onClick}>
+    <button ref={ref} type="button" className={cx('chip', active && 'chip--active')} onClick={onClick}>
       {children}
       {count !== undefined && <span className="chip__count">{count}</span>}
     </button>
   );
 }
 
-export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: readonly { id: T; label: string; count?: number }[]; value: T; onChange: (id: T) => void }) {
+/**
+ * Tabs. In the chrome skin the open tab's light is one piece of lit glass (.tabs__glow) that flows along the tube to
+ * the tab you pick (Lelouch, 26.11: a switch is animated, as the menu's sections are); its place is measured here and
+ * the motion is css (chrome.css). Outside the chrome skin the light is not shown.
+ */
+export function Tabs<T extends string>({ tabs, value, onChange, className }: { tabs: readonly { id: T; label: string; count?: number }[]; value: T; onChange: (id: T) => void; className?: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const prev = useRef(-1);
+  const placeRef = useRef<(still: boolean) => void>(() => undefined);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const place = (placeRef.current = (still: boolean) => {
+      const items = [...el.querySelectorAll<HTMLElement>(':scope > .tab')];
+      const i = items.findIndex((t) => t.classList.contains('tab--active'));
+      if (i < 0) {
+        el.dataset['glow'] = 'off';
+        return;
+      }
+      const cs = getComputedStyle(el);
+      const v = (name: string) => parseFloat(cs.getPropertyValue(name)) || 0;
+      const t = items[i]!;
+      const left = t.offsetLeft + (i === 0 ? v('--tg-first') : v('--tg-seam-l')) - v('--tg-m');
+      const right = el.clientWidth - (t.offsetLeft + t.offsetWidth - (i === items.length - 1 ? v('--tg-last') : v('--tg-seam-r'))) - v('--tg-m');
+      el.dataset['dir'] = prev.current < 0 || i >= prev.current ? 'right' : 'left';
+      if (still) el.dataset['still'] = '';
+      else delete el.dataset['still'];
+      el.style.setProperty('--gl', `${left}px`);
+      el.style.setProperty('--gr', `${right}px`);
+      delete el.dataset['glow'];
+      prev.current = i;
+    });
+    place(prev.current < 0);
+  }, [value, tabs]);
+  // a resize (a count changed, the window narrowed) moves the light without the flow; the observer's first report on
+  // observe is not a resize, and calling it on every switch would stop the flow there
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    let w = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === w) return;
+      w = el.clientWidth;
+      placeRef.current(true);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   return (
-    <div className="tabs" role="tablist">
+    <div className={cx('tabs', className)} role="tablist" ref={box}>
+      <span className="tabs__glow" aria-hidden="true">
+        <span key={value} className="tabs__stars" />
+      </span>
       {tabs.map((t) => (
-        <button key={t.id} type="button" role="tab" aria-selected={t.id === value} className={cx('tab', t.id === value && 'tab--active')} onClick={() => onChange(t.id)}>
-          {t.label}
+        <button key={t.id} type="button" role="tab" aria-selected={t.id === value} title={t.label} className={cx('tab', t.id === value && 'tab--active')} onClick={() => onChange(t.id)}>
+          <span className="tab__label">{t.label}</span>
           {t.count !== undefined && <span className="tab__count">{t.count}</span>}
         </button>
       ))}

@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
 import { CURRENCY_SUGGESTIONS, PAYMENT_STATUSES, PROJECT_KINDS, PROJECT_STAGES, type PaymentStatus, type ProjectKind, type ProjectStage } from '@shared/domain';
-import { Badge, Button, Chip, ConfirmButton, Drawer, Empty, Field, Input, LogLine, NumberInput, ScreenHeader, Select, Tabs, Textarea, Toggle } from '@renderer/components/ui';
+import { Badge, Button, Chip, ConfirmButton, DateInput, Drawer, Empty, Field, Input, LogLine, NumberInput, ScreenHeader, Select, Tabs, Textarea, Toggle } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
@@ -10,6 +10,7 @@ import { formatDay, formatMoney, formatTime, isOverdue, relativeDay } from '@ren
 import { useForm } from '@renderer/lib/form';
 import { useQuery } from '@renderer/lib/use-query';
 import { useRowCursor } from '@renderer/lib/use-row-cursor';
+import { useSwapIn } from '@renderer/lib/swap';
 import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
@@ -153,7 +154,7 @@ function ProjectDrawer({ id, clients, onClose }: { id: number | 'new' | null; cl
           <Select value={v.stage} options={PROJECT_STAGES.map((s) => ({ value: s, label: ru.enums.projectStage[s] ?? s }))} onChange={(s) => form.set('stage', s)} />
         </Field>
         <Field label={ru.projects.fields.deadline} error={form.errors['deadline']}>
-          <Input type="date" value={v.deadline ?? ''} onChange={(e) => form.set('deadline', e.target.value || null)} />
+          <DateInput value={v.deadline} onChange={(d) => form.set('deadline', d || null)} />
         </Field>
       </div>
       <div className="grid-3">
@@ -384,8 +385,11 @@ function ProjectsScreen({ params }: ScreenProps) {
   const nav = useRowCursor(tab === 'projects' ? items.length : (clients.data?.length ?? 0), {
     onOpen: (i) => (tab === 'projects' ? items[i] && setOpenId(items[i]!.id) : clients.data?.[i] && setClient(clients.data[i]!)),
   });
+  // the tab's content comes in from the side its tab lies on (lib/swap.ts)
+  const swapRef = useRef<HTMLDivElement>(null);
+  useSwapIn(swapRef, tab, ['projects', 'clients', 'income']);
   return (
-    <div className="screen">
+    <div className="screen" ref={swapRef}>
       <ScreenHeader
         title={ru.projects.title}
         actions={tab === 'projects' ? <Button onClick={() => setOpenId('new')}>+ {ru.projects.add}</Button> : <Button onClick={() => setClient('new')}>+ {ru.projects.addClient}</Button>}
@@ -414,7 +418,7 @@ function ProjectsScreen({ params }: ScreenProps) {
           </>
         )}
       </div>
-      <div className="screen__body screen__body--flush" tabIndex={0} onKeyDown={nav.onKeyDown}>
+      <div key={tab} className="screen__body screen__body--flush" tabIndex={0} onKeyDown={nav.onKeyDown}>
         {tab === 'income' ? (
           <IncomeReport />
         ) : tab === 'projects' ? (

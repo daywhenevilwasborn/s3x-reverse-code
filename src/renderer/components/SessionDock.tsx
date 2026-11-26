@@ -6,6 +6,7 @@ import '../styles/sessions.css';
 import { agentsContract, type BridgeInfo, type BridgeUsage, type SessionId } from '@modules/agents/contract';
 import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
+import { useSwapIn } from '@renderer/lib/swap';
 import { notify } from '@renderer/store/ui';
 import { level, useSessions } from '@renderer/store/sessions';
 
@@ -50,6 +51,7 @@ function SessionTerminal({ info, id }: { info: BridgeInfo; id: SessionId }) {
   useEffect(() => {
     const el = host.current;
     if (!el || !port || !token) return;
+    const chrome = document.documentElement.dataset.skin === 'chrome';
     const term = new Terminal({
       fontFamily: '"Cascadia Mono", Consolas, ui-monospace, monospace',
       fontSize: 13,
@@ -57,7 +59,8 @@ function SessionTerminal({ info, id }: { info: BridgeInfo; id: SessionId }) {
       cursorBlink: true,
       scrollback: 8000,
       allowProposedApi: false,
-      theme: { background: '#07060b', foreground: '#e8ecf1', cursor: '#e8ecf1', selectionBackground: '#3b2a52', black: '#07060b', brightBlack: '#5c6572' },
+      // in the chrome skin the terminal is a black pane set into the glass, rounded like it (chrome.css)
+      theme: { background: chrome ? '#000000' : '#07060b', foreground: '#e8ecf1', cursor: '#e8ecf1', selectionBackground: '#3b2a52', black: '#07060b', brightBlack: '#6f7782' },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -117,6 +120,9 @@ export function SessionDock() {
   const { open, active, setActive, hide, toggle } = useSessions();
   const [info, setInfo] = useState<BridgeInfo | null>(null);
   const [busy, setBusy] = useState(false);
+  // the other one's terminal comes in from its tab's side (lib/swap.ts)
+  const swapRef = useRef<HTMLElement>(null);
+  useSwapIn(swapRef, active, ['llivel', 'eye']);
 
   const refresh = useCallback(async () => {
     try {
@@ -177,7 +183,7 @@ export function SessionDock() {
         </button>
       )}
       {open && (
-        <aside className="sdock" aria-label="Сессии Лливель и Глаза">
+        <aside className="sdock" aria-label="Сессии Лливель и Глаза" ref={swapRef}>
           <header className="sdock__head">
             <div className="sdock__tabs">
               {(['llivel', 'eye'] as SessionId[]).map((id) => {

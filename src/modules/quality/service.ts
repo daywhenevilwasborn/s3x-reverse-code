@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
+import tls from 'node:tls';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { DeskError } from '@shared/ipc';
@@ -122,6 +123,7 @@ export class QualityService {
     const findings: Finding[] = [];
 
     findings.push(...auditHeaders(first.headers, first.final, https, first.html.length), ...auditCookies(first.cookies, first.final, https));
+    if (https) findings.push(...(await certFindings(host, first.final)));
 
     // the main page in a real browser: the drawn HTML (so pages built by a script are judged too) and measurements
     let rendered: RenderedPage | null = null;
@@ -463,4 +465,31 @@ export class QualityService {
     await fs.writeFile(file, lines.join('\n'), 'utf8');
     return { path: file };
   }
+}
+
+/**
+ * The site's https certificate as any browser sees it: one TLS handshake to port 443, nothing else sent. Expired, under
+ * three weeks left, or not valid for this address (self-signed, another domain, an incomplete chain).
+ */
+export function certFindings(host: string, where: string, now = Date.now()): Promise<Finding[]> {
+  return new Promise((resolve) => {
+    const out: Finding[] = [];
+    const done = () => {
+      sock.destroy();
+      resolve(out);
+    };
+    const sock = tls.connect({ host, port: 443, servername: host, rejectUnauthorized: false, timeout: 8000 }, () => {
+      const cert = sock.getPeerCertificate();
+      const until = cert?.valid_to ? Date.parse(cert.valid_to) : NaN;
+      if (Number.isFinite(until)) {
+        const days = Math.floor((until - now) / 86_400_000);
+        if (days < 0) out.push({ ruleId: 'sec.tls.expired', where, count: 1, snippet: `истёк ${cert.valid_to}` });
+        else if (days < 21) out.push({ ruleId: 'sec.tls.expiring', where, count: 1, snippet: `осталось ${days} дн. (до ${cert.valid_to})` });
+      }
+      if (!sock.authorized && !out.some((f) => f.ruleId === 'sec.tls.expired')) out.push({ ruleId: 'sec.tls.invalid', where, count: 1, snippet: String(sock.authorizationError ?? '') });
+      done();
+    });
+    sock.on('timeout', done);
+    sock.on('error', done);
+  });
 }

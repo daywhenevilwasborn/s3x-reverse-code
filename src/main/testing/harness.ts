@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Contract } from '@shared/ipc';
+import type { WindowBounds } from '@shared/contracts/core';
 import type { NavTarget } from '@shared/types';
 import { boot, type Booted } from '../core/bootstrap';
 import { ManualClock } from '../core/clock';
@@ -67,6 +68,17 @@ export class StubPlatform implements Platform {
   }
   isMaximized(): boolean {
     return this.maximized;
+  }
+  bounds: WindowBounds = { x: 0, y: 0, width: 1320, height: 840 };
+  passThrough = false;
+  windowBounds(): WindowBounds | null {
+    return this.bounds;
+  }
+  setWindowBounds(bounds: WindowBounds): void {
+    this.bounds = bounds;
+  }
+  setMousePassThrough(through: boolean): void {
+    this.passThrough = through;
   }
   relaunch(): void {
     this.windowCalls.push('relaunch');

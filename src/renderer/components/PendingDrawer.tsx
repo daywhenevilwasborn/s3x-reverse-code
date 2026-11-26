@@ -1,14 +1,17 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ru } from '../i18n/ru';
 import { useUi } from '../store/ui';
 import { clearFinishedActions, PendingList } from './PendingList';
 import { Button, Tabs } from './ui';
+import { useSwapIn } from '../lib/swap';
 
 /** Global drawer with everything waiting for a confirmation click (opened from the titlebar). */
 export function PendingDrawer() {
   const open = useUi((s) => s.pending);
   const setPending = useUi((s) => s.setPending);
   const [tab, setTab] = useState<'pending' | 'history'>('pending');
+  const swapRef = useRef<HTMLDivElement>(null);
+  useSwapIn(swapRef, tab, ['pending', 'history']);
   if (!open) return null;
   return (
     <div className="overlay overlay--side" onMouseDown={(e) => e.target === e.currentTarget && setPending(false)}>
@@ -19,7 +22,7 @@ export function PendingDrawer() {
             ✕
           </Button>
         </div>
-        <div className="drawer__body">
+        <div className="drawer__body" ref={swapRef}>
           <div className="dim mono">&gt; {ru.pending.note}</div>
           <Tabs
             tabs={[

@@ -157,10 +157,11 @@ export function MemoryGalaxyView({ onOpenVault }: { onOpenVault: (path: string) 
     const el = host.current;
     if (!el || !data || !data.notes.length) return;
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.setClearColor(0x000000, 1);
+    // see-through: the app's cosmos is the galaxy's sky too, one world (26.11)
+    renderer.setClearColor(0x000000, 0);
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(0x000000, 0.0022);

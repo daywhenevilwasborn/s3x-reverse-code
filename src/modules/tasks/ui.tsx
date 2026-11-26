@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { TASK_REPEATS, type TaskPriority, type TaskRepeat } from '@shared/domain';
-import { Badge, Button, ConfirmButton, Drawer, Empty, Field, Input, ScreenHeader, Select, Tabs, Textarea } from '@renderer/components/ui';
+import { Badge, Button, ConfirmButton, DateInput, Drawer, Empty, Field, Input, ScreenHeader, Select, Tabs, Textarea, TimeInput } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
@@ -8,6 +8,7 @@ import { errorText } from '@renderer/lib/errors';
 import { formatDay, isOverdue, relativeDay, todayKey } from '@renderer/lib/format';
 import { useForm } from '@renderer/lib/form';
 import { useQuery } from '@renderer/lib/use-query';
+import { useSwapIn } from '@renderer/lib/swap';
 import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { useApp } from '@renderer/store/app';
 import { useNav } from '@renderer/store/nav';
@@ -88,10 +89,10 @@ function TaskDrawer({ id, onClose }: { id: number | 'new' | null; onClose: () =>
       </Field>
       <div className="grid-2">
         <Field label={ru.tasks.fields.dueOn} error={form.errors['dueOn']}>
-          <Input type="date" value={v.dueOn ?? ''} onChange={(e) => form.set('dueOn', e.target.value || null)} />
+          <DateInput value={v.dueOn} onChange={(d) => form.set('dueOn', d || null)} />
         </Field>
         <Field label={ru.tasks.fields.dueTime} error={form.errors['dueTime']}>
-          <Input type="time" value={v.dueTime ?? ''} onChange={(e) => form.set('dueTime', e.target.value || null)} />
+          <TimeInput value={v.dueTime} onChange={(t) => form.set('dueTime', t || null)} />
         </Field>
       </div>
       <div className="grid-2">
@@ -191,8 +192,11 @@ function TasksScreen({ params }: ScreenProps) {
     }
   };
 
+  // the tab's content comes in from the side its tab lies on (lib/swap.ts)
+  const swapRef = useRef<HTMLDivElement>(null);
+  useSwapIn(swapRef, view, TASK_VIEWS);
   return (
-    <div className="screen">
+    <div className="screen" ref={swapRef}>
       <ScreenHeader title={ru.tasks.title} actions={<Button onClick={() => setOpenId('new')}>+ {ru.tasks.add}</Button>} />
       <div className="screen__toolbar" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
         <Input className="quick-input" placeholder={ru.tasks.quickPlaceholder} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void add()} />
@@ -208,7 +212,7 @@ function TasksScreen({ params }: ScreenProps) {
         )}
         <Tabs tabs={TASK_VIEWS.map((id) => ({ id, label: ru.tasks.views[id] ?? id, count: counts.data?.[id] ?? 0 }))} value={view} onChange={setView} />
       </div>
-      <div className="screen__body screen__body--flush">
+      <div key={view} className="screen__body screen__body--flush">
         {list.data && list.data.length === 0 ? (
           <div style={{ padding: 'var(--space-4) var(--space-5)' }}>
             <Empty>{ru.tasks.empty[view]}</Empty>

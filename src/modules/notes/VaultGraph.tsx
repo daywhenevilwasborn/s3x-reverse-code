@@ -12,6 +12,7 @@ import { useRowCursor } from '@renderer/lib/use-row-cursor';
 import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
 import { notesContract, type VaultNoteMeta } from './contract';
+import { useSwapIn } from '@renderer/lib/swap';
 
 const notes = api(notesContract);
 
@@ -77,6 +78,8 @@ function NotePanel({ meta, graph, onOpen, noteByPath }: { meta: VaultNoteMeta; g
   const backlinks = graph.backlinks[meta.path] ?? [];
   const outlinks = graph.outlinks[meta.path] ?? [];
   const label = (id: string): string => noteByPath.get(id)?.title ?? id.replace(/^ghost:/, '');
+  const modeRef = useRef<HTMLDivElement>(null);
+  useSwapIn(modeRef, mode, ['view', 'edit']);
 
   return (
     <div className="vault__panel">
@@ -111,7 +114,7 @@ function NotePanel({ meta, graph, onOpen, noteByPath }: { meta: VaultNoteMeta; g
         value={mode}
         onChange={setMode}
       />
-      <div className="vault__pbody">
+      <div className="vault__pbody" ref={modeRef}>
         {file.error ? (
           <div className="err mono">{errorText(file.error)}</div>
         ) : mode === 'view' ? (

@@ -30,6 +30,11 @@ describe('visible faults, quoted', () => {
     expect(pageLinks(html, 'https://cafe.com/')).toEqual([{ url: 'https://cafe.com/menu', label: 'Menu' }]);
   });
 
+  it('reads a mail address hidden as character codes as mail, not as a dead page «/&» (rushtonplace.com, 26.11)', () => {
+    const html = '<a href="&#x6d;&#x61;&#x69;&#x6c;&#x74;&#x6f;&#x3a;&#x73;&#x40;&#x63;&#x2e;&#x63;">&#x73;&#x65;&#x72;&#x76;&#x69;</a><a href="&#x2f;about">About</a>';
+    expect(pageLinks(html, 'https://rushtonplace.com/')).toEqual([{ url: 'https://rushtonplace.com/about', label: 'About' }]);
+  });
+
   it('counts only «not found» twice in a row as broken, never a timeout or a firewall', async () => {
     const html = '<img src="/a.jpg"><img src="/b.jpg"><img src="/c.jpg"><a href="/gallery">Gallery</a><a href="/about">About</a>';
     const status: Record<string, number> = { '/a.jpg': 404, '/b.jpg': 0, '/c.jpg': 403, '/gallery': 404, '/about': 200 };

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { actionsContract } from '@shared/contracts/core';
 import { Badge, Button, Chip, Empty, Input, ScreenHeader, Tabs, Textarea } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
@@ -7,6 +7,7 @@ import { cx } from '@renderer/lib/cx';
 import { errorText } from '@renderer/lib/errors';
 import { formatDateTime } from '@renderer/lib/format';
 import { useQuery } from '@renderer/lib/use-query';
+import { useSwapIn } from '@renderer/lib/swap';
 import { defineUi } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
 import { agentsContract } from '@modules/agents/contract';
@@ -346,10 +347,13 @@ function AltarScreen() {
   const c = q.data?.counts;
   const waiting = c ? c.altar + c.letter + c.proposal + c.action : 0;
   const toPublish = q.data?.toPublish.length ?? 0;
+  // the tab's content comes in from the side its tab lies on (lib/swap.ts)
+  const swapRef = useRef<HTMLDivElement>(null);
+  useSwapIn(swapRef, tab, ['wait', 'publish', 'niches', 'archive']);
   return (
     <div className="screen altar">
       <ScreenHeader title={t.title} meta={q.data ? t.meta(waiting, toPublish) : undefined} />
-      <div className="screen__body">
+      <div className="screen__body" ref={swapRef}>
         <Tabs
           tabs={[
             { id: 'wait', label: t.tabs.wait, count: waiting },

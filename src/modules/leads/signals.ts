@@ -1,5 +1,6 @@
 import { visibleText } from './site-check';
 import { THIN_WORDS, type SiteSignals } from './signals-shared';
+import { partVersions } from '@shared/web-versions';
 
 /**
  * Buying signals read from a company's own home page and robots.txt (20.11.2026). The idea comes from Sellbird's
@@ -92,6 +93,9 @@ export function signalsOf(html: string, robots: string | null): SiteSignals {
     agency: agencyCredit(html),
     words: text ? text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length : 0,
     h1: /<h1\b[^>]*>[\s\S]*?\S[\s\S]*?<\/h1>/i.test(html.replace(/<h1\b[^>]*>\s*<\/h1>/gi, '')),
+    outdated: partVersions(html)
+      .filter((v) => v.outdated)
+      .map((v) => `${v.part} ${v.version}`),
   };
 }
 
@@ -107,6 +111,7 @@ export function signalsLine(s: SiteSignals): string {
   else if (!s.schema.some((t) => /LocalBusiness|Organization|Store|Restaurant|Dentist|Physician|LegalService|HomeAndConstructionBusiness|AutomotiveBusiness|HealthAndBeautyBusiness|ProfessionalService|MedicalBusiness/i.test(t)))
     parts.push(`разметка без карточки бизнеса (${s.schema.slice(0, 3).join(', ')})`);
   if (!s.h1 && s.words >= THIN_WORDS) parts.push('нет главного заголовка H1');
+  if (s.outdated?.length) parts.push(`устаревшее ПО с известными дырами: ${s.outdated.join(', ')} (повод для услуги «защита сайта»)`);
   if (s.agency) parts.push(`сайт делал: ${s.agency}`);
   return parts.length ? `сигналы: ${parts.join('; ')}` : '';
 }

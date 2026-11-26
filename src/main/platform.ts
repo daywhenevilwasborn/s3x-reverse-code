@@ -2,6 +2,7 @@ import type { TeamRuntime } from './core/context';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BRAND } from '@shared/brand';
+import type { WindowBounds } from '@shared/contracts/core';
 import { app, BrowserWindow, clipboard, dialog, powerMonitor, shell, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import type { Platform } from './core/context';
 import type { Logger } from './core/logger';
@@ -144,6 +145,23 @@ export class ElectronPlatform implements Platform {
 
   isMaximized(): boolean {
     return this.getWindow()?.isMaximized() ?? false;
+  }
+
+  windowBounds(): WindowBounds | null {
+    return this.getWindow()?.getBounds() ?? null;
+  }
+
+  setWindowBounds(bounds: WindowBounds): void {
+    const win = this.getWindow();
+    if (!win || win.isMaximized() || win.isFullScreen()) return;
+    win.setBounds(bounds);
+  }
+
+  setMousePassThrough(through: boolean): void {
+    const win = this.getWindow();
+    if (!win) return;
+    // forward: the page still sees the mouse move, so it can take the clicks back when the mouse returns to the panel
+    win.setIgnoreMouseEvents(through && !win.isMaximized(), { forward: true });
   }
 
   relaunch(): void {

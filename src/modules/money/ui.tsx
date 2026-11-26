@@ -142,7 +142,8 @@ function MoneyScreen() {
       {!s ? (
         <Empty>{q.error ? errorText(q.error) : '> считаю…'}</Empty>
       ) : (
-        <div className="stack" style={{ padding: 'var(--space-4) var(--space-5)' }}>
+        <div className="screen__body">
+          <div className="stack">
           <div className="grid-2">
             <Month title="Этот месяц" m={s.month} />
             <Month title="Следующий" m={s.nextMonth} />
@@ -279,6 +280,7 @@ function MoneyScreen() {
               затраты по журналу задач (каждый ответ движка с токенами); время = от старта задачи до итога, не больше часа на задачу. Instagram и ручная работа сюда не попадают.
             </div>
           </Panel>
+          </div>
         </div>
       )}
       <ItemModal open={adding || editing !== null} item={editing} today={s?.today ?? ''} onClose={() => { setAdding(false); setEditing(null); }} />

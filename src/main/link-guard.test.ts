@@ -95,6 +95,20 @@ describe('the guard', () => {
     expect(near.g.status().events[0]!.kind).toBe('short');
   });
 
+  it('a client gone before it could be read counts as a short connection, not as a stranger', async () => {
+    // seen connected, but the process had left when the guard looked it up (a quick script of Claude Code's)
+    const t = table([listen, 'TCP    127.0.0.1:51020        127.0.0.1:9347         ESTABLISHED     18256']);
+    const near = guard({ tables: [t, t], lookup: async () => null, claudeRunning: async () => true });
+    await near.g.tick();
+    await near.g.tick();
+    expect(near.alarm).not.toHaveBeenCalled();
+    expect(near.g.status().events.map((e) => e.kind)).toEqual(['short']);
+    expect(near.g.status().clients).toEqual([]);
+    const lone = guard({ tables: [t], lookup: async () => null });
+    await lone.g.tick();
+    expect(lone.alarm).toHaveBeenCalledTimes(1);
+  });
+
   it('closes the link when the port opens to the network', async () => {
     const { g, alarm, closeLink } = guard({ tables: [table([`TCP    0.0.0.0:9347           0.0.0.0:0              LISTENING       ${APP}`])] });
     await g.tick();

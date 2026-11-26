@@ -1,7 +1,7 @@
 import { BrowserWindow, ipcMain, screen } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { pushToast, toastLayout, toastSpec, TOAST_SIZE, type ToastInput } from '@shared/toast';
+import { cardBox, pushToast, stackToasts, toastSpec, TOAST_SIZE, type ToastInput } from '@shared/toast';
 import type { NavTarget } from '@shared/types';
 import type { Notifier } from './core/context';
 import type { Logger } from './core/logger';
@@ -12,18 +12,27 @@ interface Live {
   win: BrowserWindow;
   target: NavTarget | undefined;
   timer: NodeJS.Timeout;
+  /** the window's size; `capR` (chrome cards) lines the capsules up in one column */
+  size: { width: number; height: number; capR?: number };
 }
 
 /**
  * Custom notifications: a frameless, transparent, always-on-top window per toast (S3X Notify
  * skin), stacked bottom-right, at most three. A click opens the related entity. If a window cannot
- * be created or loaded, the toast falls back to the native notification.
+ * be created or loaded, the toast falls back to the native notification. In the chrome skin each
+ * toast is a chrome card of its kind's family (shared/toast.ts), its window sized to the card.
  */
 export class ToastNotifier implements Notifier {
   private stack: Live[] = [];
 
   constructor(
-    private readonly options: { devUrl: string | undefined; rendererDir: string; preload: string },
+    private readonly options: {
+      devUrl: string | undefined;
+      rendererDir: string;
+      preload: string;
+      /** the app's look now (Settings → Вид) and whether motion is reduced: read for every toast */
+      look: () => { skin: 'chrome' | 'chrome-thin' | 'classic'; reducedMotion: boolean };
+    },
     private readonly onClick: (target?: NavTarget) => void,
     private readonly fallback: Notifier,
     private readonly log: Logger,
@@ -40,9 +49,20 @@ export class ToastNotifier implements Notifier {
     });
   }
 
-  private pageUrl(input: ToastInput): string {
+  private pageUrl(input: ToastInput, chrome: boolean, reducedMotion: boolean): string {
     const spec = toastSpec(input);
-    const query = new URLSearchParams({ tone: spec.tone, label: spec.label, title: spec.title, meta: spec.meta }).toString();
+    const query = new URLSearchParams({
+      tone: spec.tone,
+      label: spec.label,
+      title: spec.title,
+      meta: spec.meta,
+      skin: chrome ? 'chrome' : 'classic',
+      look: spec.look,
+      alarm: spec.alarm ? '1' : '',
+      waiting: spec.waiting ? '1' : '',
+      life: String(LIFETIME_MS),
+      motion: reducedMotion ? 'reduced' : '',
+    }).toString();
     if (this.options.devUrl) return `${this.options.devUrl.replace(/\/$/, '')}/toast/toast.html?${query}`;
     return `${pathToFileURL(join(this.options.rendererDir, 'toast', 'toast.html')).href}?${query}`;
   }
@@ -57,9 +77,12 @@ export class ToastNotifier implements Notifier {
   }
 
   private open(input: ToastInput): void {
+    const { skin, reducedMotion } = this.options.look();
+    const chrome = skin !== 'classic';
+    const size = chrome ? cardBox(toastSpec(input).look) : { ...TOAST_SIZE };
     const win = new BrowserWindow({
-      width: TOAST_SIZE.width,
-      height: TOAST_SIZE.height,
+      width: size.width,
+      height: size.height,
       show: false,
       frame: false,
       transparent: true,
@@ -75,7 +98,7 @@ export class ToastNotifier implements Notifier {
       webPreferences: { preload: this.options.preload, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, devTools: false, spellcheck: false },
     });
     win.setAlwaysOnTop(true, 'screen-saver');
-    const live: Live = { win, target: input.target, timer: setTimeout(() => this.close(live), LIFETIME_MS) };
+    const live: Live = { win, target: input.target, size, timer: setTimeout(() => this.close(live), LIFETIME_MS) };
     const { stack, dropped } = pushToast(this.stack, live);
     this.stack = stack;
     for (const old of dropped) this.close(old, false);
@@ -93,7 +116,7 @@ export class ToastNotifier implements Notifier {
       this.stack = this.stack.filter((t) => t !== live);
       this.layout();
     });
-    void win.loadURL(this.pageUrl(input));
+    void win.loadURL(this.pageUrl(input, chrome, reducedMotion));
   }
 
   private close(toast: Live, animate = true): void {
@@ -110,7 +133,7 @@ export class ToastNotifier implements Notifier {
 
   private layout(): void {
     const area = screen.getPrimaryDisplay().workArea;
-    const positions = toastLayout(area, this.stack.length);
+    const positions = stackToasts(area, this.stack.map((t) => t.size));
     this.stack.forEach((toast, i) => {
       const p = positions[i];
       if (p && !toast.win.isDestroyed()) toast.win.setPosition(p.x, p.y);

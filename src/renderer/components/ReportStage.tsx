@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { agentsContract } from '@modules/agents/contract';
 import { useStage, type StageReport } from '../store/stage';
@@ -8,6 +8,7 @@ import { cx } from '../lib/cx';
 import { reportBlocks } from '../lib/converse';
 import { parseReport, type Block, type Report } from '../lib/report';
 import { speak, stopSpeaking } from '../lib/voice';
+import { swapIn } from '../lib/swap';
 import { openBrowser } from './BrowserPanel';
 
 const agents = api(agentsContract);
@@ -55,10 +56,20 @@ const ORDER: Record<Block['kind'], number> = { stat: 0, chart: 1, video: 2, imag
 function TextBlock({ b, focus }: { b: Extract<Block, { kind: 'text' }>; focus: boolean }) {
   const [page, setPage] = useState(0);
   const p = Math.min(page, b.pages.length - 1);
+  // the next page of the note comes in from the side it lies on (lib/swap.ts)
+  const textRef = useRef<HTMLParagraphElement>(null);
+  const shownPage = useRef(p);
+  useLayoutEffect(() => {
+    const prev = shownPage.current;
+    shownPage.current = p;
+    if (prev !== p && textRef.current) swapIn([textRef.current], p > prev ? 'forward' : 'back');
+  }, [p]);
   return (
     <>
       {b.title && <h3 className="hudblock__title">{b.title}</h3>}
-      <p className={cx('hudblock__text', focus && 'hudblock__text--focus')}>{b.pages[p]}</p>
+      <p key={p} ref={textRef} className={cx('hudblock__text', focus && 'hudblock__text--focus')}>
+        {b.pages[p]}
+      </p>
       {b.pages.length > 1 && (
         <div className="hudblock__pager mono" onClick={(e) => e.stopPropagation()}>
           <button type="button" disabled={p === 0} onClick={() => setPage(p - 1)} aria-label="назад">

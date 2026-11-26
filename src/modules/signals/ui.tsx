@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
 import { SIGNAL_SOURCES, type SignalSource } from '@shared/domain';
 import { clearFinishedActions, PendingList } from '@renderer/components/PendingList';
@@ -9,6 +9,7 @@ import { cx } from '@renderer/lib/cx';
 import { errorText } from '@renderer/lib/errors';
 import { formatDateTime } from '@renderer/lib/format';
 import { useQuery } from '@renderer/lib/use-query';
+import { useSwapIn } from '@renderer/lib/swap';
 import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { useApp } from '@renderer/store/app';
 import { useNav } from '@renderer/store/nav';
@@ -203,8 +204,11 @@ function SignalsScreen({ params }: ScreenProps) {
     if (params.tab && (TABS as string[]).includes(params.tab)) setTab(params.tab as Tab);
   }, [params.nonce, params.tab]);
 
+  // the tab's content comes in from the side its tab lies on (lib/swap.ts)
+  const swapRef = useRef<HTMLDivElement>(null);
+  useSwapIn(swapRef, tab, TABS);
   return (
-    <div className="screen">
+    <div className="screen" ref={swapRef}>
       <ScreenHeader title={ru.signals.title} />
       <div className="screen__toolbar">
         <Tabs
@@ -217,7 +221,7 @@ function SignalsScreen({ params }: ScreenProps) {
           onChange={setTab}
         />
       </div>
-      <div className="screen__body">
+      <div key={tab} className="screen__body">
         {tab === 'inbox' && <Inbox />}
         {tab === 'log' && <SignalLog />}
         {tab === 'pending' && (

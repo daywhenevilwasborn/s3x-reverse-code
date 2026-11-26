@@ -16,11 +16,11 @@ const price = (n: number) => z.number().min(0).max(100_000).default(n);
  * integration 300–800 zł at freelancers, 1 500–4 000 zł at agencies). US in dollars, Poland in złoty.
  */
 export const FixPricesSchema = z.object({
-  us: z.object({ cert: price(49), no_https: price(49), raw_code: price(39), placeholder: price(39), broken_media: price(49), broken_links: price(49), no_booking: price(129), no_mobile: price(199), slow: price(149), dated: price(39), no_tel: price(39) }).prefault({}),
-  pl: z.object({ cert: price(149), no_https: price(149), raw_code: price(119), placeholder: price(119), broken_media: price(149), broken_links: price(149), no_booking: price(399), no_mobile: price(599), slow: price(449), dated: price(119), no_tel: price(119) }).prefault({}),
+  us: z.object({ cert: price(49), no_https: price(49), raw_code: price(39), placeholder: price(39), broken_media: price(49), broken_links: price(49), no_booking: price(129), no_mobile: price(199), slow: price(149), dated: price(39), no_tel: price(39), outdated_cms: price(79) }).prefault({}),
+  pl: z.object({ cert: price(149), no_https: price(149), raw_code: price(119), placeholder: price(119), broken_media: price(149), broken_links: price(149), no_booking: price(399), no_mobile: price(599), slow: price(449), dated: price(119), no_tel: price(119), outdated_cms: price(249) }).prefault({}),
 });
 export type FixPrices = z.infer<typeof FixPricesSchema>;
-export const FIX_PROBLEMS = ['no_booking', 'cert', 'no_https', 'raw_code', 'placeholder', 'broken_media', 'broken_links', 'no_mobile', 'slow', 'dated', 'no_tel'] as const;
+export const FIX_PROBLEMS = ['no_booking', 'cert', 'no_https', 'raw_code', 'placeholder', 'broken_media', 'broken_links', 'no_mobile', 'slow', 'dated', 'no_tel', 'outdated_cms'] as const;
 
 export const OutreachSettingsSchema = z.object({
   /** Prices of the fixes the letter writers offer (see FixPricesSchema). */
@@ -88,6 +88,10 @@ export const AppBehaviorSettingsSchema = z.object({
    * ordinary window with a thin chrome edge and small corner thorns; 'classic' = the previous hairline look.
    */
   skin: z.enum(['chrome', 'chrome-thin', 'classic']).default('chrome'),
+  /** Menu plates in the chrome skin: drawn live by code (liquid glass pours in) or the cut-out pictures. */
+  plates: z.enum(['live', 'image']).default('live'),
+  /** Buttons, chips and toggles in the chrome skin: drawn live by code (renderer/lib/live-controls.ts) or the cut-out pictures. */
+  controls: z.enum(['live', 'image']).default('live'),
   /** «Посмотри на меня»: lets the app take one camera frame when asked. Off by default; without it the app has no camera access at all. */
   camera: z.boolean().default(false),
   /** Interface language: Russian (the source) or Polish (a live layer over it, renderer/lib/live-translate.ts). Agents answer in it too. */

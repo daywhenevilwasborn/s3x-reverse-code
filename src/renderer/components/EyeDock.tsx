@@ -16,8 +16,9 @@ import { converse } from '../lib/converse';
 import { useLlivel, type Persona } from '../store/llivel';
 import { useNav } from '../store/nav';
 import { notify } from '../store/ui';
+import { useSwapIn } from '../lib/swap';
 import { PendingList } from './PendingList';
-import { Button, Empty, Textarea } from './ui';
+import { Button, Empty, Tabs, Textarea } from './ui';
 
 const actions = api(actionsContract);
 const settingsApi = api(settingsContract);
@@ -199,11 +200,14 @@ export function EyeDock() {
   const chip = useContextChip();
   const who = useLlivel((s) => s.who);
   const title = who === 'eye' ? 'ГЛАЗ' : 'ЛЛИВЕЛЬ';
+  // the shared tab bar (its light flows) and the tab's content coming in from its side (lib/swap.ts)
+  const swapRef = useRef<HTMLElement>(null);
+  useSwapIn(swapRef, tab, ['chat', 'proposals', 'journal']);
 
   // closed, the dock is the presence orb itself (PresenceLayer): one orb, not a second copy here
   if (!open) return unread ? <span className="dock__unread mono" aria-hidden>●</span> : null;
   return (
-    <aside className="dock" aria-label={ru.dock.title}>
+    <aside className="dock" aria-label={ru.dock.title} ref={swapRef}>
       <header className="dock__head">
         <span className="dock__sigil">{SIGIL[who]}</span>
         <span className="dock__title">{title}</span>
@@ -221,14 +225,12 @@ export function EyeDock() {
         </span>
         <Autonomy />
       </div>
-      <div className="tabs dock__tabs" role="tablist">
-        {(['chat', 'proposals', 'journal'] as const).map((id) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} className={cx('tab', tab === id && 'tab--active')} onClick={() => setTab(id)}>
-            {ru.dock.tabs[id]}
-            {id === 'proposals' && pending > 0 && <span className="tab__count">{pending}</span>}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        className="dock__tabs"
+        tabs={(['chat', 'proposals', 'journal'] as const).map((id) => ({ id, label: ru.dock.tabs[id] ?? id, ...(id === 'proposals' && pending > 0 ? { count: pending } : {}) }))}
+        value={tab}
+        onChange={setTab}
+      />
       {tab === 'chat' && <Chat context={chip.context} />}
       {tab === 'proposals' && (
         <div className="dock__scroll">

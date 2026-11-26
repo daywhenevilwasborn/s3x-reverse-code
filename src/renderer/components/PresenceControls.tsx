@@ -32,32 +32,37 @@ export function PresenceControls({ compact = false }: { compact?: boolean }) {
   const earHeard = useLlivel((s) => s.earHeard);
   return (
     <div className={cx('pctl mono', compact && 'pctl--compact')}>
-      <button
-        type="button"
-        className={cx('pctl__over', wake && 'on')}
-        onClick={() => useLlivel.getState().setWake(!wake)}
-        title={wake ? `Слушаю своё имя («Лливель…», «Глаз…»). Последнее услышала: ${earHeard || '—'}. Нажми, чтобы выключить` : 'Слушать имя: позовёшь «Лливель» или «Глаз» и отзовусь. Фразы без имени сразу выбрасываются'}
-        aria-pressed={wake}
-      >
-        {wake ? `ухо ●${earHeard && !compact ? ` «${earHeard.length > 24 ? `${earHeard.slice(0, 23)}…` : earHeard}»` : ''}` : 'ухо'}
-      </button>
+      {/* the two switches that stay on (26.11, Lelouch: «ухо» and «поверх» one look, the modes another) */}
+      <span className="pctl__toggles">
+        <button
+          type="button"
+          className={cx('pctl__over pctl__toggle', wake && 'on')}
+          onClick={() => useLlivel.getState().setWake(!wake)}
+          title={wake ? `Слушаю своё имя («Лливель…», «Глаз…»). Последнее услышала: ${earHeard || '—'}. Нажми, чтобы выключить` : 'Слушать имя: позовёшь «Лливель» или «Глаз» и отзовусь. Фразы без имени сразу выбрасываются'}
+          aria-pressed={wake}
+        >
+          <span>{wake ? 'ухо ●' : 'ухо'}</span>
+        </button>
+        <button
+          type="button"
+          className={cx('pctl__over pctl__toggle', overlay && 'on')}
+          title="Поверх всех окон: маленький орб внизу справа, перетаскивается, зовётся Ctrl+Shift+Пробел из любой программы"
+          aria-pressed={overlay}
+          onClick={() => void setOverlay(!overlay)}
+        >
+          <span>{overlay ? 'поверх ●' : 'поверх'}</span>
+        </button>
+      </span>
+      {wake && earHeard && !compact && <span className="pctl__heard">«{earHeard.length > 32 ? `${earHeard.slice(0, 31)}…` : earHeard}»</span>}
       <span className="pctl__modes" role="group" aria-label="Режим">
         {MODES.map((m) => (
-          <button key={m.id} type="button" className={cx(assist === m.id && 'on')} title={m.title} onClick={() => useLlivel.getState().setAssist(m.id)}>
+          <button key={m.id} type="button" className={cx('pctl__mode', assist === m.id && 'on')} title={m.title} aria-pressed={assist === m.id} onClick={() => useLlivel.getState().setAssist(m.id)}>
             {m.label}
           </button>
         ))}
       </span>
-      <button type="button" className="pctl__over" title="Посмотреть на экран: делаю снимок экрана и говорю, что вижу. Можно и голосом: «посмотри на экран, что тут не так»" onClick={() => void converse('посмотри на экран и коротко скажи, что видишь')}>
-        экран
-      </button>
-      <button
-        type="button"
-        className={cx('pctl__over', overlay && 'on')}
-        title="Поверх всех окон: маленький орб внизу справа, перетаскивается, зовётся Ctrl+Shift+Пробел из любой программы"
-        onClick={() => void setOverlay(!overlay)}
-      >
-        {overlay ? 'поверх ●' : 'поверх'}
+      <button type="button" className="pctl__over pctl__look" title="Посмотреть на экран: делаю снимок экрана и говорю, что вижу. Можно и голосом: «посмотри на экран, что тут не так»" onClick={() => void converse('посмотри на экран и коротко скажи, что видишь')}>
+        посмотреть на экран
       </button>
     </div>
   );

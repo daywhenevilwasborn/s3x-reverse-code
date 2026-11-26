@@ -14,5 +14,7 @@ describe('app look', () => {
     expect(AppBehaviorSettingsSchema.parse({ skin: 'classic' }).skin).toBe('classic');
     expect(AppBehaviorSettingsSchema.parse({ skin: 'chrome-thin' }).skin).toBe('chrome-thin');
     expect(() => AppBehaviorSettingsSchema.parse({ skin: 'neon' })).toThrow();
+    expect(AppBehaviorSettingsSchema.parse({}).plates).toBe('live');
+    expect(AppBehaviorSettingsSchema.parse({ plates: 'image' }).plates).toBe('image');
   });
 });

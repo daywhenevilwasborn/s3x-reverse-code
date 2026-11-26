@@ -17,6 +17,8 @@ export interface SiteSignals {
   words: number;
   /** the page has a visible main heading */
   h1: boolean;
+  /** old software the page shows to everyone («WordPress 5.8», «jQuery 1.12.4»): a security reason to write (26.11) */
+  outdated?: string[];
 }
 
 /** Under this many words the page is a JavaScript shell: assistants that read without running scripts see it empty. */

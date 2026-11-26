@@ -620,24 +620,58 @@
 .voicehud {
   right: 112px !important;
   bottom: calc(var(--statusbar-h) + 56px) !important;
+  /* the microphone stays in the corner; a voice line opens to its left (26.11: the line pushed the mic away) */
+  flex-direction: row !important;
 }
+/* the voice switches: a small panel standing over the corner microphone (26.11: as a row left of the voice line it
+   slid off the screen when a line appeared, and lay over the lists unreadable). It stays put whatever the line does. */
 .voicehud > .pctl {
-  /* out of the row, so the mic itself stays in the corner */
   position: absolute;
-  right: calc(100% + 8px);
-  bottom: 6px;
+  right: -10px;
+  bottom: calc(100% + 16px);
+  flex-direction: column;
+  align-items: stretch;
   flex-wrap: nowrap;
+  gap: 12px;
+  padding: 14px 18px;
   white-space: nowrap;
+  border: 1px solid var(--hair2);
+  background: rgba(4, 5, 9, 0.94);
   opacity: 0;
   pointer-events: none;
-  transform: translateX(10px);
+  transform: translateY(8px);
   transition: opacity 0.2s ease, transform 0.2s ease;
+}
+/* the gap between the panel and the microphone still counts as over it */
+.voicehud > .pctl::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 18px;
 }
 .voicehud:hover > .pctl,
 .voicehud:focus-within > .pctl {
   opacity: 1;
   pointer-events: auto;
   transform: none;
+}
+.pctl__toggles {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+.pctl__toggles > button {
+  flex: 1;
+}
+.pctl__heard {
+  color: var(--muted);
+  font-size: 10px;
+  text-align: center;
+}
+.voicehud > .pctl .pctl__modes {
+  justify-content: space-between;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -683,4 +717,16 @@
 @keyframes ngl-in {
   from { opacity: 0; filter: blur(6px); }
   to { opacity: 1; filter: none; }
+}
+
+/* A dialog, the command palette (Ctrl+K) or the pending drawer is open over the screen: the orb, the Eye's eyes, their
+   cards and the voice line go under it with the rest of the screen. They floated over everything, so the eyes on the
+   Eye's stage sat on top of the palette (Lelouch, 26.11). The report wall has no overlay: there the orb stays on top. */
+.shell:has(.overlay) .presence,
+.shell:has(.overlay) .presence__cards,
+.shell:has(.overlay) .presence__veil,
+.shell:has(.overlay) .presence__hud,
+.shell:has(.overlay) .voicehud,
+.shell:has(.overlay) .dock__unread {
+  z-index: 39;
 }

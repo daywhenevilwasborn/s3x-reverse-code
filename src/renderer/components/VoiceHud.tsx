@@ -4,6 +4,7 @@ import { stopAll, toggleVoice } from '../lib/converse';
 import { useLlivel } from '../store/llivel';
 import { post } from '../lib/channel';
 import { PresenceControls } from './PresenceControls';
+import { MicButton, StopButton } from './scene-buttons';
 
 /** Segments of the microphone meter and the quietest level it shows. */
 const SEGMENTS = 14;
@@ -56,6 +57,7 @@ export function VoiceHud() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const overlay = useLlivel((s) => s.overlay);
   const showLine = hud && now - hud.at < (mode === 'speaking' ? 60_000 : 12_000);
   const label = mode === 'listening' ? 'слушаю…' : mode === 'thinking' ? 'думаю…' : mode === 'speaking' ? 'говорю' : null;
   return (
@@ -68,14 +70,13 @@ export function VoiceHud() {
         </div>
       )}
       {mode !== 'idle' && (
-        <button type="button" className="stopbtn" onClick={() => void stopAll()} title="Стоп: замолчать и отменить запрос (Esc)" aria-label="Стоп">
+        <StopButton active onClick={() => void stopAll()}>
           ■
-        </button>
+        </StopButton>
       )}
-      <PresenceControls />
-      <button type="button" className={cx('mic', mode === 'listening' && 'mic--on')} onClick={() => (useLlivel.getState().overlay ? post({ t: 'talk' }) : void toggleVoice())} title="Голос: Ctrl+Пробел" aria-label="Говорить с Лливель" aria-pressed={mode === 'listening'}>
-        <span className="mic__dot" />
-      </button>
+      {/* floating over the screen, the small window has these switches: two sets in one corner were confusing (26.11) */}
+      {!overlay && <PresenceControls />}
+      <MicButton on={mode === 'listening'} onClick={() => (useLlivel.getState().overlay ? post({ t: 'talk' }) : void toggleVoice())} title="Голос: Ctrl+Пробел" label="Говорить с Лливель" />
     </div>
   );
 }

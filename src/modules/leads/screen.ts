@@ -38,6 +38,8 @@ const WEIGHT: Record<SiteProblem, number> = {
   closed: 0,
   blocked: 0,
   hijacked: 0,
+  // 26.11: old software with publicly known holes (the «site protection» fix): real, but the owner does not see it
+  outdated_cms: 3,
 };
 
 /** niches where people expect to book or order online: there a missing way to do it is a reason on its own */

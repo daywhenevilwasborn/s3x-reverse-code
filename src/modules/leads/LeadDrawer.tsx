@@ -4,7 +4,7 @@ import { NextLeadModal } from './NextLead';
 import { BounceModal } from './BounceModal';
 import { shellContract } from '@shared/contracts/core';
 import { canWriteFirst, LANGUAGES, LEAD_CHANNELS, LEAD_STATUSES, type Language, type LeadChannel, type LeadStatus } from '@shared/domain';
-import { Badge, Button, ConfirmButton, Drawer, Empty, Field, Input, LogLine, Select, Textarea } from '@renderer/components/ui';
+import { Badge, Button, ConfirmButton, DateInput, Drawer, Empty, Field, Input, LogLine, Select, Textarea } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
@@ -261,7 +261,7 @@ export function LeadDrawer({ id, onClose }: { id: number | 'new' | null; onClose
           <Select value={v.language} options={LANGUAGES.map((l) => ({ value: l, label: ru.enums.language[l] ?? l }))} onChange={(l) => form.set('language', l)} />
         </Field>
         <Field label={ru.leads.fields.nextFollowUp} error={form.errors['nextFollowUpOn']}>
-          <Input type="date" value={v.nextFollowUpOn ?? ''} onChange={(e) => form.set('nextFollowUpOn', e.target.value || null)} />
+          <DateInput value={v.nextFollowUpOn} onChange={(d) => form.set('nextFollowUpOn', d || null)} />
         </Field>
       </div>
       <Field label={ru.leads.fields.notes}>

@@ -189,7 +189,15 @@ async function start(): Promise<void> {
     release: () => releaseWatch?.status() ?? null,
   });
   const notifier = new ToastNotifier(
-    { devUrl: RENDERER_DEV_URL, rendererDir: join(__dirname, '../renderer'), preload: join(__dirname, '../preload/toast.js') },
+    {
+      devUrl: RENDERER_DEV_URL,
+      rendererDir: join(__dirname, '../renderer'),
+      preload: join(__dirname, '../preload/toast.js'),
+      look: () => {
+        const app = booted?.ctx.settings.section('app');
+        return { skin: app?.skin ?? 'chrome', reducedMotion: app?.reducedMotion ?? false };
+      },
+    },
     (target) => showWindow(target),
     new ElectronNotifier((target) => showWindow(target), log),
     log,

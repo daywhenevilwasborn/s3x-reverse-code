@@ -511,7 +511,9 @@
   font-size: var(--font-size-mono);
   color: var(--dim);
   letter-spacing: 0.04em;
-  white-space: nowrap;
+  /* one line where there is room; in a narrow window it wraps instead of running past the edge */
+  white-space: normal;
+  max-width: 100%;
 }
 
 .screen__actions {
@@ -542,6 +544,15 @@
 
 .screen__body--flush {
   padding: 0;
+}
+
+/* the presence orb floats in the bottom-right corner: a list's last rows can scroll out from under it */
+.screen__body:not(.screen__body--flush) {
+  padding-bottom: calc(var(--space-6) + 64px);
+}
+
+.screen__body--flush > :last-child:not(.chat, .settings, .split, .galaxy, .mgx) {
+  margin-bottom: 72px;
 }
 
 .split {
@@ -1087,10 +1098,16 @@
 }
 
 /* side menu in groups */
+/* the gliding lit plate exists only in the chrome skin (chrome.css) */
+.navglow {
+  display: none;
+}
 .sidenav__scroll {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  /* the menu scrolls up and down only; anything wider (a plate canvas, thorns) is cut, never a sideways scrollbar */
+  overflow-x: hidden;
+  overflow-y: auto;
   padding-bottom: 8px;
 }
 .navgroup + .navgroup {
@@ -1288,4 +1305,15 @@
 }
 .micmeter__bar i.on.hot {
   background: var(--glitch-text);
+}
+
+/* REVERSE in the background (another window has the focus): App.tsx pauses the endless animations (not the one-off
+   ones: a screen switched meanwhile must still come in) and sets data-focus; the toasts are windows of their own */
+
+/* scrolling (lib/scrolling.ts): the endless decoration holds still while anything scrolls, the scroll gets the frames */
+:root[data-scrolling] .frame__spin,
+:root[data-scrolling] .navglow__stars,
+:root[data-scrolling] .tabs__glow,
+:root[data-scrolling] .tabs__stars {
+  animation-play-state: paused !important;
 }

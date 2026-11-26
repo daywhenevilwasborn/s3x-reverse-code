@@ -15,33 +15,90 @@
 }
 
 @keyframes chrome-twinkle {
-  0%, 100% { opacity: 0.35; background-position: 0 0, 0 0, 0 0, 0 0; }
-  50% { opacity: 1; background-position: 6px -2px, -5px 2px, 4px 3px, -3px -3px; }
+  0.0% { opacity: 0.350; background-position: 0.00px -0.00px, -0.00px 0.00px, 0.00px 0.00px, -0.00px -0.00px; }
+  12.5% { opacity: 0.445; background-position: 0.88px -0.29px, -0.73px 0.29px, 0.59px 0.44px, -0.44px -0.44px; }
+  25.0% { opacity: 0.675; background-position: 3.00px -1.00px, -2.50px 1.00px, 2.00px 1.50px, -1.50px -1.50px; }
+  37.5% { opacity: 0.905; background-position: 5.12px -1.71px, -4.27px 1.71px, 3.41px 2.56px, -2.56px -2.56px; }
+  50.0% { opacity: 1.000; background-position: 6.00px -2.00px, -5.00px 2.00px, 4.00px 3.00px, -3.00px -3.00px; }
+  62.5% { opacity: 0.905; background-position: 5.12px -1.71px, -4.27px 1.71px, 3.41px 2.56px, -2.56px -2.56px; }
+  75.0% { opacity: 0.675; background-position: 3.00px -1.00px, -2.50px 1.00px, 2.00px 1.50px, -1.50px -1.50px; }
+  87.5% { opacity: 0.445; background-position: 0.88px -0.29px, -0.73px 0.29px, 0.59px 0.44px, -0.44px -0.44px; }
+  100.0% { opacity: 0.350; background-position: 0.00px -0.00px, -0.00px 0.00px, 0.00px 0.00px, -0.00px -0.00px; }
+}
+
+/* a section just switched on: its stars flare once, then settle into the slow twinkle */
+@keyframes chrome-burst {
+  0% { opacity: 0; transform: scale(0.6); filter: none; }
+  35% { opacity: 1; transform: scale(1.12); filter: brightness(2.2) drop-shadow(0 0 4px #fff); }
+  100% { opacity: 0.35; transform: none; filter: none; }
 }
 
 @keyframes chrome-breathe {
-  0%, 100% { filter: drop-shadow(0 0 5px rgba(225, 232, 255, 0.38)); }
-  50% { filter: drop-shadow(0 0 11px rgba(225, 232, 255, 0.62)); }
+  0.0% { filter: drop-shadow(0 0 5.00px rgba(225, 232, 255, 0.380)); }
+  12.5% { filter: drop-shadow(0 0 5.88px rgba(225, 232, 255, 0.415)); }
+  25.0% { filter: drop-shadow(0 0 8.00px rgba(225, 232, 255, 0.500)); }
+  37.5% { filter: drop-shadow(0 0 10.12px rgba(225, 232, 255, 0.585)); }
+  50.0% { filter: drop-shadow(0 0 11.00px rgba(225, 232, 255, 0.620)); }
+  62.5% { filter: drop-shadow(0 0 10.12px rgba(225, 232, 255, 0.585)); }
+  75.0% { filter: drop-shadow(0 0 8.00px rgba(225, 232, 255, 0.500)); }
+  87.5% { filter: drop-shadow(0 0 5.88px rgba(225, 232, 255, 0.415)); }
+  100.0% { filter: drop-shadow(0 0 5.00px rgba(225, 232, 255, 0.380)); }
 }
 
-/* stars inside lit glass: a few points of light that drift and twinkle */
-:root[data-skin='chrome'] .navitem--active::after,
-:root[data-skin='chrome'] .chip--active::after,
-:root[data-skin='chrome'] .btn--primary:hover:not(:disabled)::after {
+/* the window's edge turns as a layer (compositor only), not by repainting the whole edge every frame */
+@keyframes chrome-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Every plate is drawn in layers that fade, never swapped at once: the resting chrome is on the element itself,
+   ::before is the lit glass ("on"), ::after the hover frame, or the stars once the glass is lit. Both layers sit
+   behind the text (isolation) and ease in and out. */
+:root[data-skin='chrome'] .navitem,
+:root[data-skin='chrome'] .chip,
+:root[data-skin='chrome'] .btn {
+  isolation: isolate;
+  transition: color 0.35s var(--ease), filter 0.35s var(--ease), transform 0.16s var(--ease);
+}
+:root[data-skin='chrome'] .navitem::before, :root[data-skin='chrome'] .navitem::after,
+:root[data-skin='chrome'] .chip::before, :root[data-skin='chrome'] .chip::after,
+:root[data-skin='chrome'] .btn::before, :root[data-skin='chrome'] .btn::after {
   content: '';
   position: absolute;
+  inset: 0;
+  left: 0;
+  top: 0;
+  width: auto;
+  height: auto;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  transform: scaleX(0.94);
+  transition: opacity 0.4s var(--ease), transform 0.4s var(--ease);
+  animation: none;
+}
+:root[data-skin='chrome'] .navitem__label,
+:root[data-skin='chrome'] .navitem__sigil,
+:root[data-skin='chrome'] .navitem__index,
+:root[data-skin='chrome'] .navitem__badge { transition: color 0.35s var(--ease), stroke 0.35s var(--ease); }
+
+/* stars inside lit glass: a few points of light that drift and twinkle */
+:root[data-skin='chrome'] .navglow__stars,
+:root[data-skin='chrome'] .chip.chip--active::after,
+:root[data-skin='chrome'] .btn--primary:hover:not(:disabled)::after {
+  border-image: none;
+  border-width: 0;
   inset: 4px 14px;
   border-radius: 999px;
-  pointer-events: none;
   background:
     radial-gradient(circle at 18% 40%, #fff 0 0.8px, transparent 1.6px),
     radial-gradient(circle at 46% 70%, #fff 0 0.7px, transparent 1.4px),
     radial-gradient(circle at 71% 30%, #fff 0 1px, transparent 2px),
     radial-gradient(circle at 88% 62%, #fff 0 0.6px, transparent 1.3px);
-  width: auto;
   transform: none;
-  transition: none;
-  animation: chrome-twinkle 2.6s ease-in-out infinite;
+  animation: chrome-twinkle 2.6s steps(3) infinite;
 }
 
 /* ---------------------------------------------------------------- sidebar sections */
@@ -52,8 +109,9 @@
   background: none;
   border-width: 0;
 }
-:root[data-skin='chrome'] .navitem:hover {
-  background: none;
+:root[data-skin='chrome'] .navitem:hover,
+:root[data-skin='chrome'] .navitem--active { background: none; box-shadow: none; }
+:root[data-skin='chrome'] .navitem::after {
   border-style: solid; border-color: transparent;
   border-image-source: url('../assets/chrome/nav-hover.png');
   border-image-slice: 0 132 0 132 fill;
@@ -61,24 +119,72 @@
   border-image-outset: 5.4px 13.7px 5.4px 13.7px;
   border-image-repeat: stretch;
 }
-:root[data-skin='chrome'] .navitem--active,
-:root[data-skin='chrome'] .navitem--active:hover {
+:root[data-skin='chrome'] .navitem:hover:not(.navitem--active) { color: var(--text); }
+:root[data-skin='chrome'] .navitem:hover::after { opacity: 1; transform: none; }
+:root[data-skin='chrome'] .navitem--active {
   color: #07090d;
   font-weight: var(--weight-medium);
-  background: none;
+}
+:root[data-skin='chrome'] .navitem--active::after,
+:root[data-skin='chrome'] .navitem--active:hover::after { opacity: 0; }
+/* the lit glass of the active section is one plate that glides to the section you pick (SideNav.tsx) */
+:root[data-skin='chrome'] .sidenav__scroll { position: relative; }
+:root[data-skin='chrome'] .navglow {
+  display: block;
+  position: absolute;
+  left: 13px;
+  right: 13px;
+  top: 0;
+  height: 32px;
+  z-index: 0;
+  pointer-events: none;
+  transform: translateY(var(--glow-y, 0px));
+  transition: transform 0.5s cubic-bezier(0.3, 0.75, 0.2, 1), opacity 0.35s var(--ease);
   border-style: solid; border-color: transparent;
   border-image-source: url('../assets/chrome/btn-glow.png');
   border-image-slice: 0 140 0 140 fill;
   border-image-width: 0 36.9px 0 36.6px;
   border-image-outset: 4.7px 12.9px 4.7px 12.6px;
   border-image-repeat: stretch;
-  animation: chrome-breathe 3.2s ease-in-out infinite;
+  animation: chrome-breathe 3.2s steps(6) infinite;
 }
-:root[data-skin='chrome'] .navitem--active::before { content: none; }
+:root[data-skin='chrome'] .navglow[data-still] { transition: opacity 0.35s var(--ease); }
+:root[data-skin='chrome'] .navglow--off { opacity: 0; }
+:root[data-skin='chrome'] .navglow__stars {
+  position: absolute;
+  animation: chrome-burst 0.8s ease-out, chrome-twinkle 2.6s steps(3) 0.8s infinite;
+}
 :root[data-skin='chrome'] .navitem--active .navitem__sigil { stroke: #07090d; }
 :root[data-skin='chrome'] .navitem--active .navitem__label { color: #07090d; text-shadow: none; }
 :root[data-skin='chrome'] .navitem--active .navitem__index,
 :root[data-skin='chrome'] .navitem--active .navitem__badge { color: #2a2f38; }
+
+/* live plates (LiveNavPlate.tsx): a WebGL canvas behind the section draws the chrome and the liquid glass, so the
+   picture layers, the gliding glow and the css glint step aside */
+:root[data-skin='chrome'] .liveplate { display: none; }
+:root[data-skin='chrome'] .liveplates { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; display: block; }
+:root[data-skin='chrome'][data-plates='live'] .sidenav__scroll { position: relative; }
+:root[data-skin='chrome'][data-plates='live'] .navglow,
+:root[data-skin='chrome'][data-plates='live'] .navitem::before,
+:root[data-skin='chrome'][data-plates='live'] .navitem::after { display: none; }
+:root[data-skin='chrome'][data-plates='live'] .navitem .navitem__label,
+:root[data-skin='chrome'][data-plates='live'] .navitem .navitem__sigil { transition: color 0.5s var(--ease) 0.15s, stroke 0.5s var(--ease) 0.15s; }
+
+/* the glint: a soft spot of light that follows the cursor along the plate (--mx is set by lib/glint.ts) */
+:root[data-skin='chrome'] .navitem::before,
+:root[data-skin='chrome'] .btn:not(.btn--primary)::before {
+  border-image: none;
+  border-width: 0;
+  inset: 3px 8px;
+  border-radius: 999px;
+  z-index: 0;
+  mix-blend-mode: screen;
+  transform: none;
+  background: radial-gradient(56px 24px at var(--mx, 50%) 50%, rgba(255, 255, 255, 0.42), rgba(200, 215, 255, 0.14) 45%, transparent 72%);
+  transition: opacity 0.3s var(--ease);
+}
+:root[data-skin='chrome'] .navitem:hover::before,
+:root[data-skin='chrome'] .btn:not(.btn--primary):hover:not(:disabled)::before { opacity: 1; }
 
 /* ---------------------------------------------------------------- buttons */
 :root[data-skin='chrome'] .btn {
@@ -87,6 +193,7 @@
   height: 30px;
   padding: 0 18px;
   background: none;
+  overflow: visible;
   border-style: solid; border-color: transparent;
   border-image-source: url('../assets/chrome/btn-thin.png');
   border-image-slice: 0 92 0 92 fill;
@@ -95,7 +202,32 @@
   border-image-repeat: stretch;
 }
 :root[data-skin='chrome'] .btn:hover:not(:disabled),
-:root[data-skin='chrome'] .btn:active:not(:disabled) { background: none; box-shadow: none; filter: brightness(1.12); }
+:root[data-skin='chrome'] .btn:active:not(:disabled) { background: none; box-shadow: none; }
+/* hover: the glass behind the chrome lights up a little and the plate glows, so it reads as "under the cursor" */
+:root[data-skin='chrome'] .btn::before {
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/btn-glow.png');
+  border-image-slice: 0 140 0 140 fill;
+  border-image-width: 0 34.5px 0 34.3px;
+  border-image-outset: 4.4px 12px 4.4px 11.8px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .btn:hover:not(:disabled) { filter: drop-shadow(0 0 6px rgba(225, 232, 255, 0.35)); }
+:root[data-skin='chrome'] .btn:active:not(:disabled) { transform: scale(0.97); }
+/* ghost: the chrome itself is a layer, faint at rest and full under the cursor */
+:root[data-skin='chrome'] .btn--ghost,
+:root[data-skin='chrome'] .btn--ghost:hover:not(:disabled) { border-image: none; border-color: transparent; }
+:root[data-skin='chrome'] .btn--ghost::after {
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/btn-thin.png');
+  border-image-slice: 0 92 0 92 fill;
+  border-image-width: 0 44.3px 0 44.8px;
+  border-image-outset: 3.9px 21.8px 3.9px 22.3px;
+  border-image-repeat: stretch;
+  opacity: 0.45;
+  transform: none;
+}
+:root[data-skin='chrome'] .btn--ghost:hover:not(:disabled)::after { opacity: 1; }
 :root[data-skin='chrome'] .btn--primary,
 :root[data-skin='chrome'] .btn--primary:hover:not(:disabled) {
   color: #fff;
@@ -110,18 +242,12 @@
   border-image-outset: 5.1px 12.2px 5.1px 12.2px;
   border-image-repeat: stretch;
 }
-:root[data-skin='chrome'] .btn--primary::after { content: none; }
 :root[data-skin='chrome'] .btn--primary:hover:not(:disabled) {
   color: #07090d;
-  border-style: solid; border-color: transparent;
-  border-image-source: url('../assets/chrome/btn-glow.png');
-  border-image-slice: 0 140 0 140 fill;
-  border-image-width: 0 34.5px 0 34.3px;
-  border-image-outset: 4.4px 12px 4.4px 11.8px;
-  border-image-repeat: stretch;
   filter: drop-shadow(0 0 8px rgba(225, 232, 255, 0.5));
 }
-:root[data-skin='chrome'] .btn--primary:active:not(:disabled) {
+:root[data-skin='chrome'] .btn--primary:hover:not(:disabled)::before { opacity: 1; }
+:root[data-skin='chrome'] .btn--primary:active:not(:disabled)::before {
   border-style: solid; border-color: transparent;
   border-image-source: url('../assets/chrome/btn-star.png');
   border-image-slice: 0 136 0 138 fill;
@@ -129,8 +255,6 @@
   border-image-outset: 5.1px 12.2px 5.1px 12.5px;
   border-image-repeat: stretch;
 }
-:root[data-skin='chrome'] .btn--ghost,
-:root[data-skin='chrome'] .btn--ghost:hover:not(:disabled) { border-image: none; border-color: transparent; }
 :root[data-skin='chrome'] .btn--small {
   height: 24px;
   padding: 0 14px;
@@ -141,6 +265,25 @@
   border-image-outset: 3.1px 17.4px 3.1px 17.8px;
   border-image-repeat: stretch;
 }
+:root[data-skin='chrome'] .btn--small.btn--primary::before {
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/btn-glow.png');
+  border-image-slice: 0 140 0 140 fill;
+  border-image-width: 0 27.6px 0 27.4px;
+  border-image-outset: 3.5px 9.6px 3.5px 9.4px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .btn--small.btn--ghost { border-image: none; }
+:root[data-skin='chrome'] .btn--small.btn--ghost::after {
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/btn-thin.png');
+  border-image-slice: 0 92 0 92 fill;
+  border-image-width: 0 35.4px 0 35.8px;
+  border-image-outset: 3.1px 17.4px 3.1px 17.8px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .btn:disabled::before,
+:root[data-skin='chrome'] .btn:disabled::after { opacity: 0; }
 
 /* ---------------------------------------------------------------- chips */
 :root[data-skin='chrome'] .chip {
@@ -151,9 +294,19 @@
   background: none;
   border-style: solid;
   border-color: transparent;
+  border-width: 0;
 }
-:root[data-skin='chrome'] .chip:hover {
-  background: none;
+:root[data-skin='chrome'] .chip:hover,
+:root[data-skin='chrome'] .chip--active { background: none; }
+:root[data-skin='chrome'] .chip::before {
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/chip-on.png');
+  border-image-slice: 0 63 0 62 fill;
+  border-image-width: 0 22.8px 0 22.4px;
+  border-image-outset: 4.4px 8.4px 4px 8px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .chip::after {
   border-style: solid; border-color: transparent;
   border-image-source: url('../assets/chrome/chip.png');
   border-image-slice: 0 58 0 57 fill;
@@ -161,19 +314,14 @@
   border-image-outset: 5.1px 10.3px 6.4px 9.9px;
   border-image-repeat: stretch;
 }
-:root[data-skin='chrome'] .chip--active,
-:root[data-skin='chrome'] .chip--active:hover {
-  color: #07090d;
-  background: none;
-  border-style: solid; border-color: transparent;
-  border-image-source: url('../assets/chrome/chip-on.png');
-  border-image-slice: 0 63 0 62 fill;
-  border-image-width: 0 22.8px 0 22.4px;
-  border-image-outset: 4.4px 8.4px 4px 8px;
-  border-image-repeat: stretch;
-  animation: chrome-breathe 3.2s ease-in-out infinite;
+:root[data-skin='chrome'] .chip:hover::after { opacity: 1; transform: none; }
+:root[data-skin='chrome'] .chip--active { color: #07090d; }
+:root[data-skin='chrome'] .chip--active::before {
+  opacity: 1;
+  transform: none;
+  animation: chrome-breathe 3.2s steps(6) 0.4s infinite;
 }
-:root[data-skin='chrome'] .chip--active::after { inset: 4px 8px; }
+:root[data-skin='chrome'] .chip.chip--active::after { inset: 4px 8px; }
 
 /* ---------------------------------------------------------------- toggle: the part itself, lit when on */
 :root[data-skin='chrome'] .toggle input {
@@ -186,8 +334,62 @@
 :root[data-skin='chrome'] .toggle input::after { content: none; }
 :root[data-skin='chrome'] .toggle input:checked {
   background-image: url('../assets/chrome/toggle-on.png');
-  animation: chrome-breathe 3.2s ease-in-out infinite;
+  animation: chrome-breathe 3.2s steps(6) infinite;
 }
+
+/* ---------------------------------------------------------------- live controls */
+/* buttons, chips and toggles drawn by code (lib/live-controls.ts, Settings → «Кнопки, чипы, переключатели»): each
+   has a canvas of its own behind its label; once it holds a picture (.is-live) the cut-out picture, its layers and
+   the css glint step aside */
+.livectl { display: none; }
+.tabs__glow { display: none; }
+:root[data-skin='chrome'][data-controls='live'] .livectl { display: block; position: absolute; z-index: -1; pointer-events: none; }
+:root[data-skin='chrome'][data-controls='live'] .is-live,
+:root[data-skin='chrome'][data-controls='live'] .is-live:hover { border-image: none !important; }
+:root[data-skin='chrome'][data-controls='live'] .is-live::before,
+:root[data-skin='chrome'][data-controls='live'] .is-live::after { display: none !important; }
+:root[data-skin='chrome'][data-controls='live'] .btn.is-live:hover:not(:disabled) { filter: none; }
+:root[data-skin='chrome'] .toggle__box { position: relative; display: inline-flex; flex: none; isolation: isolate; }
+:root[data-skin='chrome'][data-controls='live'] .toggle__box.is-live input,
+:root[data-skin='chrome'][data-controls='live'] .toggle__box.is-live input:checked { background: none; animation: none; }
+/* the Office stage buttons live (live/prep-scene.py): their pictures and the switch's layers step aside; stop sinks in
+   when pressed */
+:root[data-skin='chrome'] .mic, :root[data-skin='chrome'] .stopbtn, :root[data-skin='chrome'] .persona__start, :root[data-skin='chrome'] .persona { isolation: isolate; }
+:root[data-skin='chrome'][data-controls='live'] .mic.is-live .mic__dot,
+:root[data-skin='chrome'][data-controls='live'] .persona.is-live .persona__rail,
+:root[data-skin='chrome'][data-controls='live'] .persona.is-live .persona__fill,
+:root[data-skin='chrome'][data-controls='live'] .persona.is-live .persona__knob { display: none; }
+:root[data-skin='chrome'][data-controls='live'] .stopbtn .livectl { transition: transform 0.25s ease, filter 0.25s ease; }
+:root[data-skin='chrome'][data-controls='live'] .stopbtn.is-live:active .livectl { transform: scale(0.95); filter: brightness(0.8); transition-duration: 0.06s; }
+:root[data-skin='chrome'][data-motion='reduced'] .stopbtn .livectl { transition: none; }
+/* live glass (lib/live-glass.ts): what glows when switched on is drawn by code, its picture steps aside */
+:root[data-skin='chrome'][data-controls='live'] .picklist__row.is-glass::after,
+:root[data-skin='chrome'][data-controls='live'] .timelist__row.is-glass::after { display: none; }
+:root[data-skin='chrome'][data-controls='live'] .cal__day.is-glass.is-on { background-image: url('../assets/chrome/pick/cell.png'); }
+:root[data-skin='chrome'][data-controls='live'] .tabs__glow.is-glass { border-image: none; animation: none; }
+:root[data-skin='chrome'][data-controls='live'] .meter__fill.is-glass,
+:root[data-skin='chrome'][data-controls='live'] .job__fill.is-glass { border-image: none; background: none; }
+/* the stage buttons' icons (components/scene-buttons.tsx): silver on the glass, dark on the white liquid of «запустить» */
+.scene-ico { display: none; }
+:root[data-skin='chrome'] .scene-ico {
+  display: block;
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  margin: auto;
+  width: 18px;
+  height: 18px;
+  color: #dfe4ec;
+  pointer-events: none;
+  filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 5px rgba(225, 232, 255, 0.35));
+  transition: color 0.3s ease, filter 0.3s ease;
+}
+:root[data-skin='chrome'] .stopbtn .scene-ico { width: 15px; height: 15px; }
+:root[data-skin='chrome'] .persona__start .scene-ico { width: 13px; height: 13px; left: 2px; }
+:root[data-skin='chrome'] .mic:hover .scene-ico,
+:root[data-skin='chrome'] .mic--on .scene-ico,
+:root[data-skin='chrome'] .stopbtn:not(.stopbtn--idle) .scene-ico { color: #fff; filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.8)) drop-shadow(0 0 7px rgba(235, 240, 255, 0.7)); }
+:root[data-skin='chrome'] .persona__start:disabled .scene-ico { color: #0b0d12; filter: none; }
 
 /* ---------------------------------------------------------------- text fields */
 :root[data-skin='chrome'] .input,
@@ -204,6 +406,479 @@
   border-image-repeat: stretch;
 }
 :root[data-skin='chrome'] .select { padding-right: 26px; }
+/* the stage's voice and speed: small pills beside the message field */
+:root[data-skin='chrome'] .llivel__controls .select { height: 28px; padding-left: 12px; padding-right: 22px; font-size: 11px; }
+/* the fields made by hand on some screens get the same pill: no square box of the old look may show round it */
+:root[data-skin='chrome'] .today__taskadd,
+:root[data-skin='chrome'] .mgx__find input,
+:root[data-skin='chrome'] .palette__input {
+  height: 32px;
+  padding: 0 16px;
+  background: transparent;
+  backdrop-filter: none;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/input.png');
+  border-image-slice: 0 87 0 86 fill;
+  border-image-width: 0 34px 0 33.6px;
+  border-image-outset: 7px 16.4px 7px 16px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .palette__input { width: calc(100% - 36px); margin: 12px 18px 6px; }
+:root[data-skin='chrome'] .webpanel__url {
+  height: 26px;
+  padding: 0 14px;
+  background: transparent;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/input.png');
+  border-image-slice: 0 87 0 86 fill;
+  border-image-width: 0 27.6px 0 27.3px;
+  border-image-outset: 5.7px 13.3px 5.7px 13px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .dirline { align-items: center; }
+:root[data-skin='chrome'] .dirline__input {
+  height: 26px;
+  padding: 0 14px;
+  background: transparent;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/input.png');
+  border-image-slice: 0 87 0 86 fill;
+  border-image-width: 0 27.6px 0 27.3px;
+  border-image-outset: 5.7px 13.3px 5.7px 13px;
+  border-image-repeat: stretch;
+}
+/* a text area (several lines: the chat with the Eye, notes, letters) is a small chrome frame, its glass dark */
+:root[data-skin='chrome'] .textarea {
+  padding: 12px 16px;
+  background: transparent;
+  border-radius: 0;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/card.png');
+  border-image-slice: 96 97 92 98 fill;
+  border-image-width: 19.2px 19.4px 18.4px 19.6px;
+  border-image-outset: 5.2px 5.4px 4.4px 5.6px;
+  border-image-repeat: stretch;
+}
+/* focus: the old look drew a square ring round the box; here the plate itself glows */
+:root[data-skin='chrome'] .input:focus,
+:root[data-skin='chrome'] .select:focus,
+:root[data-skin='chrome'] .textarea:focus,
+:root[data-skin='chrome'] .today__taskadd:focus,
+:root[data-skin='chrome'] .mgx__find input:focus,
+:root[data-skin='chrome'] .palette__input:focus,
+:root[data-skin='chrome'] .webpanel__url:focus,
+:root[data-skin='chrome'] .dirline__input:focus {
+  outline: none;
+  box-shadow: none;
+  filter: drop-shadow(0 0 5px rgba(225, 232, 255, 0.42));
+}
+:root[data-skin='chrome'] :is(.btn, .chip, .tab, .navitem):focus-visible {
+  outline: none;
+  filter: drop-shadow(0 0 5px rgba(225, 232, 255, 0.55));
+}
+:root[data-skin='chrome'] .toggle input:focus-visible { outline: none; }
+:root[data-skin='chrome'] .toggle__box:has(input:focus-visible) { filter: drop-shadow(0 0 5px rgba(225, 232, 255, 0.55)); }
+
+/* ---------------------------------------------------------------- tabs */
+/* one chrome tube split into glass segments, the open tab's segment lit (the controls sheet, cut by derive.py) */
+:root[data-skin='chrome'] .tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 0;
+  border-bottom: 0;
+  margin: 8px 0 8px 22px;
+}
+:root[data-skin='chrome'] .tab {
+  height: 30px;
+  margin: 0;
+  padding: 0 21.2px;
+  color: var(--muted);
+  transition: color 0.3s var(--ease), filter 0.3s var(--ease);
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/tab-m.png');
+  border-image-slice: 0 30 0 30 fill;
+  border-image-width: 0 13.2px 0 13.2px;
+  border-image-outset: 6.2px 0px 6.2px 0px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .tab:first-of-type {
+  padding-left: 37.3px;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/tab-l.png');
+  border-image-slice: 0 30 0 115 fill;
+  border-image-width: 0 13.2px 0 50.7px;
+  border-image-outset: 6.2px 0px 6.2px 19.4px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .tab:last-child {
+  padding-right: 37.3px;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/tab-r.png');
+  border-image-slice: 0 115 0 30 fill;
+  border-image-width: 0 50.7px 0 13.2px;
+  border-image-outset: 6.2px 19.4px 6.2px 0px;
+  border-image-repeat: stretch;
+}
+/* in the narrow Eye dock the same tube, its segments tighter */
+:root[data-skin='chrome'] .dock__tabs { margin: 6px 12px; padding: 0; }
+:root[data-skin='chrome'] .dock__tabs .tab { padding: 0 14.2px; font-size: 10px; letter-spacing: 0.06em; }
+:root[data-skin='chrome'] .dock__tabs .tab:first-of-type { padding-left: 32.3px; }
+:root[data-skin='chrome'] .dock__tabs .tab:last-child { padding-right: 32.3px; }
+:root[data-skin='chrome'] .tab { white-space: nowrap; }
+@media (max-width: 1280px) {
+  :root[data-skin='chrome'] .tab { padding: 0 15.2px; font-size: 10px; letter-spacing: 0.05em; }
+  :root[data-skin='chrome'] .tab:first-of-type { padding-left: 33.3px; }
+  :root[data-skin='chrome'] .tab:last-child { padding-right: 33.3px; }
+  :root[data-skin='chrome'] .tabs { margin-left: 12px; }
+}
+/* the narrowest windows: a long tab name ends in «…» (the whole name shows on hover) so the tube stays one line */
+@media (max-width: 1100px) {
+  :root[data-skin='chrome'] .tab { letter-spacing: 0.03em; }
+  :root[data-skin='chrome'] .tab__label { max-width: 15ch; overflow: hidden; text-overflow: ellipsis; }
+}
+:root[data-skin='chrome'] .tab:hover:not(.tab--active) { color: var(--text); filter: brightness(1.18); }
+:root[data-skin='chrome'] .tab--active { color: #07090d; transition: color 0.3s var(--ease) 0.22s; }
+:root[data-skin='chrome'] .tab--active .tab__count { color: #2a2f38; }
+/* the open tab's light is one piece of lit glass that flows along the tube to the tab you pick, like liquid: its
+   leading edge runs ahead, the trailing one catches up; stars flare when it arrives (Tabs in ui.tsx sets --gl/--gr) */
+:root[data-skin='chrome'] .tabs {
+  position: relative;
+  isolation: isolate;
+  --tg-first: 17px;
+  --tg-seam-l: 2.2px;
+  --tg-seam-r: 2px;
+  --tg-last: 18.1px;
+  --tg-m: 1.3px;
+}
+:root[data-skin='chrome'] .tab__label,
+:root[data-skin='chrome'] .tab__count { position: relative; z-index: 2; }
+:root[data-skin='chrome'] .tabs__glow {
+  display: block;
+  position: absolute;
+  z-index: 1;
+  top: 5.1px;
+  height: 21.4px;
+  left: var(--gl, 0px);
+  right: var(--gr, 100%);
+  pointer-events: none;
+  border-style: solid;
+  border-color: transparent;
+  border-image-source: url('../assets/chrome/tab-glass-on.png');
+  border-image-slice: 0 24 0 24 fill;
+  border-image-width: 0 10.7px 0 10.7px;
+  border-image-repeat: stretch;
+  animation: chrome-breathe 3.2s steps(6) infinite;
+}
+:root[data-skin='chrome'] .tabs[data-dir='right'] .tabs__glow {
+  transition: right 0.34s cubic-bezier(0.3, 0.7, 0.2, 1), left 0.58s cubic-bezier(0.5, 0, 0.2, 1) 0.06s;
+}
+:root[data-skin='chrome'] .tabs[data-dir='left'] .tabs__glow {
+  transition: left 0.34s cubic-bezier(0.3, 0.7, 0.2, 1), right 0.58s cubic-bezier(0.5, 0, 0.2, 1) 0.06s;
+}
+:root[data-skin='chrome'] .tabs[data-still] .tabs__glow,
+:root[data-skin='chrome'][data-motion='reduced'] .tabs__glow { transition: none; }
+:root[data-skin='chrome'] .tabs[data-glow='off'] .tabs__glow { opacity: 0; }
+:root[data-skin='chrome'] .tabs__stars {
+  position: absolute;
+  inset: 3px 12px;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at 18% 40%, #fff 0 0.8px, transparent 1.6px),
+    radial-gradient(circle at 46% 70%, #fff 0 0.7px, transparent 1.4px),
+    radial-gradient(circle at 71% 30%, #fff 0 1px, transparent 2px),
+    radial-gradient(circle at 88% 62%, #fff 0 0.6px, transparent 1.3px);
+  animation: chrome-burst 0.8s ease-out 0.32s backwards, chrome-twinkle 2.6s steps(3) 1.1s infinite;
+}
+:root[data-skin='chrome'][data-motion='reduced'] .tabs__stars { animation: none; opacity: 0.6; }
+
+/* ---------------------------------------------------------------- notices */
+/* the frames sheet's small pill with a star in its glass */
+:root[data-skin='chrome'] .notice {
+  min-height: 32px;
+  padding: 6px 18px 6px 30px;
+  /* a notice floats over the screen: dark under its glass, so the rows below do not show through its text */
+  background: rgba(4, 5, 8, 0.86);
+  border-radius: 999px;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/toast.png');
+  border-image-slice: 0 107 0 107 fill;
+  border-image-width: 0 30.6px 0 30.6px;
+  border-image-outset: 4.6px 11.4px 4.6px 11.4px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .notice::before { display: none; }
+:root[data-skin='chrome'] .notice--ok::before,
+:root[data-skin='chrome'] .notice--warn::before { display: block; }
+
+/* ---------------------------------------------------------------- table headers */
+/* the header row lies in one thin chrome capsule: each header cell draws its stretch of it, the first and the last
+   their thorned ends (::before, behind the text; the cell keeps its black ground for when rows scroll under it) */
+:root[data-skin='chrome'] .table th { border-bottom: 0; color: var(--muted); }
+:root[data-skin='chrome'] .table th::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(50% - 10px);
+  height: 20px;
+  z-index: -1;
+  pointer-events: none;
+  border-style: solid;
+  border-color: transparent;
+  border-image-source: url('../assets/chrome/thead.png');
+  border-image-slice: 0 280 0 280 fill;
+  border-image-width: 0;
+  border-image-outset: 4.2px 0 4.2px 0;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .table th:first-child::before {
+  left: 16px;
+  border-image-slice: 0 280 0 88 fill;
+  border-image-width: 0 0 0 28.5px;
+  border-image-outset: 4.2px 0 4.2px 13.5px;
+}
+:root[data-skin='chrome'] .table th:last-child::before {
+  right: 16px;
+  border-image-slice: 0 88 0 280 fill;
+  border-image-width: 0 28.5px 0 0;
+  border-image-outset: 4.2px 13.5px 4.2px 0;
+}
+:root[data-skin='chrome'] .table th:only-child::before {
+  border-image-slice: 0 88 0 88 fill;
+  border-image-width: 0 28.5px 0 28.5px;
+  border-image-outset: 4.2px 13.5px 4.2px 13.5px;
+}
+:root[data-skin='chrome'] .table th:first-child { padding-left: 37px; }
+:root[data-skin='chrome'] .table th:last-child { padding-right: 37px; }
+/* a first column of checkboxes (the leads' «select all»): wide enough for the capsule's thorned end and the box, the
+   rows' boxes under it (26.11: the box hid under the thorns) */
+:root[data-skin='chrome'] .table th:first-child:has(> .check) { width: 59px !important; }
+:root[data-skin='chrome'] .table td:first-child:has(> .check) { padding-left: 37px; }
+
+/* ---------------------------------------------------------------- loading bars */
+/* the bar's chrome tube with liquid chrome running in its glass, its wavy front and flare always at the end */
+:root[data-skin='chrome'] .meter__track {
+  height: 14px;
+  background: none;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/bar.png');
+  border-image-slice: 0 115 0 122 fill;
+  border-image-width: 0 15.9px 0 16.9px;
+  border-image-outset: 3.5px 7.5px 4.4px 8.5px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .meter__fill,
+:root[data-skin='chrome'] .meter--full .meter__fill {
+  top: 3.3px;
+  bottom: 1.9px;
+  left: 6px;
+  height: auto;
+  max-width: calc(100% - 12px);
+  background: none;
+  border-style: solid;
+  border-color: transparent;
+  border-image-source: url('../assets/chrome/liquid.png');
+  border-image-slice: 0 108 0 32 fill;
+  border-image-width: 0 14.8px 0 4.4px;
+  border-image-repeat: stretch;
+}
+
+/* the background tasks' bars (the jobs tray: the agents' office, lead search, site checks) are the same tube; the
+   liquid fills its glass, and a task of unknown length sends a short run of it along the glass */
+:root[data-skin='chrome'] .job__bar {
+  position: relative;
+  height: 14px;
+  margin: 8px 6px;
+  padding: 3.3px 6px 1.9px;
+  box-sizing: border-box;
+  background: none;
+  border-radius: 0;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/bar.png');
+  border-image-slice: 0 115 0 122 fill;
+  border-image-width: 0 15.9px 0 16.9px;
+  border-image-outset: 3.5px 7.5px 4.4px 8.5px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .job__bar--mini { width: 70px; margin: 0 6px; vertical-align: middle; }
+:root[data-skin='chrome'] .job__fill {
+  height: 100%;
+  background: none;
+  border-style: solid;
+  border-color: transparent;
+  border-image-source: url('../assets/chrome/liquid.png');
+  border-image-slice: 0 108 0 32 fill;
+  border-image-width: 0 14.8px 0 4.4px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .job--error .job__fill { background: none; opacity: 0.55; filter: grayscale(1) brightness(0.7); }
+
+/* ---------------------------------------------------------------- small chrome */
+/* what there are hundreds of (tags in every row, the map's tiles) gets a thin chrome ring and dark glass, no thorns, so
+   a table does not turn into a thicket; the few small controls (checks, radios) are the sheets' own parts */
+:root[data-skin='chrome'] {
+  --chrome-line: linear-gradient(135deg, #f4f7fa 0%, #6b7380 28%, #dfe3e9 50%, #4b525c 74%, #c9ced6 100%);
+  --glass-dark: linear-gradient(180deg, rgba(24, 26, 32, 0.94), rgba(8, 9, 12, 0.94));
+  --glass-lit: linear-gradient(180deg, rgba(74, 80, 92, 0.95), rgba(30, 33, 40, 0.95));
+}
+:root[data-skin='chrome'] .badge,
+:root[data-skin='chrome'] .fo__yes,
+:root[data-skin='chrome'] .fo__no {
+  border-color: transparent;
+  border-radius: 999px;
+  padding: 0 8px;
+  background: var(--glass-dark) padding-box, var(--chrome-line) border-box;
+}
+:root[data-skin='chrome'] .badge--accent { box-shadow: 0 0 5px rgba(225, 232, 255, 0.18); }
+:root[data-skin='chrome'] .badge--ok {
+  background: var(--glass-lit) padding-box, var(--chrome-line) border-box;
+  box-shadow: 0 0 6px rgba(225, 232, 255, 0.22);
+}
+:root[data-skin='chrome'] .badge--warn {
+  background: var(--glass-dark) padding-box, linear-gradient(135deg, #ffd9d9 0%, #7a3a3a 30%, #e9b4b4 52%, #5a2a2a 76%, #d9a5a5 100%) border-box;
+}
+/* checks: the menu sheet's square glass slot, lit when checked */
+:root[data-skin='chrome'] .check,
+:root[data-skin='chrome'] input[type='checkbox']:not(.toggle__box input):not(.check) {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  vertical-align: middle;
+  background: url('../assets/chrome/slot.png') center / contain no-repeat;
+  transition: filter 0.25s var(--ease);
+}
+:root[data-skin='chrome'] .check:checked,
+:root[data-skin='chrome'] input[type='checkbox']:not(.toggle__box input):not(.check):checked {
+  background-image: url('../assets/chrome/slot-on.png');
+  filter: drop-shadow(0 0 3px rgba(225, 232, 255, 0.5));
+}
+:root[data-skin='chrome'] .check:checked::after { content: none; }
+/* radios: the round part, a lit pearl inside when chosen */
+:root[data-skin='chrome'] input[type='radio'] {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 0;
+  vertical-align: middle;
+  background: url('../assets/chrome/round.png') center / contain no-repeat;
+  transition: filter 0.25s var(--ease);
+}
+:root[data-skin='chrome'] input[type='radio']:checked {
+  background:
+    radial-gradient(circle, #fff 0 17%, rgba(225, 232, 255, 0.75) 25%, rgba(225, 232, 255, 0) 40%),
+    url('../assets/chrome/round.png') center / contain no-repeat;
+  filter: drop-shadow(0 0 3px rgba(225, 232, 255, 0.55));
+}
+/* the settings' own menu: like the main menu's sections in their picture look */
+:root[data-skin='chrome'] .settings__item {
+  position: relative;
+  isolation: isolate;
+  margin: 3px 14px;
+  width: calc(100% - 28px);
+  border-radius: 0;
+  background: none;
+  transition: color 0.3s var(--ease);
+}
+:root[data-skin='chrome'] .settings__item::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s var(--ease);
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/nav-hover.png');
+  border-image-slice: 0 132 0 132 fill;
+  border-image-width: 0 35.4px 0 35.4px;
+  border-image-outset: 5.1px 12.9px 5.1px 12.9px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .settings__item:hover { background: none; }
+:root[data-skin='chrome'] .settings__item:hover::after { opacity: 1; }
+:root[data-skin='chrome'] .settings__item--active { background: none; box-shadow: none; color: #07090d; }
+:root[data-skin='chrome'] .settings__item--active::after {
+  opacity: 1;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/btn-glow.png');
+  border-image-slice: 0 140 0 140 fill;
+  border-image-width: 0 34.5px 0 34.3px;
+  border-image-outset: 4.4px 12px 4.4px 11.8px;
+  border-image-repeat: stretch;
+}
+/* the lit plate glides from item to item (settings/ui.tsx); the items' own plate stays for hover only */
+:root[data-skin='chrome'] .settings__glide {
+  left: 14px;
+  right: 14px;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/btn-glow.png');
+  border-image-slice: 0 140 0 140 fill;
+  border-image-width: 0 34.5px 0 34.3px;
+  border-image-outset: 4.4px 12px 4.4px 11.8px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .settings__nav--glide .settings__item--active::after { opacity: 0; }
+/* the title bar's round buttons: a small chrome ring under the cursor */
+:root[data-skin='chrome'] .winbtn:hover,
+:root[data-skin='chrome'] .navbtn:hover:not(:disabled),
+:root[data-skin='chrome'] .navbtn--on {
+  border-color: transparent;
+  background: url('../assets/chrome/badge.png') center / 26px 26px no-repeat;
+  color: var(--text);
+}
+:root[data-skin='chrome'] .winbtn--close:hover {
+  background: url('../assets/chrome/badge.png') center / 26px 26px no-repeat;
+  color: var(--text);
+  filter: drop-shadow(0 0 4px rgba(225, 232, 255, 0.6));
+}
+/* sliders: a thin chrome rail with a glass pill on it (the frames sheet's scroll bar) */
+:root[data-skin='chrome'] input[type='range'] { appearance: none; height: 16px; background: transparent; }
+:root[data-skin='chrome'] input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #4b525c, #c9ced6 50%, #4b525c);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+:root[data-skin='chrome'] input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 24px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 999px;
+  border: 1px solid #e8ecf1;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(150, 160, 178, 0.35) 55%, rgba(255, 255, 255, 0.4));
+  box-shadow: 0 0 6px rgba(225, 232, 255, 0.5);
+}
+/* the map's tiles (lead search): thin chrome squares, lit where there is something */
+:root[data-skin='chrome'] .usmap__tile {
+  border-color: transparent;
+  border-radius: 6px;
+  background: var(--glass-dark) padding-box, var(--chrome-line) border-box;
+}
+:root[data-skin='chrome'] .usmap__tile--lit { background: var(--glass-lit) padding-box, var(--chrome-line) border-box; }
+:root[data-skin='chrome'] .usmap__tile--picked { box-shadow: 0 0 7px rgba(225, 232, 255, 0.55); }
+:root[data-skin='chrome'] .usmap__tile--current { background: linear-gradient(180deg, rgba(110, 118, 132, 0.95), rgba(44, 48, 58, 0.95)) padding-box, var(--chrome-line) border-box; }
+/* boxes inside screens (the altar's list and text, its publications, the market's key) are small chrome frames */
+:root[data-skin='chrome'] .altar__list,
+:root[data-skin='chrome'] .altar__body,
+:root[data-skin='chrome'] .altar__pub,
+:root[data-skin='chrome'] .market__key {
+  background: transparent;
+  border-radius: 0;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/card.png');
+  border-image-slice: 96 97 92 98 fill;
+  border-image-width: 15.4px 15.5px 14.7px 15.7px;
+  border-image-outset: 4.2px 4.3px 3.5px 4.5px;
+  border-image-repeat: stretch;
+}
 
 /* ---------------------------------------------------------------- panels and windows */
 :root[data-skin='chrome'] .panel {
@@ -219,11 +894,39 @@
 :root[data-skin='chrome'] .modal {
   padding: 10px 16px;
   background: rgba(6, 7, 10, 0.92);
+  /* the dark ground follows the frame's rounded corners: a square one showed past them */
+  border-radius: 14px;
   border-style: solid; border-color: transparent;
   border-image-source: url('../assets/chrome/modal.png');
   border-image-slice: 106 105 106 106 fill;
   border-image-width: 31.8px 31.5px 31.8px 31.8px;
   border-image-outset: 7.8px 7.5px 7.8px 7.8px;
+  border-image-repeat: stretch;
+}
+/* boxes that float over the screen with the new controls in them: the command palette (Ctrl+K), the «Ещё» list, the
+   background tasks; the folded tasks pill is the fields' pill */
+:root[data-skin='chrome'] .palette,
+:root[data-skin='chrome'] .more__list,
+:root[data-skin='chrome'] .jobs-tray:not(.jobs-tray--min) {
+  background: rgba(6, 7, 10, 0.94);
+  border-radius: 14px;
+  box-shadow: none;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/modal.png');
+  border-image-slice: 106 105 106 106 fill;
+  border-image-width: 25.4px 25.2px 25.4px 25.4px;
+  border-image-outset: 6.2px 6px 6.2px 6.2px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .jobs-tray__pill {
+  height: 30px;
+  padding: 0 18px;
+  background: transparent;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/input.png');
+  border-image-slice: 0 87 0 86 fill;
+  border-image-width: 0 31.9px 0 31.5px;
+  border-image-outset: 6.6px 15.4px 6.6px 15px;
   border-image-repeat: stretch;
 }
 
@@ -284,57 +987,101 @@
 :root[data-skin='chrome'][data-frame='thin'],
 :root[data-skin='chrome'][data-frame='thin'] body,
 :root[data-skin='chrome'][data-frame='thin'] #root { background: transparent; }
-:root[data-skin='chrome'][data-frame='thin'] .shell {
-  background: var(--bg);
-  border-radius: 16px;
-  overflow: hidden;
+:root[data-skin='chrome'][data-frame='thin'] { --frame-gap: 14px; --frame-r: 16px; --frame-clear: 22px; }
+/* maximized: the panel fills the screen edge to edge, no margin, no rounding, no thorns over the content */
+:root[data-skin='chrome'][data-frame='thin'][data-max] { --frame-gap: 0px; --frame-r: 0px; --frame-clear: 0px; }
+:root[data-skin='chrome'][data-frame='thin'][data-max] .frame__br { display: none; }
+/* the window is resized by the visible edge itself (WindowEdges.tsx), not by the invisible margin outside it */
+:root[data-skin='chrome'][data-frame='thin'] .winedge {
+  position: fixed;
+  z-index: 90;
+  -webkit-app-region: no-drag;
 }
-:root[data-skin='chrome'][data-frame='thin'] .frame::before {
+:root[data-skin='chrome'][data-frame='thin'] .winedge--n, :root[data-skin='chrome'][data-frame='thin'] .winedge--s { left: calc(var(--frame-gap) + 12px); right: calc(var(--frame-gap) + 12px); height: 8px; cursor: ns-resize; }
+:root[data-skin='chrome'][data-frame='thin'] .winedge--e, :root[data-skin='chrome'][data-frame='thin'] .winedge--w { top: calc(var(--frame-gap) + 12px); bottom: calc(var(--frame-gap) + 12px); width: 8px; cursor: ew-resize; }
+:root[data-skin='chrome'][data-frame='thin'] .winedge--n { top: calc(var(--frame-gap) - 4px); }
+:root[data-skin='chrome'][data-frame='thin'] .winedge--s { bottom: calc(var(--frame-gap) - 4px); }
+:root[data-skin='chrome'][data-frame='thin'] .winedge--w { left: calc(var(--frame-gap) - 4px); }
+:root[data-skin='chrome'][data-frame='thin'] .winedge--e { right: calc(var(--frame-gap) - 4px); }
+:root[data-skin='chrome'][data-frame='thin'] .winedge--nw, :root[data-skin='chrome'][data-frame='thin'] .winedge--ne, :root[data-skin='chrome'][data-frame='thin'] .winedge--sw, :root[data-skin='chrome'][data-frame='thin'] .winedge--se { width: 16px; height: 16px; }
+:root[data-skin='chrome'][data-frame='thin'] .winedge--nw { left: calc(var(--frame-gap) - 4px); top: calc(var(--frame-gap) - 4px); cursor: nwse-resize; }
+:root[data-skin='chrome'][data-frame='thin'] .winedge--se { right: calc(var(--frame-gap) - 4px); bottom: calc(var(--frame-gap) - 4px); cursor: nwse-resize; }
+:root[data-skin='chrome'][data-frame='thin'] .winedge--ne { right: calc(var(--frame-gap) - 4px); top: calc(var(--frame-gap) - 4px); cursor: nesw-resize; }
+:root[data-skin='chrome'][data-frame='thin'] .winedge--sw { left: calc(var(--frame-gap) - 4px); bottom: calc(var(--frame-gap) - 4px); cursor: nesw-resize; }
+/* the panel sits 14px inside the transparent window: the corner thorns live in that margin, over the desktop,
+   instead of over the logo, the eyes and the window buttons */
+:root[data-skin='chrome'][data-frame='thin'] .shell {
+  padding: var(--frame-gap);
+  background: transparent;
+  isolation: isolate;
+}
+:root[data-skin='chrome'][data-frame='thin'] .shell::before {
   content: '';
   position: absolute;
-  inset: 0;
-  padding: 2px;
-  border-radius: 16px;
-  /* liquid chrome round the edge (the Hyprland border, Lelouch's ask): dark metal at rest, revealed by two bright
-     glints on opposite sides that travel slowly round the window */
-  background: var(--chrome-edge);
-  animation: chrome-turn 14s linear infinite;
+  inset: var(--frame-gap);
+  border-radius: var(--frame-r);
+  background: var(--bg);
+  z-index: -1;
+}
+:root[data-skin='chrome'][data-frame='thin'] .titlebar { border-radius: var(--frame-r) var(--frame-r) 0 0; }
+:root[data-skin='chrome'][data-frame='thin'] .sidenav { border-bottom-left-radius: var(--frame-r); }
+:root[data-skin='chrome'][data-frame='thin'] .statusbar,
+:root[data-skin='chrome'][data-frame='thin'] .dock { border-bottom-right-radius: var(--frame-r); }
+:root[data-skin='chrome'][data-frame='thin'] .overlay { inset: calc(var(--titlebar-h) + var(--frame-gap)) var(--frame-gap) var(--frame-gap); border-radius: 0 0 var(--frame-r) var(--frame-r); }
+/* what sits in the panel's corners keeps clear of the thorns that reach in */
+:root[data-skin='chrome'][data-frame='thin'] .titlebar__brand { padding-left: calc(var(--space-4) + var(--frame-clear)); }
+:root[data-skin='chrome'][data-frame='thin'] .titlebar__window { padding-right: var(--frame-clear); }
+:root[data-skin='chrome'][data-frame='thin'] .statusbar { padding-right: calc(var(--space-5) + var(--frame-clear)); }
+/* liquid chrome round the edge (the Hyprland border, Lelouch's ask): dark metal at rest, revealed by two bright glints
+   on opposite sides that travel slowly round the window. The glints are a conic gradient on a big layer that turns
+   (a transform: the compositor moves it, nothing is repainted) inside a 2px ring; their light is the same in a 4px
+   ring, blurred and screened a little into the window. */
+.frame__edge,
+.frame__glow { display: none; }
+:root[data-skin='chrome'][data-frame='thin'] .frame__edge,
+:root[data-skin='chrome'][data-frame='thin'] .frame__glow {
+  display: block;
+  position: absolute;
+  inset: var(--frame-gap);
+  border-radius: var(--frame-r);
+  overflow: hidden;
+  pointer-events: none;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
 }
-:root[data-skin='chrome'][data-frame='thin'] .frame::before,
-:root[data-skin='chrome'][data-frame='thin'] .frame::after {
-  --chrome-edge: conic-gradient(from var(--chrome-turn), #4d545e 0deg, #4d545e 28deg, #9aa2ae 35deg, #ffffff 39deg, #ffffff 41deg,
-    #9aa2ae 45deg, #4d545e 52deg, #4d545e 208deg, #9aa2ae 215deg, #ffffff 219deg, #ffffff 221deg, #9aa2ae 225deg, #4d545e 232deg,
-    #4d545e 360deg);
-}
-/* the glints' light: the same turning gradient, blurred, falling a little into the window */
-:root[data-skin='chrome'][data-frame='thin'] .frame::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border: 4px solid transparent;
-  border-image: var(--chrome-edge) 1;
+:root[data-skin='chrome'][data-frame='thin'] .frame__edge { padding: 2px; }
+:root[data-skin='chrome'][data-frame='thin'] .frame__glow {
+  padding: 4px;
   filter: blur(5px);
   mix-blend-mode: screen;
-  animation: chrome-turn 14s linear infinite;
-  pointer-events: none;
 }
-:root[data-skin='chrome'][data-frame='thin'][data-motion='reduced'] .frame::before,
-:root[data-skin='chrome'][data-frame='thin'][data-motion='reduced'] .frame::after { animation: none; }
-@media (prefers-reduced-motion: reduce) { :root[data-skin='chrome'][data-frame='thin'] .frame::before, :root[data-skin='chrome'][data-frame='thin'] .frame::after { animation: none; } }
+:root[data-skin='chrome'][data-frame='thin'] .frame__spin {
+  position: absolute;
+  left: calc(50% - 100vmax);
+  top: calc(50% - 100vmax);
+  width: 200vmax;
+  height: 200vmax;
+  background: conic-gradient(#4d545e 0deg, #4d545e 28deg, #9aa2ae 35deg, #ffffff 39deg, #ffffff 41deg,
+    #9aa2ae 45deg, #4d545e 52deg, #4d545e 208deg, #9aa2ae 215deg, #ffffff 219deg, #ffffff 221deg, #9aa2ae 225deg, #4d545e 232deg,
+    #4d545e 360deg);
+  /* 60 turns of the layer a second are smooth for a 14 s round; the screen's 120 only doubled the compositing */
+  animation: chrome-spin 14s steps(840) infinite;
+  will-change: transform;
+}
+:root[data-skin='chrome'][data-frame='thin'][data-motion='reduced'] .frame__spin { animation: none; }
+@media (prefers-reduced-motion: reduce) { :root[data-skin='chrome'][data-frame='thin'] .frame__spin { animation: none; } }
 :root[data-skin='chrome'][data-frame='thin'] .frame__br {
-  width: 92px;
-  height: 92px;
+  width: 84px;
+  height: 84px;
   border: 0;
   background: center / contain no-repeat;
   filter: drop-shadow(0 0 4px rgba(225, 232, 255, 0.3));
 }
-:root[data-skin='chrome'][data-frame='thin'] .frame__br--tl { left: 4px; top: 4px; background-image: url('../assets/chrome/corner-tl.png'); }
-:root[data-skin='chrome'][data-frame='thin'] .frame__br--tr { right: 4px; top: 4px; background-image: url('../assets/chrome/corner-tr.png'); }
-:root[data-skin='chrome'][data-frame='thin'] .frame__br--bl { left: 4px; bottom: 4px; background-image: url('../assets/chrome/corner-bl.png'); }
-:root[data-skin='chrome'][data-frame='thin'] .frame__br--br { right: 4px; bottom: 4px; background-image: url('../assets/chrome/corner-br.png'); }
+:root[data-skin='chrome'][data-frame='thin'] .frame__br--tl { left: 0; top: 0; background-image: url('../assets/chrome/corner-tl.png'); }
+:root[data-skin='chrome'][data-frame='thin'] .frame__br--tr { right: 0; top: 0; background-image: url('../assets/chrome/corner-tr.png'); }
+:root[data-skin='chrome'][data-frame='thin'] .frame__br--bl { left: 0; bottom: 0; background-image: url('../assets/chrome/corner-bl.png'); }
+:root[data-skin='chrome'][data-frame='thin'] .frame__br--br { right: 0; bottom: 0; background-image: url('../assets/chrome/corner-br.png'); }
 :root[data-skin='chrome'][data-frame='thin'] .frame__ruler { display: none; }
 :root[data-skin='chrome'][data-frame='thin'] .titlebar::before {
   content: '';
@@ -350,20 +1097,565 @@
 }
 :root[data-skin='chrome'][data-frame='thin'] .titlebar { position: relative; }
 
-/* scrollbars: a thin chrome rail with a glass pill riding in it */
-:root[data-skin='chrome'] ::-webkit-scrollbar { width: 8px; height: 8px; }
-:root[data-skin='chrome'] ::-webkit-scrollbar-track {
-  background: linear-gradient(90deg, transparent 3px, rgba(200, 210, 230, 0.22) 3px 5px, transparent 5px);
-}
-:root[data-skin='chrome'] ::-webkit-scrollbar-thumb {
+/* ---- the Office stage buttons, from the three button sheets of 26.11 (his choice of each): the microphone (dark /
+   lit silver under the pointer / blue glass with rings of light while she listens), stop (dark at rest, red glass
+   while something runs, sunk in when pressed), «запустить» (dark / lit / liquid light pouring in while it starts),
+   and who answers (a knob that slides: violet glass and a violet knob for Лливель, a white knob for the Eye). The
+   same microphone and stop in the voice line in the corner. scene-parts.py cuts them. */
+:root[data-skin='chrome'] .mic {
+  position: relative;
+  overflow: visible;
+  /* the picture reaches past the glass (claws, the rings of light): room for it beside its neighbours */
+  margin: 0 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 50%;
+  background: none;
+  box-shadow: none;
+  animation: none;
+}
+:root[data-skin='chrome'] .mic::before,
+:root[data-skin='chrome'] .mic::after,
+:root[data-skin='chrome'] .mic .mic__dot {
+  content: '';
+  position: absolute;
+  inset: -55.11%;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: url('../assets/chrome/scene/mic-off.png') center / 100% 100% no-repeat;
+  opacity: 1;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+:root[data-skin='chrome'] .mic .mic__dot { background-image: url('../assets/chrome/scene/mic-hover.png'); opacity: 0; }
+:root[data-skin='chrome'] .mic::after { background-image: url('../assets/chrome/scene/mic-on.png'); opacity: 0; }
+:root[data-skin='chrome'] .mic:hover .mic__dot { opacity: 1; }
+:root[data-skin='chrome'] .mic--on::after { opacity: 1; animation: scene-listen 1.6s ease-in-out infinite; }
+:root[data-skin='chrome'] .mic--on .mic__dot { opacity: 0; }
+@keyframes scene-listen { 50% { opacity: 0.78; } }
+
+:root[data-skin='chrome'] .stopbtn {
+  position: relative;
+  width: 93.5px; height: 44px;
+  margin: 0 18px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0;
+  color: transparent;
+  opacity: 1;
+}
+:root[data-skin='chrome'] .stopbtn::before,
+:root[data-skin='chrome'] .stopbtn::after {
+  content: '';
+  position: absolute;
+  left: -18px; top: -0.5px; width: 129.5px; height: 48px;
+  background: url('../assets/chrome/scene/stop-on.png') center / 100% 100% no-repeat;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+:root[data-skin='chrome'] .stopbtn::after { background-image: url('../assets/chrome/scene/stop-idle.png'); opacity: 0; }
+:root[data-skin='chrome'] .stopbtn--idle::after { opacity: 1; }
+:root[data-skin='chrome'] .stopbtn:active::before { background-image: url('../assets/chrome/scene/stop-press.png'); }
+:root[data-skin='chrome'] .stopbtn--idle:active::after { opacity: 0; }
+:root[data-skin='chrome'] .stopbtn:hover { background: none; }
+:root[data-skin='chrome'] .stopbtn:focus-visible { outline: 1px solid rgba(225, 232, 255, 0.6); outline-offset: 4px; border-radius: 22px; }
+
+:root[data-skin='chrome'] .persona__start {
+  position: relative;
+  display: block;
+  width: 63.1px; height: 30px;
+  /* on a line of its own under the caption, its claws inside the stage */
+  margin: 8px 16.3px 0 auto;
+  padding: 0;
+  border: 0;
+  font-size: 0;
+  color: transparent;
+}
+:root[data-skin='chrome'] .persona__start::before,
+:root[data-skin='chrome'] .persona__start::after {
+  content: '';
+  position: absolute;
+  left: -12.3px; top: -2px; width: 88.3px; height: 34.4px;
+  background: url('../assets/chrome/scene/play-idle.png') center / 100% 100% no-repeat;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+:root[data-skin='chrome'] .persona__start::after { background-image: url('../assets/chrome/scene/play-hover.png'); opacity: 0; }
+:root[data-skin='chrome'] .persona__start:hover::after { opacity: 1; }
+:root[data-skin='chrome'] .persona__start:disabled { opacity: 1; }
+:root[data-skin='chrome'] .persona__start:disabled::after {
+  background-image: url('../assets/chrome/scene/play-pour.png');
+  opacity: 1;
+  animation: scene-pour 0.9s cubic-bezier(0.3, 0.6, 0.3, 1) both;
+}
+@keyframes scene-pour { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+
+:root[data-skin='chrome'] .persona {
+  width: 202.4px;
+  height: 52.4px;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  background: none;
+}
+:root[data-skin='chrome'] .persona__rail,
+:root[data-skin='chrome'] .persona__fill {
+  position: absolute;
+  inset: 0;
+  background: url('../assets/chrome/scene/persona-rail.png') center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+:root[data-skin='chrome'] .persona__fill {
+  background-image: url('../assets/chrome/scene/persona-fill.png');
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+:root[data-skin='chrome'] .persona[data-who='llivel'] .persona__fill { opacity: 1; }
+:root[data-skin='chrome'] .persona__knob {
+  position: absolute;
+  width: 34.8px;
+  height: 34.8px;
+  left: 99.4px;
+  top: 10.2px;
+  border-radius: 50%;
+  pointer-events: none;
+  filter: drop-shadow(0 0 7px rgba(235, 240, 255, 0.75));
+  transition: left 0.55s cubic-bezier(0.5, 0, 0.2, 1), top 0.55s cubic-bezier(0.5, 0, 0.2, 1), filter 0.55s ease;
+}
+:root[data-skin='chrome'] .persona[data-who='llivel'] .persona__knob {
+  left: 71.4px;
+  top: 9.4px;
+  filter: drop-shadow(0 0 7px rgba(170, 120, 240, 0.8));
+}
+:root[data-skin='chrome'] .persona__knob::before,
+:root[data-skin='chrome'] .persona__knob::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url('../assets/chrome/scene/knob-eye.png') center / 100% 100% no-repeat;
+  transition: opacity 0.55s ease;
+}
+:root[data-skin='chrome'] .persona__knob::after { background-image: url('../assets/chrome/scene/knob-llivel.png'); opacity: 0; }
+:root[data-skin='chrome'] .persona[data-who='llivel'] .persona__knob::after { opacity: 1; }
+:root[data-skin='chrome'] .persona__btn {
+  position: absolute;
+  top: 12.8px;
+  height: 28.8px;
+  padding: 0;
+  font-size: 0;
+  color: transparent;
+  background: none;
+  border-radius: 18px;
+}
+:root[data-skin='chrome'] .persona__btn:nth-of-type(1) { left: 17.6px; width: 85.2px; }
+:root[data-skin='chrome'] .persona__btn:nth-of-type(2) { left: 102.8px; width: 74px; }
+:root[data-skin='chrome'] .persona__btn--on { background: none; }
+:root[data-skin='chrome'] .persona__btn .persona__sigil { font-size: 0; }
+:root[data-skin='chrome'] .persona__btn:focus-visible { outline: 1px solid rgba(225, 232, 255, 0.6); outline-offset: 2px; }
+:root[data-skin='chrome'] .persona__btn--on { cursor: default; }
+:root:not([data-skin='chrome']) .persona__rail,
+:root:not([data-skin='chrome']) .persona__fill,
+:root:not([data-skin='chrome']) .persona__knob { display: none; }
+html[data-motion='reduced'] .persona__knob,
+html[data-motion='reduced'] .persona__knob::before,
+html[data-motion='reduced'] .persona__knob::after,
+html[data-motion='reduced'] .persona__fill { transition: none; }
+html[data-motion='reduced'] .mic--on::after { animation: none; }
+
+/* ---- conversation (26.11, his sheet with the sound-wave ornament, neutral silver): the Eye's dock and the session
+   window as a tall panel, her and my messages as bubbles, the cards by the orb, yes / no, the voice line and its meter */
+:root[data-skin='chrome'] .dock {
+  border-style: solid; border-color: transparent; border-radius: 0; box-shadow: none; background: none;
+  border-image-source: url('../assets/chrome/talk/panel.png');
+  border-image-slice: 260 150 170 150 fill;
+  border-image-width: 159px 91.7px 104px 91.7px;
+  border-image-outset: 21.4px 14.1px 14.7px 14.1px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .sdock {
+  border-style: solid; border-color: transparent; border-radius: 0; box-shadow: none; background: none;
+  border-image-source: url('../assets/chrome/talk/panel.png');
+  border-image-slice: 260 150 170 150 fill;
+  border-image-width: 159px 91.7px 104px 91.7px;
+  border-image-outset: 21.4px 14.1px 14.7px 14.1px;
+  border-image-repeat: round stretch;
+}
+:root[data-skin='chrome'] .dock__head,
+:root[data-skin='chrome'] .sdock__head {
+  box-sizing: border-box;
+  margin-top: 11px;
+  height: 47.1px;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+:root[data-skin='chrome'] .dock__bar { margin-top: 20.4px; padding-left: 40px; padding-right: 36px; }
+:root[data-skin='chrome'] .sdock__head + * { margin-top: 16.4px; }
+/* the front office's agent cards wear the screens' box frame, like the panels (26.11: they were the old thin lines) */
+:root[data-skin='chrome'] .fo__agent,
+:root[data-skin='chrome'] .pf-tile {
+  border-style: solid; border-color: transparent; border-radius: 0;
+  border-image-source: url('../assets/chrome/card.png');
+  border-image-slice: 96 97 92 98 fill;
+  border-image-width: 25px 25.2px 23.9px 25.5px;
+  border-image-outset: 6.8px 7px 5.7px 7.3px;
+  border-image-repeat: stretch;
+}
+/* the memory galaxy's square buttons become live chrome plates (lib/live-glass.ts); the square box steps aside */
+:root[data-skin='chrome'][data-controls='live'] .mgx__tools > button.is-live,
+:root[data-skin='chrome'][data-controls='live'] .mgx__back.is-live,
+:root[data-skin='chrome'][data-controls='live'] .mgx__open.is-live { border-color: transparent; background: none; backdrop-filter: none; }
+/* the voice switches (26.11, Lelouch): a framed panel over the corner microphone; «ухо» and «поверх» are full
+   plates lit when on, the modes are chips (the lit one is the mode), «посмотреть на экран» a thin plate. Live with
+   the live controls (lib/live-glass.ts). */
+:root[data-skin='chrome'] .voicehud > .pctl {
+  gap: 16px;
+  padding: 18px 30px 16px;
+  background: rgba(6, 7, 10, 0.9);
+  border-radius: 14px;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/modal.png');
+  border-image-slice: 106 105 106 106 fill;
+  border-image-width: 31.8px 31.5px 31.8px 31.8px;
+  border-image-outset: 7.8px 7.5px 7.8px 7.8px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .pctl__toggles { gap: 34px; padding: 0 16px; }
+:root[data-skin='chrome'] .pctl__modes { border: 0; background: none; gap: 20px; padding: 0 10px; }
+:root[data-skin='chrome'] .pctl__toggle,
+:root[data-skin='chrome'] .pctl__look,
+:root[data-skin='chrome'] .pctl__mode { position: relative; isolation: isolate; border-radius: 0; background: none; color: #c9d2db; }
+:root[data-skin='chrome'] .pctl__toggle { padding: 5px 14px; border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/btn.png');
+  border-image-slice: 0 136 0 136 fill;
+  border-image-width: 0 27.8px 0 27.8px;
+  border-image-outset: 4.1px 9.8px 4.1px 9.8px;
+  border-image-repeat: stretch; }
+:root[data-skin='chrome'] .pctl__toggle.on { color: #07090d; border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/btn-glow.png');
+  border-image-slice: 0 140 0 140 fill;
+  border-image-width: 0 27.6px 0 27.4px;
+  border-image-outset: 3.5px 9.6px 3.5px 9.4px;
+  border-image-repeat: stretch; }
+:root[data-skin='chrome'] .pctl__look { padding: 4px 14px; margin: 0 16px; border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/btn-thin.png');
+  border-image-slice: 0 92 0 92 fill;
+  border-image-width: 0 32.5px 0 32.8px;
+  border-image-outset: 2.8px 16px 2.8px 16.3px;
+  border-image-repeat: stretch; }
+:root[data-skin='chrome'] .pctl__mode {
+  padding: 3px 10px;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/chip.png');
+  border-image-slice: 0 58 0 57 fill;
+  border-image-width: 0 24.7px 0 24.3px;
+  border-image-outset: 5.1px 10.3px 6.4px 9.9px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .pctl__mode.on {
+  color: #07090d;
+  border-image-source: url('../assets/chrome/chip-on.png');
+  border-image-slice: 0 63 0 62 fill;
+  border-image-width: 0 22.8px 0 22.4px;
+  border-image-outset: 4.4px 8.4px 4px 8px;
+}
+:root[data-skin='chrome'] .voicehud .stopbtn,
+:root[data-skin='chrome'] .voicehud .mic { flex: none; }
+/* on the Office screen its own stage has the microphone and stop: the corner ones would be a second pair */
+:root[data-skin='chrome'] .shell:has(.llivel__stage) .voicehud > .mic,
+:root[data-skin='chrome'] .shell:has(.llivel__stage) .voicehud > .stopbtn { display: none; }
+/* one world (26.11, Lelouch): the cosmos behind every screen shows everywhere — no black boards. The screen's header
+   and toolbar, the menu and Settings' list are a dark veil over it (what scrolls under them stays readable); the Office
+   stage, where the orb and the Eye are, has no board at all; table headers keep a veil for the rows under them. */
+:root[data-skin='chrome'] .screen__header,
+:root[data-skin='chrome'] .screen__toolbar { background: linear-gradient(rgba(3, 3, 5, 0.62), rgba(3, 3, 5, 0.5)); }
+:root[data-skin='chrome'] .sidenav { background-image: linear-gradient(rgba(3, 3, 6, 0.55), rgba(2, 2, 4, 0.62)) !important; }
+:root[data-skin='chrome'] .settings__nav { background: rgba(3, 3, 5, 0.45); }
+:root[data-skin='chrome'] .llivel__stage,
+:root[data-skin='chrome'] .llivel__stage--eye { background: none !important; }
+:root[data-skin='chrome'] .table th { background: rgba(3, 3, 5, 0.86); }
+:root[data-skin='chrome'] .main { background: transparent; }
+:root[data-skin='chrome'] .statusbar { background: rgba(3, 3, 5, 0.55); }
+/* the space lies inside the window's panel only (the desktop shows round the thorns), the same shape as its ground */
+:root[data-skin='chrome'][data-frame='object'] .ambient--cosmos { clip-path: inset(39px 37px 38px 38px round 23px); }
+:root[data-skin='chrome'][data-frame='thin'] .ambient--cosmos { clip-path: inset(var(--frame-gap) round var(--frame-r)); }
+/* the jobs tray folded into its pill lies over the status bar's left end: the hints start after it (26.11) */
+:root[data-skin='chrome'] .shell:has(> .jobs-tray--min) .statusbar__hints { padding-left: 195px; }
+/* the session window's tabs and its × inside the frame's strip, clear of the corner ornaments (26.11: × was hidden) */
+:root[data-skin='chrome'] .sdock__head { padding-left: 34px; padding-right: 46px; }
+:root[data-skin='chrome'] .sdock__x { position: relative; z-index: 1; color: #e8ecf1; }
+/* the session window in the new look (26.11, Lelouch): readable limits over the strip, the tabs and buttons as chrome
+   plates (live with the live controls, lib/live-glass.ts), the terminal and the footer inside the frame's glass */
+:root[data-skin='chrome'] .sdock__head { color: #d5dbe3; text-shadow: 0 1px 2px #000, 0 0 6px rgba(0, 0, 0, 0.9); }
+:root[data-skin='chrome'] .sdock__usage { font-weight: 600; }
+:root[data-skin='chrome'] .sdock__pct.is-ok { color: #eef2f6; }
+:root[data-skin='chrome'] .sdock__usage.is-none { color: #aab2bc; }
+:root[data-skin='chrome'] .sdock__tabs { gap: 30px; margin-left: 12px; }
+:root[data-skin='chrome'] .sdock__row, :root[data-skin='chrome'] .sdock__foot { gap: 30px; }
+:root[data-skin='chrome'] .sdock__foot > .sdock__btn:first-child, :root[data-skin='chrome'] .sdock__row > .sdock__btn:first-child { margin-left: 14px; }
+:root[data-skin='chrome'] .sdock__tabs button,
+:root[data-skin='chrome'] .sdock__btn { position: relative; }
+:root[data-skin='chrome'] .sdock__tabs button,
+:root[data-skin='chrome'] .sdock__btn,
+:root[data-skin='chrome'] .sdock__fab {
+  isolation: isolate;
+  border-radius: 0;
+  background: none;
+  border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/btn-thin.png');
+  border-image-slice: 0 92 0 92 fill;
+  border-image-width: 0 38.4px 0 38.8px;
+  border-image-outset: 3.4px 18.9px 3.4px 19.3px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .sdock__tabs button.is-on,
+:root[data-skin='chrome'] .sdock__btn.is-main,
+:root[data-skin='chrome'] .sdock__fab.is-on { border-style: solid; border-color: transparent;
+  border-image-source: url('../assets/chrome/btn-glow.png');
+  border-image-slice: 0 140 0 140 fill;
+  border-image-width: 0 29.9px 0 29.7px;
+  border-image-outset: 3.8px 10.4px 3.8px 10.2px;
+  border-image-repeat: stretch; }
+:root[data-skin='chrome'] .sdock__tabs button { padding: 5px 14px; color: #c9d2db; }
+:root[data-skin='chrome'] .sdock__tabs button.is-on { background: none; color: #07090d; }
+:root[data-skin='chrome'] .sdock__btn { padding: 7px 16px; }
+:root[data-skin='chrome'] .sdock__btn.is-main { background: none; color: #07090d; }
+/* the terminal is a black pane set into the glass (26.11, Lelouch: «пускай окно будет черным, но вырезать красивее»):
+   below the glass's wavy top, clear of its sides, rounded like the glass, a thin chrome-grey edge and an inner shade;
+   the footer sits on the glass above the bottom lip (the glass window: prep-glass.py, panel) */
+:root[data-skin='chrome'] .sdock__term {
+  margin: 30px 32px 0 32px;
+  padding: 10px 8px 4px 12px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #000;
+  box-shadow: 0 0 0 1px rgba(205, 212, 222, 0.28), inset 0 0 18px rgba(0, 0, 0, 0.9), 0 0 14px rgba(0, 0, 0, 0.6);
+}
+:root[data-skin='chrome'] .sdock__term .xterm-viewport { border-radius: 0 12px 12px 0; }
+:root[data-skin='chrome'] .sdock__empty { padding: 28px 48px; }
+:root[data-skin='chrome'] .sdock__foot { margin: 0 44px 36px 44px; padding: 14px 0 0; border-top: 0; }
+:root[data-skin='chrome'] .sdock__note { color: #8b939e; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-skin='chrome'] .sdock__fab { padding: 8px 14px; color: #e8ecf1; }
+:root[data-skin='chrome'] .sdock__fab.is-on { background: none; color: #07090d; }
+:root[data-skin='chrome'] .dock__user,
+:root[data-skin='chrome'] .say--me {
+  border-style: solid; border-color: transparent; border-radius: 0; box-shadow: none; background: none;
+  border-image-source: url('../assets/chrome/talk/bubble-mine.png');
+  border-image-slice: 45 60 60 45 fill;
+  border-image-width: 18.9px 25.2px 25.2px 18.9px;
+  border-image-outset: 5px 16.8px 4.6px 4.6px;
+  border-image-repeat: stretch;
+  padding: 8px 14px;
+  color: #0b0d12;
+}
+:root[data-skin='chrome'] .dock__eye,
+:root[data-skin='chrome'] .say--her {
+  border-style: solid; border-color: transparent; border-radius: 0; box-shadow: none; background: none;
+  border-image-source: url('../assets/chrome/talk/bubble-her.png');
+  border-image-slice: 45 45 60 60 fill;
+  border-image-width: 18.9px 18.9px 25.2px 25.2px;
+  border-image-outset: 5px 5px 5.9px 17.6px;
+  border-image-repeat: stretch;
+  padding: 10px 14px;
+}
+:root[data-skin='chrome'] .say--her.say--think {
+  border-image: none;
+  padding: 6px 0 6px 48px;
+  min-height: 34px;
+  background: url('../assets/chrome/talk/think.png') left center / auto 34px no-repeat;
+  animation: chrome-think 1.6s ease-in-out infinite;
+}
+@keyframes chrome-think { 50% { opacity: 0.6; } }
+:root[data-skin='chrome'] .offercard,
+:root[data-skin='chrome'] .presence__cards .taskcard,
+:root[data-skin='chrome'] .hintcard {
+  border-style: solid; border-color: transparent; border-radius: 0; box-shadow: none; background: none;
+  border-image-source: url('../assets/chrome/talk/card.png');
+  border-image-slice: 150 90 90 90 fill;
+  border-image-width: 93.9px 56.4px 56.4px 56.4px;
+  border-image-outset: 14.4px 14.4px 16.9px 14.4px;
+  border-image-repeat: stretch;
+  backdrop-filter: none;
+  /* the waves along the card's top edge stay clear of its first line */
+  padding: 40px 18px 16px;
+}
+:root[data-skin='chrome'] .offercard::after,
+:root[data-skin='chrome'] .presence__cards .taskcard::after { content: none; }
+:root[data-skin='chrome'] .offercard__yes,
+:root[data-skin='chrome'] .offercard__no {
+  position: relative;
+  isolation: isolate;
+  min-height: 28px;
+  padding: 0 18px;
+  border-style: solid; border-color: transparent; border-radius: 0; box-shadow: none; background: none;
+  border-image-source: url('../assets/chrome/talk/yes.png');
+  border-image-slice: 0 75 0 75 fill;
+  border-image-width: 0px 23.3px 0px 23.3px;
+  border-image-outset: 3.7px 3.7px 3.7px 3.7px;
+  border-image-repeat: stretch;
+  color: var(--text);
+  transition: color 0.25s ease;
+}
+:root[data-skin='chrome'] .offercard__yes::after {
+  content: '';
+  position: absolute;
+  inset: -3.7px -3.7px -3.7px -3.7px;
+  border-style: solid;
+  border-color: transparent;
+  border-image: url('../assets/chrome/talk/yes-lit.png') 0 75 0 75 fill / 0 23.3px 0 23.3px stretch;
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+:root[data-skin='chrome'] .offercard__yes:hover { color: #0b0d12; }
+:root[data-skin='chrome'] .offercard__yes:hover::after { opacity: 1; }
+:root[data-skin='chrome'] .offercard__no {
+  border-style: solid; border-color: transparent; border-radius: 0; box-shadow: none; background: none;
+  border-image-source: url('../assets/chrome/talk/no.png');
+  border-image-slice: 0 75 0 75 fill;
+  border-image-width: 0px 23.3px 0px 23.3px;
+  border-image-outset: 3.7px 3.7px 3.4px 3.7px;
+  border-image-repeat: stretch;
+}
+:root[data-skin='chrome'] .offercard__no:active { border-image-source: url('../assets/chrome/talk/no-press.png'); }
+:root[data-skin='chrome'] .voicehud__line {
+  border-style: solid; border-color: transparent; border-radius: 0; box-shadow: none; background: none;
+  border-image-source: url('../assets/chrome/talk/strip.png');
+  border-image-slice: 0 60 0 95 fill;
+  border-image-width: 0px 27.6px 0px 43.6px;
+  border-image-outset: 5.5px 5.5px 6px 5.5px;
+  border-image-repeat: stretch;
+  backdrop-filter: none;
+  min-height: 34px;
+  padding: 7px 18px 7px 47.6px;
+  justify-content: center;
+}
+:root[data-skin='chrome'] .micmeter__bar i {
+  width: 5px;
+  height: 13px;
+  background: url('../assets/chrome/talk/bar.png') center / 100% 100% no-repeat;
+}
+:root[data-skin='chrome'] .micmeter__bar i.on { background-image: url('../assets/chrome/talk/bar-on.png'); }
+:root[data-skin='chrome'] .micmeter__bar i.on.hot { background-image: url('../assets/chrome/talk/bar-on.png'); filter: drop-shadow(0 0 3px rgba(194, 88, 95, 0.9)); }
+
+/* ---- the app's own dropdowns and pickers (components/pickers.tsx): the list in thorns and stars (choosing from a
+   list, like the fields themselves), the calendar, the time list and the colour rings in crescent claws (choosing a
+   moment or a colour, like the stage buttons) */
+:root[data-skin='chrome'] .pop { animation-duration: 0.2s; }
+/* the pickers' pictures are fetched with the app, not when a panel first opens (it showed a moment without its frame) */
+:root[data-skin='chrome'] body::after {
+  content: '';
+  position: fixed;
+  left: -4px;
+  top: -4px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  background-image: url('../assets/chrome/pick/list.png'), url('../assets/chrome/pick/row-lit.png'), url('../assets/chrome/pick/check.png'), url('../assets/chrome/pick/cal.png'), url('../assets/chrome/pick/prev.png'), url('../assets/chrome/pick/next.png'), url('../assets/chrome/pick/cell.png'), url('../assets/chrome/pick/cell-dim.png'), url('../assets/chrome/pick/cell-today.png'), url('../assets/chrome/pick/cell-on.png'), url('../assets/chrome/pick/time.png'), url('../assets/chrome/pick/time-lit.png'), url('../assets/chrome/pick/swatch.png'), url('../assets/chrome/pick/swatch-on.png'), url('../assets/chrome/talk/yes-lit.png'), url('../assets/chrome/talk/no-press.png');
+}
+:root[data-skin='chrome'] .pop--list {
+  border-style: solid; border-color: transparent; border-radius: 0; box-shadow: none; background: none;
+  border-image-source: url('../assets/chrome/pick/list.png');
+  border-image-slice: 85 85 85 85 fill;
+  border-image-width: 30.6px 30.6px 30.6px 30.6px;
+  border-image-outset: 11.2px 10.8px 12.6px 10.8px;
+  border-image-repeat: stretch;
+  padding: 12px 10px;
+}
+:root[data-skin='chrome'] .picklist,
+:root[data-skin='chrome'] .timelist { isolation: isolate; }
+:root[data-skin='chrome'] .picklist__row { border-radius: 0; padding-left: 28px; transition: color 0.2s ease; }
+:root[data-skin='chrome'] .picklist__row::after,
+:root[data-skin='chrome'] .timelist__row::after {
+  content: '';
+  position: absolute;
+  inset: -2px 0;
+  z-index: -1;
+  opacity: 0;
+  background: url('../assets/chrome/pick/row-lit.png') center / 100% 100% no-repeat;
+  transition: opacity 0.2s ease;
+}
+:root[data-skin='chrome'] .timelist__row::after { background-image: url('../assets/chrome/pick/time-lit.png'); }
+:root[data-skin='chrome'] .picklist__row.is-active,
+:root[data-skin='chrome'] .timelist__row.is-active { background: none; color: #0b0d12; }
+:root[data-skin='chrome'] .picklist__row.is-active::after,
+:root[data-skin='chrome'] .timelist__row.is-active::after { opacity: 1; }
+:root[data-skin='chrome'] .picklist__row.is-chosen::before {
+  content: '';
+  top: 50%;
+  left: 6px;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  background: url('../assets/chrome/pick/check.png') center / contain no-repeat;
+}
+:root[data-skin='chrome'] .pop--cal {
+  border-style: solid; border-color: transparent; border-radius: 0; box-shadow: none; background: none;
+  border-image-source: url('../assets/chrome/pick/cal.png');
+  border-image-slice: 95 95 95 95 fill;
+  border-image-width: 47.5px 47.5px 47.5px 47.5px;
+  border-image-outset: 9px 12.5px 9.5px 12px;
+  border-image-repeat: stretch;
+  padding: 14px 14px 10px;
+}
+:root[data-skin='chrome'] .cal__head { padding-bottom: 8px; border-bottom: 1px solid rgba(232, 236, 241, 0.14); }
+:root[data-skin='chrome'] .cal__nav {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  background: url('../assets/chrome/pick/prev.png') center / 100% 100% no-repeat;
+  transition: filter 0.2s ease;
+}
+:root[data-skin='chrome'] .cal__nav::before { content: none; }
+:root[data-skin='chrome'] .cal__nav--next { background-image: url('../assets/chrome/pick/next.png'); }
+:root[data-skin='chrome'] .cal__nav:hover { filter: brightness(1.35) drop-shadow(0 0 4px rgba(225, 232, 255, 0.5)); }
+:root[data-skin='chrome'] .cal__day {
+  height: 34px;
+  border-radius: 0;
+  background: url('../assets/chrome/pick/cell.png') center / 30px 30px no-repeat;
+  transition: filter 0.15s ease, color 0.15s ease;
+}
+:root[data-skin='chrome'] .cal__day.is-other { background-image: url('../assets/chrome/pick/cell-dim.png'); }
+:root[data-skin='chrome'] .cal__day.is-today { box-shadow: none; background: url('../assets/chrome/pick/cell-today.png') center / 38px 38px no-repeat; }
+:root[data-skin='chrome'] .cal__day.is-active { background-color: transparent; filter: brightness(1.4); }
+:root[data-skin='chrome'] .cal__day.is-on { background: url('../assets/chrome/pick/cell-on.png') center / 40px 40px no-repeat; color: #0b0d12; }
+:root[data-skin='chrome'] .pop--time {
+  border-style: solid; border-color: transparent; border-radius: 0; box-shadow: none; background: none;
+  border-image-source: url('../assets/chrome/pick/time.png');
+  border-image-slice: 85 75 85 75 fill;
+  border-image-width: 42.5px 37.5px 42.5px 37.5px;
+  border-image-outset: 9px 11.5px 12.5px 12px;
+  border-image-repeat: stretch;
+  padding: 14px 8px 10px;
+}
+:root[data-skin='chrome'] .timelist__row { text-align: center; padding: 6px 10px; border-radius: 0; }
+:root[data-skin='chrome'] .pop--color {
+  border-style: solid; border-color: transparent; border-radius: 0; box-shadow: none; background: none;
+  border-image-source: url('../assets/chrome/pick/cal.png');
+  border-image-slice: 95 95 95 95 fill;
+  border-image-width: 47.5px 47.5px 47.5px 47.5px;
+  border-image-outset: 9px 12.5px 9.5px 12px;
+  border-image-repeat: stretch;
+  padding: 14px;
+}
+:root[data-skin='chrome'] .swatch {
+  width: 30px;
+  height: 30px;
+  border: 0;
   background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.55) 35%, rgba(190, 200, 220, 0.25) 60%, rgba(255, 255, 255, 0.5) 85%, rgba(255, 255, 255, 0.1)),
-    rgba(120, 130, 150, 0.25);
-  box-shadow: inset 0 0 0 1px rgba(235, 240, 250, 0.55), 0 0 6px rgba(225, 232, 255, 0.25);
+    radial-gradient(circle, var(--c, #000) 0 40%, transparent 41%),
+    url('../assets/chrome/pick/swatch.png') center / 100% 100% no-repeat;
+  transition: filter 0.2s ease;
 }
-:root[data-skin='chrome'] ::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(200, 210, 235, 0.45);
-  box-shadow: inset 0 0 0 1px #fff, 0 0 10px rgba(225, 232, 255, 0.55);
+:root[data-skin='chrome'] .swatch:hover { filter: brightness(1.25); }
+:root[data-skin='chrome'] .swatch.is-on {
+  box-shadow: none;
+  background:
+    radial-gradient(circle, var(--c, #000) 0 34%, transparent 35%),
+    url('../assets/chrome/pick/swatch-on.png') center / 120% 120% no-repeat;
 }
+

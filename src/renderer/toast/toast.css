@@ -29,6 +29,11 @@ body {
   cursor: pointer;
 }
 
+/* the page holds both cards; [hidden] must win over `display: flex` */
+.card[hidden] {
+  display: none;
+}
+
 .card.leaving {
   animation: slide-out 180ms ease-in forwards;
 }
@@ -122,4 +127,272 @@ body {
     animation-duration: 1ms;
     transform: none;
   }
+}
+
+/* ---- the chrome skin: a chrome card of the toast's family (shared/toast.ts, scripts/chrome-skin/notify-parts.py).
+   Three pictures of the same card lie on each other (dark smoky glass, lit, red) and the light flows between them:
+   the card arrives lit and the light drains away as the words appear; hovering lights it a little again; a card
+   that waits for an answer keeps breathing; an alarm is red glass. Gold and blue keep a tint of their colour. */
+.note {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  width: var(--w);
+  height: var(--h);
+  cursor: pointer;
+  font-family: 'Geist Mono', ui-monospace, Consolas, monospace;
+  animation: note-in 380ms cubic-bezier(0.16, 0.8, 0.32, 1) both;
+}
+
+.note[hidden] {
+  display: none;
+}
+
+.note.leaving {
+  animation: note-out 190ms ease-in forwards;
+}
+
+.note__layer {
+  position: absolute;
+  inset: 0;
+  border: 0 solid transparent;
+  border-image-source: var(--img);
+  border-image-slice: 0 var(--sr) 0 var(--sl) fill;
+  border-image-width: 0 var(--br) 0 var(--bl);
+  border-image-repeat: stretch;
+  pointer-events: none;
+}
+
+.note__dark {
+  --img: var(--img-dark);
+}
+
+.note__lit,
+.note__pour {
+  --img: var(--img-lit);
+  opacity: 0;
+}
+
+.note__lit {
+  transition: opacity 320ms ease;
+}
+
+.note[data-look='gold'] .note__lit,
+.note[data-look='blue'] .note__lit {
+  opacity: 0.32;
+}
+
+.note:hover .note__lit {
+  opacity: 0.42;
+}
+
+.note__pour {
+  animation: note-pour 1900ms ease-out both;
+}
+
+.note[data-waiting] .note__lit {
+  animation: note-wait 2600ms ease-in-out infinite;
+}
+
+.note__red {
+  --img: var(--img-red);
+  opacity: 0;
+}
+
+.note[data-alarm] .note__red {
+  opacity: 1;
+  animation: note-alarm 1200ms ease-out both;
+}
+
+.note[data-alarm] .note__lit,
+.note[data-alarm] .note__pour {
+  display: none;
+}
+
+.note__lamp {
+  position: absolute;
+  left: var(--lamp-x);
+  top: calc((var(--cap-t) + var(--cap-b)) / 2);
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 0 16%, var(--lamp) 44%, transparent 72%);
+  box-shadow: 0 0 12px 3px color-mix(in srgb, var(--lamp) 55%, transparent);
+  pointer-events: none;
+}
+
+.note__text {
+  position: absolute;
+  left: calc(var(--slot) + 8px);
+  right: calc(var(--cap-r) + 34px);
+  /* inside the glass: the capsule less its chrome rim */
+  top: calc(var(--cap-t) + 6px);
+  height: calc(var(--cap-b) - var(--cap-t) - 12px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  line-height: 1.15;
+  min-width: 0;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 0 8px rgba(0, 0, 0, 0.55);
+  animation: note-words 1900ms ease-out both;
+  pointer-events: none;
+}
+
+.note__label {
+  color: #b8c0ca;
+  font-size: 8.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.note__title,
+.note__meta,
+.note__label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note__title {
+  color: #f0f3f7;
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.note__meta {
+  color: #aab2bc;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.note__meta:empty {
+  display: none;
+}
+
+.note__close {
+  position: absolute;
+  right: calc(var(--cap-r) + 6px);
+  top: calc((var(--cap-t) + var(--cap-b)) / 2);
+  width: var(--cross-w);
+  height: var(--cross-h);
+  margin-top: calc(var(--cross-h) / -2);
+  padding: 0;
+  border: 0;
+  background: var(--cross) center / contain no-repeat;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 220ms ease, filter 220ms ease;
+}
+
+.note:hover .note__close {
+  opacity: 0.85;
+}
+
+.note__close:hover {
+  opacity: 1;
+  filter: brightness(1.35) drop-shadow(0 0 4px rgba(225, 232, 255, 0.6));
+}
+
+.note__timer {
+  position: absolute;
+  left: calc(var(--cap-l) + 115px);
+  width: 110px;
+  top: calc(var(--cap-b) + 1px - var(--tube-off));
+  height: var(--tube-h);
+  pointer-events: none;
+}
+
+.note__tube {
+  position: absolute;
+  inset: 0;
+  border: 0 solid transparent;
+  border-image-source: var(--t-img);
+  border-image-slice: 0 var(--tube-sr) 0 var(--tube-sl) fill;
+  border-image-width: 0 var(--tube-br) 0 var(--tube-bl);
+  border-image-repeat: stretch;
+}
+
+.note__tube--empty {
+  --t-img: var(--tube-empty);
+}
+
+.note__tube--full {
+  --t-img: var(--tube-full);
+  animation: note-drain var(--life) linear both;
+}
+
+@keyframes note-in {
+  from {
+    transform: translateX(28px);
+    opacity: 0;
+  }
+}
+
+@keyframes note-out {
+  to {
+    transform: translateX(28px);
+    opacity: 0;
+  }
+}
+
+@keyframes note-pour {
+  0%,
+  26% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes note-words {
+  0%,
+  30% {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  76%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes note-wait {
+  0%,
+  100% {
+    opacity: 0.28;
+  }
+  50% {
+    opacity: 0.6;
+  }
+}
+
+@keyframes note-alarm {
+  from {
+    filter: brightness(1.9);
+  }
+}
+
+@keyframes note-drain {
+  from {
+    clip-path: inset(0 0 0 0);
+  }
+  to {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+
+html[data-motion='reduced'] .note,
+html[data-motion='reduced'] .note__text,
+html[data-motion='reduced'] .note__red,
+html[data-motion='reduced'] .note[data-waiting] .note__lit {
+  animation: none;
+}
+
+html[data-motion='reduced'] .note__pour {
+  display: none;
 }

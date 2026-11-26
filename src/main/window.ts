@@ -1,5 +1,6 @@
 import { BrowserWindow, nativeImage } from 'electron';
 import { BRAND } from '@shared/brand';
+import { WINDOW_MIN } from '@shared/contracts/core';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import icon from '../../resources/icon.png?asset';
@@ -21,8 +22,8 @@ export function createMainWindow(options: { show: boolean; transparent?: boolean
   const win = new BrowserWindow({
     width: 1320,
     height: 840,
-    minWidth: 1000,
-    minHeight: 640,
+    minWidth: WINDOW_MIN.width,
+    minHeight: WINDOW_MIN.height,
     show: false,
     frame: false,
     backgroundColor: options.transparent ? '#00000000' : '#000000',

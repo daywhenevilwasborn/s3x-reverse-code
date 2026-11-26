@@ -1,4 +1,7 @@
+import { WindowEdges } from './components/WindowEdges';
+import { startGlint } from './lib/glint';
 import { AmbientField } from './components/AmbientField';
+import { CosmosField } from './components/CosmosField';
 import { setUiLanguage } from '@renderer/lib/live-translate';
 import { useEffect, useState } from 'react';
 import { settingsContract } from '@modules/settings/contract';
@@ -26,7 +29,12 @@ import { cx } from './lib/cx';
 import { useDeskEvent } from './lib/events';
 import { ModuleSigil } from './lib/module-context';
 import { applyTheme, setReducedMotion } from './lib/theme';
+import { setLiveControlsMotion } from './lib/live-controls';
+import { startLiveGlass } from './lib/live-glass';
+import { startScrollingFlag } from './lib/scrolling';
+import { useLiveControlsOn } from './lib/use-live-control';
 import { pulseFor } from './lib/pulses';
+import { setChromeScrollbars } from './lib/chrome-scrollbars';
 import { transitionDirection, type TransitionDirection } from './lib/transition';
 import { uiModule, uiModules } from './modules';
 import { useApp } from './store/app';
@@ -221,6 +229,9 @@ export function App() {
   const reducedMotion = useApp((s) => s.settings?.app.reducedMotion ?? false);
   const skin = useApp((s) => s.settings?.app.skin ?? 'chrome');
   const uiLang = useApp((s) => s.settings?.app.uiLanguage ?? 'ru');
+  const maximized = useApp((s) => s.maximized);
+  const plates = useApp((s) => s.settings?.app.plates ?? 'live');
+  const controls = useApp((s) => s.settings?.app.controls ?? 'live');
 
   useEffect(() => {
     if (!bridgeAvailable()) return;
@@ -231,8 +242,13 @@ export function App() {
   const accent = uiModule(screen)?.sigil ?? 'spade';
   const dockOpen = useDock((s) => s.open);
 
+  // the glass inside the conversation panels and the pickers, drawn live with the live controls on (lib/live-glass.ts)
+  useEffect(() => startScrollingFlag(), []);
+  const liveControlsOn = useLiveControlsOn();
+  useEffect(() => (liveControlsOn ? startLiveGlass() : undefined), [liveControlsOn]);
   useEffect(() => {
     setReducedMotion(reducedMotion);
+    setLiveControlsMotion(() => reducedMotion);
     eyeDriver.refreshMotion();
   }, [reducedMotion]);
   useEffect(() => (ready ? runBoot() : undefined), [ready]);
@@ -246,7 +262,51 @@ export function App() {
       root.dataset.skin = 'chrome';
       root.dataset.frame = skin === 'chrome-thin' ? 'thin' : 'object';
     }
+    setChromeScrollbars(skin !== 'classic');
   }, [skin]);
+  useEffect(() => (skin === 'classic' ? undefined : startGlint()), [skin]);
+  // in the background (another window has the focus) the decoration rests: looping animations pause
+  // and the orb draws less often (PresenceOrb); back in REVERSE everything moves again
+  useEffect(() => {
+    const root = document.documentElement;
+    // only the endless loops rest: a one-off animation (a screen coming in, a panel opening) runs to its end, else a
+    // screen switched while REVERSE was in the background stayed invisible until it got the focus back (26.11)
+    const rest = () => {
+      for (const a of document.getAnimations()) if (a.effect?.getTiming().iterations === Infinity && a.playState === 'running') a.pause();
+    };
+    let tick = 0;
+    const set = () => {
+      const on = document.hasFocus();
+      root.dataset.focus = on ? 'on' : 'off';
+      clearInterval(tick);
+      if (on) {
+        for (const a of document.getAnimations()) if (a.playState === 'paused' && a.effect?.getTiming().iterations === Infinity) a.play();
+      } else {
+        rest();
+        // loops that start while in the background rest too
+        tick = window.setInterval(rest, 2000);
+      }
+    };
+    set();
+    window.addEventListener('focus', set);
+    window.addEventListener('blur', set);
+    return () => {
+      clearInterval(tick);
+      window.removeEventListener('focus', set);
+      window.removeEventListener('blur', set);
+    };
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.plates = plates;
+  }, [plates]);
+  useEffect(() => {
+    document.documentElement.dataset.controls = controls;
+  }, [controls]);
+  // maximized, the chrome-thin panel drops its margin and fills the screen edge to edge
+  useEffect(() => {
+    if (maximized) document.documentElement.dataset.max = '';
+    else delete document.documentElement.dataset.max;
+  }, [maximized]);
   useEffect(() => setUiLanguage(uiLang), [uiLang, ready]);
   useEffect(() => {
     if (!ready) return;
@@ -261,13 +321,17 @@ export function App() {
   if (!ready) return <div className="fatal">{ru.common.loading}</div>;
   return (
     <div className={cx('shell', dockOpen && 'shell--dock')} data-accent={accent}>
+      {/* one world (26.11): living space under the whole window, menu, bars and screens alike */}
+      {skin !== 'classic' && <CosmosField />}
       <Titlebar />
       <SideNav />
       <main className="main">
-        <AmbientField />
+        {/* the classic skin keeps the silver dust; the chrome skin's space lies under the whole window (below) */}
+        {skin === 'classic' && <AmbientField />}
         <ActiveScreen />
       </main>
       <StatusBar />
+      {skin === 'chrome-thin' && !maximized && <WindowEdges />}
       <EyeDock />
       <VoiceHud />
       <ReportStage />

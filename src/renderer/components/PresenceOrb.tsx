@@ -91,6 +91,7 @@ export function PresenceOrb({ mood = 'idle', className }: { mood?: OfficeMood; c
     let t = 0;
     let last = performance.now();
     let raf = 0;
+    let drawnAt = 0;
     const frame = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
@@ -112,6 +113,15 @@ export function PresenceOrb({ mood = 'idle', className }: { mood?: OfficeMood; c
       swirl += pace * cur.spin * 0.3;
       rayPhase += pace * (0.6 + cur.spin * 0.5);
       sparkPhase += pace * (1.4 + cur.spin);
+      // drawn 60 times a second (30 asleep), not at the screen's 120: every picture of the orb made the whole
+      // transparent window composite again (26.11, measured); the motion itself is computed every frame above
+      // in the background (REVERSE not focused, nothing said or heard) 20 times a second is enough
+      const away = s.mode === 'idle' && document.documentElement.dataset['focus'] === 'off';
+      if (now - drawnAt < (away ? 1000 / 20 : s.phase === 'sleep' && s.mode === 'idle' ? 1000 / 30 : 1000 / 60) - 1) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
+      drawnAt = now;
       gl.uniform2f(u.uRes, canvas.width, canvas.height);
       gl.uniform1f(u.uTime, t);
       gl.uniform1f(u.uSwirl, swirl);

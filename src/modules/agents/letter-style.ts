@@ -85,7 +85,7 @@ export function fixOffers(problems: readonly string[], region: LetterRegion, nic
   // 16.11 (Lelouch): what their customer SEES broken comes first (a warning page, code or template text on the page,
   // broken images and links, a page that does not fit the phone, a blank screen while it loads); what is not seen but
   // gets in the way (no online booking, a phone you cannot tap) comes second; the © year last
-  const order = ['cert', 'raw_code', 'placeholder', 'broken_media', 'broken_links', 'no_mobile', 'slow', 'no_https', 'no_booking', 'no_tel', 'dated'].filter((p) => p !== 'no_booking' || booking);
+  const order = ['cert', 'raw_code', 'placeholder', 'broken_media', 'broken_links', 'no_mobile', 'slow', 'no_https', 'outdated_cms', 'no_booking', 'no_tel', 'dated'].filter((p) => p !== 'no_booking' || booking);
   const found = order.filter((p) => problems.includes(p));
   // an old © year or a phone you cannot tap is too small to write about on its own: only an extra next to a real fix
   if (found.every((p) => MINOR_FIXES.includes(p))) return [];
@@ -107,6 +107,7 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
       slow: "find what slows your website down on phones, fix what can be fixed on your platform and send you the PageSpeed numbers before and after",
       dated: 'update the old copyright year and the outdated bits at the bottom of your website',
       no_tel: 'make the phone number on your website tap-to-call on phones',
+      outdated_cms: 'update the outdated software behind your website (with a backup first), close the known holes and send you a short report of what I changed',
     },
     pl: {
       cert: 'naprawię certyfikat na obecnej stronie, żeby przeglądarka przestała ostrzegać klientów',
@@ -120,6 +121,7 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
       slow: 'sprawdzę, co spowalnia stronę na telefonach, poprawię to, co da się poprawić na tej platformie, i pokażę wynik PageSpeed przed i po',
       dated: 'zaktualizuję stary rok w stopce i nieaktualne informacje na dole strony',
       no_tel: 'sprawię, że numer telefonu na stronie da się kliknąć, żeby od razu zadzwonić',
+      outdated_cms: 'zaktualizuję przestarzałe oprogramowanie strony (najpierw kopia zapasowa), zamknę znane luki i wyślę krótki raport, co zmieniłem',
     },
   };
   const also: Record<LetterRegion, Record<string, string>> = {
@@ -135,6 +137,7 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
       no_mobile: "the layout doesn't fit phones",
       dated: 'an old copyright year at the bottom, so the website looks abandoned',
       no_tel: "the phone number can't be tapped to call",
+      outdated_cms: 'outdated software with publicly known holes behind the website',
     },
     pl: {
       cert: 'ostrzeżenie przeglądarki o certyfikacie',
@@ -148,6 +151,7 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
       no_mobile: 'układ nie mieści się na telefonie',
       dated: 'stary rok w stopce, strona wygląda na porzuconą',
       no_tel: 'numeru telefonu nie da się kliknąć',
+      outdated_cms: 'przestarzałe oprogramowanie strony ze znanymi lukami',
     },
   };
   return { problem, price: priceText(region, prices[region][problem as keyof FixPrices['us']]), what: what[region][problem]!, also: also[region][problem]! };

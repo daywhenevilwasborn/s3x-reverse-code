@@ -1,5 +1,6 @@
 import type { RenderedPage } from '@main/core/context';
 import type { Finding, Severity } from './contract';
+import { partVersions, versionExposed } from '@shared/web-versions';
 import { RULE_BY_ID } from './rules';
 
 /** Pure checks: HTML text, response headers, source files. No network and no disk, so they are easy to test. */
@@ -182,6 +183,12 @@ export function auditHtml(html: string, where: string, ctx: HtmlContext = { http
     check(tags(clean, 'source'), 'src');
     check(tags(clean, 'link').filter((t) => /stylesheet|preload|icon/i.test(t.attrs['rel'] ?? '')), 'href');
     add(out, 'sec.mixed', where, mixed.length, mixed[0]);
+    // old software the page shows (no probing)
+    for (const v of partVersions(clean)) {
+      if (!v.outdated) continue;
+      add(out, v.part === 'WordPress' ? 'sec.cms.outdated' : 'sec.lib.vulnerable', where, 1, `${v.part} ${v.version}: ${v.why ?? ''}`);
+    }
+    if (versionExposed(clean)) add(out, 'sec.version.exposed', where);
   }
   const insecureForm = tags(clean, 'form').filter((t) => /^http:\/\//i.test(t.attrs['action'] ?? '') && !/^http:\/\/(localhost|127\.0\.0\.1)/i.test(t.attrs['action'] ?? ''));
   add(out, 'sec.form.http', where, insecureForm.length, insecureForm[0]?.attrs['action']);

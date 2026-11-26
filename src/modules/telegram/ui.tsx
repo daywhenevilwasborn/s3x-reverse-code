@@ -32,7 +32,8 @@ function TelegramScreen() {
         title={ru.nav.telegram}
         meta={s ? (s.paired ? <Badge tone="ok">телефон привязан{s.bot ? ` · @${s.bot}` : ''}</Badge> : s.configured ? <Badge tone="warn">бот есть, телефон не привязан</Badge> : <Badge>не настроено</Badge>) : null}
       />
-      <div className="stack" style={{ display: 'grid', gap: 12, maxWidth: 820 }}>
+      <div className="screen__body">
+        <div className="stack" style={{ display: 'grid', gap: 12, maxWidth: 820 }}>
         <Panel title="Связь">
           {!s ? (
             <span className="dim">…</span>
@@ -112,6 +113,7 @@ function TelegramScreen() {
             <li className="dim">Тексты карточек (имя лида, тема, начало письма) проходят через серверы Telegram.</li>
           </ul>
         </Panel>
+        </div>
       </div>
     </div>
   );

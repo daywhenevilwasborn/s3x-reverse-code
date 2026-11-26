@@ -10,6 +10,7 @@ import { defineUi } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
 import { useNav } from '@renderer/store/nav';
 import { openTarget } from '@renderer/lib/navigate';
+import { useSwapIn } from '@renderer/lib/swap';
 import type { ScreenProps } from '@renderer/module-types';
 import { LlivelOrb } from '@renderer/components/LlivelOrb';
 import { LlivelScreen } from './LlivelScreen';
@@ -1447,8 +1448,14 @@ function AgentsScreen({ params }: ScreenProps) {
     }
   };
 
+  // the tab's content comes in from the side its tab lies on (lib/swap.ts)
+  const swapRef = useRef<HTMLDivElement>(null);
+  useSwapIn(swapRef, tab, ['llivel', 'office', 'pipes', 'wall', 'feed', 'board', 'engines', 'mail']);
+  // КАРТА ⇄ СОБОР: the other view comes in from its side too
+  const mapRef = useRef<HTMLDivElement>(null);
+  useSwapIn(mapRef, officeView, ['map', 'cathedral']);
   return (
-    <div className="screen">
+    <div className="screen" ref={swapRef}>
       <ScreenHeader
         title="Офис агентов"
         meta={paused.data?.paused ? 'пауза: всё остановлено на безопасном шаге' : `${list.length} агентов${lit ? ` · с результатом за неделю: ${lit}` : ''}${waiting ? ` · ${waiting} ждут «да»` : ''}`}
@@ -1494,7 +1501,7 @@ function AgentsScreen({ params }: ScreenProps) {
         // the cathedral wants the width: the Twitch column stays with the flat map
         <div className={officeView === 'map' ? 'office office--twitch' : 'office'}>
           {officeView === 'map' && <TwitchColumn />}
-          <div className="office__map">
+          <div className="office__map" ref={mapRef}>
             <div className="office__mode" role="group" aria-label="Вид офиса">
               <button type="button" className={cx(officeView === 'map' && 'is-on')} onClick={() => pickView('map')}>
                 КАРТА
