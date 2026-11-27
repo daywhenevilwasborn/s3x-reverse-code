@@ -1,7 +1,9 @@
+import { windowContract } from '@shared/contracts/core';
 import { WindowEdges } from './components/WindowEdges';
 import { startGlint } from './lib/glint';
 import { AmbientField } from './components/AmbientField';
 import { CosmosField } from './components/CosmosField';
+import { TitleGate } from './components/Title/TitleGate';
 import { setUiLanguage } from '@renderer/lib/live-translate';
 import { useEffect, useState } from 'react';
 import { settingsContract } from '@modules/settings/contract';
@@ -144,6 +146,19 @@ function useGlobalEvents(): void {
 
 /** Ctrl+K palette, Ctrl+N quick add, Ctrl+1…9 screens. */
 function useHotkeys(): void {
+  // F11: full screen, as in programs and games (27.11)
+  useEffect(() => {
+    const f11 = (e: KeyboardEvent) => {
+      if (e.key !== 'F11' || e.repeat) return;
+      e.preventDefault();
+      void api(windowContract)
+        .toggleFullScreen()
+        .then((m) => useApp.getState().setMaximized(m))
+        .catch(() => undefined);
+    };
+    window.addEventListener('keydown', f11);
+    return () => window.removeEventListener('keydown', f11);
+  }, []);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -318,9 +333,12 @@ export function App() {
   useHotkeys();
 
   if (!bridgeAvailable() || bridgeError) return <div className="fatal">{ru.shell.noBridge}</div>;
-  if (!ready) return <div className="fatal">{ru.common.loading}</div>;
+  // the title screen (27.11): over everything from the first frame, its bar filling with the real start
+  if (!ready) return <TitleGate ready={false} />;
   return (
     <div className={cx('shell', dockOpen && 'shell--dock')} data-accent={accent}>
+      {/* inside the shell's own stacking, so the window's chrome frame can lie over it (title.css) */}
+      <TitleGate ready />
       {/* one world (26.11): living space under the whole window, menu, bars and screens alike */}
       {skin !== 'classic' && <CosmosField />}
       <Titlebar />

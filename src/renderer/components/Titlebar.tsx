@@ -10,6 +10,7 @@ import { useUi } from '../store/ui';
 import { agentsContract } from '@modules/agents/contract';
 import { settingsContract } from '@modules/settings/contract';
 import { useNav } from '../store/nav';
+import { useTitle } from '../store/title';
 import { openBrowser, useBrowser } from './BrowserPanel';
 import { Eye } from './Eye/Eye';
 import { Button } from './ui';
@@ -105,6 +106,12 @@ export function Titlebar() {
         <span className="truncate">{status}</span>
       </div>
       <div className="titlebar__nav" onDoubleClick={(e) => e.stopPropagation()}>
+        <button type="button" className="navbtn" title="Главный экран" aria-label="Главный экран" onClick={() => useTitle.getState().show()}>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="3.1" />
+            <ellipse cx="8" cy="8" rx="6.6" ry="2.3" transform="rotate(-18 8 8)" />
+          </svg>
+        </button>
         <button type="button" className="navbtn" disabled={!canBack} title="Назад (Alt+←)" aria-label="Назад" onClick={back}>
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M10 3L5 8l5 5" />

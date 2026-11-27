@@ -62,9 +62,9 @@ export class StubPlatform implements Platform {
   setLink(enabled: boolean): void {
     this.link = enabled;
   }
-  windowControl(action: 'minimize' | 'toggleMaximize' | 'close'): void {
+  windowControl(action: 'minimize' | 'toggleMaximize' | 'toggleFullScreen' | 'close'): void {
     this.windowCalls.push(action);
-    if (action === 'toggleMaximize') this.maximized = !this.maximized;
+    if (action === 'toggleMaximize' || action === 'toggleFullScreen') this.maximized = !this.maximized;
   }
   isMaximized(): boolean {
     return this.maximized;

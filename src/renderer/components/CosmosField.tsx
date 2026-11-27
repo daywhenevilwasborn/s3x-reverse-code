@@ -13,11 +13,12 @@ const VS = `#version 300 es
   in vec2 p; out vec2 uv;
   void main() { uv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`;
 
-const FS = `#version 300 es
+export const COSMOS_FS = `#version 300 es
   precision highp float;
   in vec2 uv; out vec4 o;
   uniform vec2 res;      // device px
   uniform float time, scale;
+  uniform float extras;  // 1 in REVERSE: the title screen's big starbursts (the title screen draws its own, 0 there)
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float noise(vec2 p) {
     vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -46,7 +47,27 @@ const FS = `#version 300 es
     float tw = 0.7 + 0.3 * sin(time * (0.4 + hash(c + seed + 3.3)) + h * 20.0);
     float core = exp(-dot(d, d) / 3.0);
     float rays = exp(-a.x * 1.4) * exp(-a.y * 0.06) + exp(-a.y * 1.4) * exp(-a.x * 0.06);
+    // the rays die out inside the star's own cell, never cut into a bar by its edge (27.11)
+    rays *= 1.0 - smoothstep(0.1 * cell, 0.2 * cell, max(a.x, a.y));
     return (core * 1.4 + rays * 0.55) * tw;
+  }
+  // the title screen's big four-pointed stars with long rays (27.11, the same cosmos in REVERSE); rays die out inside
+  // their own cell so they are never cut into bars
+  vec3 bigStars(vec2 P, float h0) {
+    float cell = 0.2 * h0;
+    vec2 c = floor(P / cell), f = P / cell - c;
+    float h = hash(c + 17.0);
+    if (h > 0.16) return vec3(0.0);
+    vec2 at = vec2(hash(c + 3.3), hash(c + 8.1)) * 0.3 + 0.35;
+    vec2 d = (f - at) * cell;
+    vec2 a = abs(d);
+    float size = (0.6 + 1.4 * hash(c + 5.5)) * h0 / 1080.0;
+    float tw = 0.45 + 0.55 * pow(0.5 + 0.5 * sin(time * (0.5 + 1.3 * hash(c + 2.2)) + h * 50.0), 2.0);
+    float keep = 1.0 - smoothstep(0.12 * cell, 0.3 * cell, max(a.x, a.y));
+    float core = exp(-dot(d, d) / (2.5 * size * size));
+    float rays = exp(-a.x / (0.9 * size)) * exp(-a.y / (34.0 * size)) + exp(-a.y / (0.9 * size)) * exp(-a.x / (34.0 * size));
+    vec3 tint = mix(vec3(0.85, 0.9, 1.0), vec3(1.0, 0.95, 0.9), hash(c + 9.9));
+    return tint * (core * 1.4 + rays * 0.6 * keep) * tw;
   }
   void main() {
     vec2 P = uv * res / scale;                       // css px
@@ -75,6 +96,7 @@ const FS = `#version 300 es
     col += mix(vec3(0.95), tint, 0.6) * s;
     col += vec3(0.96, 0.97, 1.0) * spark(P + drift, 330.0, 0.22, 41.0);
     col += (hash(floor(P * scale)) - 0.5) * 0.008;
+    if (extras > 0.0) col += bigStars(P, res.y / scale) * extras;
     o = vec4(col, 1.0);
   }`;
 
@@ -96,7 +118,7 @@ export function CosmosField() {
     };
     const pr = gl.createProgram()!;
     gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS));
-    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, COSMOS_FS));
     gl.bindAttribLocation(pr, 0, 'p');
     gl.linkProgram(pr);
     if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return;
@@ -106,6 +128,7 @@ export function CosmosField() {
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     const uRes = gl.getUniformLocation(pr, 'res'), uTime = gl.getUniformLocation(pr, 'time'), uScale = gl.getUniformLocation(pr, 'scale');
+    gl.uniform1f(gl.getUniformLocation(pr, 'extras'), 1);
     const still = () => document.documentElement.dataset.motion === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches;
     // scrolling has the GPU to itself: the sky holds still while anything scrolls and a moment after (lib/scrolling.ts)
     const resting = () => document.hidden || document.documentElement.dataset.focus === 'off' || isScrolling();

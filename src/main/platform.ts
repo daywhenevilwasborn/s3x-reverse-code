@@ -3,7 +3,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BRAND } from '@shared/brand';
 import type { WindowBounds } from '@shared/contracts/core';
-import { app, BrowserWindow, clipboard, dialog, powerMonitor, shell, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, powerMonitor, screen, shell, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import type { Platform } from './core/context';
 import type { Logger } from './core/logger';
 import { renderPage } from './page-render';
@@ -133,18 +133,60 @@ export class ElectronPlatform implements Platform {
     this.log.info(`llivel link ${enabled ? 'on' : 'off'} (applies after restart)`);
   }
 
-  windowControl(action: 'minimize' | 'toggleMaximize' | 'close'): void {
+  windowControl(action: 'minimize' | 'toggleMaximize' | 'toggleFullScreen' | 'close'): void {
     const win = this.getWindow();
     if (!win) return;
     if (action === 'minimize') win.minimize();
+    else if (action === 'toggleFullScreen') this.toggleFullScreen(win);
     else if (action === 'toggleMaximize') {
-      if (win.isMaximized()) win.unmaximize();
+      // from full screen the button brings the window back first
+      if (this.full) this.toggleFullScreen(win);
+      else if (win.isMaximized()) win.unmaximize();
       else win.maximize();
     } else win.close();
   }
 
+  /**
+   * Full screen like a browser's F11 (27.11, Lelouch): the window covers the whole monitor, over the taskbar, and
+   * comes back to where it was. Done by hand: Windows' own full screen does not take a transparent frameless window
+   * well (it did not cover everything, and did not come back).
+   */
+  private full: { bounds: Electron.Rectangle; maximized: boolean } | null = null;
+  private readonly fullFocus = (): void => {
+    if (this.full) this.getWindow()?.setAlwaysOnTop(true, 'screen-saver');
+  };
+  private readonly fullBlur = (): void => {
+    this.getWindow()?.setAlwaysOnTop(false);
+  };
+  private toggleFullScreen(win: BrowserWindow): void {
+    if (this.full) {
+      const was = this.full;
+      this.full = null;
+      win.setAlwaysOnTop(false);
+      win.off('focus', this.fullFocus);
+      win.off('blur', this.fullBlur);
+      win.setBounds(was.bounds);
+      if (was.maximized) win.maximize();
+    } else {
+      const maximized = win.isMaximized();
+      if (maximized) win.unmaximize();
+      const bounds = win.getBounds();
+      this.full = { bounds: maximized ? win.getNormalBounds() : bounds, maximized };
+      const display = screen.getDisplayMatching(bounds);
+      win.setBounds(display.bounds);
+      // above the taskbar while it is the window in use, as full-screen apps are; another window in front (Alt+Tab)
+      // puts it back among the others
+      win.setAlwaysOnTop(true, 'screen-saver');
+      win.on('focus', this.fullFocus);
+      win.on('blur', this.fullBlur);
+      win.focus();
+    }
+  }
+
+  /** Maximized or full screen: either way the window fills the screen and the chrome-thin panel drops its margin. */
   isMaximized(): boolean {
-    return this.getWindow()?.isMaximized() ?? false;
+    const win = this.getWindow();
+    return !!win && (win.isMaximized() || this.full !== null);
   }
 
   windowBounds(): WindowBounds | null {
@@ -153,7 +195,7 @@ export class ElectronPlatform implements Platform {
 
   setWindowBounds(bounds: WindowBounds): void {
     const win = this.getWindow();
-    if (!win || win.isMaximized() || win.isFullScreen()) return;
+    if (!win || win.isMaximized() || this.full) return;
     win.setBounds(bounds);
   }
 

@@ -70,6 +70,10 @@ export const coreModule = defineModule({
         ctx.platform.windowControl('toggleMaximize');
         return ctx.platform.isMaximized();
       },
+      toggleFullScreen: () => {
+        ctx.platform.windowControl('toggleFullScreen');
+        return ctx.platform.isMaximized();
+      },
       close: () => ctx.platform.windowControl('close'),
       state: () => ({ maximized: ctx.platform.isMaximized() }),
       bounds: () => ctx.platform.windowBounds(),

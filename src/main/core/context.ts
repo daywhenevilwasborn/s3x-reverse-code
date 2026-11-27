@@ -54,7 +54,7 @@ export interface Platform {
   linkGuard?(): import('@shared/link-guard').LinkStatus | null;
   /** Opens or closes the camera for the app's own page (Settings → app.camera). Absent in tests. */
   setCamera?(enabled: boolean): void;
-  windowControl(action: 'minimize' | 'toggleMaximize' | 'close'): void;
+  windowControl(action: 'minimize' | 'toggleMaximize' | 'toggleFullScreen' | 'close'): void;
   isMaximized(): boolean;
   windowBounds(): import('@shared/contracts/core').WindowBounds | null;
   setWindowBounds(bounds: import('@shared/contracts/core').WindowBounds): void;

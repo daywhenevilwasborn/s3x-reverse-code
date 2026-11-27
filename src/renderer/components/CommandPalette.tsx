@@ -9,6 +9,7 @@ import { uiModules } from '../modules';
 import { useApp } from '../store/app';
 import { useNav } from '../store/nav';
 import { useUi } from '../store/ui';
+import { useTitle } from '../store/title';
 
 const app = api(appContract);
 
@@ -31,6 +32,7 @@ export function CommandPalette() {
     const global: PaletteCommand[] = [
       { id: 'quick-add', title: ru.palette.quickAdd, keywords: 'ctrl+n добавить', run: () => useUi.getState().setQuickAdd('task') },
       { id: 'pending', title: ru.palette.pending, keywords: 'confirm подтвердить', run: () => useUi.getState().setPending(true) },
+      { id: 'title', title: 'Главный экран', keywords: 'title заставка загрузка space', run: () => useTitle.getState().show() },
     ];
     return [...uiModules.flatMap((m) => (modules.includes(m.id) ? (m.commands?.() ?? []) : [])), ...global, ...nav];
   }, [go, modules]);

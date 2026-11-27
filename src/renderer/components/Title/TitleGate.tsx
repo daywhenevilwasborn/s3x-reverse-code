@@ -1,0 +1,67 @@
+import { useEffect, useRef, useState } from 'react';
+import { useTitle } from '../../store/title';
+import { TitleScreen } from './TitleScreen';
+import './title.css';
+
+/** The bar never runs faster than this, so the title screen is seen even when REVERSE is up at once. */
+const MIN_MS = 2400;
+
+/*
+ * The title screen in REVERSE (27.11, Lelouch: «главный экран как уровень в играх»; then: always into REVERSE, the
+ * Earth leads nowhere else here; enter with space, Enter or a mouse button). Over everything while REVERSE starts:
+ * the bar fills with the real start (the app's state is in, `ready`), never faster than MIN_MS; when it is full the
+ * screen waits for the way in, then fades and REVERSE comes in. Opened again from inside, the bar is full at once.
+ */
+export function TitleGate({ ready }: { ready: boolean }) {
+  const open = useTitle((s) => s.open);
+  const returning = useTitle((s) => s.returning);
+  const [progress, setProgress] = useState(returning ? 1 : 0);
+  const started = useRef(performance.now());
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
+
+  useEffect(() => {
+    if (!open) return;
+    started.current = performance.now();
+    if (returning) {
+      setProgress(1);
+      return;
+    }
+    setProgress(0);
+    const t = window.setInterval(() => {
+      const elapsed = performance.now() - started.current;
+      // up to 85 % on the clock; the rest once the app is in and the minimum has passed
+      const target = readyRef.current && elapsed > MIN_MS ? 1 : Math.min(0.85, (elapsed / MIN_MS) * 0.85);
+      setProgress((p) => {
+        const next = Math.min(target, p + 0.035 + Math.random() * 0.03);
+        return next >= 0.999 ? 1 : next;
+      });
+    }, 90);
+    return () => window.clearInterval(t);
+  }, [open, returning]);
+
+  // while the title screen is up, the window's chrome frame lies over it (27.11, Lelouch: the space was in front of the
+  // running frame); title.css lifts the frame by this flag
+  useEffect(() => {
+    const root = document.documentElement;
+    if (open) root.dataset.title = '';
+    else delete root.dataset.title;
+    return () => {
+      delete root.dataset.title;
+    };
+  }, [open]);
+
+  if (!open) return null;
+  return (
+    <TitleScreen
+      progress={progress}
+      onEnter={() => {
+        // REVERSE comes in out of the dark
+        const root = document.documentElement;
+        root.dataset.entering = '';
+        window.setTimeout(() => delete root.dataset.entering, 1200);
+        useTitle.getState().hide();
+      }}
+    />
+  );
+}
