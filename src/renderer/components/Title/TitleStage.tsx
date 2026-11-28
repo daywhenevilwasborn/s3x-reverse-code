@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createTitleStage, FLIGHT_S, type FlightTarget } from './stage';
+import { photoLogo, preloadPhotoLogo } from './logo';
 
 /*
  * The title screen's picture on one full-screen canvas: the cosmos, the black hole up on the left, the Earth down on
@@ -16,7 +17,22 @@ export function TitleStage({ parallax = false, leaving = null, onGone }: { paral
   goneRef.current = onGone;
   const stageRef = useRef<ReturnType<typeof createTitleStage> | null>(null);
 
+  // 28.11 Lelouch, «можешь ставить в reverse»: the logo built from the logo photo is the title logo now. Its model is
+  // loaded first (a few MB from the app's own files); if that fails the stage stands with the extruded SVG logo.
+  const [modelReady, setModelReady] = useState(() => photoLogo() !== null);
   useEffect(() => {
+    if (modelReady) return;
+    let alive = true;
+    preloadPhotoLogo()
+      .catch(() => undefined)
+      .then(() => alive && setModelReady(true));
+    return () => {
+      alive = false;
+    };
+  }, [modelReady]);
+
+  useEffect(() => {
+    if (!modelReady) return;
     const canvas = ref.current;
     const view = canvas?.getContext('bitmaprenderer');
     if (!canvas || !view) return;
@@ -119,11 +135,11 @@ export function TitleStage({ parallax = false, leaving = null, onGone }: { paral
       stage.dispose();
       stageRef.current = null;
     };
-  }, []);
+  }, [modelReady]);
 
   useEffect(() => {
     stageRef.current?.setParallax(parallax);
-  }, [parallax]);
+  }, [parallax, modelReady]);
 
   return <canvas ref={ref} className="title-stage-canvas" aria-hidden="true" />;
 }

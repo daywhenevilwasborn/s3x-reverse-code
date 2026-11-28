@@ -21,7 +21,7 @@ const CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https://assets.geckoterminal.com https://cdn.dexscreener.com https://coin-images.coingecko.com",
   "font-src 'self' data:",
   `connect-src 'self' ws://127.0.0.1:${port} http://127.0.0.1:${port}`,
   "base-uri 'none'",

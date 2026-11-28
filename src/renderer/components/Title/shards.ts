@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PHOTO_CHROME } from './logo';
 
 /*
  * Chrome shards around the logo (27.11, Lelouch: «хромовые осколки», then «не только треугольнички, что-то
@@ -73,13 +74,15 @@ function drop(): THREE.BufferGeometry {
   return g;
 }
 
+
 export interface Shards {
   /** `centre`: the logo's place now; `size`: the logo's width in the world; `flying`: unused for now (0). */
   update(time: number, dt: number, centre: THREE.Vector3, size: number, flying: number): void;
   dispose(): void;
 }
 
-export function createShards(scene: THREE.Scene): Shards {
+export function createShards(scene: THREE.Scene, pieces: THREE.BufferGeometry[] | null = null): Shards {
+  const model = pieces && pieces.length ? pieces : null;
   const rnd = (a: number, b: number) => a + Math.random() * (b - a);
   // the kinds, each with how big it is next to the logo and whether its facets show
   const kinds: { geo: THREE.BufferGeometry; size: [number, number]; flat: boolean }[] = [
@@ -95,8 +98,25 @@ export function createShards(scene: THREE.Scene): Shards {
   for (const k of kinds) k.geo.computeVertexNormals();
   const smooth = new THREE.MeshPhysicalMaterial({ color: 0xa2a4ac, metalness: 1, roughness: 0.08, envMapIntensity: 0.75, clearcoat: 0.6, clearcoatRoughness: 0.1 });
   const faceted = new THREE.MeshPhysicalMaterial({ color: 0x9a9ca4, metalness: 1, roughness: 0.12, envMapIntensity: 0.7, clearcoat: 0.5, clearcoatRoughness: 0.15, flatShading: true });
+  if (model) {
+    // the photo logo: the shards are the pieces it breaks into, at their true size, in the logo's metal;
+    // the primitive kinds stay for the extruded logo
+    for (const k of kinds) k.geo.dispose();
+    kinds.length = 0;
+    // a little smaller than the logo's own pieces («чуть меньше, иначе странно смотрятся»)
+    for (const g of model) kinds.push({ geo: g, size: [0.62, 0.74], flat: false });
+    for (const m of [smooth, faceted]) {
+      m.color.set(PHOTO_CHROME.color);
+      m.roughness = PHOTO_CHROME.roughness;
+      m.envMapIntensity = PHOTO_CHROME.envMapIntensity;
+      m.clearcoat = 0;
+      m.flatShading = false;
+      m.side = THREE.DoubleSide;
+    }
+  }
 
-  const shards = Array.from({ length: COUNT }, (_, i) => {
+  // 28.11 «меньше осколков, много летает»: the photo logo gets 12, not 22
+  const shards = Array.from({ length: model ? 12 : COUNT }, (_, i) => {
     const kind = kinds[i % kinds.length]!;
     const mesh = new THREE.Mesh(kind.geo, kind.flat ? faceted : smooth);
     mesh.frustumCulled = false;
@@ -125,7 +145,11 @@ export function createShards(scene: THREE.Scene): Shards {
         orbit.applyQuaternion(q);
         s.mesh.position.copy(centre).addScaledVector(orbit, s.radius * size);
         s.mesh.position.y += Math.sin(time * 0.6 + s.bob) * 0.04 * size;
-        s.mesh.rotation.set(time * s.spin.x + s.phase, time * s.spin.y + s.bob, time * s.spin.z);
+        if (model) {
+          // a piece of the sigil keeps its face mostly to us, rocking and turning slowly, so its chrome reads as the
+          // logo's own (tumbling end over end it showed its cut sides and looked like foreign chunks)
+          s.mesh.rotation.set(Math.sin(time * s.spin.x * 0.5 + s.phase) * 0.55, Math.sin(time * s.spin.y * 0.5 + s.bob) * 0.7, s.phase + time * s.spin.z * 0.25);
+        } else s.mesh.rotation.set(time * s.spin.x + s.phase, time * s.spin.y + s.bob, time * s.spin.z);
         s.mesh.scale.setScalar(s.scale * size);
       }
     },

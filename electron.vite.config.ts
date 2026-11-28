@@ -13,7 +13,7 @@ const PROD_CSP = [
   "script-src 'self'",
   // the session terminal (xterm) writes its own <style> elements at run time; scripts stay strictly 'self'
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https://assets.geckoterminal.com https://cdn.dexscreener.com https://coin-images.coingecko.com",
   "media-src 'self' blob:",
   "font-src 'self' data:",
   // the session bridge: Claude Code terminals on a loopback WebSocket (token-checked), see bridge/host.mjs
@@ -27,7 +27,7 @@ const DEV_CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https://assets.geckoterminal.com https://cdn.dexscreener.com https://coin-images.coingecko.com",
   "media-src 'self' blob:",
   "font-src 'self' data:",
   "connect-src 'self' ws://localhost:* http://localhost:* ws://127.0.0.1:*",

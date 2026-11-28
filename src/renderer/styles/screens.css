@@ -1402,3 +1402,15 @@
 .seo-panel { padding: var(--space-2) 0; border-top: 1px solid rgba(255,255,255,0.06); }
 .seo-panel__report { margin-top: 6px; }
 .seo-panel__list { margin: 6px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+
+/* ── the journal screen: list or lenses, switched with a slide ── */
+.journal-screen__hint { padding: 0 var(--space-4, 16px) 8px; font-size: var(--font-size-sm); }
+.journal-screen__body { display: flex; flex-direction: column; min-height: 0; animation: journal-swap 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.journal-screen__body--list { padding: 10px 14px; overflow: auto; }
+.journal-screen__body--lenses { overflow: hidden; }
+@keyframes journal-swap { from { opacity: 0; transform: translateY(8px) scale(0.995); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+@media (prefers-reduced-motion: reduce) { .journal-screen__body { animation: none; } }
+.segmented { display: inline-flex; border: 1px solid rgba(232, 236, 241, 0.16); border-radius: 999px; padding: 2px; gap: 2px; background: rgba(0, 0, 0, 0.35); }
+.segmented__item { background: none; border: 0; color: var(--text-muted, #99a2ad); font: inherit; letter-spacing: 0.08em; text-transform: uppercase; font-size: 11px; padding: 4px 14px; border-radius: 999px; cursor: pointer; transition: color 0.3s, background 0.35s, box-shadow 0.35s; }
+.segmented__item:hover { color: var(--text, #e8ecf1); }
+.segmented__item.is-on { color: #000; background: linear-gradient(180deg, #f4f6f9, #b9c0ca); box-shadow: 0 0 14px rgba(232, 236, 241, 0.25); }

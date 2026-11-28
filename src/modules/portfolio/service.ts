@@ -122,7 +122,13 @@ export class PortfolioService {
   }
 
   /** the company a network belongs to: first our own list (CVs, letters), then leads we already wrote to */
-  matchOf(org: string): { kind: 'watch' | 'lead'; id: number; name: string } | null {
+  matchOf(org: string, src = ''): { kind: 'watch' | 'lead'; id: number; name: string } | null {
+    // a letter's own link (outbox withTag): the surest match there is
+    const tag = /^l(\d+)$/.exec(src);
+    if (tag) {
+      const l = this.db.prepare('SELECT id, name FROM leads WHERE id = ?').get(Number(tag[1])) as { id: number; name: string } | undefined;
+      if (l) return { kind: 'lead', id: l.id, name: l.name };
+    }
     if (!org || isProvider(org)) return null;
     for (const w of this.db.prepare('SELECT id, name FROM portfolio_watch ORDER BY id').all() as { id: number; name: string }[]) {
       if (nameMatches(org, w.name)) return { kind: 'watch', id: w.id, name: w.name };
@@ -144,7 +150,7 @@ export class PortfolioService {
         if (!n.pid || !n.at) continue;
         const row = this.db.prepare('SELECT * FROM portfolio_visits WHERE pid = ?').get(n.pid) as Row | undefined;
         if (n.kind === 'view') {
-          const match = this.matchOf(n.org ?? '');
+          const match = this.matchOf(n.org ?? '', n.src ?? '');
           const fields = [n.vid ?? '', n.at, n.ref ?? '', n.src ?? '', n.lang ?? '', n.country ?? '', n.city ?? '', n.region ?? '', n.org ?? '', Number(n.asn) || 0, n.tz ?? '', n.device ?? '', n.os ?? '', n.browser ?? '', match?.kind ?? '', match?.id ?? 0, match?.name ?? ''];
           let id: number;
           if (row) {
@@ -228,11 +234,11 @@ export class PortfolioService {
 
   /** the list changed: old visits are recognised again (a company added today may have looked yesterday) */
   private rematch(): void {
-    const rows = this.db.prepare("SELECT id, org FROM portfolio_visits WHERE org != ''").all() as { id: number; org: string }[];
+    const rows = this.db.prepare("SELECT id, org, src FROM portfolio_visits WHERE org != '' OR src != ''").all() as { id: number; org: string; src: string }[];
     const set = this.db.prepare('UPDATE portfolio_visits SET match_kind = ?, match_id = ?, match_name = ? WHERE id = ?');
     this.db.transaction(() => {
       for (const r of rows) {
-        const m = this.matchOf(r.org);
+        const m = this.matchOf(r.org, r.src);
         set.run(m?.kind ?? '', m?.id ?? 0, m?.name ?? '', r.id);
       }
     })();

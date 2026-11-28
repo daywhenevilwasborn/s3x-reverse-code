@@ -1,0 +1,138 @@
+import type { AppContext } from '@main/core/context';
+import { perContext } from '@main/core/per-context';
+import { migrationsFromFiles } from '@main/db/migrate';
+import { implement } from '@main/ipc/router';
+import { defineModule } from '@main/module-types';
+import { pulseContract } from './contract';
+import { seedPulseDemo } from './demo';
+import { PulseService } from './service';
+import { isSilent } from '@main/core/silence';
+import { agentsService } from '../agents/main';
+import { PULSE_AGENTS } from './office';
+import { edgeReport } from './analysis';
+import type { PulseOffice } from './contract';
+import { hasTable } from '@main/db/util';
+
+function officeBoard(ctx: AppContext): PulseOffice {
+  const lessons = (ctx.db.prepare('SELECT id, at, text, rule, active FROM pulse_lessons ORDER BY active DESC, at DESC LIMIT 60').all() as { id: number; at: string; text: string; rule: string | null; active: number }[]).map((l) => ({ ...l, active: l.active === 1 }));
+  const byAgent = (
+    ctx.db.prepare("SELECT opened_by AS by, COUNT(*) AS closed, SUM(CASE WHEN pnl_sol > 0 THEN 1 ELSE 0 END) AS wins, ROUND(SUM(pnl_sol), 4) AS pnlSol FROM pulse_paper_trades WHERE status = 'closed' GROUP BY opened_by").all() as { by: string; closed: number; wins: number; pnlSol: number }[]
+  );
+  const tasks = hasTable(ctx.db, 'agent_tasks')
+    ? (
+        ctx.db
+          .prepare(`SELECT t.id, a.name AS agent, t.title, t.status, t.updated_at AS updatedAt, substr(t.result, 1, 600) AS result FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE a.slug IN (${PULSE_AGENTS.map(() => '?').join(',')}) ORDER BY t.updated_at DESC LIMIT 12`)
+          .all(...PULSE_AGENTS) as PulseOffice['tasks']
+      )
+    : [];
+  return { lessons, edge1: edgeReport(ctx.db, 60), edge6: edgeReport(ctx.db, 360), byAgent, tasks };
+}
+
+const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
+
+export const pulseService = perContext((ctx: AppContext) => new PulseService(ctx));
+
+/**
+ * The Pulse department's rhythm, when the office runs by itself (its autorun on, «Тишина» off): the news three times a
+ * day, the scout in the morning, the trader every three hours (the market never sleeps), the reviewer in the evening.
+ * A role whose previous task still waits is not given another.
+ */
+const RHYTHM: { slug: (typeof PULSE_AGENTS)[number]; title: string; brief: string; due: (now: Date, last: Date | null, ctx?: AppContext) => boolean }[] = [
+  {
+    slug: 'pulse-news',
+    title: 'Пульс: что двигает рынок',
+    brief: 'Новости и цифры рынка из «Пульса»: что двигает рынок, Solana и мемкоины, настроение.',
+    due: (now, last) => [8, 14, 20].some((h) => now.getHours() >= h && (!last || last < at(now, h))),
+  },
+  { slug: 'pulse-scout', title: 'Пульс: чистые монеты суток', brief: 'Лучшие по чек-листу за сутки и что стало со вчерашними выборами.', due: (now, last) => now.getHours() >= 9 && (!last || last < at(now, 9)) },
+  { slug: 'pulse-trader', title: 'Пульс: демо-входы', brief: 'Кандидаты, уроки и счёт — решить демо-входы (виртуальные SOL).', due: (now, last) => !last || now.getTime() - last.getTime() >= 3_600_000 },
+  {
+    slug: 'pulse-reviewer',
+    title: 'Пульс: разбор сделок и уроки',
+    brief: 'Закрытые демо-сделки и история правил — уроки для Трейдера.',
+    // every evening, and as soon as a few trades closed since the last review (learning should not wait a day)
+    due: (now, last, ctx) =>
+      (now.getHours() >= 21 && (!last || last < at(now, 21))) ||
+      (!!ctx && (!last || now.getTime() - last.getTime() >= 2 * 3_600_000) && closedSince(ctx, last) >= 3),
+  },
+];
+function closedSince(ctx: AppContext, last: Date | null): number {
+  const r = ctx.db.prepare("SELECT COUNT(*) AS n FROM pulse_paper_trades WHERE status = 'closed' AND closed_at > ?").get((last ?? new Date(0)).toISOString()) as { n: number };
+  return r.n;
+}
+function at(now: Date, hour: number): Date {
+  const d = new Date(now);
+  d.setHours(hour, 0, 0, 0);
+  return d;
+}
+
+export function scheduleOffice(ctx: AppContext, now: Date): number {
+  if (!ctx.modules.some((m) => m.id === 'agents') || isSilent(ctx)) return 0;
+  const office = agentsService(ctx);
+  if (office.meta('autorun') !== '1') return 0;
+  let made = 0;
+  for (const r of RHYTHM) {
+    const key = `pulse.office.${r.slug}`;
+    const lastIso = ctx.state.get(key);
+    if (!r.due(now, lastIso ? new Date(lastIso) : null, ctx)) continue;
+    const agent = ctx.db.prepare('SELECT id FROM agents WHERE slug = ?').get(r.slug) as { id: number } | undefined;
+    if (!agent) continue;
+    const pending = ctx.db.prepare("SELECT 1 FROM agent_tasks WHERE agent_id = ? AND status IN ('queued', 'running', 'waiting')").get(agent.id);
+    ctx.state.set(key, now.toISOString());
+    if (pending) continue;
+    office.createTask(agent.id, r.title, r.brief);
+    made++;
+  }
+  return made;
+}
+
+/**
+ * Pulse (28.11, Lelouch): the memecoin market on Solana, collected around the clock from public sources, for research
+ * and a paper account. Nothing here holds a wallet or sends a transaction.
+ */
+export default defineModule({
+  id: 'pulse',
+  migrations,
+  ipc: (ctx) => {
+    const svc = pulseService(ctx);
+    return [
+      implement(pulseContract, {
+        board: () => svc.board(),
+        token: ({ id }) => ({ token: svc.token(id), history: svc.history(id) }),
+        collect: async () => {
+          await svc.collectAll();
+          return { ok: true as const };
+        },
+        check: ({ id }) => svc.checkOne(id),
+        track: ({ id, on }) => svc.track(id, on),
+        setRunning: ({ on }) => ({ running: svc.setRunning(on) }),
+        office: () => officeBoard(ctx),
+        setLesson: ({ id, active }) => {
+          ctx.db.prepare('UPDATE pulse_lessons SET active = ? WHERE id = ?').run(active ? 1 : 0, id);
+          return { ok: true as const };
+        },
+        paper: () => svc.paper.board(),
+        paperBuy: (input) => svc.paper.buy({ ...input, by: 'owner' }),
+        paperSell: ({ id, reason }) => svc.paper.sell(id, reason),
+        paperMark: ({ id }) => svc.paper.mark(id),
+        paperReset: ({ startSol }) => svc.paper.reset(startSol),
+        replay: () => svc.historyBoard(),
+        replayRun: () => svc.runBacktest(),
+      }),
+    ];
+  },
+  seedDemo: (ctx) => {
+    seedPulseDemo(ctx);
+  },
+  // the collector: every source on its own pace (sources.ts), called once a minute by the scheduler
+  tick: (ctx, now) => {
+    try {
+      scheduleOffice(ctx, now);
+    } catch (error) {
+      ctx.log.warn('pulse: office rhythm failed', error);
+    }
+    void pulseService(ctx)
+      .tick(now)
+      .catch((error: unknown) => ctx.log.warn('pulse: tick failed', error));
+  },
+});

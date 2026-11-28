@@ -152,6 +152,21 @@ export function withPortfolio(body: string, region: 'us' | 'pl'): string {
   return `${paras.join('\n\n')}${rest}`;
 }
 
+/**
+ * The portfolio link of a letter carries the lead (28.11, Lelouch: агентов писем учить быстрее): 84 letters, 0 replies
+ * gave the writers nothing to learn from, a visit from a letter is a signal long before a reply. The site keeps ?src=
+ * (portfolio-v2 visits.ts), REVERSE ties `l<lead id>` back to the lead (portfolio matchOf).
+ */
+export function withTag(body: string, leadId: number): string {
+  return body.replace(/(?:https?:\/\/)?madetobetouched\.pages\.dev\/?(?![\w?/-])/, `https://madetobetouched.pages.dev/?src=l${leadId}`);
+}
+
+/** A subject as a person writes it: no quotes or markdown around it, the first letter capital («angel's tattoos …»). */
+export function tidySubject(subject: string): string {
+  const s = subject.replace(/^[\s*"'«»“”]+|[\s*"'«»“”]+$/g, '').replace(/\s+/g, ' ');
+  return s ? s[0]!.toUpperCase() + s.slice(1) : s;
+}
+
 /** An English letter without long dashes: «… — $129» → «…, for $129», any other « — » → «, »; «themselves for $129» → «themselves, for $129». */
 export function usDashes(text: string): string {
   return text.replace(/,?\s*[—–]\s*(?=\$\d)/g, ', for ').replace(/\s*—\s*/g, ', ').replace(/for for \$/g, 'for $').replace(/([a-z]) for \$(\d)/g, '$1, for $$$2');
@@ -696,6 +711,7 @@ export class OutboxService {
       // 16.11: the models keep writing «… themselves — $129»; a long dash reads as machine-made in an English e-mail
       if (region === 'us') d.body = withUsFooter(withPortfolio(usDashes(d.body), 'us'));
       else d.body = withPortfolio(d.body, 'pl');
+      d.subject = tidySubject(d.subject);
       // «blocked» = this address already bounced a letter for a reason other than «no such user»: writing again hurts the mailbox
       if (lead.channel !== 'email' || lead.doNotContact || lead.emailState === 'bad' || lead.emailState === 'blocked') continue;
       if ((region === 'pl') !== (lead.language === 'pl')) continue;
@@ -703,6 +719,7 @@ export class OutboxService {
       if (region === 'us' && countryOfCity(lead.city) === 'GB') continue;
       const to = EMAIL.exec(lead.contact)?.[0];
       if (!to) continue;
+      d.body = withTag(d.body, lead.id);
       const issues = lintDraft({ heading: block.heading, body: `**Канал:** email\n**Тема:** ${d.subject}\n**Текст:**\n${d.body}` }, region, this.ctx.settings.get().outreach.fixPrices);
       if (brandHit(`${d.subject}\n${d.body}`)) issues.push('в письме слова из мира бренда');
       // an office line in Russian inside an English letter (09.11: «Пропущены: #538 — движок вернул пустой ответ» in #91)
@@ -829,6 +846,14 @@ export class OutboxService {
         this.db.prepare("UPDATE agent_outbox SET status = 'held', issues = ?, error = ? WHERE id = ?").run(`перед отправкой: ${verdict.reason}`, `${PRESEND_MARK} ${verdict.reason}`, id);
         throw new DeskError('CONFLICT', `не отправлено, факт письма не подтвердился: ${verdict.reason}`);
       }
+    }
+    // the letters queued before 28.11 get the lead's link and a tidy subject too; what is kept is what was sent
+    const body = withTag(item.body, item.lead_id);
+    const subject = tidySubject(item.subject);
+    if (body !== item.body || subject !== item.subject) {
+      this.db.prepare('UPDATE agent_outbox SET body = ?, subject = ? WHERE id = ?').run(body, subject, id);
+      item.body = body;
+      item.subject = subject;
     }
     const boxId: MailboxId = asMailbox(item.mailbox) ?? item.region;
     const { mailer, row } = this.mailer(boxId);

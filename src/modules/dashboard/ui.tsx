@@ -193,7 +193,14 @@ function DashboardScreen() {
               <Panel title={ru.dashboard.deadlines}>
                 {data?.deadlines.length ? data.deadlines.slice(0, 14).map((item) => <DeadlineRow key={`${item.module}:${item.kind}:${item.id}`} item={item} today={today} />) : <Empty>{ru.dashboard.noDeadlines}</Empty>}
               </Panel>
-              <Panel title={ru.dashboard.activity}>
+              <Panel
+                title={ru.dashboard.activity}
+                actions={
+                  <Button small variant="ghost" onClick={() => useNav.getState().go('journal')}>
+                    {ru.journal.all}
+                  </Button>
+                }
+              >
                 {data?.activity.length ? (
                   data.activity.slice(0, 12).map((entry) => {
                     const day = toDayKey(new Date(entry.at));

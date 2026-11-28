@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { defineContract, mutation, NoInput, query } from '@shared/ipc';
 import { zId } from '@shared/schemas';
 
-export const DEPARTMENTS = ['research', 'content', 'creative', 'build', 'clients', 'analytics', 'guard', 'core', 'mail-us', 'mail-pl', 'frontoffice'] as const;
+export const DEPARTMENTS = ['research', 'content', 'creative', 'build', 'clients', 'analytics', 'guard', 'core', 'mail-us', 'mail-pl', 'frontoffice', 'pulse'] as const;
 export type Department = (typeof DEPARTMENTS)[number];
 
 export const TASK_STATUSES = ['queued', 'running', 'waiting', 'done', 'failed'] as const;

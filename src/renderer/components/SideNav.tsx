@@ -33,9 +33,11 @@ export const ARCHIVED_SCREENS = ['dashboard', 'tasks', 'templates', 'system'];
 const GROUPS: { title: string; ids: string[] }[] = [
   { title: 'Лливель', ids: ['agents'] },
   { title: 'Работа', ids: ['dashboard', 'today', 'altar', 'market', 'tasks', 'projects'] },
+  // 28.11 Lelouch: the memecoin market, its own section (agents of its own come with it)
+  { title: 'Пульс', ids: ['pulse'] },
   { title: 'Клиенты', ids: ['leads', 'finder', 'frontoffice', 'templates', 'bids', 'gigs'] },
   { title: 'Знания и показ', ids: ['notes', 'signals', 'content', 'works', 'site', 'portfolio'] },
-  { title: 'Проверка', ids: ['quality'] },
+  { title: 'Проверка', ids: ['quality', 'journal'] },
   { title: 'Система', ids: ['system', 'telegram', 'settings'] },
 ];
 

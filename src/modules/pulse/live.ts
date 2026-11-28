@@ -1,0 +1,134 @@
+import type { AppContext } from '@main/core/context';
+import { HARD_FLAGS, type RuleResult } from './checklist';
+import { PaperDesk } from './paper';
+import { applyRisk, dayPnl, dayStart } from './risk';
+import { admitted, strategyById, type BacktestReport, type Strategy } from './backtest';
+
+/**
+ * The proven strategies trade the demo account by themselves (28.11, Lelouch: «научиться торговать очень быстро»).
+ * A memecoin's moment lasts minutes, a model asked every hour sees it gone; so the code checks every minute whether a
+ * strategy the history admitted (backtest.ts verdictOf) fires on a live coin, and enters under the risk rules.
+ * Nothing is admitted → nothing is entered: the learning goes on over the history, the balance is not spent on guesses.
+ */
+
+export interface LiveCoin {
+  id: number;
+  symbol: string;
+  ageMin: number;
+  volH1: number | null;
+  mcapUsd: number | null;
+  score: number | null;
+  rules: RuleResult[];
+  checked: boolean;
+  rugged: boolean;
+  /** price change over the last `min` minutes, %, or null when no price that old is known */
+  move: (min: number) => number | null;
+}
+
+/** Does the strategy's entry hold for this coin now? The live twin of signalOf. Null = yes, text = why not. */
+export function liveSignal(s: Strategy, c: LiveCoin): string | null {
+  const e = s.entry;
+  if (c.rugged) return 'rugged';
+  if (e.random || s.baseline) return 'эталон не торгует';
+  if (e.check) {
+    if (!c.checked || (c.score ?? 0) < e.check.minScore) return `оценка ${c.score ?? '—'} < ${e.check.minScore}`;
+    if (e.check.noHardFlags && c.rules.some((r) => r.state === 'bad' && HARD_FLAGS.has(r.id))) return 'красные флаги';
+  }
+  if (c.ageMin < e.minAgeMin || c.ageMin > e.maxAgeMin) return `возраст ${Math.round(c.ageMin)} мин вне ${e.minAgeMin}–${e.maxAgeMin}`;
+  if (e.minVolUsd1h && (c.volH1 ?? 0) < e.minVolUsd1h) return `объём за час ${Math.round(c.volH1 ?? 0)} < ${e.minVolUsd1h}`;
+  if (e.move) {
+    const m = c.move(e.move.min);
+    if (m === null) return `нет цены ${e.move.min} мин назад`;
+    if (m < e.move.fromPct || m > e.move.toPct) return `за ${e.move.min} мин ${Math.round(m)}% вне ${e.move.fromPct}…${e.move.toPct}%`;
+  }
+  if (e.mcap && (c.mcapUsd === null || c.mcapUsd < e.mcap.from || c.mcapUsd > e.mcap.to)) return 'капитализация вне окна';
+  return null;
+}
+
+const parseRules = (s: string | null): RuleResult[] => {
+  try {
+    return s ? (JSON.parse(s) as RuleResult[]) : [];
+  } catch {
+    return [];
+  }
+};
+
+/** A live coin from the database: the latest numbers and the price snapshots for its recent move. */
+export function liveCoin(ctx: AppContext, id: number): LiveCoin | null {
+  const t = ctx.db
+    .prepare('SELECT id, symbol, created_at, first_seen_at, vol_h1, mcap_usd, price_usd, score, checklist, rugged FROM pulse_tokens WHERE id = ?')
+    .get(id) as
+    | { id: number; symbol: string; created_at: string | null; first_seen_at: string; vol_h1: number | null; mcap_usd: number | null; price_usd: number | null; score: number | null; checklist: string | null; rugged: number }
+    | undefined;
+  if (!t) return null;
+  const now = ctx.clock.now().getTime();
+  const snap = ctx.db.prepare('SELECT at, price_usd FROM pulse_snapshots WHERE token_id = ? AND at <= ? AND price_usd > 0 ORDER BY at DESC LIMIT 1');
+  return {
+    id: t.id,
+    symbol: t.symbol,
+    ageMin: (now - new Date(t.created_at ?? t.first_seen_at).getTime()) / 60_000,
+    volH1: t.vol_h1,
+    mcapUsd: t.mcap_usd,
+    score: t.score,
+    rules: parseRules(t.checklist),
+    checked: t.checklist !== null,
+    rugged: t.rugged === 1,
+    move: (min) => {
+      if (!t.price_usd) return null;
+      const r = snap.get(t.id, new Date(now - min * 60_000).toISOString()) as { at: string; price_usd: number } | undefined;
+      // a price far older than asked says nothing about the last minutes
+      if (!r || now - new Date(r.at).getTime() > (min + 10) * 60_000) return null;
+      return (t.price_usd / r.price_usd - 1) * 100;
+    },
+  };
+}
+
+/** at most this many code entries a minute, and never more open positions than this */
+export const AUTO = { perTick: 2, maxOpen: 6, minSizeSol: 0.05 };
+
+/** One minute of the proven strategies on the live coins. Returns what was entered. */
+export async function autoTrade(ctx: AppContext, report: BacktestReport | null): Promise<string[]> {
+  const ok = admitted(report)
+    .map((r) => strategyById(r.id))
+    .filter((s): s is Strategy => !!s);
+  if (!ok.length) return [];
+  const desk = new PaperDesk(ctx);
+  const maxAge = Math.max(...ok.map((s) => s.entry.maxAgeMin));
+  const since = new Date(ctx.clock.now().getTime() - maxAge * 60_000).toISOString();
+  const ids = ctx.db
+    .prepare(
+      `SELECT id FROM pulse_tokens WHERE rugged = 0 AND COALESCE(created_at, first_seen_at) >= ? AND COALESCE(vol_h1, 0) >= 2000
+         AND id NOT IN (SELECT token_id FROM pulse_paper_trades WHERE token_id IS NOT NULL)
+       ORDER BY vol_h1 DESC LIMIT 80`,
+    )
+    .all(since) as { id: number }[];
+  const out: string[] = [];
+  for (const { id } of ids) {
+    if (out.length >= AUTO.perTick) break;
+    const c = liveCoin(ctx, id);
+    if (!c) continue;
+    const s = ok.find((x) => liveSignal(x, c) === null);
+    if (!s) continue;
+    const b = desk.board();
+    if (b.open.length >= AUTO.maxOpen) break;
+    const openCostSol = b.open.reduce((a, o) => a + o.costSol, 0);
+    const v = applyRisk(Number.POSITIVE_INFINITY, s.sl >= 100 ? null : s.sl, { equitySol: b.equitySol, openCostSol, dayPnlSol: dayPnl(ctx.db, dayStart(ctx.clock.now())) }, AUTO.minSizeSol);
+    if (!v.sizeSol) break;
+    try {
+      const t = await desk.buy({
+        tokenId: c.id,
+        sizeSol: Math.floor(v.sizeSol * 1000) / 1000,
+        reason: `${s.name}: сработал вход стратегии, допущенной историей (${s.about})`,
+        takeProfitPct: s.tp,
+        stopLossPct: s.sl >= 100 ? null : s.sl,
+        by: `code:${s.id}`,
+        strategy: s.id,
+        holdMin: s.holdMin,
+      });
+      out.push(`${t.symbol}: ${s.id}, ${t.costSol.toFixed(3)} SOL`);
+    } catch {
+      // no route or no cash: the next coin
+    }
+  }
+  return out;
+}

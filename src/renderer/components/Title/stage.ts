@@ -3,7 +3,7 @@ import { COSMOS_FS } from '../CosmosField';
 import { HOLE_FS } from './blackhole';
 import { createLiquidLayer } from './liquid';
 import { createEarthLayer } from './earth';
-import { createLogoLayer } from './logo';
+import { createLogoLayer, photoLogo } from './logo';
 import { createShards } from './shards';
 
 /*
@@ -398,7 +398,8 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
   const cam = logo.camera;
   const earth = createEarthLayer(renderer, undefined, { camera: cam, depth: EARTH_Z, eyeZ: EYE_Z });
   // chrome shards drifting round the logo
-  const shards = createShards(logo.scene);
+  // with the photo logo the shards are the very pieces it breaks into (28.11, Lelouch)
+  const shards = createShards(logo.scene, photoLogo() ? logo.pieces(12) : null);
   const BASE_FOV = cam.fov;
   const logoWidth = () => 0.3 * 2 * EYE_Z * Math.tan(THREE.MathUtils.degToRad(BASE_FOV / 2));
   const holeCentre = new THREE.Vector3();

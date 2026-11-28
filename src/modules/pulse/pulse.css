@@ -1,0 +1,110 @@
+/* Pulse: the memecoin board — three columns as Axiom splits a coin's life, the collector's log and the news beside them. */
+.pulse__body { display: flex; flex-direction: column; gap: var(--space-3); min-height: 0; overflow-y: auto; }
+.pulse__about { max-width: 980px; font-size: var(--font-size-sm); color: var(--muted); margin: 0; }
+.pulse__dim { color: var(--dim); font-size: var(--font-size-xs); }
+.pulse__up { color: var(--ok); }
+.pulse__down { color: var(--error); }
+
+.pulse__macro { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: baseline; padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--hair); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--font-size-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.pulse__macro b { color: var(--text); font-weight: 500; }
+.pulse__stopped { padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--pulse); border-radius: var(--radius); font-size: var(--font-size-sm); }
+
+.pulse__grid { display: grid; grid-template-columns: repeat(3, minmax(220px, 1fr)) minmax(260px, 1.1fr); gap: var(--space-3); flex: none; height: clamp(420px, 66vh, 760px); }
+@media (max-width: 1280px) { .pulse__grid { grid-template-columns: repeat(2, minmax(220px, 1fr)); } }
+.pulse__col { display: flex; flex-direction: column; min-height: 0; border: var(--border-width) solid var(--hair); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
+.pulse__colhead { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3); border-bottom: var(--border-width) solid var(--hair-faint); font-size: var(--font-size-sm); letter-spacing: 0.04em; }
+.pulse__list { display: flex; flex-direction: column; overflow-y: auto; flex: 1; min-height: 0; }
+
+.pulse__card { display: grid; grid-template-columns: 34px 1fr auto; gap: var(--space-2); align-items: center; padding: var(--space-2) var(--space-3); border: 0; border-bottom: var(--border-width) solid var(--hair-faint); background: transparent; color: var(--text); text-align: left; cursor: pointer; transition: background var(--dur-fast) var(--ease); }
+.pulse__card:hover { background: var(--hover); }
+.pulse__card.is-tracked { box-shadow: inset 2px 0 0 var(--module-accent); }
+.pulse__ava { width: 34px; height: 34px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: var(--panel-2); font-family: var(--font-mono); font-size: var(--font-size-xs); color: var(--muted); }
+.pulse__ava img { width: 100%; height: 100%; object-fit: cover; }
+.pulse__main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pulse__sym { display: flex; gap: var(--space-2); align-items: baseline; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pulse__paid { color: var(--accent); font-size: var(--font-size-xs); }
+.pulse__age { color: var(--dim); font-size: var(--font-size-xs); font-weight: var(--weight-normal); }
+.pulse__nums { display: flex; gap: var(--space-2); font-family: var(--font-mono); font-size: var(--font-size-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.pulse__dots { display: inline-flex; gap: 3px; }
+.pulse__dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
+.pulse__dot--ok { background: var(--ok); }
+.pulse__dot--warn { background: var(--accent); }
+.pulse__dot--bad { background: var(--error); }
+.pulse__dot--unknown { border: 1px solid var(--dim); }
+
+.pulse__side .pulse__log { flex: 1.3; min-height: 0; overflow-y: auto; padding: var(--space-1) var(--space-2); font-size: var(--font-size-xs); }
+.pulse__src { font-family: var(--font-mono); color: var(--dim); }
+.pulse__src--check { color: var(--frame, var(--accent)); }
+.pulse__src--error { color: var(--error); }
+.pulse__news { flex: 1; min-height: 0; overflow-y: auto; }
+.pulse__newsitem { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-bottom: var(--border-width) solid var(--hair-faint); background: transparent; color: var(--text); text-align: left; font-size: var(--font-size-sm); cursor: pointer; }
+.pulse__newsitem:hover { background: var(--hover); }
+
+.pulse__sources { font-size: var(--font-size-xs); color: var(--muted); }
+.pulse__sources summary { cursor: pointer; }
+
+.pulse__detail { display: flex; flex-direction: column; gap: var(--space-3); }
+.pulse__facts { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); font-family: var(--font-mono); font-size: var(--font-size-mono); color: var(--muted); }
+.pulse__h { margin: var(--space-2) 0 0; font-size: var(--font-size-sm); font-weight: 500; }
+.pulse__rules { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
+.pulse__rules td { padding: var(--space-1) var(--space-2); border-bottom: var(--border-width) solid var(--hair-faint); vertical-align: middle; }
+.pulse__rules tr.is-bad td:first-child { color: var(--error); }
+.pulse__spark { width: 100%; height: 70px; }
+.pulse__spark polyline { fill: none; stroke: var(--module-accent, var(--text)); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+
+/* the brain: sources → the collector's star → the three clouds; tags follow the picture */
+.pulse-brain { flex: none; position: relative; height: clamp(300px, 42vh, 460px); border: var(--border-width) solid var(--hair); border-radius: var(--radius); overflow: hidden; background: radial-gradient(ellipse at 40% 50%, rgba(95, 143, 194, 0.07), transparent 65%); }
+.pulse-brain__canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pulse-brain__tag { position: absolute; left: 0; top: 0; pointer-events: none; white-space: nowrap; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); will-change: transform; }
+.pulse-brain__tag--source { margin: -9px 0 0 -6px; translate: -100% 0; padding: 2px 6px; border: var(--border-width) solid rgba(95, 143, 194, 0.35); border-radius: 2px; background: rgba(5, 7, 12, 0.7); }
+.pulse-brain__tag--source.is-hot { color: var(--text); border-color: rgba(95, 143, 194, 0.9); box-shadow: 0 0 10px rgba(95, 143, 194, 0.35); }
+.pulse-brain__tag--source.is-error { color: var(--error); border-color: var(--error); }
+.pulse-brain__tag--star { margin: 22px 0 0 0; translate: -50% 0; padding: 2px 8px; color: #0b0d12; background: var(--text); border-radius: 2px; font-weight: 600; }
+.pulse-brain__tag--cluster { translate: -50% -50%; margin-top: -64px; padding: 2px 7px; border: var(--border-width) solid var(--hair2); background: rgba(5, 7, 12, 0.72); color: var(--text); border-radius: 2px; }
+.pulse-brain__tag--cluster b { margin-left: 6px; color: var(--muted); font-weight: 500; }
+.pulse-brain__tip { position: absolute; left: 0; top: 0; pointer-events: none; padding: 3px 8px; border: var(--border-width) solid var(--hair2); background: rgba(5, 7, 12, 0.88); color: var(--text); font-family: var(--font-mono); font-size: var(--font-size-xs); border-radius: 2px; white-space: nowrap; }
+
+/* the checklist is read row by row when a token opens: a scan line runs down, each rule lights up as it passes */
+.pulse__rules tr { animation: pulse-read 420ms var(--ease) both; }
+.pulse__rules tbody { position: relative; }
+.pulse__rules tbody::after { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: linear-gradient(90deg, transparent, rgba(95, 143, 194, 0.9), transparent); animation: pulse-scan 900ms var(--ease) both; pointer-events: none; }
+@keyframes pulse-read { from { opacity: 0; transform: translateX(-6px); background: rgba(95, 143, 194, 0.12); } to { opacity: 1; transform: none; background: transparent; } }
+@keyframes pulse-scan { from { top: 0; opacity: 1; } to { top: 100%; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pulse__rules tr, .pulse__rules tbody::after { animation: none; } }
+
+/* the paper account */
+.pulse-paper { display: flex; flex-direction: column; gap: var(--space-3); }
+.pulse-paper__curve { width: 100%; height: 90px; border: var(--border-width) solid var(--hair-faint); border-radius: var(--radius); }
+.pulse-paper__curve polyline { fill: none; stroke: var(--text); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.pulse-paper__base { stroke: var(--dim); stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; }
+.pulse-paper__wrap { overflow-x: auto; }
+.pulse-paper__table { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
+.pulse-paper__table th, .pulse-paper__table td { text-align: left; vertical-align: top; padding: var(--space-2) var(--space-3); border-bottom: var(--border-width) solid var(--hair-faint); }
+.pulse-paper__table th { color: var(--muted); font-weight: 500; font-size: var(--font-size-xs); white-space: nowrap; }
+.pulse-paper__sym { border: 0; background: none; padding: 0; color: var(--text); font-weight: 500; cursor: pointer; }
+.pulse-paper__sym:hover { text-decoration: underline; }
+.pulse-paper__why { max-width: 320px; color: var(--muted); font-size: var(--font-size-xs); }
+.pulse-paper__acts { white-space: nowrap; }
+.pulse-paper__reset { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+.pulse-paper__reset .input { width: 120px; }
+.pulse-paper__buy { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-2); border-top: var(--border-width) solid var(--hair-faint); }
+.pulse-paper__buyrow { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); }
+
+/* the Pulse department of the office */
+.pulse-office { display: flex; flex-direction: column; gap: var(--space-3); }
+.pulse-office__lessons { display: flex; flex-direction: column; border: var(--border-width) solid var(--hair); border-radius: var(--radius); }
+.pulse-office__lesson { display: grid; grid-template-columns: 220px 1fr auto; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-3); border-bottom: var(--border-width) solid var(--hair-faint); font-size: var(--font-size-sm); }
+.pulse-office__lesson.is-off { opacity: 0.45; text-decoration: line-through; }
+.pulse-office__edges { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); }
+@media (max-width: 1100px) { .pulse-office__edges { grid-template-columns: 1fr; } }
+.pulse-office__tasks { display: flex; flex-direction: column; gap: var(--space-1); }
+.pulse-office__task { padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--hair-faint); border-radius: var(--radius); font-size: var(--font-size-sm); }
+.pulse-office__task summary { cursor: pointer; }
+.pulse-office__result { margin-top: var(--space-2); white-space: pre-wrap; color: var(--muted); font-size: var(--font-size-xs); }
+
+/* history: the replay of the strategies */
+.pulse-history { display: flex; flex-direction: column; gap: var(--space-3); }
+.pulse-history__base td { opacity: 0.78; }
+.pulse-history__base td:first-child b { font-weight: 400; }
+.pulse-history__risk span { color: var(--text); }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../components/Title/title.css';
 import { TitleScreen } from '../components/Title/TitleScreen';
+import { preloadPhotoLogo } from '../components/Title/logo';
 
 // The title screen (npm run preview:web -> /src/renderer/dev/title-demo.html): a pretend boot fills the bar in a few
 // uneven steps, as a real one would; when it is full, any key (or a click) sends the logo into the black hole, a click
@@ -33,4 +34,6 @@ function Demo() {
   return <TitleScreen key={round} progress={progress} onEnter={(target) => setInside(target)} />;
 }
 
-createRoot(document.getElementById('root')!).render(<Demo />);
+// ?logo=photo: the logo built from the logo photo (27.11, on trial) in place of the extruded SVG
+const photo = new URLSearchParams(location.search).get('logo') === 'photo';
+void (photo ? preloadPhotoLogo() : Promise.resolve()).then(() => createRoot(document.getElementById('root')!).render(<Demo />));

@@ -67,6 +67,8 @@ const ARCHETYPES: Record<Department, Archetype> = {
   'mail-us': 'pulse',
   'mail-pl': 'pulse',
   frontoffice: 'pulse',
+  // the memecoin market: the unknown (28.11)
+  pulse: 'glitch',
   build: 'frame',
   creative: 'frame',
   core: 'glitch',

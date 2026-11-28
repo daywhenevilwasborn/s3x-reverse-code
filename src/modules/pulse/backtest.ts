@@ -1,0 +1,661 @@
+import type { Db } from '@main/db/connection';
+import { HARD_FLAGS, type RuleResult } from './checklist';
+import { statsOf, type PaperStats } from './paper';
+import { applyRisk, RISK, type RiskRules } from './risk';
+import type { Candle } from './sources';
+
+/**
+ * The replay (28.11, Lelouch: «можем ускорить обучение… меньше проигрывать по объёму»). The paper trader makes a couple
+ * of trades in three hours; at that pace a strategy needs months to say anything. Here every coin whose price story was
+ * kept is a test case, and each strategy is played over all of them at once:
+ *  - the entry is decided only by what was known at that moment (the first safety check, the candles so far);
+ *  - the fill is the next candle's open; the exit is a take-profit, a stop (a crash candle fills at its low, as a rug
+ *    does), the holding time, or the end of trading (a coin nobody trades any more sells for half its last price);
+ *  - every trade pays the paper account's fee, haircut, priority fee and a price impact from the pool's liquidity;
+ *  - all trades run on one account, in time order, under the same risk rules as the agents (risk.ts) — so the verdict is
+ *    in SOL: what an average trade brings and what the worst one takes, not how many were green.
+ * A «random entry» runs beside them with the same exits: a rule that does not beat it is not a rule.
+ */
+const STEP_MS = 5 * 60_000;
+const MAX_OPEN = 6;
+const MIN_SIZE = 0.05;
+
+export interface Strategy {
+  id: string;
+  name: string;
+  about: string;
+  entry: {
+    /** the first safety check must exist and pass */
+    check?: { minScore: number; noHardFlags: boolean };
+    /** age window of the coin at the decision, minutes */
+    minAgeMin: number;
+    maxAgeMin: number;
+    /** traded volume over the last hour, USD */
+    minVolUsd1h?: number;
+    /** price change over the last `min` minutes within [fromPct, toPct] */
+    move?: { min: number; fromPct: number; toPct: number };
+    /** market cap window, USD */
+    mcap?: { from: number; to: number };
+    /** a baseline: a random moment among those that pass the rest */
+    random?: boolean;
+  };
+  tp: number;
+  /** 100 = no stop */
+  sl: number;
+  holdMin: number;
+  baseline?: boolean;
+  /** one of the generated variants of a family (VARIANTS), not a hand-written strategy */
+  variant?: boolean;
+}
+
+export const STRATEGIES: Strategy[] = [
+  {
+    id: 'checklist',
+    name: 'Чек-лист Axiom',
+    about: 'Первая проверка ≥ 70, без красных флагов (топ-10, топ-2, разработчик, связанные, права), объём за час ≥ $2k. Тейк +100%, стоп −40%, держать до 6 ч — как сейчас у Трейдера.',
+    entry: { check: { minScore: 70, noHardFlags: true }, minAgeMin: 5, maxAgeMin: 360, minVolUsd1h: 2_000 },
+    tp: 100,
+    sl: 40,
+    holdMin: 360,
+  },
+  {
+    id: 'checklist-tight',
+    name: 'Чек-лист, короткий стоп',
+    about: 'Тот же вход, но тейк +50%, стоп −20%, держать до 2 ч: меньше потеря на сделке — больше размер.',
+    entry: { check: { minScore: 70, noHardFlags: true }, minAgeMin: 5, maxAgeMin: 360, minVolUsd1h: 2_000 },
+    tp: 50,
+    sl: 20,
+    holdMin: 120,
+  },
+  {
+    id: 'checklist-momentum',
+    name: 'Чек-лист + импульс',
+    about: 'Проверка ≥ 70 без флагов, и цена за 15 мин +10…+80% при объёме за час ≥ $5k. Тейк +80%, стоп −30%, до 4 ч.',
+    entry: { check: { minScore: 70, noHardFlags: true }, minAgeMin: 5, maxAgeMin: 360, minVolUsd1h: 5_000, move: { min: 15, fromPct: 10, toPct: 80 } },
+    tp: 80,
+    sl: 30,
+    holdMin: 240,
+  },
+  {
+    id: 'early-momentum',
+    name: 'Ранний импульс',
+    about: 'Без проверки: монете 10–60 мин, за 15 мин +30…+150%, объём за час ≥ $5k. Тейк +60%, стоп −25%, до 2 ч.',
+    entry: { minAgeMin: 10, maxAgeMin: 60, minVolUsd1h: 5_000, move: { min: 15, fromPct: 30, toPct: 150 } },
+    tp: 60,
+    sl: 25,
+    holdMin: 120,
+  },
+  {
+    id: 'final-stretch',
+    name: 'Финишная прямая',
+    about: 'Капитализация $30–60k (конец кривой запуска), объём за час ≥ $5k. Тейк +80%, стоп −30%, до 4 ч.',
+    entry: { minAgeMin: 5, maxAgeMin: 720, minVolUsd1h: 5_000, mcap: { from: 30_000, to: 60_000 } },
+    tp: 80,
+    sl: 30,
+    holdMin: 240,
+  },
+  {
+    id: 'random',
+    name: 'Случайный вход (эталон)',
+    about: 'Случайный момент в первые 6 ч при объёме за час ≥ $2k, выходы как у «Чек-листа». Если правило не лучше этого — оно шум.',
+    entry: { minAgeMin: 5, maxAgeMin: 360, minVolUsd1h: 2_000, random: true },
+    tp: 100,
+    sl: 40,
+    holdMin: 360,
+    baseline: true,
+  },
+  {
+    id: 'hold',
+    name: 'Купил и держи 6 ч (эталон)',
+    about: 'Вход на 15-й минуте при объёме ≥ $2k, без тейка и стопа, выход через 6 ч: как в среднем ведёт себя рынок новых монет.',
+    entry: { minAgeMin: 15, maxAgeMin: 20, minVolUsd1h: 2_000 },
+    tp: 100_000,
+    sl: 100,
+    holdMin: 360,
+    baseline: true,
+  },
+];
+
+/**
+ * Many versions of the ideas at once (28.11, Lelouch: «научиться торговать очень быстро»): the same history answers for
+ * every combination of move, take and stop. Many tries also find luck, so a variant counts only when it holds on the
+ * newest coins it was not chosen on (see verdictOf).
+ */
+export const VARIANTS: Strategy[] = (() => {
+  const out: Strategy[] = [];
+  for (const from of [15, 30, 60])
+    for (const tp of [40, 80, 150])
+      for (const sl of [15, 30])
+        out.push({
+          id: `em-m${from}-tp${tp}-sl${sl}`,
+          name: `Импульс +${from}% · тейк +${tp}% · стоп −${sl}%`,
+          about: `Монете 10–90 мин, за 15 мин +${from}…+${from * 5}%, объём за час ≥ $5k. Тейк +${tp}%, стоп −${sl}%, до 2 ч.`,
+          entry: { minAgeMin: 10, maxAgeMin: 90, minVolUsd1h: 5_000, move: { min: 15, fromPct: from, toPct: from * 5 } },
+          tp,
+          sl,
+          holdMin: 120,
+          variant: true,
+        });
+  for (const tp of [50, 100])
+    for (const sl of [20, 35])
+      out.push({
+        id: `ck-tp${tp}-sl${sl}`,
+        name: `Чек-лист ≥ 80 · тейк +${tp}% · стоп −${sl}%`,
+        about: `Первая проверка ≥ 80 без красных флагов, объём за час ≥ $5k. Тейк +${tp}%, стоп −${sl}%, до 3 ч.`,
+        entry: { check: { minScore: 80, noHardFlags: true }, minAgeMin: 5, maxAgeMin: 360, minVolUsd1h: 5_000 },
+        tp,
+        sl,
+        holdMin: 180,
+        variant: true,
+      });
+  return out;
+})();
+
+/** When a strategy may trade the demo account: proven on enough coins, on the old ones and on the newest ones, better than chance. */
+export const ADMIT = { minSignals: 40, minTestSignals: 12, testShare: 0.3, overRandomPct: 3 };
+
+export interface Verdict {
+  ok: boolean;
+  text: string;
+  /** the older 70% of the coins (where a variant is chosen) and the newest 30% (where it must hold) */
+  trainN: number;
+  trainMeanPct: number | null;
+  testN: number;
+  testMeanPct: number | null;
+}
+
+export interface Friction {
+  feePct: number;
+  haircutPct: number;
+  prioritySol: number;
+}
+
+export interface Story {
+  id: number;
+  symbol: string;
+  born: number;
+  /** the candles cover the coin's life up to this moment */
+  coversTo: number;
+  candles: Candle[];
+  supply: number | null;
+  /** the first check and the later ones, oldest first */
+  checks: { at: number; score: number | null; rules: RuleResult[]; rugged: boolean }[];
+  /** liquidity (USD) at a moment, from the nearest snapshot */
+  liqAt: (t: number) => number;
+}
+
+export interface StrategyResult {
+  id: string;
+  name: string;
+  about: string;
+  tp: number;
+  sl: number;
+  holdMin: number;
+  baseline: boolean;
+  /** coins where the entry fired */
+  signals: number;
+  /** taken on the account (the rest were refused by the risk rules or the cash) */
+  trades: number;
+  skipped: number;
+  stats: PaperStats;
+  endEquity: number;
+  exits: Record<string, number>;
+  /** every signal at one fixed size, without the account: the idea itself, net of costs, % per trade */
+  flat: { n: number; meanPct: number | null; medianPct: number | null; winRate: number | null };
+  variant?: boolean;
+  verdict?: Verdict;
+}
+
+export interface GlobalRow {
+  label: string;
+  n: number;
+  /** reached ×2 of the first price at some point of the covered time, % of coins */
+  doubledPct: number | null;
+  x5Pct: number | null;
+  /** last price ≤ 10% of the first, % of coins */
+  diedPct: number | null;
+  /** median of the best multiple and of the last one */
+  medianMax: number | null;
+  medianLast: number | null;
+}
+
+export interface GlobalReport {
+  n: number;
+  medianCoverH: number | null;
+  medianPeakMin: number | null;
+  all: GlobalRow;
+  byScore: GlobalRow[];
+  byDexPaid: GlobalRow[];
+  byHour: GlobalRow[];
+  byMigrated: GlobalRow[];
+}
+
+export interface BacktestReport {
+  at: string;
+  tokens: number;
+  from: string | null;
+  to: string | null;
+  solUsd: number;
+  startSol: number;
+  risk: RiskRules;
+  strategies: StrategyResult[];
+  /** the generated variants, best on the newest coins first */
+  variants?: StrategyResult[];
+  global: GlobalReport;
+}
+
+// ── the parts ───────────────────────────────────────────────────────────────
+
+function mulberry32(a: number): () => number {
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const hash = (s: string): number => {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+};
+const median = (xs: number[]): number | null => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+};
+const r2 = (n: number | null, d = 2): number | null => (n === null ? null : Math.round(n * 10 ** d) / 10 ** d);
+
+function vol1h(cs: Candle[], k: number): number {
+  const from = cs[k]!.t + STEP_MS - 3_600_000;
+  let v = 0;
+  for (let j = k; j >= 0 && cs[j]!.t >= from; j--) v += cs[j]!.v;
+  return v;
+}
+
+/** the last close at or before `t`; the first open when `t` is before the first candle */
+function priceAt(cs: Candle[], t: number): number {
+  let p = cs[0]!.o;
+  for (const c of cs) {
+    if (c.t + STEP_MS > t) break;
+    p = c.c;
+  }
+  return p;
+}
+
+/** The candle whose close decides the entry, or null when the strategy never enters this coin. */
+export function signalOf(s: Strategy, st: Story, rnd: () => number = Math.random): number | null {
+  const e = s.entry;
+  const cs = st.candles;
+  const first = st.checks[0];
+  if (e.check) {
+    if (!first || first.rugged || (first.score ?? 0) < e.check.minScore) return null;
+    if (e.check.noHardFlags && first.rules.some((r) => r.state === 'bad' && HARD_FLAGS.has(r.id))) return null;
+  }
+  if (e.mcap && !st.supply) return null;
+  const ok: number[] = [];
+  for (let k = 0; k < cs.length - 1; k++) {
+    const close = cs[k]!.t + STEP_MS;
+    const age = (close - st.born) / 60_000;
+    if (age < e.minAgeMin) continue;
+    if (age > e.maxAgeMin) break;
+    if (e.check && close < first!.at) continue;
+    // the fill is the next candle; a long silence in between makes the signal stale
+    if (cs[k + 1]!.t - close > 30 * 60_000) continue;
+    if (e.minVolUsd1h && vol1h(cs, k) < e.minVolUsd1h) continue;
+    if (e.move) {
+      const ref = priceAt(cs, close - e.move.min * 60_000);
+      const chg = (cs[k]!.c / ref - 1) * 100;
+      if (chg < e.move.fromPct || chg > e.move.toPct) continue;
+    }
+    if (e.mcap) {
+      const m = cs[k]!.c * st.supply!;
+      if (m < e.mcap.from || m > e.mcap.to) continue;
+    }
+    if (!e.random) return k;
+    ok.push(k);
+  }
+  return e.random && ok.length ? ok[Math.floor(rnd() * ok.length)]! : null;
+}
+
+/** How a position opened at the open of candle `f` ends: when, at what multiple of the entry price, and why. */
+export function exitOf(s: Strategy, st: Story, f: number): { t: number; mult: number; reason: string } {
+  const cs = st.candles;
+  const entry = cs[f]!.o;
+  const stop = entry * (1 - s.sl / 100);
+  const target = entry * (1 + s.tp / 100);
+  const until = cs[f]!.t + s.holdMin * 60_000;
+  for (let j = f; j < cs.length; j++) {
+    const c = cs[j]!;
+    if (c.t >= until) return { t: c.t, mult: c.o / entry, reason: 'время' };
+    // the stop first: inside one candle we cannot know the order, so assume the worse
+    if (s.sl < 100 && c.l <= stop) {
+      const level = Math.min(c.o, stop);
+      // a crash candle (a rug, a dump through the stop) fills near its low, not at the stop
+      return c.l < 0.3 * level ? { t: c.t + STEP_MS / 2, mult: c.l / entry, reason: 'обвал' } : { t: c.t + STEP_MS / 2, mult: level / entry, reason: 'стоп' };
+    }
+    if (c.h >= target) return { t: c.t + STEP_MS / 2, mult: Math.max(c.o, target) / entry, reason: 'тейк' };
+  }
+  const last = cs[cs.length - 1]!;
+  if (until <= st.coversTo) {
+    // the time ran out after the last trade: if nobody traded for the last hour, the coin is barely sellable
+    if (last.t + STEP_MS < until - 60 * 60_000) return { t: until, mult: (last.c / entry) * 0.5, reason: 'торги затихли' };
+    return { t: until, mult: last.c / entry, reason: 'время' };
+  }
+  return { t: last.t + STEP_MS, mult: last.c / entry, reason: 'конец данных' };
+}
+
+/** Net result in SOL of a position of `size` SOL that ended at `mult` of its entry price. */
+export function netPnl(size: number, mult: number, liqUsd: number, solUsd: number, fr: Friction): number {
+  const usd = size * solUsd;
+  const impIn = Math.min(0.3, (2 * usd) / Math.max(1_000, liqUsd));
+  const impOut = Math.min(0.5, (2 * usd * mult) / Math.max(500, liqUsd * Math.min(1, mult)));
+  const k = (1 - fr.feePct / 100) * (1 - fr.haircutPct / 100);
+  const value = Math.max(0, size * k * (1 - impIn) * mult * k * (1 - impOut) - fr.prioritySol);
+  return value - (size + fr.prioritySol);
+}
+
+interface Cand {
+  entryT: number;
+  exitT: number;
+  mult: number;
+  reason: string;
+  liq: number;
+}
+
+/** One strategy over all the stories, on one account under the risk rules. */
+/** Every signal of a strategy at one fixed size, net of costs: % per trade. */
+export function flatPcts(s: Strategy, stories: Story[], solUsd: number, fr: Friction): number[] {
+  const out: number[] = [];
+  for (const st of stories) {
+    if (st.candles.length < 3) continue;
+    const k = signalOf(s, st, mulberry32(hash(s.id) ^ st.id));
+    if (k === null) continue;
+    const f = k + 1;
+    const x = exitOf(s, st, f);
+    out.push((netPnl(0.2, x.mult, st.liqAt(st.candles[f]!.t), solUsd, fr) / (0.2 + fr.prioritySol)) * 100);
+  }
+  return out;
+}
+const mean = (xs: number[]): number | null => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+
+/** The verdict on one strategy: old coins, newest coins, chance, and the account. */
+export function verdictOf(r: StrategyResult, train: number[], test: number[], randomTrainMean: number | null): Verdict {
+  const trainMeanPct = r2(mean(train), 1);
+  const testMeanPct = r2(mean(test), 1);
+  const base = { trainN: train.length, trainMeanPct, testN: test.length, testMeanPct };
+  const no = (text: string): Verdict => ({ ok: false, text, ...base });
+  if (r.baseline) return no('эталон');
+  if (r.signals < ADMIT.minSignals || test.length < ADMIT.minTestSignals) return no(`мало данных: ${r.signals} из ${ADMIT.minSignals} сигналов, на свежих ${test.length} из ${ADMIT.minTestSignals}`);
+  if ((trainMeanPct ?? -1) <= 0) return no('в минус на истории');
+  if (randomTrainMean !== null && trainMeanPct! < randomTrainMean + ADMIT.overRandomPct) return no('не лучше случайного входа');
+  if ((testMeanPct ?? -1) <= 0) return no('не подтвердилась на свежих монетах');
+  if ((r.stats.expectancySol ?? -1) <= 0) return no('на счёте с правилами риска в минус');
+  return { ok: true, text: 'допущена', ...base };
+}
+
+/** The strategies allowed to trade the demo account now, best on the newest coins first. */
+export function admitted(r: BacktestReport | null): StrategyResult[] {
+  if (!r) return [];
+  return [...r.strategies, ...(r.variants ?? [])].filter((s) => s.verdict?.ok).sort((a, b) => (b.verdict!.testMeanPct ?? 0) - (a.verdict!.testMeanPct ?? 0));
+}
+export const strategyById = (id: string): Strategy | undefined => [...STRATEGIES, ...VARIANTS].find((s) => s.id === id);
+
+export function playStrategy(s: Strategy, stories: Story[], o: { startSol: number; solUsd: number; fr: Friction; risk?: RiskRules }): StrategyResult {
+  const risk = o.risk ?? RISK;
+  const cands: Cand[] = [];
+  for (const st of stories) {
+    if (st.candles.length < 3) continue;
+    const k = signalOf(s, st, mulberry32(hash(s.id) ^ st.id));
+    if (k === null) continue;
+    const f = k + 1;
+    const x = exitOf(s, st, f);
+    cands.push({ entryT: st.candles[f]!.t, exitT: Math.max(x.t, st.candles[f]!.t + 1), mult: x.mult, reason: x.reason, liq: st.liqAt(st.candles[f]!.t) });
+  }
+  cands.sort((a, b) => a.entryT - b.entryT);
+
+  // the idea alone: every signal at a fixed 0.2 SOL, net of costs
+  const flatPcts = cands.map((c) => (netPnl(0.2, c.mult, c.liq, o.solUsd, o.fr) / (0.2 + o.fr.prioritySol)) * 100);
+  const flat = {
+    n: flatPcts.length,
+    meanPct: r2(flatPcts.length ? flatPcts.reduce((a, b) => a + b, 0) / flatPcts.length : null, 1),
+    medianPct: r2(median(flatPcts), 1),
+    winRate: flatPcts.length ? r2((flatPcts.filter((p) => p > 0).length / flatPcts.length) * 100, 1) : null,
+  };
+
+  // the account
+  let cash = o.startSol;
+  let skipped = 0;
+  const open: (Cand & { cost: number; pnl: number })[] = [];
+  const closed: (Cand & { cost: number; pnl: number })[] = [];
+  const day = new Map<string, number>();
+  const dayKey = (t: number) => {
+    const d = new Date(t);
+    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  };
+  const settle = (until: number) => {
+    open.sort((a, b) => a.exitT - b.exitT);
+    while (open.length && open[0]!.exitT <= until) {
+      const p = open.shift()!;
+      cash += p.cost + p.pnl;
+      closed.push(p);
+      day.set(dayKey(p.exitT), (day.get(dayKey(p.exitT)) ?? 0) + p.pnl);
+    }
+  };
+  for (const c of cands) {
+    settle(c.entryT);
+    const openCost = open.reduce((a, p) => a + p.cost, 0);
+    if (open.length >= MAX_OPEN) {
+      skipped++;
+      continue;
+    }
+    const v = applyRisk(Number.POSITIVE_INFINITY, s.sl >= 100 ? null : s.sl, { equitySol: cash + openCost, openCostSol: openCost, dayPnlSol: day.get(dayKey(c.entryT)) ?? 0 }, MIN_SIZE, risk);
+    const size = Math.floor(v.sizeSol * 1000) / 1000;
+    if (size < MIN_SIZE || size + o.fr.prioritySol > cash) {
+      skipped++;
+      continue;
+    }
+    const cost = size + o.fr.prioritySol;
+    cash -= cost;
+    open.push({ ...c, cost, pnl: netPnl(size, c.mult, c.liq, o.solUsd, o.fr) });
+  }
+  settle(Number.POSITIVE_INFINITY);
+  const journal = closed.map((p) => ({ pnlSol: p.pnl, pnlPct: (p.pnl / p.cost) * 100, exitReason: p.reason, closedAt: new Date(p.exitT).toISOString() }));
+  const exits: Record<string, number> = {};
+  for (const p of closed) exits[p.reason] = (exits[p.reason] ?? 0) + 1;
+  return {
+    id: s.id,
+    name: s.name,
+    about: s.about,
+    tp: s.tp,
+    sl: s.sl,
+    holdMin: s.holdMin,
+    baseline: !!s.baseline,
+    signals: cands.length,
+    trades: closed.length,
+    skipped,
+    stats: statsOf(journal, o.startSol),
+    endEquity: Math.round((o.startSol + closed.reduce((a, p) => a + p.pnl, 0)) * 10_000) / 10_000,
+    exits,
+    flat,
+    ...(s.variant ? { variant: true } : {}),
+  };
+}
+
+// ── the stories, from the database ──────────────────────────────────────────
+
+interface CandleRow {
+  token_id: number;
+  symbol: string;
+  born_at: string;
+  covers_h: number;
+  p0: number | null;
+  supply: number | null;
+  data: string;
+  liquidity_usd: number | null;
+}
+
+/** Candles as stored: [minutes after born, open, high, low, close, volume USD], prices relative to p0. */
+export function packCandles(cs: Candle[], born: number): { p0: number | null; data: string } {
+  if (!cs.length) return { p0: null, data: '[]' };
+  const p0 = cs[0]!.o;
+  const q = (x: number) => Number((x / p0).toPrecision(5));
+  return { p0, data: JSON.stringify(cs.map((c) => [Math.round((c.t - born) / 60_000), q(c.o), q(c.h), q(c.l), q(c.c), Math.round(c.v)])) };
+}
+export function unpackCandles(data: string, born: number, p0: number | null): Candle[] {
+  if (!p0) return [];
+  try {
+    return (JSON.parse(data) as number[][]).map(([m, o, h, l, c, v]) => ({ t: born + m! * 60_000, o: o! * p0, h: h! * p0, l: l! * p0, c: c! * p0, v: v! }));
+  } catch {
+    return [];
+  }
+}
+
+export function loadStories(db: Db): Story[] {
+  const rows = db
+    .prepare('SELECT c.token_id, t.symbol, c.born_at, c.covers_h, c.p0, c.supply, c.data, t.liquidity_usd FROM pulse_candles c JOIN pulse_tokens t ON t.id = c.token_id WHERE c.candles >= 3')
+    .all() as CandleRow[];
+  const checks = new Map<number, Story['checks']>();
+  for (const r of db.prepare('SELECT token_id, at, score, checklist, rugged FROM pulse_checks ORDER BY at').all() as { token_id: number; at: string; score: number | null; checklist: string; rugged: number }[]) {
+    let rules: RuleResult[] = [];
+    try {
+      rules = JSON.parse(r.checklist) as RuleResult[];
+    } catch {
+      continue;
+    }
+    const list = checks.get(r.token_id) ?? [];
+    list.push({ at: new Date(r.at).getTime(), score: r.score, rules, rugged: r.rugged === 1 });
+    checks.set(r.token_id, list);
+  }
+  const liq = new Map<number, { t: number; v: number }[]>();
+  for (const r of db.prepare('SELECT token_id, at, liquidity_usd FROM pulse_snapshots WHERE liquidity_usd IS NOT NULL AND liquidity_usd > 0').all() as { token_id: number; at: string; liquidity_usd: number }[]) {
+    const list = liq.get(r.token_id) ?? [];
+    list.push({ t: new Date(r.at).getTime(), v: r.liquidity_usd });
+    liq.set(r.token_id, list);
+  }
+  return rows.map((r) => {
+    const born = new Date(r.born_at).getTime();
+    const points = liq.get(r.token_id) ?? [];
+    const fallback = r.liquidity_usd && r.liquidity_usd > 0 ? r.liquidity_usd : 20_000;
+    return {
+      id: r.token_id,
+      symbol: r.symbol,
+      born,
+      coversTo: born + r.covers_h * 3_600_000,
+      candles: unpackCandles(r.data, born, r.p0),
+      supply: r.supply,
+      checks: checks.get(r.token_id) ?? [],
+      liqAt: (t: number) => {
+        let best: { d: number; v: number } | null = null;
+        for (const p of points) {
+          const d = Math.abs(p.t - t);
+          if (!best || d < best.d) best = { d, v: p.v };
+        }
+        return best ? best.v : fallback;
+      },
+    };
+  });
+}
+
+// ── what happens to new coins at all ────────────────────────────────────────
+
+function rowOf(label: string, xs: { max: number; last: number }[]): GlobalRow {
+  const n = xs.length;
+  const share = (f: (x: { max: number; last: number }) => boolean) => (n ? r2((xs.filter(f).length / n) * 100, 1) : null);
+  return {
+    label,
+    n,
+    doubledPct: share((x) => x.max >= 2),
+    x5Pct: share((x) => x.max >= 5),
+    diedPct: share((x) => x.last <= 0.1),
+    medianMax: r2(median(xs.map((x) => x.max))),
+    medianLast: r2(median(xs.map((x) => x.last))),
+  };
+}
+
+/** New launches only (found among new pools: the ones found later via trending are survivors and would flatter the numbers). */
+export function globalReport(db: Db): GlobalReport {
+  const rows = db
+    .prepare(
+      `SELECT c.born_at, c.covers_h, c.max_mult, c.last_mult, c.peak_min, t.dex_paid, t.stage,
+              (SELECT score FROM pulse_checks k WHERE k.token_id = t.id ORDER BY k.at LIMIT 1) AS score
+       FROM pulse_candles c JOIN pulse_tokens t ON t.id = c.token_id
+       WHERE c.candles >= 3 AND t.found_via = 'new-pools' AND c.max_mult IS NOT NULL`,
+    )
+    .all() as { born_at: string; covers_h: number; max_mult: number; last_mult: number; peak_min: number | null; dex_paid: number; stage: string; score: number | null }[];
+  const xs = rows.map((r) => ({ ...r, max: r.max_mult, last: r.last_mult, hour: new Date(r.born_at).getHours() }));
+  const pick = (f: (x: (typeof xs)[number]) => boolean) => xs.filter(f);
+  return {
+    n: xs.length,
+    medianCoverH: r2(median(xs.map((x) => x.covers_h)), 1),
+    medianPeakMin: r2(median(xs.filter((x) => x.peak_min !== null).map((x) => x.peak_min!)), 0),
+    all: rowOf('все новые', xs),
+    byScore: [
+      rowOf('без проверки', pick((x) => x.score === null)),
+      rowOf('оценка 0–39', pick((x) => x.score !== null && x.score < 40)),
+      rowOf('оценка 40–69', pick((x) => x.score !== null && x.score >= 40 && x.score < 70)),
+      rowOf('оценка 70–100', pick((x) => x.score !== null && x.score >= 70)),
+    ],
+    byDexPaid: [rowOf('Dex paid', pick((x) => x.dex_paid === 1)), rowOf('без Dex paid', pick((x) => x.dex_paid !== 1))],
+    byHour: [
+      rowOf('запуск 00–06', pick((x) => x.hour < 6)),
+      rowOf('запуск 06–12', pick((x) => x.hour >= 6 && x.hour < 12)),
+      rowOf('запуск 12–18', pick((x) => x.hour >= 12 && x.hour < 18)),
+      rowOf('запуск 18–24', pick((x) => x.hour >= 18)),
+    ],
+    byMigrated: [rowOf('ушли на пул', pick((x) => x.stage === 'migrated')), rowOf('остались на кривой', pick((x) => x.stage !== 'migrated'))],
+  };
+}
+
+/** All strategies over all the history, and the global picture. */
+export function runBacktests(db: Db, o: { now: Date; solUsd: number | null; fr: Friction; startSol?: number }): BacktestReport {
+  const stories = loadStories(db);
+  const solUsd = o.solUsd && o.solUsd > 0 ? o.solUsd : 150;
+  const startSol = o.startSol ?? 10;
+  const borns = stories.map((s) => s.born);
+  // the newest coins are kept aside: a strategy chosen on the older ones must hold on them too
+  const byBorn = [...stories].sort((a, b) => a.born - b.born);
+  const cut = Math.floor(byBorn.length * (1 - ADMIT.testShare));
+  const train = byBorn.slice(0, cut);
+  const test = byBorn.slice(cut);
+  const random = STRATEGIES.find((s) => s.id === 'random')!;
+  const randomTrain = r2(mean(flatPcts(random, train, solUsd, o.fr)), 1);
+  const judge = (s: Strategy): StrategyResult => {
+    const res = playStrategy(s, stories, { startSol, solUsd, fr: o.fr });
+    return { ...res, verdict: verdictOf(res, flatPcts(s, train, solUsd, o.fr), flatPcts(s, test, solUsd, o.fr), randomTrain) };
+  };
+  const variants = VARIANTS.map(judge).sort((a, b) => (b.verdict!.testMeanPct ?? -1e9) - (a.verdict!.testMeanPct ?? -1e9));
+  return {
+    at: o.now.toISOString(),
+    tokens: stories.length,
+    from: borns.length ? new Date(Math.min(...borns)).toISOString() : null,
+    to: borns.length ? new Date(Math.max(...borns)).toISOString() : null,
+    solUsd,
+    startSol,
+    risk: RISK,
+    strategies: STRATEGIES.map(judge),
+    variants,
+    global: globalReport(db),
+  };
+}
+
+/** The verdicts as plain lines, for the trader's and the reviewer's evidence. */
+export function backtestText(r: BacktestReport | null): string {
+  if (!r || !r.tokens) return 'Истории для проверки стратегий пока нет (свечи монет копятся: первые через 2 часа после запуска монеты).';
+  const sol = (n: number | null) => (n === null ? '—' : `${n > 0 ? '+' : ''}${n.toFixed(4)} SOL`);
+  const g = r.global.all;
+  return [
+    `Проверка стратегий на истории: ${r.tokens} монет, счёт ${r.startSol} SOL, правила риска как у Трейдера.`,
+    ...r.strategies.map(
+      (s) =>
+        `[${s.id}] ${s.name}${s.baseline ? ' [эталон]' : ''}${s.verdict ? ` — ${s.verdict.text}` : ''}: сигналов ${s.signals}, сделок ${s.trades}, средняя сделка ${sol(s.stats.expectancySol)}, в плюс ${s.stats.winRate ?? '—'}%, средний выигрыш ${sol(s.stats.avgWinSol)} / проигрыш ${sol(s.stats.avgLossSol)}, худшая ${sol(s.stats.worstSol)} (${s.stats.worstPctOfEquity ?? '—'}% счёта), итог ${r.startSol} → ${s.endEquity} SOL; сама идея без счёта: ${s.flat.meanPct ?? '—'}% в среднем на сделку`,
+    ),
+    ...(r.variants ?? []).slice(0, 6).map(
+      (s) => `[${s.id}] ${s.name} — ${s.verdict?.text ?? '—'}: сигналов ${s.signals}, на старых ${s.verdict?.trainMeanPct ?? '—'}%, на свежих ${s.verdict?.testMeanPct ?? '—'}% на сделку, средняя сделка на счёте ${sol(s.stats.expectancySol)}`,
+    ),
+    `Допущены к демо-счёту: ${admitted(r).map((s) => s.id).join(', ') || 'ни одна — Трейдер не входит, учимся на истории'}.`,
+    `Новые монеты вообще (${r.global.n}): дошли до ×2 — ${g.doubledPct ?? '—'}%, до ×5 — ${g.x5Pct ?? '—'}%, умерли (≤10% цены) — ${g.diedPct ?? '—'}%, пик в среднем на ${r.global.medianPeakMin ?? '—'}-й минуте.`,
+  ].join('\n');
+}

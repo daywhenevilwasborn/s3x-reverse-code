@@ -16,6 +16,7 @@ import type { AgentsService } from './service';
 import { vaultService } from '../notes/main';
 import { levelOf } from './levels';
 import { BRAND_TERMS, isCodeOnly, parsePlan, pickRecipe, DM_TASK, REPLY_TASK } from './recipes';
+import { applyReviewer, applyTrader } from '../pulse/office';
 import { saveDmDrafts } from './dm-drafts';
 import { leadsService } from '../leads/main';
 import { OutboxService } from './outbox';
@@ -656,6 +657,16 @@ ${factBlock(doubts)}`;
       const wrong = [stopped ? `цикл остановлен: ${stopped}` : '', invented.length ? `ссылки без источника: ${invented.length}` : '', answer.includes('⚠ Сверка цифр с источниками') ? 'цифры расходятся с источниками' : ''].filter(Boolean);
       if (wrong.length) void this.lesson(taskId, agent.id, task.title, wrong.join('; '));
       if (agent.slug === 'llivel' && /^цель[:\s]/i.test(task.title.trim())) answer = this.launchPlan(taskId, task.title, task.brief, answer);
+      // the Pulse department acts on its answer through code that checks it (pulse/office.ts): paper entries, lessons
+      if ((agent.slug === 'pulse-trader' || agent.slug === 'pulse-reviewer') && recipe) {
+        try {
+          const done = agent.slug === 'pulse-trader' ? await applyTrader(this.ctx, answer) : applyReviewer(this.ctx, answer);
+          for (const line of done) this.svc.appendLog(taskId, line, 'step');
+          answer = `${answer}\n\n**Что сделал код:**\n${done.map((l) => `- ${l}`).join('\n')}`;
+        } catch (e) {
+          this.svc.appendLog(taskId, `Пульс: ответ не применён — ${truncate(e instanceof Error ? e.message : String(e), 160)}`, 'error');
+        }
+      }
       this.svc.appendLog(taskId, truncate(answer, 300), 'result');
       // what leaves the building waits for a human; the rest is simply done
       this.svc.setTaskState(taskId, agent.outbound ? 'waiting' : 'done', answer);

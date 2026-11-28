@@ -15,6 +15,7 @@ import type { AgentToolbox } from './tools';
 import { CODE_ROOTS } from './tools';
 import { AltarService } from '../altar/service';
 import { hasTable } from '@main/db/util';
+import { newsRecipe, reviewerRecipe, scoutRecipe, traderRecipe } from '../pulse/office';
 
 /**
  * Recipes: for work a program can do, a program does it. The model is asked once, at the end, to judge
@@ -338,6 +339,18 @@ function contactedNear(c: Ctx, city: string, exceptId: number): SiblingLead[] {
     .all(exceptId, `${town}%`) as SiblingLead[];
 }
 
+/** Up to two sent letters whose lead then opened the portfolio through the letter's link (?src=l<lead>), newest first. */
+export function clickedLetters(ctx: { db: AppContext['db'] }, region: 'us' | 'pl'): { subject: string; body: string }[] {
+  if (!hasTable(ctx.db, 'portfolio_visits')) return [];
+  return ctx.db
+    .prepare(
+      `SELECT o.subject, o.body FROM agent_outbox o
+       WHERE o.region = ? AND o.status = 'sent' AND EXISTS (SELECT 1 FROM portfolio_visits v WHERE v.src = 'l' || o.lead_id AND v.at >= o.sent_at)
+       ORDER BY o.sent_at DESC LIMIT 2`,
+    )
+    .all(region) as { subject: string; body: string }[];
+}
+
 /** A practice run of the letter writer: drafts on real leads that never go out by themselves (see OutboxService.ingest). */
 export const PRACTICE = /учебн\S*\s+письм|тренировк\S*\s+пис/i;
 /** «Ответ лиду #12: Name»: a draft answer to a lead who wrote back (made by the inbox when the reply arrives). */
@@ -498,6 +511,9 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
           voices.push(`${v.open} ${v.refresh} ${v.ask} ${what ?? ''}`);
           site += `\nГОЛОС (бери дословно): представление после факта «${v.open}»${offer ? `; строка про новый сайт «${v.refresh}»` : ''}; вопрос в конце «${v.ask}»`;
         }
+        // what worked: letters after which the owner opened the portfolio through the letter's own link (outbox withTag)
+        const clicked = clickedLetters(c.ctx, lang === 'pl' ? 'pl' : 'us');
+        if (clicked.length) site += `\nПИСЬМА, ПОСЛЕ КОТОРЫХ ОТКРЫЛИ ПОРТФОЛИО (бери ход: какой факт первым, какой вопрос; текст не копируй):\n${clicked.map((t) => `— «${t.subject}»: ${truncate(t.body.replace(/\s+/g, ' '), 300)}`).join('\n')}`;
         c.emit('tool', `сайт ${l.name}: ${r.problems.join(', ') || 'без проблем'}`);
         const moved = await redirectsElsewhere(l.url);
         if (moved) {
@@ -1059,6 +1075,13 @@ export async function pickRecipe(slug: string, c: Ctx): Promise<Recipe | null> {
   const text = c.taskTitle.toLowerCase();
   if (slug === 'fo-hunter') return foHunt(c);
   if (slug === 'fo-auditor') return foAudit(c);
+  // the Pulse department: code gathers the facts, the model judges them once (pulse/office.ts)
+  if (slug.startsWith('pulse-') && hasTable(c.ctx.db, 'pulse_tokens')) {
+    if (slug === 'pulse-news') return newsRecipe(c.ctx);
+    if (slug === 'pulse-scout') return scoutRecipe(c.ctx);
+    if (slug === 'pulse-trader') return traderRecipe(c.ctx);
+    if (slug === 'pulse-reviewer') return reviewerRecipe(c.ctx);
+  }
   if (slug === 'qa' && /typecheck|run_check|тест/.test(text)) return qaChecks(c);
   if (slug === 'demo-reviewer' && /демо|demo|quality_run/.test(text)) return demoReview(c);
   if (slug === 'security' && /аудит|owasp|код/.test(text)) return securityScan(c);

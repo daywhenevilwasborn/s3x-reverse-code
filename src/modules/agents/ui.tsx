@@ -50,6 +50,8 @@ const roomCenter = (dep: Department): { x: number; y: number; w: number; h: numb
   if (dep === 'mail-pl') return { x: W - 165, y: H - 95, w: 310, h: 170 };
   // the US front office: its own room in the top left corner, above the loop
   if (dep === 'frontoffice') return { x: 165, y: 82, w: 310, h: 150 };
+  // Pulse, the memecoin market (28.11): the top right corner, across from the front office
+  if (dep === 'pulse') return { x: W - 165, y: 82, w: 310, h: 150 };
   const i = LOOP.indexOf(dep);
   const angle = ((-150 + i * 60) * Math.PI) / 180;
   return { x: CX + Math.cos(angle) * 430, y: CY + Math.sin(angle) * 240, w: ROOM_W, h: ROOM_H };
@@ -58,7 +60,7 @@ const roomCenter = (dep: Department): { x: number; y: number; w: number; h: numb
 /** Absolute position of every agent on the map, so links can be drawn between rooms. */
 function layout(list: AgentInfo[]): Map<string, { x: number; y: number }> {
   const out = new Map<string, { x: number; y: number }>();
-  const deps = [...LOOP, 'core', 'guard', 'mail-us', 'mail-pl', 'frontoffice'] as Department[];
+  const deps = [...LOOP, 'core', 'guard', 'mail-us', 'mail-pl', 'frontoffice', 'pulse'] as Department[];
   for (const dep of deps) {
     const room = roomCenter(dep);
     const members = list.filter((a) => a.department === dep);
@@ -534,7 +536,7 @@ function OfficeMap({ list, feed, selected, onPick }: { list: AgentInfo[]; feed: 
   const loop = LOOP.map((dep, i) => ({ from: roomCenter(dep), to: roomCenter(LOOP[(i + 1) % LOOP.length]!), key: dep }));
   const picked = list.find((a) => a.id === selected);
   const links = list.flatMap((a) => a.feeds.map((to) => ({ from: a.slug, to })));
-  const deps = [...LOOP, 'core', 'guard', 'mail-us', 'mail-pl', 'frontoffice'] as Department[];
+  const deps = [...LOOP, 'core', 'guard', 'mail-us', 'mail-pl', 'frontoffice', 'pulse'] as Department[];
 
   const [view, setView] = useState<View>(FULL);
   const [query, setQuery] = useState('');
@@ -863,6 +865,13 @@ function AgentPanel({ id }: { id: number }) {
           <div style={{ marginTop: 10 }}>
             <Button small onClick={() => useNav.getState().go('frontoffice')}>
               Открыть Фронт-офис США →
+            </Button>
+          </div>
+        )}
+        {agent.department === 'pulse' && (
+          <div style={{ marginTop: 10 }}>
+            <Button small onClick={() => useNav.getState().go('pulse' as never)}>
+              Открыть Пульс →
             </Button>
           </div>
         )}
