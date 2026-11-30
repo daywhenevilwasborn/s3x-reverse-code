@@ -274,9 +274,10 @@ export const agentsContract = defineContract('agents', {
   engines: query(NoInput).returns<AgentEngine[]>(),
   engineSave: mutation(
     z.object({
-      slot: z.number().int().min(1).max(12),
+      slot: z.number().int().min(1).max(24),
       name: z.string().trim().min(1).max(60),
-      baseUrl: z.string().trim().min(8).max(300),
+      // an address, not an id or a key pasted into the wrong field (30.11: a Cloudflare account id broke Gemini's card)
+      baseUrl: z.string().trim().min(8).max(300).regex(/^(https?:\/\/|claude-cli:\/\/)/, { message: 'адрес движка — это ссылка (https://…); ID аккаунта Cloudflare вставляй в его карточку вместо ID_АККАУНТА' }),
       model: z.string().trim().min(1).max(120),
       priority: z.number().int().min(1).max(99).prefault(10),
       enabled: z.boolean().prefault(true),
@@ -286,9 +287,9 @@ export const agentsContract = defineContract('agents', {
       apiKey: z.string().trim().max(4000).optional(),
     }),
   ).returns<AgentEngine[]>(),
-  engineRemove: mutation(z.object({ slot: z.number().int().min(1).max(12) })).returns<AgentEngine[]>(),
+  engineRemove: mutation(z.object({ slot: z.number().int().min(1).max(24) })).returns<AgentEngine[]>(),
   /** Models the engine's service offers (asked with the stored key; the key never leaves the main process). */
-  engineModels: query(z.object({ slot: z.number().int().min(1).max(12) })).returns<string[]>(),
+  engineModels: query(z.object({ slot: z.number().int().min(1).max(24) })).returns<string[]>(),
   /** Runs the task through the engines in priority order; on a limit or an error the next engine takes over. */
   run: mutation(z.object({ id: zId })).returns<AgentTask>(),
   /** Conveyors: chains of agents, each stage handing its result to the next. */
@@ -317,7 +318,7 @@ export const agentsContract = defineContract('agents', {
   decisions: query(z.object({ limit: z.number().int().min(1).max(200).prefault(40) }).prefault({})).returns<AgentDecision[]>(),
   /** Hand-edit an agent's goal and rules (hot: used from its next run); reset restores the built-in text. */
   agentTune: mutation(z.object({ id: zId, goal: z.string().max(1000).prefault(''), rules: z.string().max(2000).prefault(''), reset: z.boolean().prefault(false) })).returns<AgentInfo>(),
-  agentPrefer: mutation(z.object({ id: zId, slot: z.number().int().min(0).max(12) })).returns<AgentInfo>(),
+  agentPrefer: mutation(z.object({ id: zId, slot: z.number().int().min(0).max(24) })).returns<AgentInfo>(),
   proposals: query(NoInput).returns<AgentProposal[]>(),
   routines: query(NoInput).returns<{ id: number; agent: string; title: string }[]>(),
   routineOff: mutation(z.object({ id: zId })).returns<{ ok: true }>(),

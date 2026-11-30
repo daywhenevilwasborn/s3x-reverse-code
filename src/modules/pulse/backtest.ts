@@ -1,3 +1,4 @@
+import { inSession, loadSolSeries, solFits, solTrendAt, type SolWay } from './regime';
 import type { Db } from '@main/db/connection';
 import { HARD_FLAGS, type RuleResult } from './checklist';
 import { statsOf, type PaperStats } from './paper';
@@ -36,6 +37,22 @@ export interface Strategy {
     move?: { min: number; fromPct: number; toPct: number };
     /** market cap window, USD */
     mcap?: { from: number; to: number };
+    /**
+     * the pool's liquidity at the decision, USD (30.11: in 1 933 learning trades the liquidity at entry told winners
+     * from losers more than anything — under $10k −20 % on average, $25–50k +16 %, $50–100k +40 %)
+     */
+    liq?: { from: number; to: number };
+    /**
+     * anti-rug (30.11 night, a video on rug pulls: «dev 0 % is no guarantee — look at how much the top 10 hold»): the
+     * first safety check's top-10 share at most this, and if asked the insiders' share and the linked wallets too
+     */
+    guard?: { top10Max: number; insidersMax?: number; linkedMax?: number };
+    /** the price is this far below the highest price of the coin so far, % (buying the dip after the first pump) */
+    dip?: { fromPct: number; toPct: number };
+    /** only while this part of the world is awake (UTC hours [fromH, toH), wrapping past midnight) — regime.ts */
+    session?: { fromH: number; toH: number };
+    /** only while SOL went this way over the last hours — regime.ts */
+    sol?: SolWay;
     /** a baseline: a random moment among those that pass the rest */
     random?: boolean;
   };
@@ -43,6 +60,9 @@ export interface Strategy {
   /** 100 = no stop */
   sl: number;
   holdMin: number;
+  /** a trailing stop: once the price was `trailArm`% up, sell when it falls `trail`% from its best (lets a winner run) */
+  trail?: number;
+  trailArm?: number;
   baseline?: boolean;
   /** one of the generated variants of a family (VARIANTS), not a hand-written strategy */
   variant?: boolean;
@@ -182,6 +202,8 @@ export interface Story {
   checks: { at: number; score: number | null; rules: RuleResult[]; rugged: boolean }[];
   /** liquidity (USD) at a moment, from the nearest snapshot */
   liqAt: (t: number) => number;
+  /** SOL's change over the hours before a moment, % (regime.ts); absent = unknown */
+  solTrend?: (t: number) => number | null;
 }
 
 export interface StrategyResult {
@@ -246,7 +268,7 @@ export interface BacktestReport {
 
 // ── the parts ───────────────────────────────────────────────────────────────
 
-function mulberry32(a: number): () => number {
+export function mulberry32(a: number): () => number {
   return () => {
     a |= 0;
     a = (a + 0x6d2b79f5) | 0;
@@ -255,7 +277,7 @@ function mulberry32(a: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-const hash = (s: string): number => {
+export const hash = (s: string): number => {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
   return h >>> 0;
@@ -285,6 +307,23 @@ function priceAt(cs: Candle[], t: number): number {
   return p;
 }
 
+/** Whether a coin's safety check passes the anti-rug guard (an unknown value does not pass). */
+export function guardHolds(g: NonNullable<Strategy['entry']['guard']>, rules: { id: string; value: number | null }[] | null): boolean {
+  if (!rules) return false;
+  const v = (id: string) => rules.find((r) => r.id === id)?.value ?? null;
+  const top10 = v('top10');
+  if (top10 === null || top10 > g.top10Max) return false;
+  if (g.insidersMax !== undefined) {
+    const ins = v('insiders');
+    if (ins === null || ins > g.insidersMax) return false;
+  }
+  if (g.linkedMax !== undefined) {
+    const l = v('linked');
+    if (l === null || l > g.linkedMax) return false;
+  }
+  return true;
+}
+
 /** The candle whose close decides the entry, or null when the strategy never enters this coin. */
 export function signalOf(s: Strategy, st: Story, rnd: () => number = Math.random): number | null {
   const e = s.entry;
@@ -295,8 +334,11 @@ export function signalOf(s: Strategy, st: Story, rnd: () => number = Math.random
     if (e.check.noHardFlags && first.rules.some((r) => r.state === 'bad' && HARD_FLAGS.has(r.id))) return null;
   }
   if (e.mcap && !st.supply) return null;
+  if (e.guard && !guardHolds(e.guard, first?.rules ?? null)) return null;
   const ok: number[] = [];
+  let peak = 0;
   for (let k = 0; k < cs.length - 1; k++) {
+    peak = Math.max(peak, cs[k]!.h);
     const close = cs[k]!.t + STEP_MS;
     const age = (close - st.born) / 60_000;
     if (age < e.minAgeMin) continue;
@@ -314,6 +356,16 @@ export function signalOf(s: Strategy, st: Story, rnd: () => number = Math.random
       const m = cs[k]!.c * st.supply!;
       if (m < e.mcap.from || m > e.mcap.to) continue;
     }
+    if (e.dip) {
+      const dd = (1 - cs[k]!.c / peak) * 100;
+      if (dd < e.dip.fromPct || dd > e.dip.toPct) continue;
+    }
+    if (e.session && !inSession(close, e.session)) continue;
+    if (e.sol && !solFits(e.sol, st.solTrend?.(close) ?? null)) continue;
+    if (e.liq) {
+      const l = st.liqAt(close);
+      if (!(l >= e.liq.from && l <= e.liq.to)) continue;
+    }
     if (!e.random) return k;
     ok.push(k);
   }
@@ -327,16 +379,22 @@ export function exitOf(s: Strategy, st: Story, f: number): { t: number; mult: nu
   const stop = entry * (1 - s.sl / 100);
   const target = entry * (1 + s.tp / 100);
   const until = cs[f]!.t + s.holdMin * 60_000;
+  let best = entry;
   for (let j = f; j < cs.length; j++) {
     const c = cs[j]!;
     if (c.t >= until) return { t: c.t, mult: c.o / entry, reason: 'время' };
+    // the trailing stop follows the best price seen before this candle (inside one candle the order is unknown)
+    const trailing = s.trail && best >= entry * (1 + (s.trailArm ?? 0) / 100) ? best * (1 - s.trail / 100) : 0;
+    const floor = Math.max(s.sl < 100 ? stop : 0, trailing);
     // the stop first: inside one candle we cannot know the order, so assume the worse
-    if (s.sl < 100 && c.l <= stop) {
-      const level = Math.min(c.o, stop);
+    if (floor > 0 && c.l <= floor) {
+      const level = Math.min(c.o, floor);
       // a crash candle (a rug, a dump through the stop) fills near its low, not at the stop
-      return c.l < 0.3 * level ? { t: c.t + STEP_MS / 2, mult: c.l / entry, reason: 'обвал' } : { t: c.t + STEP_MS / 2, mult: level / entry, reason: 'стоп' };
+      if (c.l < 0.3 * level) return { t: c.t + STEP_MS / 2, mult: c.l / entry, reason: 'обвал' };
+      return { t: c.t + STEP_MS / 2, mult: level / entry, reason: trailing > 0 && trailing >= (s.sl < 100 ? stop : 0) ? 'трейлинг' : 'стоп' };
     }
     if (c.h >= target) return { t: c.t + STEP_MS / 2, mult: Math.max(c.o, target) / entry, reason: 'тейк' };
+    best = Math.max(best, c.h);
   }
   const last = cs[cs.length - 1]!;
   if (until <= st.coversTo) {
@@ -393,7 +451,7 @@ export function verdictOf(r: StrategyResult, train: number[], test: number[], ra
   if (randomTrainMean !== null && trainMeanPct! < randomTrainMean + ADMIT.overRandomPct) return no('не лучше случайного входа');
   if ((testMeanPct ?? -1) <= 0) return no('не подтвердилась на свежих монетах');
   if ((r.stats.expectancySol ?? -1) <= 0) return no('на счёте с правилами риска в минус');
-  return { ok: true, text: 'допущена', ...base };
+  return { ok: true, text: 'прошла историю', ...base };
 }
 
 /** The strategies allowed to trade the demo account now, best on the newest coins first. */
@@ -513,6 +571,24 @@ export function unpackCandles(data: string, born: number, p0: number | null): Ca
   }
 }
 
+/**
+ * Drops the price prints nobody could trade at (29.11): a dead or drained pool sometimes prints one candle hundreds or
+ * millions of times above the last price, on dust volume — it made «buy and hold» look like +3000% a trade. The story
+ * ends before the first such candle: a jump of more than 50× in five minutes, or 10× on less than $2k of volume.
+ * A fall is kept: a drained pool's crash is real for whoever holds the coin.
+ */
+export const BOGUS = { jump: 50, thinJump: 10, thinVolUsd: 2_000 };
+export function cleanCandles(cs: Candle[]): Candle[] {
+  const out: Candle[] = [];
+  for (const c of cs) {
+    const ref = out.length ? out[out.length - 1]!.c : c.o;
+    const jump = ref > 0 ? Math.max(c.h, c.c) / ref : Number.POSITIVE_INFINITY;
+    if (jump > BOGUS.jump || (jump > BOGUS.thinJump && c.v < BOGUS.thinVolUsd)) break;
+    out.push(c);
+  }
+  return out;
+}
+
 export function loadStories(db: Db): Story[] {
   const rows = db
     .prepare('SELECT c.token_id, t.symbol, c.born_at, c.covers_h, c.p0, c.supply, c.data, t.liquidity_usd FROM pulse_candles c JOIN pulse_tokens t ON t.id = c.token_id WHERE c.candles >= 3')
@@ -535,18 +611,25 @@ export function loadStories(db: Db): Story[] {
     list.push({ t: new Date(r.at).getTime(), v: r.liquidity_usd });
     liq.set(r.token_id, list);
   }
+  const sol = loadSolSeries(db);
+  const solTrend = (t: number): number | null => solTrendAt(sol, t);
   return rows.map((r) => {
     const born = new Date(r.born_at).getTime();
     const points = liq.get(r.token_id) ?? [];
     const fallback = r.liquidity_usd && r.liquidity_usd > 0 ? r.liquidity_usd : 20_000;
+    const raw = unpackCandles(r.data, born, r.p0);
+    const candles = cleanCandles(raw);
+    // a story cut at a bogus print covers only up to it
+    const coversTo = candles.length < raw.length && candles.length ? candles[candles.length - 1]!.t + STEP_MS : born + r.covers_h * 3_600_000;
     return {
       id: r.token_id,
       symbol: r.symbol,
       born,
-      coversTo: born + r.covers_h * 3_600_000,
-      candles: unpackCandles(r.data, born, r.p0),
+      coversTo,
+      candles,
       supply: r.supply,
       checks: checks.get(r.token_id) ?? [],
+      solTrend,
       liqAt: (t: number) => {
         let best: { d: number; v: number } | null = null;
         for (const p of points) {

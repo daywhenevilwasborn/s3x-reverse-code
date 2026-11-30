@@ -158,6 +158,12 @@ function inspect() {
     });
     await page.goto(URL, { waitUntil: 'load' });
     await page.waitForTimeout(6000);
+    // the title screen stands over everything until one goes in (space), as a person would
+    for (let i = 0; i < 20 && (await page.evaluate(() => 'title' in document.documentElement.dataset)); i++) {
+      await page.keyboard.press('Space');
+      await page.waitForTimeout(1000);
+    }
+    await page.waitForTimeout(1500);
     const sections = await page.evaluate(() => [...document.querySelectorAll('nav a, nav button, .rail a, .rail button')].map((e) => (e.textContent || e.title || '').trim()).filter(Boolean));
     report.push(`## ${w}×${h}`, '');
     for (const [i, sec] of sections.entries()) {

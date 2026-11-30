@@ -209,6 +209,35 @@ describe('front office: the round', () => {
     }
   });
 
+  it('asks Gemini grounded in Google Search first; a Mistral that wants payment (402) is not needed', async () => {
+    app = createTestApp({ now: '2026-11-30T10:00:00', modules: ['agents', 'frontoffice'] });
+    const db = app.ctx.db;
+    db.prepare("INSERT OR REPLACE INTO agent_engines (slot, name, base_url, model, enabled) VALUES (1, 'Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-flash-latest', 1)").run();
+    db.prepare("INSERT OR REPLACE INTO agent_engines (slot, name, base_url, model, enabled) VALUES (9, 'Mistral', 'https://api.mistral.ai/v1', 'm', 1)").run();
+    app.ctx.secrets.set('agents.key.1' as never, 'g-test');
+    app.ctx.secrets.set('agents.key.9' as never, 'k-test');
+    const hosts: string[] = [];
+    app.http.handler = (url, init) => {
+      hosts.push(new URL(url).hostname);
+      if (url.includes('generativelanguage.googleapis.com')) {
+        expect(JSON.parse(String(init?.body)).tools).toEqual([{ google_search: {} }]);
+        return Response.json({ candidates: [{ content: { parts: [{ text: ANSWER }] }, groundingMetadata: { groundingChunks: [{ web: { uri: 'https://hydramaxxtampa.com/', title: 'hydramaxxtampa.com' } }] } }] });
+      }
+      return new Response('{"message":"You need a subscription to access this API."}', { status: 402 });
+    };
+    const svc = new FrontOfficeService(app.ctx, { pauseMs: 0 });
+    const r = await svc.ask('carpet', 'Tampa');
+    expect(r.asked).toBe(3);
+    expect(r.recommended).toContain('Same Day Carpet Cleaning Service');
+    expect(hosts.every((h) => h === 'generativelanguage.googleapis.com')).toBe(true);
+    expect((db.prepare('SELECT DISTINCT engine FROM fo_answers').all() as { engine: string }[]).map((x) => x.engine)).toEqual(['gemini-search/gemini-flash-latest']);
+
+    // Gemini refuses the key: the question passes on to the next assistant instead of failing the round
+    app.http.handler = (url) =>
+      url.includes('generativelanguage') ? new Response('denied', { status: 403 }) : Response.json({ outputs: [{ type: 'message.output', content: ANSWER }] });
+    expect((await svc.ask('carpet', 'Tampa')).asked).toBe(3);
+  });
+
   it('says plainly when there is no assistant key', async () => {
     app = createTestApp({ now: '2026-11-12T10:00:00', modules: ['agents', 'frontoffice'] });
     app.ctx.db.prepare("DELETE FROM agent_engines WHERE base_url LIKE '%mistral%'").run();

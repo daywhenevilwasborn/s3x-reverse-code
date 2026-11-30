@@ -119,7 +119,7 @@ export const AssistantSettingsSchema = z.object({
   voice: z.enum(ASSISTANT_VOICES).default('llivel'),
   provider: z.enum(ASSISTANT_PROVIDERS).default('mock'),
   /** provider 'office': the engine slot the chat asks first (0 = the usual order; 6 = Claude · Глаз on the Pro subscription); the rest stay as fallback. */
-  engineSlot: z.number().int().min(0).max(12).default(6),
+  engineSlot: z.number().int().min(0).max(24).default(6),
   /** OpenAI-compatible base URL, e.g. https://openrouter.ai/api/v1 or http://127.0.0.1:4000/v1 */
   baseUrl: zUrlOrEmpty.default(''),
   model: z.string().trim().max(200).default(''),

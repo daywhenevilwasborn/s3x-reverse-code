@@ -200,6 +200,68 @@ export class AgentRunner {
       .sort();
   }
 
+  /**
+   * A new engine checks itself (30.11 night, Lelouch: «вставил, проверь»): a key just saved, or an engine with a key that
+   * has never answered, gets one tiny request (a few tokens of its free quota) and its card shows the answer — «ок» or
+   * the provider's own words. Cloudflare's address needs the account's id: it is asked for with the token and put in.
+   */
+  async probe(slot: number): Promise<{ ok: boolean; text: string }> {
+    let e = this.svc.engineRows().find((x) => x.slot === slot);
+    if (!e || isCli(e.base_url) || isLocal(e.base_url)) return { ok: true, text: 'без ключа — не проверяю' };
+    const key = this.keysOf(slot)[0];
+    if (!key) return { ok: false, text: 'нет ключа' };
+    const fail = (text: string) => {
+      this.svc.engineResult(slot, false, `проверка: ${text}`, null);
+      this.ctx.log.warn(`agents: проверка движка №${slot} ${e!.name} — ${text}`);
+      return { ok: false, text };
+    };
+    if (e.base_url.includes('ID_АККАУНТА') || /\{account_id\}/i.test(e.base_url)) {
+      try {
+        const r = await this.deps.http('https://api.cloudflare.com/client/v4/accounts', { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20_000) });
+        const j = (await r.json()) as { result?: { id?: string }[] };
+        const ids = (j.result ?? []).map((a) => a.id ?? '').filter((id) => /^[0-9a-f]{32}$/i.test(id));
+        if (!r.ok || ids.length !== 1) return fail(`Cloudflare не назвал ID аккаунта по этому токену (HTTP ${r.status}) — впиши Account ID в поле «Адрес» вместо ID_АККАУНТА (Workers AI → Use REST API) и нажми «применить»`);
+        this.svc.saveEngine({ slot, name: e.name, baseUrl: e.base_url.replace(/ID_АККАУНТА|\{account_id\}/i, ids[0]!), model: e.model, priority: e.priority, enabled: e.enabled === 1, reqCap: e.req_cap, tokenCap: e.token_cap });
+        e = this.svc.engineRows().find((x) => x.slot === slot)!;
+        this.ctx.log.info(`agents: движок №${slot} ${e.name} — ID аккаунта Cloudflare найден по токену и вписан в адрес`);
+      } catch (err) {
+        return fail(`Cloudflare не ответил (${(err as Error).message})`);
+      }
+    }
+    const problem = checkBaseUrl(e.base_url);
+    if (problem) return fail(problem);
+    const ask = (url: string) =>
+      this.deps.http(`${url.replace(/\/+$/, '')}/chat/completions`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ model: e!.model, messages: [{ role: 'user', content: 'Ответь одним словом: ок' }], max_tokens: 8 }),
+        signal: AbortSignal.timeout(45_000),
+      });
+    try {
+      let r = await ask(e.base_url);
+      // a Zhipu key made on the Chinese site (bigmodel.cn) is refused by z.ai and the other way round: the other door is tried
+      const zhipu: Record<string, string> = { 'https://api.z.ai/api/paas/v4': 'https://open.bigmodel.cn/api/paas/v4', 'https://open.bigmodel.cn/api/paas/v4': 'https://api.z.ai/api/paas/v4' };
+      const other = zhipu[e.base_url.replace(/\/+$/, '')];
+      if (r.status === 401 && other) {
+        const r2 = await ask(other);
+        if (r2.ok) {
+          this.svc.saveEngine({ slot, name: e.name, baseUrl: other, model: e.model, priority: e.priority, enabled: e.enabled === 1, reqCap: e.req_cap, tokenCap: e.token_cap });
+          this.ctx.log.info(`agents: движок №${slot} ${e.name} — ключ с другой площадки Zhipu, адрес переключён на ${other}`);
+          e = this.svc.engineRows().find((x) => x.slot === slot)!;
+          r = r2;
+        }
+      }
+      if (!r.ok) return fail(`HTTP ${r.status}: ${truncate(await r.text(), 180)}${other && r.status === 401 ? ' — ключ не подошёл ни к z.ai, ни к bigmodel.cn: скопируй его заново целиком' : ''}`);
+      const j = (await r.json()) as { choices?: { message?: { content?: unknown } }[] };
+      if (!Array.isArray(j.choices)) return fail('ответ без choices — не похоже на OpenAI-совместимый адрес');
+      this.svc.engineResult(slot, true, '', null);
+      this.ctx.log.info(`agents: проверка движка №${slot} ${e.name} (${e.model}) — отвечает`);
+      return { ok: true, text: 'отвечает' };
+    } catch (err) {
+      return fail((err as Error).message);
+    }
+  }
+
   /** Engines that can take a request right now, best first. */
   private ready(heavy = false): ReturnType<AgentsService['engineRows']> {
     const now = this.deps.clock.now().getTime();

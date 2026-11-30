@@ -248,11 +248,11 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
             name: 'fo_board',
             description:
               'The front office board (US local services, Florida): markets already checked (niche + city + when the AI assistant was last asked, whom it named) and the companies to call with their phone, need 0–10, how often AI named them (aiMentioned of aiAsked), competitors AI recommends instead, what the site lacks, status, the caller brief and its review state, and any flag. Niches: carpet, hvac, plumber, water, roofing, pest, pool, locksmith, garage, cleaning, electrician, moving.',
-            args: z.object({ city: z.string().max(60).optional(), niche: z.string().max(30).optional(), limit: z.number().int().min(1).max(80).default(40) }),
+            args: z.object({ city: z.string().max(60).optional(), niche: z.string().max(30).optional(), limit: z.number().int().min(1).default(40).describe('at most 80 are returned') }),
             run: (a: { city?: string | undefined; niche?: string | undefined; limit: number }) => {
               if (!hasTable(ctx.db, 'fo_prospects')) throw new Error('the front office module is switched off');
               const b = new FrontOfficeService(ctx).board();
-              const rows = b.prospects.filter((p) => (!a.city || p.city === a.city) && (!a.niche || p.niche === a.niche)).slice(0, a.limit);
+              const rows = b.prospects.filter((p) => (!a.city || p.city === a.city) && (!a.niche || p.niche === a.niche)).slice(0, Math.min(a.limit, 80));
               // the owner's rejections are the coach's lessons: the newest reasons first, so the same mistake is not made again
               const lessons = [...new Set(b.prospects.filter((p) => p.briefState === 'bad').flatMap((p) => [...p.note.matchAll(/шпаргалка отклонена: ([^\n]+)/g)].map((m) => m[1]!)))].slice(0, 6);
               return {

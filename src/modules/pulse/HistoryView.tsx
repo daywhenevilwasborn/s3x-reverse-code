@@ -6,7 +6,7 @@ import { errorText } from '@renderer/lib/errors';
 import { formatDateTime } from '@renderer/lib/format';
 import { useQuery } from '@renderer/lib/use-query';
 import { notify } from '@renderer/store/ui';
-import type { BacktestReport, GlobalRow, StrategyResult } from './backtest';
+import type { GlobalRow, StrategyResult } from './backtest';
 import { pulseContract } from './contract';
 
 const pulse = api(pulseContract);
@@ -14,8 +14,6 @@ const t = ru.pulse.replay;
 
 const sol = (n: number | null | undefined, d = 4): string => (n === null || n === undefined ? '—' : `${n > 0 ? '+' : ''}${n.toFixed(d)}`);
 const tone = (n: number | null | undefined) => (n === null || n === undefined ? '' : n > 0 ? 'pulse__up' : n < 0 ? 'pulse__down' : '');
-// the same pick as backtest.ts admitted(), kept here: the renderer takes only types from the main side
-const admitted = (r: BacktestReport): StrategyResult[] => [...r.strategies, ...(r.variants ?? [])].filter((s) => s.verdict?.ok);
 const share = (n: number | null) => (n === null ? '—' : `${n}%`);
 
 function StrategyRow({ s, start }: { s: StrategyResult; start: number }) {
@@ -160,7 +158,7 @@ export function HistoryView() {
           <p className="pulse__dim">{t.howToRead}</p>
 
           <h4 className="pulse__h">{t.admittedTitle}</h4>
-          <p className="pulse__about">{admitted(r).length ? t.admitted(admitted(r).map((s) => s.name).join(', ')) : t.noneAdmitted}</p>
+          <p className="pulse__about">{t.labNote}</p>
 
           {!!r.variants?.length && (
             <>

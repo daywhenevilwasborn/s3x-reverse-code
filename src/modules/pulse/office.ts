@@ -5,7 +5,8 @@ import { edgeReport, edgeText } from './analysis';
 import { HARD_FLAGS, type RuleResult } from './checklist';
 import { PaperDesk } from './paper';
 import { applyRisk, dayPnl, dayStart, RISK } from './risk';
-import { admitted, backtestText, strategyById, type BacktestReport } from './backtest';
+import { backtestText, type BacktestReport } from './backtest';
+import { LAB, labAdmitted, labText } from './lab';
 import { liveCoin, liveSignal } from './live';
 
 /**
@@ -148,12 +149,12 @@ export function traderRecipe(ctx: AppContext): PulseRecipe {
   const cands = traderCandidates(ctx);
   const lessons = activeLessons(ctx);
   const edge = hasTable(ctx.db, 'pulse_snapshots') ? edgeText(edgeReport(ctx.db, 360)) : '';
-  const ok = admitted(lastReplay(ctx));
+  const ok = labAdmitted(ctx.db);
   return {
     ask: [
       ok.length
-        ? `Допущены историей (только под ними можно входить, тейк/стоп/срок задаёт стратегия): ${ok.map((s) => `${s.id} — ${s.about}`).join(' | ')}. Код сам входит по ним каждую минуту; ты можешь добавить вход, если сигнал стратегии на кандидате держится сейчас.`
-        : 'Ни одна стратегия ещё не доказана на истории (нужно ≥ 40 сигналов, плюс на старых и на свежих монетах, лучше случайного входа). Входов НЕ делать: ответь пустым decisions и коротко напиши, какой стратегии ближе всего до допуска и чего ей не хватает.',
+        ? `Допущены к демо-счёту учебными сделками вперёд (только под ними можно входить, тейк/стоп/трейлинг/срок задаёт стратегия): ${ok.map((s) => `${s.id} — ${s.about}`).join(' | ')}. Код сам входит по ним каждую минуту; ты можешь добавить вход, если сигнал стратегии на кандидате держится сейчас.`
+        : `Ни одна стратегия ещё не допущена к демо-счёту (Лаборатория: история отбирает кандидатов, потом каждая торгует учебными сделками вперёд; допуск — от ${LAB.admit.minFwd} учебных сделок в плюс выше планки удачи). Входов НЕ делать: ответь пустым decisions и коротко напиши, какая стратегия Лаборатории ближе всего к допуску и чего ей не хватает.`,
       'Ты Трейдер ДЕМО-счёта отдела «Пульс» (виртуальные SOL, реальных денег нет). Реши, входить ли сейчас, только по данным ниже и по урокам Ревизора.',
       `Ограничения (код всё равно их проверит): не больше ${TRADER_LIMITS.maxEntries} входов за раз, только монеты из списка кандидатов (по номеру #id), открытых позиций всего не больше ${TRADER_LIMITS.maxOpen}. Не входить — тоже решение, если кандидаты слабые или уроки против.`,
       `Размер считает код по правилам риска: одна монета ≤ ${RISK.maxPositionPct}% счёта (раг забирает всё), потеря на стопе вместе с комиссиями ≤ ${RISK.maxStopLossPct}% счёта, все позиции вместе ≤ ${RISK.maxExposurePct}%, при минусе дня ${RISK.dailyStopPct}% входы стоп. Цель — терять меньше по объёму: важна не доля сделок в плюс, а сколько SOL приносит средняя сделка. Узкий стоп даёт больший размер, широкий — меньший; выбирай стоп по монете, а не ради размера.`,
@@ -172,6 +173,8 @@ export function traderRecipe(ctx: AppContext): PulseRecipe {
       edge || 'истории пока мало',
       '',
       backtestText(lastReplay(ctx)),
+      '',
+      labText(ctx),
       '',
       `Кандидаты (${cands.length}; уже отсеяны монеты с флагами топ-10/топ-2/разработчик/связанные/права):`,
       ...(cands.length ? cands.map((c) => candLine(c, now)) : ['нет кандидатов: входить не в кого']),
@@ -209,6 +212,8 @@ export function reviewerRecipe(ctx: AppContext): PulseRecipe {
       edge6,
       '',
       backtestText(lastReplay(ctx)),
+      '',
+      labText(ctx),
     ].join('\n'),
   };
 }
@@ -258,9 +263,9 @@ export async function applyTrader(ctx: AppContext, answer: string): Promise<stri
     }
     // only under a strategy the history admitted, and only when its entry holds on the coin right now
     const sid = typeof d['strategy'] === 'string' ? d['strategy'] : '';
-    const strat = admitted(lastReplay(ctx)).some((s) => s.id === sid) ? strategyById(sid) : undefined;
+    const strat = labAdmitted(ctx.db).find((s) => s.id === sid);
     if (!strat) {
-      out.push(`#${id}: не вошла — стратегия «${sid || 'не указана'}» не допущена историей`);
+      out.push(`#${id}: не вошла — стратегия «${sid || 'не указана'}» не допущена к демо-счёту`);
       continue;
     }
     const live = liveCoin(ctx, id);
@@ -279,7 +284,7 @@ export async function applyTrader(ctx: AppContext, answer: string): Promise<stri
       continue;
     }
     try {
-      const t = await desk.buy({ tokenId: id, sizeSol: Math.floor(risk.sizeSol * 1000) / 1000, reason, takeProfitPct: tp, stopLossPct: sl, by: 'agent:pulse-trader', strategy: strat.id, holdMin: strat.holdMin });
+      const t = await desk.buy({ tokenId: id, sizeSol: Math.floor(risk.sizeSol * 1000) / 1000, reason, takeProfitPct: tp, stopLossPct: sl, by: 'agent:pulse-trader', strategy: strat.id, holdMin: strat.holdMin, ...(strat.trail ? { trailPct: strat.trail, trailArmPct: strat.trailArm ?? 0 } : {}) });
       entries++;
       out.push(`#${id} ${t.symbol}: куплено на демо ${t.costSol.toFixed(3)} SOL, тейк +${tp}%, стоп −${sl}%${risk.why ? ` (${risk.why})` : ''}`);
     } catch (e) {

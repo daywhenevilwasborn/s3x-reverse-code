@@ -41,7 +41,8 @@ export class DemoRegistry {
     this.db.transaction(() => {
       for (const row of rows) {
         if (!TABLE_RE.test(row.table_name) || !existing.has(row.table_name)) continue;
-        removed += this.db.prepare(`DELETE FROM ${row.table_name} WHERE id = ?`).run(row.row_id).changes;
+        // a table keyed by text (pulse_lab: the strategy's id) is tracked by its rowid
+        removed += this.db.prepare(`DELETE FROM ${row.table_name} WHERE id = ? OR (rowid = ? AND typeof(id) = 'text')`).run(row.row_id, row.row_id).changes;
       }
       this.db.prepare('DELETE FROM demo_records').run();
     })();

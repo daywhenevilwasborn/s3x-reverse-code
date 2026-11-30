@@ -119,7 +119,7 @@ export default defineModule({
           const wait = nextAskIn(ai.fails);
           ai.until = now.getTime() + wait;
           const at = new Date(ai.until).toTimeString().slice(0, 5);
-          ctx.health.fail('frontoffice.ai', 'ревизор ИИ (фронт-офис)', { error: text, hint: `лимит Mistral: следующая попытка в ${at}, ничего не теряется`, after: Math.round(wait / 60_000) });
+          ctx.health.fail('frontoffice.ai', 'ревизор ИИ (фронт-офис)', { error: text, hint: `лимит ассистента: следующая попытка в ${at}, ничего не теряется`, after: Math.round(wait / 60_000) });
         } else {
           ctx.health.fail('frontoffice.ai', 'ревизор ИИ (фронт-офис)', { error: text, hint: 'повторю сам через несколько минут', after: 5 });
         }

@@ -1,0 +1,307 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { createTestApp, type TestApp } from '@main/testing/harness';
+import { cleanCandles, exitOf, mulberry32, signalOf, type Story, type Strategy } from './backtest';
+import { cross, genomeId, LAB, labAdmitted, labBoard, labForward, labStep, luckBar, mutate, P, pctStats, randomGenome, toStrategy, type Genome } from './lab';
+import { liveSignal, type LiveCoin } from './live';
+import { markShadow, openShadow, shadowExit } from './shadow';
+import type { Candle } from './sources';
+import { inSession, solTrendAt } from './regime';
+
+let app: TestApp;
+afterEach(() => app?.close());
+
+const T0 = Date.parse('2026-11-28T10:00:00Z');
+const STEP = 5 * 60_000;
+const FR = { feePct: 1, haircutPct: 1.5, prioritySol: 0.0005 };
+function path(closes: number[], vol = 5_000): Candle[] {
+  let prev = closes[0]!;
+  return closes.map((c, i) => {
+    const o = i ? prev : c;
+    prev = c;
+    return { t: T0 + i * STEP, o, h: Math.max(o, c) * 1.01, l: Math.min(o, c) * 0.99, c, v: vol };
+  });
+}
+const story = (candles: Candle[]): Story => ({ id: 1, symbol: 'S', born: T0, coversTo: T0 + 24 * 3_600_000, candles, supply: 1e9, checks: [], liqAt: () => 50_000 });
+
+describe('the search', () => {
+  it('makes valid strategies from the building blocks, the same genome always the same id', () => {
+    const rnd = mulberry32(1);
+    const inRange = (g: Genome) =>
+      g.age < P.age.length && g.vol < P.vol.length && g.tp < P.tp.length && g.sl < P.sl.length && g.hold < P.hold.length && g.trail < P.trail.length && g.arm < P.arm.length && (g.mcap === null || g.mcap < P.mcap.length);
+    for (let i = 0; i < 300; i++) {
+      const g = randomGenome(rnd);
+      const m = mutate(g, rnd);
+      const c = cross(g, m);
+      for (const x of [g, m, c]) {
+        expect(inRange(x)).toBe(true);
+        const s = toStrategy(x);
+        expect(s.id).toBe(genomeId(x));
+        expect(s.entry.minAgeMin).toBeLessThan(s.entry.maxAgeMin);
+        expect(s.name.length).toBeGreaterThan(5);
+      }
+    }
+    const g = randomGenome(mulberry32(5));
+    expect(toStrategy({ ...g }).id).toBe(toStrategy(g).id);
+    // a trailing stop and no take: the description says it plainly
+    const moon = toStrategy({ ...g, tp: P.tp.length - 1, trail: 2, arm: 2 });
+    expect(moon.about).toContain('без тейка');
+    expect(moon.about).toContain('трейлинг −25% от лучшей цены после +100%');
+  });
+
+  it('a few jackpots do not make a strategy, and more tries raise the bar', () => {
+    const lottery = [...Array(98).fill(-10), 3000, 3000];
+    const st = pctStats(lottery);
+    expect(st.mean).toBeGreaterThan(0);
+    // without the best 2% it is what it is: a loss
+    expect(st.robust).toBeLessThan(0);
+    expect(pctStats([5, 6, 4, 5, 7, 5]).z).toBeGreaterThan(5);
+    expect(luckBar(2)).toBe(LAB.admit.zMin);
+    expect(luckBar(30)).toBeGreaterThan(luckBar(5));
+    expect(luckBar(1e9)).toBe(LAB.admit.zMax);
+  });
+
+  it('starts from the hand-made strategies and waits for the history', () => {
+    app = createTestApp({ now: '2026-11-29T10:00:00', modules: ['pulse'] });
+    const r = labStep(app.ctx, FR, 150, mulberry32(2));
+    expect(r).toEqual({ tried: 0, shadow: 0, coins: 0 });
+    const seeds = (app.ctx.db.prepare("SELECT COUNT(*) AS n FROM pulse_lab WHERE family = 'seed'").get() as { n: number }).n;
+    expect(seeds).toBeGreaterThan(20);
+    expect(labBoard(app.ctx, 'чек-лист', 'all', 'all').rows.length).toBeGreaterThan(0);
+    expect(labBoard(app.ctx, 'нет-такого-слова', 'all', 'all').rows).toHaveLength(0);
+  });
+});
+
+describe('the history, cleaner', () => {
+  it('ends a story at a print nobody could trade at', () => {
+    const cs = path([1, 1.2, 1.4, 1.5, 1.6]);
+    cs.push({ t: T0 + 5 * STEP, o: 1.6, h: 5000, l: 1.6, c: 4000, v: 30 });
+    cs.push({ t: T0 + 6 * STEP, o: 4000, h: 4000, l: 3000, c: 3000, v: 10 });
+    expect(cleanCandles(cs)).toHaveLength(5);
+    // a real pump on volume stays, and so does a crash
+    const real = path([1, 3, 6, 0.1], 50_000);
+    expect(cleanCandles(real)).toHaveLength(4);
+  });
+
+  it('a trailing stop keeps most of a winner; a dip entry waits for the fall from the peak', () => {
+    const trail: Strategy = { id: 't', name: 't', about: '', entry: { minAgeMin: 0, maxAgeMin: 10_000 }, tp: 100_000, sl: 30, holdMin: 600, trail: 25, trailArm: 50 };
+    // up to ×3, then down: the trailing stop sells around ×2.25 (25% below the best), not at the end
+    const st = story(path([1, 1, 1.5, 2, 3, 2.8, 2.1, 1.2, 0.5]));
+    const x = exitOf(trail, st, 1);
+    expect(x.reason).toBe('трейлинг');
+    expect(x.mult).toBeGreaterThan(2);
+    expect(x.mult).toBeLessThan(2.4);
+
+    const dip: Strategy = { id: 'd', name: 'd', about: '', entry: { minAgeMin: 0, maxAgeMin: 10_000, dip: { fromPct: 40, toPct: 60 } }, tp: 50, sl: 20, holdMin: 120 };
+    const k = signalOf(dip, story(path([1, 2, 4, 3, 2, 1.8, 2.5])));
+    // the first close 40–60% below the high of ×4 (×1.01 wick): the candle that closed at 2
+    expect(k).toBe(4);
+  });
+
+  it('the live twin knows the dip too', () => {
+    const dip: Strategy = { id: 'd', name: 'd', about: '', entry: { minAgeMin: 0, maxAgeMin: 10_000, dip: { fromPct: 40, toPct: 60 } }, tp: 50, sl: 20, holdMin: 120 };
+    const coin = (fromPeak: number | null): LiveCoin => ({ id: 1, symbol: 'X', ageMin: 30, volH1: 9_000, mcapUsd: 30_000, score: 80, rules: [], checked: true, rugged: false, move: () => 0, fromPeak: () => fromPeak });
+    expect(liveSignal(dip, coin(50))).toBeNull();
+    expect(liveSignal(dip, coin(10))).toContain('от пика');
+    expect(liveSignal(dip, coin(null))).toContain('пик');
+  });
+
+  it('a strategy can ask for a deep pool: on the history by the liquidity then, live by the liquidity now (30.11)', () => {
+    const g: Genome = { ...randomGenome(mulberry32(5)), move: null, dip: null, mcap: null, score: null, liq: 1 };
+    delete g.session;
+    delete g.sol;
+    const s = toStrategy(g);
+    expect(s.entry.liq).toEqual({ from: 25_000, to: 1e12 });
+    expect(s.name).toContain('ликв ≥$25k');
+    // an old genome without the gene keeps its id
+    const old: Genome = { ...g };
+    delete old.liq;
+    expect(genomeId(old)).not.toBe(genomeId(g));
+    expect(JSON.stringify(old)).not.toContain('liq');
+    const coin = (liqUsd: number | null): LiveCoin => ({ id: 1, symbol: 'X', ageMin: (P.age[g.age]![0] + P.age[g.age]![1]) / 2, volH1: 1e7, liqUsd, mcapUsd: 30_000, score: 80, rules: [], checked: true, rugged: false, move: () => 0, fromPeak: () => 0 });
+    expect(liveSignal(s, coin(9_000))).toBe('ликвидность вне окна');
+    expect(liveSignal(s, coin(null))).toBe('ликвидность вне окна');
+    expect(liveSignal(s, coin(40_000))).toBeNull();
+    // on the history: the same coin enters only while its pool was deep enough
+    const cs: Candle[] = Array.from({ length: 40 }, (_, i) => ({ t: i * 60_000, o: 1, h: 1, l: 1, c: 1, v: 1e9 }));
+    const story = (liq: number): Story => ({ id: 1, symbol: 'X', born: 0, coversTo: 40 * 60_000, candles: cs, supply: 1e9, checks: [], liqAt: () => liq });
+    const wide: Strategy = { ...s, entry: { minAgeMin: 0, maxAgeMin: 30, liq: { from: 25_000, to: 1e12 } } };
+    expect(signalOf(wide, story(10_000))).toBeNull();
+    expect(signalOf(wide, story(30_000))).not.toBeNull();
+  });
+
+  it('the anti-rug guard: the top 10 holding too much keep a strategy out, on the history and live (30.11 night)', () => {
+    const g: Genome = { ...randomGenome(mulberry32(9)), move: null, dip: null, mcap: null, score: null, guard: 1 };
+    delete g.session;
+    delete g.sol;
+    delete g.liq;
+    const s = toStrategy(g);
+    expect(s.entry.guard).toEqual({ top10Max: 25 });
+    expect(s.name).toContain('топ10≤25%');
+    const rules = (top10: number | null) => [{ id: 'top10' as const, value: top10, state: 'ok' as const }];
+    const cs: Candle[] = Array.from({ length: 40 }, (_, i) => ({ t: i * 60_000, o: 1, h: 1, l: 1, c: 1, v: 1e9 }));
+    const story = (top10: number | null): Story => ({ id: 1, symbol: 'X', born: 0, coversTo: 40 * 60_000, candles: cs, supply: 1e9, checks: [{ at: 0, score: 80, rules: rules(top10), rugged: false }], liqAt: () => 1e6 });
+    const any: Strategy = { ...s, entry: { minAgeMin: 0, maxAgeMin: 30, guard: { top10Max: 25 } } };
+    expect(signalOf(any, story(47.6))).toBeNull();
+    expect(signalOf(any, story(null))).toBeNull();
+    expect(signalOf(any, story(12.8))).not.toBeNull();
+    const coin = (top10: number | null): LiveCoin => ({ id: 1, symbol: 'X', ageMin: 10, volH1: 1e7, liqUsd: 1e6, mcapUsd: 30_000, score: 80, rules: rules(top10), checked: true, rugged: false, move: () => 0, fromPeak: () => 0 });
+    expect(liveSignal(any, coin(47.6))).toContain('антираг');
+    expect(liveSignal(any, coin(12.8))).toBeNull();
+  });
+});
+
+describe('the learning trades', () => {
+  it('close by stop, trailing, take and time — and ignore nothing else', () => {
+    const t = { tp: 100, sl: 20, trail: 25, trailArm: 50, holdUntil: T0 + 3_600_000, best: 1 };
+    expect(shadowExit(t, 0.75, T0, false, false)).toEqual({ mult: 0.75, reason: 'стоп' });
+    expect(shadowExit(t, 2.5, T0, false, false)).toEqual({ mult: 2, reason: 'тейк' });
+    expect(shadowExit({ ...t, best: 1.8 }, 1.3, T0, false, false)).toEqual({ mult: 1.3, reason: 'трейлинг' });
+    expect(shadowExit(t, 1.1, T0, false, false)).toBeNull();
+    expect(shadowExit(t, 1.1, T0 + 3_600_000, false, false)).toEqual({ mult: 1.1, reason: 'время' });
+    expect(shadowExit(t, 1.1, T0 + 3_600_000, true, false)?.reason).toBe('торги затихли');
+    expect(shadowExit(t, 1.1, T0, false, true)?.reason).toContain('обвал');
+    // a refused print at the end: the last trusted price, never zero (13 trades were counted −100% on 29.11)
+    expect(shadowExit({ ...t, last: 1.4 }, null, T0 + 3_600_000, false, false)).toEqual({ mult: 1.4, reason: 'время' });
+    expect(shadowExit({ ...t, last: 1.4 }, null, T0 + 3_600_000, true, false)).toEqual({ mult: 0.7, reason: 'торги затихли' });
+  });
+
+  it('every live strategy trades forward, and enough trades in plus admit it to the demo account', () => {
+    app = createTestApp({ now: '2026-11-29T10:00:00', modules: ['pulse'] });
+    const db = app.ctx.db;
+    const s: Strategy = { id: 'gtest', name: 'Тест', about: 'тест', entry: { minAgeMin: 5, maxAgeMin: 600, minVolUsd1h: 2_000 }, tp: 50, sl: 20, holdMin: 60 };
+    db.prepare("INSERT INTO pulse_lab (id, family, name, about, strategy, born_at, status, score) VALUES (?, 'early', ?, ?, ?, ?, 'shadow', 3)").run(s.id, s.name, s.about, JSON.stringify(s), '2026-11-29T08:00:00Z');
+    const now = () => app.ctx.clock.now().toISOString();
+    const mk = (i: number) =>
+      Number(
+        db
+          .prepare(`INSERT INTO pulse_tokens (mint, symbol, first_seen_at, updated_at, created_at, price_usd, vol_h1, liquidity_usd) VALUES (?, ?, ?, ?, ?, 1, 9000, 60000)`)
+          .run(`Mint${i}${'A'.repeat(36)}`.slice(0, 40), `C${i}`, now(), now(), new Date(app.ctx.clock.now().getTime() - 20 * 60_000).toISOString()).lastInsertRowid,
+      );
+    const ids = Array.from({ length: 34 }, (_, i) => mk(i));
+    expect(openShadow(app.ctx, [s])).toHaveLength(34);
+    // a second minute opens nothing new: one learning trade per strategy and coin
+    expect(openShadow(app.ctx, [s])).toHaveLength(0);
+    // 30 of them hit the take, 4 the stop; a bogus ×1000 print on another is ignored
+    app.clock.advanceMinutes(5);
+    ids.forEach((id, i) => db.prepare('UPDATE pulse_tokens SET price_usd = ?, updated_at = ? WHERE id = ?').run(i < 30 ? 1.6 : 0.7, now(), id));
+    expect(markShadow(app.ctx, FR, 150)).toBe(34);
+    const out = labForward(app.ctx);
+    expect(out[0]).toContain('допущена к демо-счёту');
+    expect(labAdmitted(db).map((x) => x.id)).toEqual(['gtest']);
+    const b = labBoard(app.ctx, '', 'live', 'all');
+    expect(b.rows[0]).toMatchObject({ id: 'gtest', status: 'admitted', fwdN: 34 });
+    expect(b.closedTrades).toBe(34);
+
+    // and it goes back down when it stops holding: 40 more learning trades at the stop
+    const more = Array.from({ length: 40 }, (_, i) => mk(100 + i));
+    openShadow(app.ctx, [s]);
+    app.clock.advanceMinutes(5);
+    more.forEach((id) => db.prepare('UPDATE pulse_tokens SET price_usd = 0.7, updated_at = ? WHERE id = ?').run(now(), id));
+    markShadow(app.ctx, FR, 150);
+    expect(labForward(app.ctx)[0]).toContain('снята с демо-счёта');
+    expect(labAdmitted(db)).toHaveLength(0);
+  });
+
+  it('a candidate that plainly loses, or could never reach the luck bar, makes room early (30.11: faster learning)', () => {
+    app = createTestApp({ now: '2026-11-30T10:00:00', modules: ['pulse'] });
+    const db = app.ctx.db;
+    const add = (id: string, pnl: number[]) => {
+      db.prepare("INSERT INTO pulse_lab (id, family, name, about, strategy, born_at, status, score) VALUES (?, 'early', ?, 'тест', '{}', '2026-11-29T08:00:00Z', 'shadow', 1)").run(id, id);
+      pnl.forEach((p, i) =>
+        db.prepare("INSERT INTO pulse_shadow (strategy, token_id, opened_at, entry_price, tp, sl, hold_until, status, pnl_pct) VALUES (?, ?, '2026-11-30T00:00:00Z', 1, 50, 20, '2026-11-30T01:00:00Z', 'closed', ?)").run(id, i + 1, p),
+      );
+    };
+    add('loser', Array.from({ length: 16 }, (_, i) => (i % 4 ? -20 : 5)));
+    add('weak', Array.from({ length: 64 }, (_, i) => (i % 2 ? 6 : -5.6)));
+    add('young', Array.from({ length: 20 }, (_, i) => (i % 2 ? 6 : -5.6)));
+    const out = labForward(app.ctx).join('\n');
+    const status = (id: string) => (db.prepare('SELECT status FROM pulse_lab WHERE id = ?').get(id) as { status: string }).status;
+    expect(status('loser')).toBe('dropped');
+    expect(status('weak')).toBe('dropped');
+    expect(status('young')).toBe('shadow');
+    expect(out).toContain('отброшена: weak');
+  });
+
+  it('a price far above anything seen is not a price', () => {
+    app = createTestApp({ now: '2026-11-29T10:00:00', modules: ['pulse'] });
+    const db = app.ctx.db;
+    const at = app.ctx.clock.now().toISOString();
+    const id = Number(db.prepare("INSERT INTO pulse_tokens (mint, symbol, first_seen_at, updated_at, price_usd, vol_h1) VALUES ('MintBogus', 'B', ?, ?, 1000, 9000)").run(at, at).lastInsertRowid);
+    db.prepare("INSERT INTO pulse_shadow (strategy, token_id, opened_at, entry_price, tp, sl, hold_until) VALUES ('x', ?, ?, 1, 100000, 100, '2026-11-30T00:00:00Z')").run(id, at);
+    expect(markShadow(app.ctx, FR, 150)).toBe(0);
+    expect((db.prepare('SELECT best_mult FROM pulse_shadow').get() as { best_mult: number }).best_mult).toBe(1);
+  });
+});
+
+describe('the world the trade is made in', () => {
+  it('sessions by the UTC hour (wrapping midnight), the way SOL went from the collected prices, in the history and live', () => {
+    const at = (h: number) => Date.parse(`2026-11-30T${String(h).padStart(2, '0')}:30:00Z`);
+    expect(inSession(at(14), { fromH: 13, toH: 21 })).toBe(true);
+    expect(inSession(at(22), { fromH: 13, toH: 21 })).toBe(false);
+    expect([at(21), at(1), at(3)].map((t) => inSession(t, { fromH: 20, toH: 2 }))).toEqual([true, true, false]);
+    const sol = [0, 2, 4, 6].map((h) => ({ t: T0 + h * 3_600_000, p: 100 + h }));
+    expect(solTrendAt(sol, T0 + 6 * 3_600_000)).toBeCloseTo(6, 5);
+    // no price near the start of the window: unknown, and an entry that needs SOL's way does not fire
+    expect(solTrendAt(sol, T0 + 3 * 3_600_000)).toBeNull();
+
+    // the same story: only the US session lets the momentum entry in (T0 is 10:00 UTC, the move comes at 13:10)
+    const closes = [...Array<number>(38).fill(1), 1.6, 1.7, 1.8, 1.8];
+    const st = { ...story(path(closes)), solTrend: () => 3 };
+    const base: Strategy = { id: 'm', name: 'm', about: '', entry: { minAgeMin: 0, maxAgeMin: 1440, move: { min: 15, fromPct: 30, toPct: 200 } }, tp: 50, sl: 30, holdMin: 60 };
+    expect(signalOf(base, st)).not.toBeNull();
+    expect(signalOf({ ...base, entry: { ...base.entry, session: { fromH: 0, toH: 8 } } }, st)).toBeNull();
+    expect(signalOf({ ...base, entry: { ...base.entry, session: { fromH: 13, toH: 21 } } }, st)).not.toBeNull();
+    expect(signalOf({ ...base, entry: { ...base.entry, sol: 'up' } }, st)).not.toBeNull();
+    expect(signalOf({ ...base, entry: { ...base.entry, sol: 'down' } }, st)).toBeNull();
+    // the genome carries it into the name, and the live twin checks it as well
+    const g: Genome = { ...randomGenome(mulberry32(5)), session: 2, sol: 0 };
+    const s = toStrategy(g);
+    expect(s.name).toContain('· США · SOL↑');
+    expect(s.entry.session).toEqual({ fromH: 13, toH: 21 });
+    const live: LiveCoin = { id: 1, symbol: 'X', ageMin: 60, volH1: 1e6, mcapUsd: 1e9, score: 99, rules: [], checked: true, rugged: false, move: () => 1e4, fromPeak: () => 50, nowMs: at(3), solTrend: () => 5 };
+    expect(liveSignal({ ...base, entry: { minAgeMin: 0, maxAgeMin: 1440, session: { fromH: 13, toH: 21 } } }, live)).toMatch(/сессия/);
+    expect(liveSignal({ ...base, entry: { minAgeMin: 0, maxAgeMin: 1440, session: { fromH: 0, toH: 8 }, sol: 'up' } }, live)).toBeNull();
+  });
+});
+
+describe('a restart or an update in the middle of learning trades', () => {
+  it('a trade nobody watched does not count; after a wake it waits for a fresh price', () => {
+    app = createTestApp({ now: '2026-11-29T10:00:00', modules: ['pulse'] });
+    const db = app.ctx.db;
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const now = app.ctx.clock.now().getTime();
+    const tok = (sym: string, updated: number) =>
+      Number(db.prepare('INSERT INTO pulse_tokens (mint, symbol, first_seen_at, updated_at, price_usd, vol_h1) VALUES (?, ?, ?, ?, 0.5, 9000)').run(`Mint${sym}`, sym, iso(now), iso(updated)).lastInsertRowid);
+    const trade = (token: number, marked: number) =>
+      db.prepare("INSERT INTO pulse_shadow (strategy, token_id, opened_at, entry_price, tp, sl, hold_until, marked_at) VALUES ('x', ?, ?, 1, 100000, 30, ?, ?)").run(token, iso(marked), iso(now + 3_600_000), iso(marked));
+    // REVERSE slept 2 hours: the trade was not watched, its stop may have fired unseen
+    trade(tok('SLEPT', now), now - 2 * 3_600_000);
+    // a 3-minute update: the price on the coin is still from before the wake — wait, do not sell at the stop on it
+    trade(tok('OLD', now - 4 * 60_000), now - 3 * 60_000);
+    // a 3-minute update and a fresh price after the wake: judged as usual (−50% hits the 30% stop)
+    trade(tok('FRESH', now + 1), now - 3 * 60_000);
+    app.clock.advanceMinutes(1);
+    expect(markShadow(app.ctx, FR, 150, now)).toBe(1);
+    const rows = db.prepare('SELECT s.status, s.exit_reason, t.symbol FROM pulse_shadow s JOIN pulse_tokens t ON t.id = s.token_id ORDER BY s.id').all();
+    expect(rows).toEqual([
+      { status: 'void', exit_reason: 'REVERSE был выключен — сделка не считается', symbol: 'SLEPT' },
+      { status: 'open', exit_reason: null, symbol: 'OLD' },
+      { status: 'closed', exit_reason: 'стоп', symbol: 'FRESH' },
+    ]);
+  });
+});
+
+describe('the lab in the demo', () => {
+  it('shows every step of the ladder, and removing the demo takes all of it away', () => {
+    app = createTestApp({ now: '2026-11-29T10:00:00', modules: ['pulse'] });
+    app.ctx.modules.find((m) => m.id === 'pulse')!.seedDemo!(app.ctx);
+    const b = labBoard(app.ctx, '', 'all', 'all');
+    expect(b.counts).toMatchObject({ admitted: 1, shadow: 2, tried: 1, dropped: 1 });
+    expect(b.trades.length).toBeGreaterThan(5);
+    expect(labBoard(app.ctx, 'откат', 'all', 'all').rows).toHaveLength(1);
+    app.ctx.demo.removeAll();
+    expect(labBoard(app.ctx, '', 'all', 'all').rows).toHaveLength(0);
+    expect(labAdmitted(app.ctx.db)).toHaveLength(0);
+    expect(labBoard(app.ctx, '', 'all', 'all').trades).toHaveLength(0);
+  });
+});

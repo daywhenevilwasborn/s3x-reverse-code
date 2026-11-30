@@ -47,7 +47,8 @@ export function startPreviewBackend(options: { demo?: boolean } = {}): PreviewBa
     notifier: {
       show: (n: { title: string; body: string; target?: NavTarget }) => emit({ type: 'app:notice', tone: 'default', text: `${n.title} · ${n.body}` }),
     },
-    http: async () => new Response('preview: no network', { status: 503 }),
+    // no network unless asked for (PREVIEW_NET=1, e.g. to see the live map with real tiles and ships)
+    http: process.env['PREVIEW_NET'] === '1' ? (url, init) => fetch(url, init) : async () => new Response('preview: no network', { status: 503 }),
     platform: new StubPlatform(),
     modules: loadMainModules(),
   });

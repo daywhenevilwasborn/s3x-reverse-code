@@ -5,6 +5,7 @@ import { createLiquidLayer } from './liquid';
 import { createEarthLayer } from './earth';
 import { createLogoLayer, photoLogo } from './logo';
 import { createShards } from './shards';
+import { MOTES, motesAt, newRockFrame, ROCKS, rocksAt } from './rocks';
 
 /*
  * The title screen as one picture (27.11, Lelouch: «как на сайте, 3D-эффект, когда курсор водишь, и выгнутый экран»).
@@ -34,7 +35,7 @@ const COMPOSE_FS = /* glsl */ `
   precision highp float;
   in vec2 uv;
   out vec4 o;
-  uniform sampler2D tCosmos, tHole, tEarth, tLogo;
+  uniform sampler2D tCosmos, tHole, tEarth, tLogo, tDust;
   uniform vec2 pointer;          // the cursor, -0.5..0.5, y up
   uniform vec4 holeRect;         // centre and size of the black hole's square, in screen uv
   uniform float aspect, reveal;
@@ -128,6 +129,9 @@ const COMPOSE_FS = /* glsl */ `
     vec2 a = E + dirEH * 0.45;
     vec2 c = H + vec2(0.17, -0.05);
     vec2 m = 0.5 * (a + c) + vec2(-dirEH.y, dirEH.x) * 0.07;
+    // the curve never strays more than 0.035 from its chord: a point far from the chord sees nothing of it
+    vec2 ca = c - a, qa = q - a;
+    if (length(qa - ca * clamp(dot(qa, ca) / dot(ca, ca), 0.0, 1.0)) > 0.12) return vec3(0.0);
     float best = 1e9, tb = 0.0;
     vec2 prev = a;
     for (int i = 1; i <= 28; i++) {
@@ -158,11 +162,16 @@ const COMPOSE_FS = /* glsl */ `
     return tint * (thread * ends + motes * 0.8);
   }
 
+  // Everything around is drawn in (30.11, «чтобы она бесконечно что-то поглощала»): faint dust from half the screen on
+  // spiral paths into the hole, slow and dim far out, faster, brighter and drawn into streaks near it; behind the
+  // hole's layer, so its shadow swallows them. q is the point in screen-height units, centred.
   // the whole stack at one point of the screen
   vec3 stack(vec2 b) {
     vec2 q = (b - 0.5) * vec2(aspect, 1.0);
     vec3 col = cosmosAt(b + pointer * depth.x);
     vec4 h = holeAt(b + pointer * depth.y);
+    // the dust drawn into the hole (its own layer, DUST_*): behind the hole, so its shadow swallows it
+    if (extras > 0.0) col += texture(tDust, b + pointer * depth.y).rgb * extras;
     col = col * (1.0 - h.a) + h.rgb;
     if (extras > 0.0) col += stream(q) * extras;
     vec4 e = lit(tEarth, b + pointer * depth.z, exposure.x);
@@ -236,6 +245,48 @@ const COMPOSE_FS = /* glsl */ `
   }`;
 
 /*
+ * The dust drawn into the hole (30.11, «чтобы она бесконечно что-то поглощала»): faint motes from half the screen on
+ * spiral paths into the hole, slow and dim far out, faster, brighter and drawn into streaks near it. Each is one small
+ * quad round its streak (heads and tails from rocks.ts, motesAt, once a frame), drawn into its own layer that the last
+ * pass lays under the hole; done per pixel over half the screen it cost more than the rest of that pass.
+ */
+const DUST_VS = /* glsl */ `
+  #define MOTES ${MOTES}
+  in vec3 position;               // x the mote, y along its quad (0 tail .. 1 head), z across (-1 .. 1)
+  uniform vec4 infA[MOTES], infB[MOTES];
+  uniform float aspect;
+  out vec2 vq;
+  flat out vec4 vP;
+  flat out vec4 vQ;
+  void main() {
+    int k = int(position.x + 0.5);
+    vP = infA[k];
+    vQ = infB[k];
+    if (vQ.y <= 0.0) { gl_Position = vec4(2.0, 2.0, 0.0, 1.0); return; }
+    vec2 d = vP.xy - vP.zw;
+    float L = length(d);
+    vec2 dir = L > 1e-6 ? d / L : vec2(1.0, 0.0);
+    float pad = vQ.x * 4.0;
+    vq = mix(vP.zw - dir * pad, vP.xy + dir * pad, position.y) + vec2(-dir.y, dir.x) * position.z * pad;
+    vec2 s = vec2((0.2 - 0.5) * aspect, 0.24) + vq;   // the hole's place, in screen heights from the centre
+    gl_Position = vec4(2.0 * s.x / aspect, 2.0 * s.y, 0.0, 1.0);
+  }`;
+
+const DUST_FS = /* glsl */ `
+  precision highp float;
+  in vec2 vq;
+  flat in vec4 vP;
+  flat in vec4 vQ;
+  out vec4 o;
+  void main() {
+    vec2 pa = vq - vP.zw, ba = vP.xy - vP.zw;
+    float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-10), 0.0, 1.0);
+    vec2 dv = pa - ba * h;
+    float g = exp(-dot(dv, dv) / (vQ.x * vQ.x)) * (0.35 + 0.65 * h) * vQ.y;
+    o = vec4(mix(vec3(0.6, 0.55, 0.95), vec3(0.95, 0.95, 1.0), vQ.z) * g, 1.0);
+  }`;
+
+/*
  * The glow (27.11, «свечение»): the bright parts of the picture — the disk of the hole, the Earth's limb and lights,
  * the chrome's highlights, the stars — are lifted out, blurred wide at two sizes and laid back over it, so light spills
  * a little into the dark around it and the picture holds together as one frame.
@@ -283,6 +334,8 @@ export interface TitleStage {
   setParallax(on: boolean): void;
   /** The flight of the logo, with the camera behind it: where to, and how far (0 standing .. 1 arrived, all dark). */
   setFlight(target: FlightTarget | null, f: number): void;
+  /** Quality step 0 (sharpest) .. HOLE_SCALES.length - 1: how fine the black hole is traced. */
+  setQuality(step: number): void;
   dispose(): void;
 }
 
@@ -305,8 +358,11 @@ const smooth = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-/** The black hole is traced over the whole screen at this share of its size (the tracing is the heavy part). */
-const HOLE_SCALE = 1;
+/**
+ * The black hole is traced over the whole screen at a share of its size (the tracing is the heavy part): what each
+ * quality step draws it at. TitleStage moves the step down when frames come late and back up when there is room.
+ */
+export const HOLE_SCALES = [1, 0.85, 0.72, 0.6, 0.5];
 
 /** The black hole's square: its centre up on the left (mirrored to the Earth), 1.25 screen heights wide. */
 const HOLE = { x: 0.2, y: 0.26, size: 1.25, scale: 1 };
@@ -332,6 +388,7 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
   const rtLogo = target(16, 16, true, 4);
   // the picture under the liquid glass: the stage's last pass draws here, the glass is drawn over it onto the screen
   const rtBase = target(16, 16, false);
+  const rtDust = target(16, 16, true);
 
   const cosmosMat = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -341,6 +398,10 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
     depthTest: false,
     depthWrite: false,
   });
+  const rockFrame = newRockFrame();
+  const moteA = new Float32Array(MOTES * 4), moteB = new Float32Array(MOTES * 4);
+  if (!HOLE_FS.includes(`const int NR = ${ROCKS};`)) throw new Error('rocks: the shader and rocks.ts disagree on how many');
+  let holeScale = HOLE_SCALES[1]!, size = { w: 16, h: 16 };
   const holeMat = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: QUAD_VS,
@@ -357,6 +418,13 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
       diskTime: { value: 0 },
       excite: { value: 0 },
       ringFlash: { value: 0 },
+      rkP: { value: rockFrame.P },
+      rkV: { value: rockFrame.V },
+      rkT: { value: rockFrame.T },
+      rkU: { value: rockFrame.U },
+      rkB: { value: rockFrame.B },
+      rkS: { value: rockFrame.S },
+      flare: { value: rockFrame.F },
     },
     depthTest: false,
     depthWrite: false,
@@ -370,6 +438,7 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
       tHole: { value: rtHole.texture },
       tEarth: { value: rtEarth.texture },
       tLogo: { value: rtLogo.texture },
+      tDust: { value: rtDust.texture },
       pointer: { value: new THREE.Vector2() },
       holeRect: { value: new THREE.Vector4() },
       aspect: { value: 1 },
@@ -390,6 +459,28 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
     depthTest: false,
     depthWrite: false,
   });
+  const dustGeo = new THREE.BufferGeometry();
+  {
+    const at = new Float32Array(MOTES * 4 * 3), index: number[] = [];
+    for (let k = 0; k < MOTES; k += 1) {
+      [[0, -1], [1, -1], [1, 1], [0, 1]].forEach(([y, z], j) => at.set([k, y!, z!], (k * 4 + j) * 3));
+      index.push(k * 4, k * 4 + 1, k * 4 + 2, k * 4, k * 4 + 2, k * 4 + 3);
+    }
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(at, 3));
+    dustGeo.setIndex(index);
+  }
+  const dustMat = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: DUST_VS,
+    fragmentShader: DUST_FS,
+    uniforms: { infA: { value: moteA }, infB: { value: moteB }, aspect: { value: 1 } },
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const dust = new THREE.Mesh(dustGeo, dustMat);
+  dust.frustumCulled = false;
   const cosmosQuad = quad(cosmosMat), holeQuad = quad(holeMat), composeQuad = quad(composeMat);
 
   // One world for the fly-in (27.11): the logo in front (z 0), the Earth deeper, the black hole far behind; the
@@ -422,7 +513,7 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
     renderer.render(blurQuad, flat);
   };
 
-  let lastCosmos = -1, lastHole = -1, lastEarth = -1;
+  let lastCosmos = -1, lastEarth = -1;
   let flightTarget: FlightTarget | null = null, flightF = 0, lastT = -1;
   const camHome = new THREE.Vector3(0, 0, EYE_Z);
   const v = new THREE.Vector3(), w = new THREE.Vector3();
@@ -481,6 +572,8 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
       rtEarth.setSize(width, height);
       rtLogo.setSize(width, height);
       rtBase.setSize(width, height);
+      rtDust.setSize(width, height);
+      dustMat.uniforms['aspect']!.value = width / height;
       const gw = Math.max(1, Math.round(width / 2)), gh = Math.max(1, Math.round(height / 2));
       rtGlowA.setSize(gw, gh);
       rtGlowA2.setSize(gw, gh);
@@ -488,7 +581,8 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
       rtGlowB2.setSize(Math.max(1, Math.round(gw / 2)), Math.max(1, Math.round(gh / 2)));
       (brightMat.uniforms['texel']!.value as THREE.Vector2).set(1 / width, 1 / height);
       liquid.resize(width, height);
-      const hw = Math.max(1, Math.round(width * HOLE_SCALE)), hh = Math.max(1, Math.round(height * HOLE_SCALE));
+      size = { w: width, h: height };
+      const hw = Math.max(1, Math.round(width * holeScale)), hh = Math.max(1, Math.round(height * holeScale));
       rtHole.setSize(hw, hh);
       cosmosMat.uniforms['res']!.value.set(width, height);
       cosmosMat.uniforms['scale']!.value = density;
@@ -503,12 +597,20 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
       earth.resize(width, height);
       logo.resize(width, height);
       holeFrame();
-      lastCosmos = lastHole = lastEarth = -1;
+      lastCosmos = lastEarth = -1;
     },
     ready: () => earth.ready(),
     setFlight(target, f) {
       flightTarget = target;
       flightF = target ? Math.min(1, Math.max(0, f)) : 0;
+    },
+    setQuality(step) {
+      const next = HOLE_SCALES[Math.min(HOLE_SCALES.length - 1, Math.max(0, Math.round(step)))]!;
+      if (next === holeScale) return;
+      holeScale = next;
+      const hw = Math.max(1, Math.round(size.w * holeScale)), hh = Math.max(1, Math.round(size.h * holeScale));
+      rtHole.setSize(hw, hh);
+      holeMat.uniforms['res']!.value.set(hw, hh);
     },
     setParallax(on) {
       // 27.11, Lelouch wants to compare the scene with and without the depth effect: off by default
@@ -522,7 +624,7 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
       placeHole();
       shards.update(t, step, logo.home(), logoWidth(), 0);
       const flying = flightTarget !== null;
-      if (flying) lastCosmos = lastHole = lastEarth = -1;
+      if (flying) lastCosmos = lastEarth = -1;
       // the far layers change slowly and are redrawn less often; the cursor moves them in the last pass, every frame
       if (lastCosmos < 0 || t - lastCosmos > 1 / 15) {
         lastCosmos = t;
@@ -530,9 +632,10 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
         renderer.setRenderTarget(rtCosmos);
         renderer.render(cosmosQuad, flat);
       }
-      if (lastHole < 0 || t - lastHole > 1 / 30) {
-        lastHole = t;
+      // the hole every frame: its rocks fly fast, and at half the frame rate they jumped (30.11, «фризит»)
+      {
         holeMat.uniforms['time']!.value = t;
+        rocksAt(t, rockFrame);
         renderer.setRenderTarget(rtHole);
         renderer.setClearColor(0x000000, 0);
         renderer.clear();
@@ -554,6 +657,11 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
       composeMat.uniforms['reveal']!.value = shownAt < 0 ? 0 : Math.min(1, (t - shownAt) / 1.4);
       composeMat.uniforms['pointer']!.value.set(cursor.x, -cursor.y);
       composeMat.uniforms['time']!.value = t;
+      motesAt(t, moteA, moteB);
+      renderer.setRenderTarget(rtDust);
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear();
+      renderer.render(dust, flat);
       renderer.setRenderTarget(rtBase);
       renderer.render(composeQuad, flat);
       // the glow: bright parts at half size, blurred twice; then a quarter size from that, blurred wider
@@ -585,8 +693,9 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
       logo.dispose();
       shards.dispose();
       liquid.dispose();
-      for (const rt of [rtCosmos, rtHole, rtEarth, rtLogo, rtBase, rtGlowA, rtGlowA2, rtGlowB, rtGlowB2]) rt.dispose();
-      for (const m of [cosmosMat, holeMat, composeMat, copyMat, brightMat, blurMat]) m.dispose();
+      for (const rt of [rtCosmos, rtHole, rtEarth, rtLogo, rtBase, rtDust, rtGlowA, rtGlowA2, rtGlowB, rtGlowB2]) rt.dispose();
+      for (const m of [cosmosMat, holeMat, composeMat, copyMat, brightMat, blurMat, dustMat]) m.dispose();
+      dustGeo.dispose();
       quadGeo.dispose();
       renderer.dispose();
       renderer.forceContextLoss();

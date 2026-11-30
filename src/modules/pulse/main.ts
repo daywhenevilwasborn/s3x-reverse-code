@@ -10,6 +10,8 @@ import { isSilent } from '@main/core/silence';
 import { agentsService } from '../agents/main';
 import { PULSE_AGENTS } from './office';
 import { edgeReport } from './analysis';
+import { aisSelfCheck, worldLive, worldTile } from './worldLive';
+import { walletAdd, walletsBoard } from './wallets';
 import type { PulseOffice } from './contract';
 import { hasTable } from '@main/db/util';
 
@@ -118,11 +120,42 @@ export default defineModule({
         paperReset: ({ startSol }) => svc.paper.reset(startSol),
         replay: () => svc.historyBoard(),
         replayRun: () => svc.runBacktest(),
+        lab: ({ q, status, family }) => svc.lab(q, status, family),
+        world: () => svc.world(),
+        crypto: () => svc.crypto(),
+        wallets: () => walletsBoard(ctx),
+        walletAdd: ({ address, label }) => walletAdd(ctx, address, label),
+        walletSet: ({ address, status }) => {
+          ctx.db.prepare("UPDATE pulse_wallets SET status = ?, why = ? WHERE address = ?").run(status, status === 'paused' ? 'поставлен на паузу вручную' : 'снова под наблюдением', address);
+          return walletsBoard(ctx);
+        },
+        walletRemove: ({ address }) => {
+          ctx.db.prepare('DELETE FROM pulse_wallets WHERE address = ?').run(address);
+          return walletsBoard(ctx);
+        },
+        heliusKey: ({ key }) => {
+          if (key) ctx.secrets.set('pulse.helius', key);
+          else ctx.secrets.clear('pulse.helius');
+          return { set: Boolean(key) };
+        },
+        worldTile: ({ src, z, x, y }) => worldTile(ctx, src, z, x, y),
+        worldLive: ({ since }) => worldLive(ctx, since ?? 0),
+        worldAisKey: ({ key }) => {
+          if (key) ctx.secrets.set('pulse.aisstream', key);
+          else ctx.secrets.clear('pulse.aisstream');
+          return { set: Boolean(key) };
+        },
       }),
     ];
   },
   seedDemo: (ctx) => {
     seedPulseDemo(ctx);
+  },
+  // the aisstream key checks itself a little after the start (30.11 night)
+  start: (ctx) => {
+    if (process.env['VITEST']) return;
+    const t = setTimeout(() => aisSelfCheck(ctx), 30_000);
+    t.unref?.();
   },
   // the collector: every source on its own pace (sources.ts), called once a minute by the scheduler
   tick: (ctx, now) => {

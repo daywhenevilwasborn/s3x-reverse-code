@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { edgeReport } from './analysis';
+import { VARIANTS } from './backtest';
 import { checklist, scoreOf } from './checklist';
 import { applyReviewer, applyTrader, jsonBlock, traderCandidates, traderRecipe } from './office';
 import type { SafetyReport } from './sources';
@@ -72,9 +73,11 @@ describe('pulse office', () => {
     const b = token(app, safety());
     const c = token(app, safety());
     const bad = token(app, safety({ devPct: 30 }));
-    // the history admitted one strategy; the trader may enter only under it, and only when its entry holds now
-    const report = { strategies: [], variants: [{ id: 'ck-tp50-sl20', verdict: { ok: true, testMeanPct: 5 } }] };
-    app.ctx.db.prepare('INSERT INTO pulse_backtests (at, tokens, report) VALUES (?, 1, ?)').run('2026-11-28T12:00:00Z', JSON.stringify(report));
+    // the lab admitted one strategy (forward, on learning trades); the trader may enter only under it, and only when its entry holds now
+    const ck = VARIANTS.find((v) => v.id === 'ck-tp50-sl20')!;
+    app.ctx.db
+      .prepare("INSERT INTO pulse_lab (id, family, name, about, strategy, born_at, status, fwd_n, fwd_z) VALUES (?, 'seed', ?, ?, ?, '2026-11-28T12:00:00Z', 'admitted', 40, 3)")
+      .run(ck.id, ck.name, ck.about, JSON.stringify(ck));
     const answer = `\`\`\`json
 {"decisions":[
   {"tokenId":${bad},"strategy":"ck-tp50-sl20","sizeSol":1,"reason":"разработчик держит много, но график красивый"},
@@ -88,7 +91,7 @@ describe('pulse office', () => {
     expect(out[0]).toContain('не из списка кандидатов');
     // the size, the take and the stop come from the code and the strategy, not from the model
     expect(out[1]).toMatch(/куплено на демо 0\.20\d SOL, тейк \+50%, стоп −20%/);
-    expect(out[2]).toContain('не допущена историей');
+    expect(out[2]).toContain('не допущена к демо-счёту');
     expect(out[3]).toContain('куплено на демо');
     expect(out[4]).toContain('больше 2 входов');
     const trades = app.ctx.db.prepare("SELECT opened_by, size_sol FROM pulse_paper_trades WHERE status = 'open'").all() as { opened_by: string; size_sol: number }[];

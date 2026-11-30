@@ -108,3 +108,217 @@
 .pulse-history__base td { opacity: 0.78; }
 .pulse-history__base td:first-child b { font-weight: 400; }
 .pulse-history__risk span { color: var(--text); }
+
+/* the lab: the ladder, the curve, the search, the road to the demo account */
+.pulse-lab { display: flex; flex-direction: column; gap: var(--space-3); }
+.pulse-lab__ladder { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
+.pulse-lab__ladder > div { position: relative; display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--hair); border-radius: var(--radius); transition: border-color 0.4s, box-shadow 0.4s; }
+.pulse-lab__ladder b { font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; }
+.pulse-lab__ladder span { font-size: var(--font-size-sm); color: var(--muted); }
+.pulse-lab__ladder em { font-style: normal; font-size: var(--font-size-xs); color: var(--dim); }
+.pulse-lab__ladder > div.is-on { border-color: color-mix(in srgb, var(--ok) 55%, transparent); box-shadow: 0 0 18px color-mix(in srgb, var(--ok) 18%, transparent); }
+.pulse-lab__ladder > div.is-on b { color: var(--ok); }
+.pulse-lab__curve { border: var(--border-width) solid var(--hair); border-radius: var(--radius); padding: var(--space-2) var(--space-3); }
+.pulse-lab__curve svg { display: block; width: 100%; height: 70px; }
+.pulse-lab__curve polyline { fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.pulse-lab__curve-pos { stroke: var(--ok); }
+.pulse-lab__curve-trades { stroke: var(--dim); stroke-dasharray: 3 3; }
+.pulse-lab__curve-legend { display: flex; flex-wrap: wrap; gap: var(--space-3); font-size: var(--font-size-xs); color: var(--muted); margin-top: var(--space-1); }
+.pulse-lab__curve-legend i { display: inline-block; width: 10px; height: 2px; vertical-align: middle; margin-right: 4px; }
+.pulse-lab__curve-legend i.pos { background: var(--ok); }
+.pulse-lab__curve-legend i.trades { background: var(--dim); }
+.pulse-lab__guide { border: var(--border-width) solid var(--hair-faint); border-radius: var(--radius); padding: var(--space-2) var(--space-3); font-size: var(--font-size-sm); color: var(--muted); }
+.pulse-lab__guide summary { cursor: pointer; color: var(--text); }
+.pulse-lab__guide p { margin: var(--space-2) 0 0; max-width: 980px; line-height: 1.5; }
+.pulse-lab__guide p b { color: var(--text); font-weight: 500; }
+.pulse-lab__filters { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.pulse-lab__search, .pulse-lab__family { background: transparent; color: var(--text); border: var(--border-width) solid var(--hair); border-radius: var(--radius); padding: 6px 10px; font: inherit; font-size: var(--font-size-sm); }
+.pulse-lab__search { flex: 1 1 260px; min-width: 0; }
+.pulse-lab__search:focus, .pulse-lab__family:focus { outline: none; border-color: var(--muted); }
+.pulse-lab__family option { background: #07090d; }
+.pulse-lab__table td:first-child { max-width: 520px; }
+.pulse-lab__why { font-style: italic; }
+.pulse-lab__dropped td { opacity: 0.6; }
+.pulse-lab__road { display: grid; grid-template-columns: 90px auto; gap: 3px 8px; align-items: center; min-width: 210px; }
+.pulse-lab__road span { display: block; height: 4px; background: var(--hair-faint); border-radius: 2px; overflow: hidden; }
+.pulse-lab__road i { display: block; height: 100%; background: var(--ok); transition: width 0.6s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.pulse-lab__road i.is-neg { background: var(--error); }
+.pulse-lab__road em { font-style: normal; font-family: var(--font-mono); font-size: var(--font-size-xs); color: var(--muted); }
+.pulse-lab__feed { display: flex; flex-direction: column; }
+.pulse-lab__trade { display: grid; grid-template-columns: 52px 110px minmax(0, 1fr) auto; gap: var(--space-2); align-items: baseline; text-align: left; background: none; border: 0; border-bottom: var(--border-width) solid var(--hair-faint); padding: 5px 0; color: var(--text); font: inherit; font-size: var(--font-size-sm); cursor: pointer; transition: background 0.25s; }
+.pulse-lab__trade:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.pulse-lab__trade b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pulse-lab__trade-name { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 820px) {
+  .pulse-lab__ladder { grid-template-columns: 1fr; }
+  .pulse-lab__trade { grid-template-columns: 44px 80px minmax(0, 1fr); }
+  .pulse-lab__trade > :last-child { grid-column: 2 / -1; }
+}
+
+/* ── «Мир» (30.11): the map in the void, the collectors above it, the world's numbers and what they mean ── */
+.pulse-world { display: flex; flex-direction: column; gap: var(--space-3); }
+.pulse-world__map { position: relative; height: clamp(320px, 52vh, 560px); border: var(--border-width) solid var(--hair); border-radius: var(--radius); overflow: hidden; background: radial-gradient(120% 90% at 50% 45%, rgba(20, 22, 34, 0.35) 0%, rgba(0, 0, 0, 0.55) 75%); }
+.pulse-world__map canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pulse-world__nogl { position: absolute; inset: auto 0 0 0; padding: var(--space-3); }
+.pulse-world__sat { position: absolute; left: 0; top: 0; pointer-events: none; transition: transform 0.12s linear; }
+.pulse-world__sat i { display: block; transform: translate(-50%, -130%); font-style: normal; font-size: var(--font-size-xs); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text); text-shadow: 0 0 10px rgba(232, 236, 241, 0.45); white-space: nowrap; }
+.pulse-world__ticks { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 1px; background: var(--hair); border: var(--border-width) solid var(--hair); border-radius: var(--radius); overflow: hidden; }
+.pulse-world__ticks > div { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3); background: var(--bg, #000); min-width: 0; animation: pulse-world-in 0.5s ease both; }
+.pulse-world__ticks span { font-size: var(--font-size-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pulse-world__ticks b { font-family: var(--font-mono); font-size: 18px; font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pulse-world__ticks b.pulse-world__small { font-family: inherit; font-size: var(--font-size-sm); }
+.pulse-world__ticks em { font-style: normal; font-size: var(--font-size-xs); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pulse-world__spark polyline { fill: none; stroke: var(--muted); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.pulse-world__readings { margin: 0; padding-left: 1.1em; display: flex; flex-direction: column; gap: 4px; color: var(--text); font-size: var(--font-size-sm); }
+.pulse-world__narr { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-2); }
+.pulse-world__narr button { display: grid; grid-template-columns: auto 1fr; gap: 2px var(--space-2); text-align: left; padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--hair); border-radius: var(--radius); background: transparent; color: inherit; cursor: pointer; transition: border-color 0.25s, box-shadow 0.25s, transform 0.25s; }
+.pulse-world__narr button:hover { border-color: color-mix(in srgb, var(--text) 40%, transparent); box-shadow: 0 0 14px rgba(232, 236, 241, 0.08); transform: translateY(-1px); }
+.pulse-world__narr button > span:nth-of-type(2), .pulse-world__narr em { grid-column: 1 / -1; font-style: normal; font-size: var(--font-size-xs); }
+.pulse-world__narr span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pulse-world__cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.pulse-world__list { display: flex; flex-direction: column; }
+.pulse-world__list > div { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--space-2); padding: 5px 0; border-bottom: var(--border-width) solid var(--hair); font-size: var(--font-size-sm); }
+.pulse-world__list > div > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pulse-world__list em { font-style: normal; font-size: var(--font-size-xs); min-width: 56px; text-align: right; }
+.pulse-world__list > div.is-odd span { color: var(--text); }
+.pulse-world__list > div.is-odd { box-shadow: inset 2px 0 0 #c2585f; padding-left: 6px; }
+@keyframes pulse-world-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (max-width: 1100px) { .pulse-world__ticks { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .pulse-world__ticks { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pulse-world__cols { grid-template-columns: 1fr; } }
+
+/* ── «Мир» · Обзор / Карта (30.11 evening: the live map, as on the fund's screen in his video) ── */
+.pulse-world__views { margin: 0 0 var(--space-3); align-self: flex-start; width: max-content; }
+.pulse-world__pane { animation: pulse-world-in 0.42s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@keyframes pulse-world-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.pulse-world-map { display: flex; flex-direction: column; gap: var(--space-2); }
+.pulse-world-map__bar { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; font-size: var(--font-size-sm); }
+.pulse-world-map__modes { display: inline-flex; gap: 2px; padding: 2px; border: var(--border-width) solid var(--hair); border-radius: 999px; background: rgba(8, 10, 16, 0.6); }
+.pulse-world-map__modes > button { all: unset; cursor: pointer; padding: 5px 14px; border-radius: 999px; font-size: var(--font-size-sm); letter-spacing: 0.06em; color: var(--text-muted, #99a2ad); transition: background 0.28s ease, color 0.28s ease, box-shadow 0.28s ease; }
+.pulse-world-map__modes > button:hover { color: var(--text, #e8ecf1); }
+.pulse-world-map__modes > button.is-on { color: #0b0d12; background: linear-gradient(180deg, #f2f4f8, #b9c0ca); box-shadow: 0 0 14px rgba(200, 210, 230, 0.25); }
+.pulse-world-map__modes > button:focus-visible { outline: 1px solid var(--text, #e8ecf1); }
+.pulse-world-map__body { position: relative; display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: var(--space-2); min-height: 600px; }
+.pulse-world-map__side { display: flex; flex-direction: column; min-height: 0; max-height: 640px; overflow: auto; padding-right: 4px; }
+.pulse-world-map__list > button { all: unset; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--space-2); padding: 5px 6px; border-bottom: var(--border-width) solid var(--hair); font-size: var(--font-size-sm); border-radius: 4px; transition: background 0.22s ease; }
+.pulse-world-map__list > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pulse-world-map__list > button:hover, .pulse-world-map__list > button.is-sel { background: rgba(160, 175, 200, 0.1); }
+.pulse-world-map__list > button:focus-visible { outline: 1px solid var(--text, #e8ecf1); }
+.pulse-world-map__note { font-size: 12px; margin: var(--space-2) 0; }
+.pulse-world-map__key { display: flex; flex-direction: column; gap: 6px; margin-top: var(--space-2); }
+.pulse-world-map__key p { font-size: 12px; margin: 0; }
+.pulse-world-map__key > div { display: flex; gap: 6px; }
+.pulse-world-map__map { position: relative; min-height: 600px; border: var(--border-width) solid var(--hair); border-radius: 10px; overflow: hidden; background: #020306; cursor: grab; touch-action: none; }
+.pulse-world-map__map:active { cursor: grabbing; }
+.pulse-world-map__map > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pulse-world-map__map::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.55) 100%); }
+.pulse-world-map__label { position: absolute; left: 0; top: 0; pointer-events: none; display: inline-flex; gap: 6px; align-items: baseline; margin: -9px 0 0 14px; padding: 2px 7px; border-radius: 4px; background: rgba(6, 8, 12, 0.72); border: var(--border-width) solid rgba(200, 210, 230, 0.14); font-size: 11px; white-space: nowrap; transition: opacity 0.3s ease; z-index: 2; }
+.pulse-world-map__label i { font-style: normal; color: var(--text, #e8ecf1); }
+.pulse-world-map__label em { font-style: normal; font-family: var(--font-mono, monospace); }
+.pulse-world-map__label.is-sel { border-color: rgba(232, 236, 241, 0.6); }
+.pulse-world-map__legend { position: absolute; left: 10px; bottom: 26px; display: flex; gap: 10px; font-size: 11px; color: var(--text-muted, #99a2ad); z-index: 2; pointer-events: none; }
+.pulse-world-map__legend span::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: currentColor; }
+.pulse-world-map__legend .is-tanker::before { background: #faa852; }
+.pulse-world-map__legend .is-cargo::before { background: #6bb8ff; }
+.pulse-world-map__legend .is-passenger::before { background: #bd9eff; }
+.pulse-world-map__legend .is-fishing::before { background: #73d9b3; }
+.pulse-world-map__legend .is-other::before { background: #9ea8b8; }
+.pulse-world-map__legend .is-private::before { background: #ffdb99; }
+.pulse-world-map__legend .is-airline::before { background: #8cb8f2; }
+.pulse-world-map__credit { position: absolute; right: 8px; bottom: 6px; font-size: 10px; color: rgba(153, 162, 173, 0.75); z-index: 2; pointer-events: none; }
+.pulse-world-map__detail { position: absolute; right: 12px; top: 12px; width: 300px; max-height: calc(100% - 24px); overflow: auto; padding: var(--space-3); border-radius: 10px; background: rgba(7, 9, 14, 0.9); border: var(--border-width) solid rgba(200, 210, 230, 0.16); backdrop-filter: blur(8px); z-index: 3; animation: pulse-world-detail 0.38s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@keyframes pulse-world-detail { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+.pulse-world-map__detail header { position: relative; }
+.pulse-world-map__detail h3 { margin: 2px 0 var(--space-2); font-size: 18px; font-weight: 500; }
+.pulse-world-map__close { all: unset; cursor: pointer; position: absolute; right: 0; top: 0; font-size: 18px; color: var(--text-muted, #99a2ad); transition: color 0.2s ease; }
+.pulse-world-map__close:hover, .pulse-world-map__close:focus-visible { color: var(--text, #e8ecf1); }
+.pulse-world-map__big { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
+.pulse-world-map__big b { font-size: 34px; font-weight: 500; font-family: var(--font-mono, monospace); }
+.pulse-world-map__big span { font-size: 11px; line-height: 1.3; }
+.pulse-world-map__detail dl { display: grid; grid-template-columns: 1fr 1fr; gap: 6px var(--space-2); margin: 0 0 var(--space-2); }
+.pulse-world-map__detail dt { font-size: 11px; color: var(--text-muted, #99a2ad); }
+.pulse-world-map__detail dd { margin: 0; font-size: 16px; }
+.pulse-world-map__types > div { display: grid; grid-template-columns: 110px 1fr 38px; align-items: center; gap: 6px; font-size: 12px; padding: 2px 0; }
+.pulse-world-map__types i { display: block; height: 5px; border-radius: 3px; background: #9ea8b8; transition: width 0.5s ease; }
+.pulse-world-map__types i.is-tanker { background: #faa852; }
+.pulse-world-map__types i.is-container { background: #6bb8ff; }
+.pulse-world-map__types i.is-bulk { background: #8fd0c9; }
+.pulse-world-map__types i.is-cargo { background: #bd9eff; }
+@media (max-width: 1100px) { .pulse-world-map__body { grid-template-columns: 1fr; } .pulse-world-map__side { max-height: 260px; } }
+@media (prefers-reduced-motion: reduce) { .pulse-world__pane, .pulse-world-map__detail { animation: none; } }
+
+/* ── «Крипта» (30.11 evening): the lab of the big coins ── */
+.pulse-crypto { display: flex; flex-direction: column; gap: var(--space-2); animation: pulse-world-in 0.42s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.pulse-crypto__ticks { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.pulse-crypto__pairs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px var(--space-3); }
+.pulse-crypto__pairs > div { display: grid; grid-template-columns: 52px 1fr auto; gap: 6px; align-items: baseline; padding: 4px 0; border-bottom: var(--border-width) solid var(--hair); font-size: var(--font-size-sm); }
+.pulse-crypto__table { display: flex; flex-direction: column; font-size: var(--font-size-sm); }
+.pulse-crypto__table > div { display: grid; grid-template-columns: minmax(0, 2.4fr) repeat(3, minmax(0, 1fr)); gap: var(--space-2); padding: 5px 0; border-bottom: var(--border-width) solid var(--hair); align-items: baseline; }
+.pulse-crypto__table > div > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pulse-crypto__head { color: var(--text-muted, #99a2ad); font-size: 11px; }
+.pulse-crypto__badge { font-style: normal; font-size: 10px; letter-spacing: 0.05em; padding: 1px 6px; border-radius: 999px; border: var(--border-width) solid var(--hair); color: var(--text-muted, #99a2ad); }
+.pulse-crypto__badge.is-shadow { color: #9fb7e8; border-color: rgba(95, 143, 194, 0.5); }
+.pulse-crypto__badge.is-admitted { color: #e8ecf1; border-color: rgba(232, 236, 241, 0.6); }
+.pulse-crypto__badge.is-dropped { opacity: 0.6; }
+@media (max-width: 1100px) { .pulse-crypto__ticks { grid-template-columns: repeat(3, minmax(0, 1fr)); } .pulse-crypto__table > div { grid-template-columns: 1fr; } }
+
+/* ── the live map, functional (30.11 night): stats, filters, in-view list, hover, follow ring, zoom ── */
+.pulse-world-map__stats { display: inline-flex; gap: var(--space-3); padding: 4px 12px; border: var(--border-width) solid var(--hair); border-radius: 8px; background: rgba(8, 10, 16, 0.6); }
+.pulse-world-map__stats span { display: inline-flex; gap: 6px; align-items: baseline; }
+.pulse-world-map__stats em { font-style: normal; font-size: 11px; color: var(--text-muted, #99a2ad); text-transform: lowercase; letter-spacing: 0.03em; }
+.pulse-world-map__stats b { font-size: 15px; font-weight: 500; }
+.pulse-world-map__hint { flex: 1 1 260px; font-size: 12px; }
+.pulse-world-map__filters { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.pulse-world-map__filters > button { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 12px; border: var(--border-width) solid var(--hair); background: rgba(10, 12, 18, 0.55); transition: opacity 0.25s ease, background 0.25s ease, border-color 0.25s ease; }
+.pulse-world-map__filters > button:hover { border-color: rgba(200, 210, 230, 0.35); }
+.pulse-world-map__filters > button:focus-visible { outline: 1px solid var(--text, #e8ecf1); }
+.pulse-world-map__filters > button.is-off { opacity: 0.38; }
+.pulse-world-map__filters > button i, .pulse-world-map__dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #9ea8b8; flex: none; }
+.pulse-world-map__filters b { font-weight: 500; color: var(--text-muted, #99a2ad); }
+.pulse-world-map__filters .is-tanker i, .pulse-world-map__dot.is-tanker { background: #ffa34d; }
+.pulse-world-map__filters .is-cargo i, .pulse-world-map__dot.is-cargo { background: #66bdff; }
+.pulse-world-map__filters .is-passenger i, .pulse-world-map__dot.is-passenger { background: #c29eff; }
+.pulse-world-map__filters .is-fishing i, .pulse-world-map__dot.is-fishing { background: #73e0b8; }
+.pulse-world-map__filters .is-private i, .pulse-world-map__dot.is-private { background: #ffdb99; }
+.pulse-world-map__filters .is-airline i, .pulse-world-map__dot.is-airline { background: #9ec7ff; }
+.pulse-world-map__dot { width: 7px; height: 7px; margin-right: 7px; vertical-align: 1px; }
+.pulse-world-map__tabs { margin: 8px 0 4px; align-self: flex-start; }
+.pulse-world-map__pane { animation: pulse-world-in 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.pulse-world-map__found { margin-top: 4px; max-height: 180px; overflow: auto; }
+.pulse-world-map__side .pulse-world-map__list > button { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+.pulse-world-map__ring { position: absolute; left: 0; top: 0; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; border: 1.5px solid rgba(240, 244, 255, 0.95); box-shadow: 0 0 12px rgba(200, 215, 255, 0.55), inset 0 0 8px rgba(200, 215, 255, 0.35); pointer-events: none; opacity: 0; transition: opacity 0.3s ease; z-index: 3; animation: pulse-world-ring 1.8s ease-in-out infinite; }
+@keyframes pulse-world-ring { 50% { box-shadow: 0 0 20px rgba(200, 215, 255, 0.8), inset 0 0 10px rgba(200, 215, 255, 0.45); } }
+.pulse-world-map__tip { position: absolute; left: 0; top: 0; pointer-events: none; display: flex; flex-direction: column; gap: 2px; padding: 6px 9px; border-radius: 6px; background: rgba(6, 8, 12, 0.9); border: var(--border-width) solid rgba(200, 210, 230, 0.2); font-size: 12px; white-space: nowrap; z-index: 4; animation: pulse-world-in 0.18s ease both; }
+.pulse-world-map__tip span { color: var(--text-muted, #99a2ad); font-size: 11px; }
+.pulse-world-map__zoom { position: absolute; right: 10px; bottom: 26px; display: flex; flex-direction: column; gap: 4px; z-index: 3; }
+.pulse-world-map__zoom > button { all: unset; cursor: pointer; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; background: rgba(8, 10, 16, 0.8); border: var(--border-width) solid rgba(200, 210, 230, 0.2); font-size: 16px; transition: background 0.2s ease, border-color 0.2s ease; }
+.pulse-world-map__zoom > button:hover { background: rgba(30, 34, 46, 0.9); border-color: rgba(200, 210, 230, 0.45); }
+.pulse-world-map__zoom > button:focus-visible { outline: 1px solid var(--text, #e8ecf1); }
+.pulse-world-map__scale { position: absolute; left: 10px; bottom: 6px; font-size: 10px; color: rgba(153, 162, 173, 0.85); z-index: 2; pointer-events: none; }
+.pulse-world-map__legend { bottom: 22px; }
+@media (prefers-reduced-motion: reduce) { .pulse-world-map__ring, .pulse-world-map__pane, .pulse-world-map__tip { animation: none; } }
+
+/* who moves together (30.11 night) */
+.pulse-crypto__stars { display: block; width: min(100%, 560px); margin: 0 auto; }
+.pulse-crypto__stars path { fill: none; stroke: #b9c4dc; transition: opacity 0.3s ease; }
+.pulse-crypto__stars circle { fill: #e8ecf1; filter: drop-shadow(0 0 4px rgba(200, 210, 255, 0.7)); transition: r 0.25s ease; cursor: default; }
+.pulse-crypto__stars text { fill: var(--text-muted, #99a2ad); font-size: 11px; font-family: var(--font-mono, monospace); }
+.pulse-crypto__stars g.is-hot text { fill: var(--text, #e8ecf1); }
+
+/* ── «Кошельки» (30.11 night): learning copies of Solana wallets ── */
+.pulse-wallets__top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--space-3); align-items: end; }
+.pulse-wallets__key > div, .pulse-wallets__add { display: flex; gap: 6px; align-items: center; }
+.pulse-wallets__key p { margin: 0 0 6px; font-size: 12px; }
+.pulse-wallets__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: var(--space-2); }
+.pulse-wallets__card { padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--hair); border-radius: 10px; background: rgba(8, 10, 16, 0.55); animation: pulse-world-in 0.35s ease both; transition: border-color 0.3s ease; }
+.pulse-wallets__card.is-copy { border-color: rgba(232, 236, 241, 0.45); }
+.pulse-wallets__card.is-paused { opacity: 0.7; }
+.pulse-wallets__card header { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.pulse-wallets__card header b { font-weight: 500; }
+.pulse-wallets__card header em { font-style: normal; font-size: 11px; }
+.pulse-wallets__acts { margin-left: auto; display: inline-flex; gap: 4px; }
+.pulse-wallets__card dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px var(--space-2); margin: 0 0 6px; }
+.pulse-wallets__card dt { font-size: 11px; color: var(--text-muted, #99a2ad); }
+.pulse-wallets__card dd { margin: 0; font-size: 13px; }
+.pulse-wallets__traps { margin: 4px 0; padding-left: 16px; font-size: 12px; color: #e7a3a8; }
+.pulse-wallets__card p { margin: 4px 0 0; font-size: 12px; }
+@media (max-width: 1100px) { .pulse-wallets__top { grid-template-columns: 1fr; } }

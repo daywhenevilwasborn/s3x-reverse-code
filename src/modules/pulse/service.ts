@@ -1,10 +1,15 @@
+import { collectAttention, collectBets, collectShips, collectSky, worldBoard, type WorldBoard } from './world';
+import { collectCandles, collectFunding, cryptoBoard, cryptoForward, cryptoLabStep, type CryptoBoard } from './crypto';
+import { walletsFind, walletsStep } from './wallets';
 import { DeskError } from '@shared/ipc';
 import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
 import type { Db } from '@main/db/connection';
 import { checklist, redFlags, scoreOf, type RuleResult } from './checklist';
 import { PaperDesk } from './paper';
-import { packCandles, runBacktests, type BacktestReport } from './backtest';
+import { cleanCandles, packCandles, runBacktests, type BacktestReport, type Friction } from './backtest';
+import { labBoard, labRejudge, labStep, type Family, type LabBoard, type LabStatus } from './lab';
+import { shadowStep } from './shadow';
 import { autoTrade } from './live';
 import { RISK } from './risk';
 import type { PulseBoard, PulseDot, PulseEvent, PulseHistory, PulseMacro, PulseNews, PulseSource, PulseToken } from './contract';
@@ -42,18 +47,38 @@ interface SourceDef {
   id: string;
   label: string;
   everyMin: number;
+  /** a faster pace while something is still missing (e.g. the first full fill), minutes */
+  soonerMin?: (db: Db) => number | null;
 }
 export const SOURCES: SourceDef[] = [
   { id: 'gt-new', label: 'GeckoTerminal · новые пулы', everyMin: 1 },
   { id: 'gt-trending', label: 'GeckoTerminal · в тренде', everyMin: 3 },
   { id: 'dex-listed', label: 'DexScreener · профили и бусты', everyMin: 5 },
-  { id: 'dex-refresh', label: 'DexScreener · цены токенов', everyMin: 2 },
+  { id: 'dex-refresh', label: 'DexScreener · цены токенов', everyMin: 1 },
   { id: 'rugcheck', label: 'Rugcheck · проверка токенов', everyMin: 1 },
   { id: 'macro', label: 'Рынок · страх/жадность, капитализация, SOL', everyMin: 15 },
   { id: 'news', label: 'Новости · RSS', everyMin: 10 },
   { id: 'paper', label: 'Демо-счёт · оценка позиций и входы допущенных стратегий', everyMin: 1 },
   { id: 'history', label: 'GeckoTerminal · история цены (свечи)', everyMin: 1 },
   { id: 'backtest', label: 'Проверка стратегий на истории', everyMin: 60 },
+  { id: 'lab', label: 'Лаборатория · поиск новых стратегий на истории', everyMin: 1 },
+  { id: 'shadow', label: 'Учебные сделки · каждая стратегия-кандидат торгует вперёд', everyMin: 1 },
+  { id: 'world-bets', label: 'Мир · рынки предсказаний (Polymarket)', everyMin: 15 },
+  { id: 'world-sky', label: 'Мир · самолёты в воздухе (OpenSky)', everyMin: 16 },
+  { id: 'world-attention', label: 'Мир · что читают люди (Wikipedia)', everyMin: 180 },
+  {
+    id: 'world-ships',
+    label: 'Мир · суда через проливы (IMF PortWatch)',
+    everyMin: 360,
+    // until the year with vessel types is in, every 20 minutes (a refused answer is not waited out for 6 hours)
+    soonerMin: (db) => ((db.prepare("SELECT COUNT(*) AS n FROM pulse_world WHERE kind = 'ship' AND extra LIKE '{%'").get() as { n: number }).n < 28 * 200 ? 20 : null),
+  },
+  { id: 'crypto-candles', label: 'Крипта · часовые свечи 24 крупных монет (Binance, открытые данные)', everyMin: 10 },
+  { id: 'crypto-funding', label: 'Крипта · фандинг бессрочных фьючерсов (Binance, открытые данные)', everyMin: 60 },
+  { id: 'wallets', label: 'Кошельки · сделки отслеживаемых кошельков и учебные копии (Solana, Helius)', everyMin: 1 },
+  { id: 'wallets-find', label: 'Кошельки · поиск кандидатов: первые покупатели взлетевших монет', everyMin: 120 },
+  { id: 'crypto-lab', label: 'Крипта · поиск стратегий на двух годах истории', everyMin: 2 },
+  { id: 'crypto-shadow', label: 'Крипта · учебные сделки кандидатов вперёд', everyMin: 5 },
 ];
 
 /** tokens shown per column */
@@ -65,20 +90,23 @@ const RECHECK_MS = 6 * 3_600_000;
 /** checks per minute */
 const CHECKS_PER_TICK = 2;
 /** DexScreener reads 30 tokens per request; this many requests per refresh */
-const REFRESH_BATCHES = 3;
+const REFRESH_BATCHES = 6;
 /** a snapshot per token at most this often */
-const SNAPSHOT_EVERY_MS = 10 * 60_000;
+const SNAPSHOT_EVERY_MS = 5 * 60_000;
 /** tokens that never traded seriously are forgotten after a day; the rest are history to learn from */
 const FORGET_AFTER_MS = 24 * 3_600_000;
 const FORGET_BELOW_VOL24 = 5_000;
 const KEEP_EVENTS = 3_000;
 /** price stories read per minute: GeckoTerminal answers 429 to bursts long before its published limit */
-const HISTORY_PER_TICK = 2;
+const HISTORY_PER_TICK = 6;
 const HISTORY_GAP_MS = 2_500;
 /** a coin's story is read at these ages, hours: early for a first verdict, then its whole first day */
 const HISTORY_AT_H = [2, 24];
-/** coins worth a story: checked, followed, or traded at least this much in a day */
-const HISTORY_MIN_VOL24 = 5_000;
+/**
+ * coins worth a story: checked, followed, or traded at least this much in a day. The same floor as a live entry's
+ * volume (29.11): a higher one kept only the coins that went on to trade, so early entries looked better than they are.
+ */
+const HISTORY_MIN_VOL24 = 1_000;
 /** stories older than this are dropped (the replay's verdicts stay in pulse_backtests) */
 const HISTORY_KEEP_MS = 30 * 86_400_000;
 const STEP_MS = 5 * 60_000;
@@ -130,7 +158,11 @@ export class PulseService {
   private busy = new Set<string>();
   readonly paper: PaperDesk;
 
+  /** when this run of REVERSE began: learning trades wait for a fresh price after a restart or an update */
+  private readonly upSince: number;
+
   constructor(private readonly ctx: AppContext) {
+    this.upSince = ctx.clock.now().getTime();
     this.db = ctx.db;
     this.paper = new PaperDesk(ctx);
   }
@@ -171,6 +203,8 @@ export class PulseService {
       if ((this.due.get(s.id) ?? 0) > t || this.busy.has(s.id)) continue;
       this.due.set(s.id, t + s.everyMin * 60_000 - 5_000);
       await this.run(s.id);
+      const sooner = s.soonerMin?.(this.ctx.db) ?? null;
+      if (sooner !== null) this.due.set(s.id, Math.min(this.due.get(s.id) ?? Infinity, t + sooner * 60_000 - 5_000));
     }
     this.forget();
   }
@@ -230,13 +264,58 @@ export class PulseService {
         return this.collectNews();
       case 'paper': {
         const marked = await this.paper.markAll();
-        const entered = await autoTrade(this.ctx, this.lastBacktest());
+        const entered = await autoTrade(this.ctx);
         return marked + entered.length;
       }
       case 'history':
         return this.collectHistory();
-      case 'backtest':
-        return this.runBacktest().tokens;
+      case 'backtest': {
+        const n = this.runBacktest().tokens;
+        const { fr, solUsd } = this.costs();
+        labRejudge(this.ctx, fr, solUsd);
+        return n;
+      }
+      case 'lab': {
+        const { fr, solUsd } = this.costs();
+        const r = labStep(this.ctx, fr, solUsd);
+        if (r.shadow) this.event('lab', 'check', `Лаборатория: ${r.shadow} ${r.shadow === 1 ? 'стратегия прошла' : 'стратегий прошли'} историю и начинают учебные сделки вперёд`);
+        return r.tried;
+      }
+      case 'shadow': {
+        const { fr, solUsd } = this.costs();
+        const r = shadowStep(this.ctx, fr, solUsd, this.upSince);
+        for (const line of r.ladder) this.event('lab', 'check', `Лаборатория: ${line}`);
+        return r.opened + r.closed;
+      }
+      case 'world-bets':
+        return collectBets(this.ctx);
+      case 'world-sky':
+        return collectSky(this.ctx);
+      case 'world-attention':
+        return collectAttention(this.ctx);
+      case 'world-ships':
+        return collectShips(this.ctx);
+      case 'crypto-candles':
+        return collectCandles(this.ctx);
+      case 'crypto-funding':
+        return collectFunding(this.ctx);
+      case 'wallets':
+        return walletsStep(this.ctx);
+      case 'wallets-find': {
+        const n = await walletsFind(this.ctx);
+        if (n) this.event('lab', 'check', `Кошельки: найдено ${n} новых кандидатов — ранние покупатели взлетевших монет, под наблюдением`);
+        return n;
+      }
+      case 'crypto-lab': {
+        const r = cryptoLabStep(this.ctx);
+        if (r.shadow) this.event('lab', 'check', `Крипта: ${r.shadow} ${r.shadow === 1 ? 'стратегия прошла' : 'стратегий прошли'} историю и начинают учебные сделки вперёд`);
+        return r.tried;
+      }
+      case 'crypto-shadow': {
+        const lines = cryptoForward(this.ctx);
+        for (const line of lines) this.event('lab', 'check', line);
+        return lines.length;
+      }
       default:
         return 0;
     }
@@ -319,10 +398,12 @@ export class PulseService {
   /** Fresh numbers for the tokens that still matter: followed ones first, then the oldest-updated living ones. */
   private async refreshPrices(): Promise<number> {
     const since = new Date(this.nowMs() - FORGET_AFTER_MS).toISOString();
+    // the coins of open learning trades first: their exits need the live price
     const list = this.db
       .prepare(
-        `SELECT mint FROM pulse_tokens WHERE rugged = 0 AND (tracked = 1 OR (first_seen_at >= ? AND COALESCE(vol_h24, 0) >= 1000) OR (stage = 'migrated' AND COALESCE(vol_h24, 0) >= 20000))
-         ORDER BY tracked DESC, updated_at ASC LIMIT ?`,
+        `SELECT mint FROM pulse_tokens WHERE rugged = 0 AND (tracked = 1 OR (first_seen_at >= ? AND COALESCE(vol_h24, 0) >= 1000) OR (stage = 'migrated' AND COALESCE(vol_h24, 0) >= 20000)
+           OR id IN (SELECT token_id FROM pulse_shadow WHERE status = 'open'))
+         ORDER BY (id IN (SELECT token_id FROM pulse_shadow WHERE status = 'open')) DESC, tracked DESC, updated_at ASC LIMIT ?`,
       )
       .all(since, REFRESH_BATCHES * 30) as { mint: string }[];
     let n = 0;
@@ -372,7 +453,7 @@ export class PulseService {
     const res = await this.get(`${RUGCHECK}/${row.mint}/report`, 'application/json', RUGCHECK_TIMEOUT_MS);
     // a token too young or too odd for the checker: note it as checked, so the queue moves on
     const report = res.ok ? parseRugcheck(await res.json()) : null;
-    const results: RuleResult[] = checklist({ safety: report, dexPaid: row.dex_paid === 1, buysH1: row.buys_h1, sellsH1: row.sells_h1 });
+    const results: RuleResult[] = checklist({ safety: report, dexPaid: row.dex_paid === 1, buysH1: row.buys_h1, sellsH1: row.sells_h1, buyersH1: row.buyers_h1 });
     const score = report ? scoreOf(results, report.rugged) : null;
     this.db
       .prepare('UPDATE pulse_tokens SET checklist = ?, score = ?, checked_at = ?, rugged = ? WHERE id = ?')
@@ -429,6 +510,9 @@ export class PulseService {
       .prepare('DELETE FROM pulse_tokens WHERE tracked = 0 AND first_seen_at < ? AND COALESCE(vol_h24, 0) < ? AND id NOT IN (SELECT token_id FROM pulse_candles WHERE candles > 0)')
       .run(before, FORGET_BELOW_VOL24);
     this.db.prepare('DELETE FROM pulse_events WHERE id <= (SELECT id FROM pulse_events ORDER BY id DESC LIMIT 1 OFFSET ?)').run(KEEP_EVENTS);
+    // snapshots come every 5 minutes now (29.11, the live signals need them); after two days a couple an hour are enough
+    // for what reads old ones (the replay's liquidity at a moment)
+    this.db.prepare("DELETE FROM pulse_snapshots WHERE at < ? AND strftime('%M', at) >= '10'").run(new Date(this.nowMs() - 2 * 86_400_000).toISOString());
   }
 
   track(id: number, on: boolean): PulseToken {
@@ -529,7 +613,8 @@ export class PulseService {
       // too many requests: not a failure, the queue simply waits for the next minute
       if (res.status === 429) break;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const candles = parseOhlcv(await res.json()).filter((x) => x.t >= born - STEP_MS && x.t <= end);
+      // prints nobody could trade at are cut off here too, so the global picture (×2, ×5) is not flattered by them
+      const candles = cleanCandles(parseOhlcv(await res.json()).filter((x) => x.t >= born - STEP_MS && x.t <= end));
       this.saveCandles(d.id, born, end, candles, d.mcap_usd && d.price_usd ? d.mcap_usd / d.price_usd : null);
       n++;
     }
@@ -567,6 +652,25 @@ export class PulseService {
            data = excluded.data, candles = excluded.candles, max_mult = excluded.max_mult, min_mult = excluded.min_mult, last_mult = excluded.last_mult, peak_min = excluded.peak_min`,
       )
       .run(id, this.now(), new Date(born).toISOString(), Math.round(((end - born) / 3_600_000) * 100) / 100, p0, supply, data, candles.length, max, min, last, peak);
+  }
+
+  /** The costs of a trade as the demo account has them, and the SOL price: the lab and the learning trades use the same. */
+  private costs(): { fr: Friction; solUsd: number } {
+    const a = this.paper.account();
+    const sol = this.db.prepare('SELECT sol_usd FROM pulse_macro WHERE sol_usd IS NOT NULL ORDER BY at DESC LIMIT 1').get() as { sol_usd: number } | undefined;
+    return { fr: { feePct: a.feePct, haircutPct: a.haircutPct, prioritySol: a.prioritySol }, solUsd: sol?.sol_usd && sol.sol_usd > 0 ? sol.sol_usd : 150 };
+  }
+
+  lab(q: string, status: LabStatus | 'all' | 'live', family: Family | 'all'): LabBoard {
+    return labBoard(this.ctx, q, status, family);
+  }
+
+  world(): WorldBoard {
+    return worldBoard(this.ctx);
+  }
+
+  crypto(): CryptoBoard {
+    return cryptoBoard(this.ctx);
   }
 
   /** Every strategy over the whole history now; the report is kept (the last ones show how verdicts move). */

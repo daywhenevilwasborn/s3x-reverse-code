@@ -7,7 +7,7 @@ import type { AppContext } from '@main/core/context';
 import { demoForNiche, fixOffers, isOrderingNiche, lintDraft, momentFor, splitDrafts, voiceFor } from './letter-style';
 import { leadsService } from '../leads/main';
 import { countryOfCity } from '../finder/catalog';
-import { OutboxService } from './outbox';
+import { OutboxService, PRACTICE_MARK } from './outbox';
 import { mailboxOfWriter, regionOf, type MailboxId } from './outbox-types';
 import { vaultService } from '../notes/main';
 import type { AgentsService } from './service';
@@ -326,6 +326,36 @@ export function recentlyDrafted(tasks: { agentName: string; status: string; resu
   return ids;
 }
 
+/**
+ * Queued leads this writer can never take: another language, a channel it does not write to (email vs Instagram/Facebook),
+ * or a letter already sent or taken off at review. 30.11: the writer walked the queue 80 leads at a time, the Polish,
+ * Instagram and decided leads (higher scores, first in line) ate every try, and 30 fresh US e-mail leads behind them got
+ * «не осталось лидов» 48 times in a row. Skipped up front, they cost no try; the counts still go into the report.
+ */
+export function outOfReach(db: AppContext['db'], lang: 'en' | 'pl', dm: boolean, practice: boolean): { ids: number[]; dms: number; decided: number } {
+  const rows = db
+    .prepare(
+      `SELECT l.id, l.language AS lang, l.channel,
+              ${hasTable(db, 'agent_outbox') ? "EXISTS (SELECT 1 FROM agent_outbox o WHERE o.lead_id = l.id AND (o.status = 'sent' OR (o.status = 'skipped' AND o.issues NOT LIKE ?)))" : '0'} AS decided
+         FROM leads l WHERE l.status = 'queued'`,
+    )
+    .all(...(hasTable(db, 'agent_outbox') ? [`%${PRACTICE_MARK}%`] : [])) as { id: number; lang: string; channel: string; decided: number }[];
+  const ids: number[] = [];
+  let dms = 0;
+  let decided = 0;
+  for (const r of rows) {
+    if (r.lang !== lang) ids.push(r.id);
+    else if (dm ? r.channel !== 'instagram' && r.channel !== 'facebook' : r.channel !== 'email') {
+      ids.push(r.id);
+      dms += 1;
+    } else if (!practice && r.decided) {
+      ids.push(r.id);
+      decided += 1;
+    }
+  }
+  return { ids, dms, decided };
+}
+
 /** Leads of the same city we already wrote to, or that have a letter waiting: the candidates for «same business». */
 function contactedNear(c: Ctx, city: string, exceptId: number): SiblingLead[] {
   const town = city.split(',')[0]!.trim();
@@ -408,13 +438,16 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
   const drafted = recentlyDrafted(c.svc.tasks(), new Date());
   const skip: number[] = [...drafted];
   if (drafted.size) c.emit('tool', `пропускаю лидов с черновиком за 7 дней: ${[...drafted].map((id) => `#${id}`).join(', ')}`);
+  const reach = outOfReach(c.ctx.db, lang, dm, practice);
+  skip.push(...reach.ids);
   const blocks: string[] = [];
   // the voices given in this batch: the next lead of the same batch gets different words
   const voices: string[] = [];
   const parts: { leadId: number; name: string; evidence: string }[] = [];
   const skipped: string[] = [];
   let state = 'ok';
-  let dms = 0;
+  let dms = reach.dms;
+  if (reach.decided) skipped.push(`лидов, которым письмо уже ушло или снято при проверке, пропущено: ${reach.decided}`);
   for (let guard = 0; guard < 80 && blocks.length < want; guard += 1) {
     const next = leads.next(skip);
     state = next.status;

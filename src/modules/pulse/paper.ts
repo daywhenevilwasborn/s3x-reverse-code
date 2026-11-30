@@ -147,6 +147,8 @@ interface TradeRow {
   pnl_pct: number | null;
   strategy?: string | null;
   hold_until?: string | null;
+  trail_pct?: number | null;
+  trail_arm_pct?: number | null;
 }
 
 const round = (n: number, d = 6) => Math.round(n * 10 ** d) / 10 ** d;
@@ -210,7 +212,7 @@ export class PaperDesk {
     return Math.max(0, round(sol * (1 - a.haircutPct / 100) * (1 - a.feePct / 100) - a.prioritySol));
   }
 
-  async buy(input: { tokenId: number; sizeSol: number; reason: string; takeProfitPct: number | null; stopLossPct: number | null; by: string; strategy?: string; holdMin?: number }): Promise<PaperTrade> {
+  async buy(input: { tokenId: number; sizeSol: number; reason: string; takeProfitPct: number | null; stopLossPct: number | null; by: string; strategy?: string; holdMin?: number; trailPct?: number; trailArmPct?: number }): Promise<PaperTrade> {
     const a = this.account();
     const tok = this.db.prepare('SELECT id, mint, symbol, stage, score, checklist, mcap_usd, rugged FROM pulse_tokens WHERE id = ?').get(input.tokenId) as
       | {
@@ -268,6 +270,7 @@ export class PaperDesk {
       this.db
         .prepare('UPDATE pulse_paper_trades SET strategy = ?, hold_until = ? WHERE id = ?')
         .run(input.strategy ?? null, input.holdMin ? new Date(this.ctx.clock.now().getTime() + input.holdMin * 60_000).toISOString() : null, id);
+    if (input.trailPct) this.db.prepare('UPDATE pulse_paper_trades SET trail_pct = ?, trail_arm_pct = ? WHERE id = ?').run(input.trailPct, input.trailArmPct ?? 0, id);
     // follow the coin from now on: its history is the trade's story
     this.db.prepare('UPDATE pulse_tokens SET tracked = 1 WHERE id = ?').run(tok.id);
     await this.mark(id).catch(() => undefined);
@@ -292,6 +295,11 @@ export class PaperDesk {
       .run(value, now, pct, pct, pct, pct, id);
     if (t.take_profit_pct !== null && pct >= t.take_profit_pct) return this.close(id, value, `тейк-профит +${t.take_profit_pct}%`);
     if (t.stop_loss_pct !== null && pct <= -t.stop_loss_pct) return this.close(id, value, `стоп −${t.stop_loss_pct}%`);
+    // the trailing stop: once the trade was this far up, a fall of trail% from its best sells (the winner ran, we keep most of it)
+    if (t.trail_pct && t.best_pct !== null && t.best_pct >= (t.trail_arm_pct ?? 0)) {
+      const best = Math.max(t.best_pct, pct);
+      if (1 + pct / 100 <= (1 + best / 100) * (1 - t.trail_pct / 100)) return this.close(id, value, `трейлинг −${t.trail_pct}% от лучшей (+${Math.round(best)}%)`);
+    }
     // the strategy was proven with this holding time: past it, the trade is closed as the history closed it
     if (t.hold_until && now >= t.hold_until) return this.close(id, value, 'время вышло');
     return this.trade(id);

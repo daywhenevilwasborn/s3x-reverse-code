@@ -1,14 +1,18 @@
+import { guardHolds } from './backtest';
+import { inSession, loadSolSeries, solFits, solTrendAt, type SolPoint } from './regime';
 import type { AppContext } from '@main/core/context';
 import { HARD_FLAGS, type RuleResult } from './checklist';
 import { PaperDesk } from './paper';
 import { applyRisk, dayPnl, dayStart } from './risk';
-import { admitted, strategyById, type BacktestReport, type Strategy } from './backtest';
+import type { Strategy } from './backtest';
+import { labAdmitted } from './lab';
 
 /**
  * The proven strategies trade the demo account by themselves (28.11, Lelouch: «научиться торговать очень быстро»).
  * A memecoin's moment lasts minutes, a model asked every hour sees it gone; so the code checks every minute whether a
  * strategy the history admitted (backtest.ts verdictOf) fires on a live coin, and enters under the risk rules.
- * Nothing is admitted → nothing is entered: the learning goes on over the history, the balance is not spent on guesses.
+ * Nothing is admitted → nothing is entered here: the learning goes on in the lab (lab.ts) and its learning trades
+ * (shadow.ts); the demo account is the exam, spent only on what the forward test proved (29.11).
  */
 
 export interface LiveCoin {
@@ -17,12 +21,19 @@ export interface LiveCoin {
   ageMin: number;
   volH1: number | null;
   mcapUsd: number | null;
+  /** the pool's liquidity now, USD */
+  liqUsd?: number | null;
   score: number | null;
   rules: RuleResult[];
   checked: boolean;
   rugged: boolean;
   /** price change over the last `min` minutes, %, or null when no price that old is known */
   move: (min: number) => number | null;
+  /** how far the price is below the highest price seen for the coin, %, or null when unknown */
+  fromPeak?: () => number | null;
+  /** the moment of the decision (for the session) and SOL's change over the last hours (regime.ts) */
+  nowMs?: number;
+  solTrend?: () => number | null;
 }
 
 /** Does the strategy's entry hold for this coin now? The live twin of signalOf. Null = yes, text = why not. */
@@ -42,6 +53,15 @@ export function liveSignal(s: Strategy, c: LiveCoin): string | null {
     if (m < e.move.fromPct || m > e.move.toPct) return `за ${e.move.min} мин ${Math.round(m)}% вне ${e.move.fromPct}…${e.move.toPct}%`;
   }
   if (e.mcap && (c.mcapUsd === null || c.mcapUsd < e.mcap.from || c.mcapUsd > e.mcap.to)) return 'капитализация вне окна';
+  if (e.dip) {
+    const d = c.fromPeak?.() ?? null;
+    if (d === null) return 'пик цены неизвестен';
+    if (d < e.dip.fromPct || d > e.dip.toPct) return `от пика −${Math.round(d)}% вне ${e.dip.fromPct}…${e.dip.toPct}%`;
+  }
+  if (e.liq && !((c.liqUsd ?? 0) >= e.liq.from && (c.liqUsd ?? 0) <= e.liq.to)) return 'ликвидность вне окна';
+  if (e.guard && !guardHolds(e.guard, c.checked ? c.rules : null)) return 'антираг: топ-10 / инсайдеры / связанные выше порога';
+  if (e.session && !inSession(c.nowMs ?? Date.now(), e.session)) return `не та сессия (${e.session.fromH}–${e.session.toH} UTC)`;
+  if (e.sol && !solFits(e.sol, c.solTrend?.() ?? null)) return e.sol === 'up' ? 'SOL не растёт' : 'SOL не падает';
   return null;
 }
 
@@ -53,32 +73,55 @@ const parseRules = (s: string | null): RuleResult[] => {
   }
 };
 
+// SOL's recent way, read once a minute for all the coins of that minute
+let solCache: { at: number; series: SolPoint[] } | null = null;
+function solNow(ctx: AppContext, now: number): number | null {
+  if (!solCache || Math.abs(now - solCache.at) > 60_000) solCache = { at: now, series: loadSolSeries(ctx.db) };
+  return solTrendAt(solCache.series, now);
+}
+
 /** A live coin from the database: the latest numbers and the price snapshots for its recent move. */
 export function liveCoin(ctx: AppContext, id: number): LiveCoin | null {
   const t = ctx.db
-    .prepare('SELECT id, symbol, created_at, first_seen_at, vol_h1, mcap_usd, price_usd, score, checklist, rugged FROM pulse_tokens WHERE id = ?')
+    .prepare('SELECT id, symbol, created_at, first_seen_at, vol_h1, mcap_usd, liquidity_usd, price_usd, score, checklist, rugged FROM pulse_tokens WHERE id = ?')
     .get(id) as
-    | { id: number; symbol: string; created_at: string | null; first_seen_at: string; vol_h1: number | null; mcap_usd: number | null; price_usd: number | null; score: number | null; checklist: string | null; rugged: number }
+    | { id: number; symbol: string; created_at: string | null; first_seen_at: string; vol_h1: number | null; mcap_usd: number | null; liquidity_usd: number | null; price_usd: number | null; score: number | null; checklist: string | null; rugged: number }
     | undefined;
   if (!t) return null;
   const now = ctx.clock.now().getTime();
   const snap = ctx.db.prepare('SELECT at, price_usd FROM pulse_snapshots WHERE token_id = ? AND at <= ? AND price_usd > 0 ORDER BY at DESC LIMIT 1');
+  const moves = new Map<number, number | null>();
+  let peak: number | null | undefined;
   return {
+    nowMs: now,
+    solTrend: () => solNow(ctx, now),
     id: t.id,
     symbol: t.symbol,
     ageMin: (now - new Date(t.created_at ?? t.first_seen_at).getTime()) / 60_000,
     volH1: t.vol_h1,
     mcapUsd: t.mcap_usd,
+    liqUsd: t.liquidity_usd,
     score: t.score,
     rules: parseRules(t.checklist),
     checked: t.checklist !== null,
     rugged: t.rugged === 1,
     move: (min) => {
       if (!t.price_usd) return null;
+      if (moves.has(min)) return moves.get(min)!;
       const r = snap.get(t.id, new Date(now - min * 60_000).toISOString()) as { at: string; price_usd: number } | undefined;
       // a price far older than asked says nothing about the last minutes
-      if (!r || now - new Date(r.at).getTime() > (min + 10) * 60_000) return null;
-      return (t.price_usd / r.price_usd - 1) * 100;
+      const v = !r || now - new Date(r.at).getTime() > (min + 10) * 60_000 ? null : (t.price_usd / r.price_usd - 1) * 100;
+      moves.set(min, v);
+      return v;
+    },
+    fromPeak: () => {
+      if (!t.price_usd) return null;
+      if (peak === undefined) {
+        const r = ctx.db.prepare('SELECT MAX(price_usd) AS p, COUNT(*) AS n FROM pulse_snapshots WHERE token_id = ? AND price_usd > 0').get(t.id) as { p: number | null; n: number };
+        // two points are not a story: the peak needs a few snapshots
+        peak = r.n >= 3 && r.p ? Math.max(r.p, t.price_usd) : null;
+      }
+      return peak ? (1 - t.price_usd / peak) * 100 : null;
     },
   };
 }
@@ -87,10 +130,8 @@ export function liveCoin(ctx: AppContext, id: number): LiveCoin | null {
 export const AUTO = { perTick: 2, maxOpen: 6, minSizeSol: 0.05 };
 
 /** One minute of the proven strategies on the live coins. Returns what was entered. */
-export async function autoTrade(ctx: AppContext, report: BacktestReport | null): Promise<string[]> {
-  const ok = admitted(report)
-    .map((r) => strategyById(r.id))
-    .filter((s): s is Strategy => !!s);
+export async function autoTrade(ctx: AppContext): Promise<string[]> {
+  const ok = labAdmitted(ctx.db);
   if (!ok.length) return [];
   const desk = new PaperDesk(ctx);
   const maxAge = Math.max(...ok.map((s) => s.entry.maxAgeMin));
@@ -118,12 +159,13 @@ export async function autoTrade(ctx: AppContext, report: BacktestReport | null):
       const t = await desk.buy({
         tokenId: c.id,
         sizeSol: Math.floor(v.sizeSol * 1000) / 1000,
-        reason: `${s.name}: сработал вход стратегии, допущенной историей (${s.about})`,
+        reason: `${s.name}: сработал вход стратегии, допущенной учебными сделками вперёд (${s.about})`,
         takeProfitPct: s.tp,
         stopLossPct: s.sl >= 100 ? null : s.sl,
         by: `code:${s.id}`,
         strategy: s.id,
         holdMin: s.holdMin,
+        ...(s.trail ? { trailPct: s.trail, trailArmPct: s.trailArm ?? 0 } : {}),
       });
       out.push(`${t.symbol}: ${s.id}, ${t.costSol.toFixed(3)} SOL`);
     } catch {

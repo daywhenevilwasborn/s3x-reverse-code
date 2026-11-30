@@ -5,6 +5,11 @@ import type { RuleResult } from './checklist';
 import type { PaperAccount, PaperBoard, PaperTrade } from './paper';
 import type { EdgeReport } from './analysis';
 import type { BacktestReport } from './backtest';
+import type { LabBoard } from './lab';
+import type { WorldBoard } from './world';
+import type { WorldLive } from './worldLive';
+import type { CryptoBoard } from './crypto';
+import type { WalletsBoard } from './wallets';
 import type { RiskRules } from './risk';
 import type { Stage } from './sources';
 
@@ -152,4 +157,28 @@ export const pulseContract = defineContract('pulse', {
   // the history: price stories of the coins and the replay of the strategies over them
   replay: query(NoInput).returns<PulseHistory>(),
   replayRun: mutation(NoInput).returns<BacktestReport>(),
+
+  // the lab: the endless search, its learning trades, and the ladder to the demo account
+  lab: query(
+    z.object({
+      q: z.string().max(100).prefault(''),
+      status: z.enum(['all', 'live', 'tried', 'shadow', 'admitted', 'dropped']).prefault('all'),
+      family: z.enum(['all', 'momentum', 'dip', 'mcap', 'checked', 'early', 'seed']).prefault('all'),
+    }),
+  ).returns<LabBoard>(),
+
+  // the world around the market: ships, the sky, bets, what people read — and what it means for memecoins
+  world: query(NoInput).returns<WorldBoard>(),
+  // the live map: a tile of the Earth's picture, the ships and aircraft right now, the key for the world's straits
+  worldTile: query(z.object({ src: z.enum(['day', 'night']), z: z.number().int().min(0).max(14), x: z.number().int().min(0), y: z.number().int().min(0) })).returns<{ data: string; type: string } | null>(),
+  worldLive: query(z.object({ since: z.number().min(0).optional() })).returns<WorldLive>(),
+  // the big coins: their candles, the lab that learns on them, its learning trades
+  crypto: query(NoInput).returns<CryptoBoard>(),
+  // wallets watched on Solana and their learning copies (demo only)
+  wallets: query(NoInput).returns<WalletsBoard>(),
+  walletAdd: mutation(z.object({ address: z.string().trim().min(32).max(4000), label: z.string().trim().max(60).default('') })).returns<WalletsBoard>(),
+  walletSet: mutation(z.object({ address: z.string().trim().min(32).max(44), status: z.enum(['watch', 'paused']) })).returns<WalletsBoard>(),
+  walletRemove: mutation(z.object({ address: z.string().trim().min(32).max(44) })).returns<WalletsBoard>(),
+  heliusKey: mutation(z.object({ key: z.string().trim().max(200) })).returns<{ set: boolean }>(),
+  worldAisKey: mutation(z.object({ key: z.string().trim().max(200) })).returns<{ set: boolean }>(),
 });

@@ -133,6 +133,8 @@ export default defineModule({
         engineSave: ({ apiKey, ...engine }) => {
           svc.saveEngine(engine);
           if (apiKey) ctx.secrets.set(keyOf(engine.slot), apiKey);
+          // a key just put in, or an address just changed, is tried at once (its card shows whether the provider answers)
+          if (apiKey || runner.hasKey(engine.slot)) void runner.probe(engine.slot).then(() => ctx.events.emit({ type: 'data:changed', namespace: 'agents' }));
           return engines();
         },
         engineRemove: ({ slot }) => {
@@ -211,6 +213,11 @@ export default defineModule({
 
   actionKinds: (ctx) => {
     const svc = agentsService(ctx);
+    // a proposal may name the agent by its slug or by the name people see («Автор писем · США 2»): both are the agent
+    const agentByWord = (word: string) => {
+      const w = word.trim().toLowerCase();
+      return svc.overview().find((a) => a.slug.toLowerCase() === w) ?? svc.overview().find((a) => a.name.trim().toLowerCase() === w);
+    };
     return [
       defineAction({
         kind: 'agent.task',
@@ -220,14 +227,14 @@ export default defineModule({
         schema: z.object({ agent: z.string().trim().min(1).max(40), title: z.string().trim().min(1).max(200), brief: z.string().max(4000).default('') }),
         describe: (p) => ({ title: `Задача агенту «${p.agent}»: ${truncate(p.title, 80)}`, preview: p.brief }),
         execute: (p) => {
-          const target = svc.overview().find((a) => a.slug === p.agent);
+          const target = agentByWord(p.agent);
           if (!target) throw new Error(`нет агента «${p.agent}»; есть: ${svc.overview().map((a) => a.slug).join(', ')}`);
           return `поставлена задача #${svc.createTask(target.id, p.title, p.brief).id} для «${target.name}»`;
         },
         autonomy: {
           level: 1,
           run: (p) => {
-            const target = svc.overview().find((a) => a.slug === p.agent);
+            const target = agentByWord(p.agent);
             if (!target) throw new Error(`нет агента «${p.agent}»`);
             const task = svc.createTask(target.id, p.title, p.brief);
             return { message: `задача #${task.id} для «${target.name}»`, undo: { taskId: task.id } };
@@ -313,6 +320,19 @@ export default defineModule({
   start: (ctx) => {
     ctx.log.info('agents: office ready');
     voiceService(ctx).warm();
+    // engines with a key that never answered yet check themselves a little after the start (30.11 night)
+    if (!process.env['VITEST']) {
+      const t = setTimeout(() => {
+        const runner = agentRunner(ctx);
+        const fresh = agentsService(ctx)
+          .engineRows()
+          .filter((e) => e.enabled === 1 && e.ok_count === 0 && (e.fail_count === 0 || e.last_error.startsWith('проверка:') || e.base_url.includes('ID_АККАУНТА')) && runner.hasKey(e.slot));
+        void (async () => {
+          for (const e of fresh) await runner.probe(e.slot).catch(() => undefined);
+        })();
+      }, 20_000);
+      t.unref?.();
+    }
   },
 
   stop: () => stopSharedVoice(),

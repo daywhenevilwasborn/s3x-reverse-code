@@ -12,6 +12,10 @@ import { BrainView } from './BrainView';
 import { PaperBuy, PaperView } from './PaperView';
 import { OfficeView } from './OfficeView';
 import { HistoryView } from './HistoryView';
+import { CryptoView } from './CryptoView';
+import { WalletsView } from './WalletsView';
+import { WorldView } from './WorldView';
+import { LabView } from './LabView';
 import { RULES, type RuleState } from './checklist';
 import { pulseContract, type PulseToken } from './contract';
 import type { Stage } from './sources';
@@ -182,7 +186,7 @@ function PulseScreen() {
   const [open, setOpen] = useState<number | null>(null);
   const [collecting, setCollecting] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const [tab, setTab] = useState<'market' | 'paper' | 'history' | 'office'>('market');
+  const [tab, setTab] = useState<'market' | 'world' | 'lab' | 'crypto' | 'wallets' | 'paper' | 'history' | 'office'>('market');
   const [showBrain, setShowBrain] = useState(() => {
     try {
       return localStorage.getItem('reverse.pulse.brain') !== '0';
@@ -253,11 +257,15 @@ function PulseScreen() {
       />
       <div className="screen__body pulse__body">
         <Tabs
-          tabs={[{ id: 'market', label: t.tabs['market']! }, { id: 'paper', label: t.tabs['paper']! }, { id: 'history', label: t.tabs['history']! }, { id: 'office', label: t.tabs['office']! }] as const}
+          tabs={[{ id: 'market', label: t.tabs['market']! }, { id: 'world', label: t.tabs['world']! }, { id: 'lab', label: t.tabs['lab']! }, { id: 'crypto', label: t.tabs['crypto']! }, { id: 'wallets', label: t.tabs['wallets']! }, { id: 'paper', label: t.tabs['paper']! }, { id: 'history', label: t.tabs['history']! }, { id: 'office', label: t.tabs['office']! }] as const}
           value={tab}
           onChange={setTab}
         />
         {tab === 'paper' && <PaperView onOpenToken={setOpen} />}
+        {tab === 'world' && <WorldView onOpenToken={setOpen} />}
+        {tab === 'crypto' && <CryptoView />}
+        {tab === 'wallets' && <WalletsView />}
+        {tab === 'lab' && <LabView onOpenToken={setOpen} />}
         {tab === 'history' && <HistoryView />}
         {tab === 'office' && <OfficeView />}
         {tab === 'market' && <p className="pulse__about">{t.about}</p>}

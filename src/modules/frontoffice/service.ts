@@ -13,15 +13,23 @@ import { brandPart, compactName, domainRoot, gapsOf, isDirectory, mentioned, nam
 type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'secrets'>;
 
 const ENGINE = 'mistral-medium-latest';
+const GEMINI_MODEL = 'gemini-flash-latest';
 
-/** Mistral said «too many requests» even after the short retries: the free tier is spent for now. */
+/** An assistant that answers with a web search: Gemini grounded in Google Search, or Mistral with its web search. */
+interface Assistant {
+  label: string;
+  key: string;
+  ask: (key: string, prompt: string) => Promise<{ answer: string; sources: { title: string; url: string }[] }>;
+}
+
+/** The assistant said «too many requests» even after the short retries: the free tier is spent for now. */
 export class AssistantBusyError extends Error {
   constructor() {
     super('assistant is over its limit (429)');
   }
 }
 /** what the background and the button say when the whole round hit the limit (main.ts reads it to wait longer) */
-export const BUSY_TEXT = 'ассистент упёрся в лимит Mistral — подожду и спрошу позже';
+export const BUSY_TEXT = 'ассистент упёрся в лимит — подожду и спрошу позже';
 
 /** after the n-th refusal in a row the next background try waits 15 min, 30, 1 h, 2 h, 4 h, then 6 h at most */
 export function nextAskIn(fails: number): number {
@@ -112,9 +120,9 @@ export class FrontOfficeService {
     return ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
   }
 
-  /** The Mistral key from the office engines (an assistant with web search on the free tier). */
-  private mistralKey(): string | null {
-    const rows = this.db.prepare("SELECT slot, base_url FROM agent_engines WHERE base_url LIKE '%api.mistral.ai%' ORDER BY enabled DESC, slot").all() as { slot: number; base_url: string }[];
+  /** The first key of an office engine whose address matches (only engines that are switched on). */
+  private keyFor(host: string): string | null {
+    const rows = this.db.prepare('SELECT slot, base_url FROM agent_engines WHERE base_url LIKE ? AND enabled = 1 ORDER BY slot').all(`%${host}%`) as { slot: number; base_url: string }[];
     const all = this.db.prepare('SELECT slot, base_url FROM agent_engines').all() as { slot: number; base_url: string }[];
     for (const r of rows) {
       const raw = resolveKey(r.slot, all, (s) => this.ctx.secrets.get(`agents.key.${s}` as never));
@@ -124,12 +132,55 @@ export class FrontOfficeService {
     return null;
   }
 
+  /**
+   * The assistants with a web search that have a key, in order. 30.11: Mistral took the API off its free plan (HTTP 402
+   * «you need a subscription»), so Gemini grounded in Google Search asks first; Mistral stays as a second voice if paid.
+   */
+  private assistants(): Assistant[] {
+    const out: Assistant[] = [];
+    const g = this.keyFor('generativelanguage.googleapis.com');
+    if (g) out.push({ label: `gemini-search/${GEMINI_MODEL}`, key: g, ask: (k, p) => this.askGemini(k, p) });
+    const m = this.keyFor('api.mistral.ai');
+    if (m) out.push({ label: `mistral-web/${ENGINE}`, key: m, ask: (k, p) => this.askOnce(k, p) });
+    return out;
+  }
+
   hasEngine(): boolean {
     try {
-      return this.mistralKey() !== null;
+      return this.assistants().length > 0;
     } catch {
       return false;
     }
+  }
+
+  /** One question to Gemini grounded in Google Search: its words and the pages the search gave it. */
+  private async askGemini(key: string, prompt: string): Promise<{ answer: string; sources: { title: string; url: string }[] }> {
+    const backoff = [4, 10, 21].map((k) => (this.pause ? k * this.pause : 0));
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const res = await this.ctx.http(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], tools: [{ google_search: {} }] }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (res.status === 429 && attempt < 3) {
+        await this.wait(backoff[attempt]!);
+        continue;
+      }
+      if (!res.ok) throw res.status === 429 ? new AssistantBusyError() : new Error(`assistant HTTP ${res.status}`);
+      const j = (await res.json()) as {
+        candidates?: { content?: { parts?: { text?: string }[] }; groundingMetadata?: { groundingChunks?: { web?: { uri?: string; title?: string } }[] } }[];
+      };
+      const c = j.candidates?.[0];
+      const answer = (c?.content?.parts ?? []).map((p) => p.text ?? '').join('');
+      const sources: { title: string; url: string }[] = [];
+      for (const ch of c?.groundingMetadata?.groundingChunks ?? []) {
+        const url = ch.web?.uri;
+        if (url && !sources.some((s) => s.url === url)) sources.push({ title: String(ch.web?.title ?? '').slice(0, 160), url });
+      }
+      return { answer, sources };
+    }
+    throw new AssistantBusyError();
   }
 
   /** One question to the assistant with web search: its words and the pages it cited. */
@@ -165,12 +216,27 @@ export class FrontOfficeService {
     throw new AssistantBusyError();
   }
 
+  /** The first assistant that answers; a refused key (402, 403) passes the question on, «too many requests» from all of them is busy. */
+  private async askAny(list: Assistant[], prompt: string): Promise<{ answer: string; sources: { title: string; url: string }[]; label: string }> {
+    let busy = false;
+    let last: unknown = null;
+    for (const a of list) {
+      try {
+        return { ...(await a.ask(a.key, prompt)), label: a.label };
+      } catch (e) {
+        if (e instanceof AssistantBusyError) busy = true;
+        else last = e;
+      }
+    }
+    throw busy && !last ? new AssistantBusyError() : (last ?? new AssistantBusyError());
+  }
+
   /** Ask the assistant the market's questions; the answers are kept and every known company of the market is compared again. */
   async ask(nicheId: string, city: string): Promise<{ asked: number; recommended: string[] }> {
     const niche = nicheOf(nicheId);
     if (!niche) throw new DeskError('VALIDATION', `unknown niche ${nicheId}`);
-    const key = this.mistralKey();
-    if (!key) throw new DeskError('UNAVAILABLE', 'нет ключа Mistral в движках офиса (Агенты → Движки)');
+    const list = this.assistants();
+    if (!list.length) throw new DeskError('UNAVAILABLE', 'нет ключа Gemini или Mistral в движках офиса (Агенты → Движки)');
     const at = this.now();
     const put = this.db.prepare('INSERT INTO fo_answers (niche, city, prompt, engine, answer, names, sources, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     let asked = 0;
@@ -179,9 +245,9 @@ export class FrontOfficeService {
     for (const prompt of promptsFor(niche, city)) {
       if (asked) await this.wait(this.pause * 2);
       try {
-        const { answer, sources } = await this.askOnce(key, prompt);
+        const { answer, sources, label } = await this.askAny(list, prompt);
         const names = namesIn(answer);
-        put.run(nicheId, city, prompt, `mistral-web/${ENGINE}`, answer.slice(0, 8000), JSON.stringify(names), JSON.stringify(sources.slice(0, 20)), at);
+        put.run(nicheId, city, prompt, label, answer.slice(0, 8000), JSON.stringify(names), JSON.stringify(sources.slice(0, 20)), at);
         asked += 1;
         for (const n of names) if (!all.includes(n)) all.push(n);
       } catch (e) {
@@ -195,7 +261,7 @@ export class FrontOfficeService {
         this.ctx.log.warn(`frontoffice: the assistant did not answer «${prompt.slice(0, 60)}»`, e);
       }
     }
-    if (!asked) throw new DeskError('UNAVAILABLE', busy ? BUSY_TEXT : 'ассистент не ответил ни на один вопрос (сеть или сбой Mistral) — попробуй через минуту');
+    if (!asked) throw new DeskError('UNAVAILABLE', busy ? BUSY_TEXT : 'ассистент не ответил ни на один вопрос (сеть или сбой ассистента) — попробуй через минуту');
     this.reaudit(nicheId, city);
     return { asked, recommended: all };
   }

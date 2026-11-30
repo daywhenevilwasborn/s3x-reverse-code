@@ -61,6 +61,16 @@ export function certKindOf(code: string): CertKind {
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125 Safari/537.36';
 const CERT_CODES = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ALTNAME|EXPIRED|SSL/i;
 
+/** Where a redirect points, or null when the Location header is not a usable http(s) address. */
+export function nextUrl(location: string, base: URL): string | null {
+  try {
+    const u = new URL(location, base);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 function request(url: string, verify: boolean, hops = 0): Promise<{ html: string; finalUrl: string; status: number }> {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
@@ -72,7 +82,10 @@ function request(url: string, verify: boolean, hops = 0): Promise<{ html: string
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400 && res.headers.location && hops < 4) {
           res.resume();
-          resolve(request(new URL(res.headers.location, target).toString(), verify, hops + 1));
+          // a server may send a broken Location (spaces, "http://", junk): a throw here would be uncaught and stop the whole app
+          const next = nextUrl(res.headers.location, target);
+          if (next) resolve(request(next, verify, hops + 1));
+          else reject(new Error(`bad redirect: ${res.headers.location.slice(0, 80)}`));
           return;
         }
         let size = 0;
@@ -412,7 +425,8 @@ function statusOf(url: string, hops = 0): Promise<number> {
       const status = res.statusCode ?? 0;
       res.destroy();
       if (status >= 300 && status < 400 && res.headers.location && hops < 4) {
-        resolve(statusOf(new URL(res.headers.location, target).toString(), hops + 1));
+        const next = nextUrl(res.headers.location, target);
+        resolve(next ? statusOf(next, hops + 1) : 0);
         return;
       }
       resolve(status);

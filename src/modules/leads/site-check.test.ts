@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { LeadsService } from './service';
-import { analyzeHtml, bookingEvidence, findingFor, hasBookingLink, secondLookPages, siteCountry, type SiteReport } from './site-check';
+import { analyzeHtml, bookingEvidence, findingFor, hasBookingLink, nextUrl, secondLookPages, siteCountry, type SiteReport } from './site-check';
 
 describe('analyzeHtml', () => {
   const page = (head: string, body: string) => `<html><head>${head}${'<!-- pad -->'.repeat(60)}</head><body>${body}</body></html>`;
@@ -434,5 +434,18 @@ describe('the country a site shows (05.11)', () => {
   });
   it('says nothing when the page does not say', () => {
     expect(siteCountry(page('Fresh bread every morning. Call the store.'), 'https://gallowayhub.com').country).toBeNull();
+  });
+});
+
+describe('nextUrl', () => {
+  const base = new URL('https://example.com/a/b');
+  it('follows normal redirects, relative and absolute', () => {
+    expect(nextUrl('/c', base)).toBe('https://example.com/c');
+    expect(nextUrl('http://x.org/', base)).toBe('http://x.org/');
+  });
+  it('gives null for a broken or non-web Location instead of throwing (it crashed the app 29.11)', () => {
+    expect(nextUrl('http://', base)).toBeNull();
+    expect(nextUrl('https://exa mple .com:99999/', base)).toBeNull();
+    expect(nextUrl('mailto:a@b.c', base)).toBeNull();
   });
 });

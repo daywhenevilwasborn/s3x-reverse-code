@@ -4,7 +4,7 @@ import { leadsContract } from '@modules/leads/contract';
 import { agentsContract } from './contract';
 import { clientOnlyEngine, cooldownMinutes, flattenToolHistory, pinLead, retryAfterSeconds, stripThinking, unsupportedLinks } from './runner';
 import { setMailerFactory } from './outbox';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codeMetrics, DEMO_MAP, parseRecentInterface } from './recipes';
@@ -648,6 +648,9 @@ describe('agents module', () => {
     expect(kinds).toContain('agent.task');
     const proposed = app.ctx.actions.propose({ kind: 'agent.task', payload: { agent: 'scout', title: 'Найти конкурентов', brief: '' }, source: 'assistant', note: 'test' });
     expect(['pending', 'done']).toContain(proposed.status);
+    // 30.11: a proposal named the agent as people see it, not by its slug — that is the same agent
+    const def = app.ctx.actions.definition('agent.task')!;
+    expect(String(await def.execute({ agent: 'Разведчик', title: 'По имени', brief: '' } as never))).toContain('«Разведчик»');
 
     expect(voiceText('llivel', '# S3X SYSTEM ## Rules from the error log / Правила из журнала ошибок - [E1] правило')).toContain('Лливель');
     expect(voiceText('llivel', '# S3X SYSTEM ## Rules from the error log / Правила из журнала ошибок - [E1] правило')).toContain('[E1] правило');
@@ -796,6 +799,60 @@ describe('agents module', () => {
     expect(clientOnlyEngine('https://api.groq.com/openai/v1')).toBe(false);
     expect(clientOnlyEngine('claude-cli://local?config=D:\claude-eye')).toBe(false);
     expect(clientOnlyEngine('nonsense')).toBe(false);
+  });
+});
+
+describe('engine slots', () => {
+  let app2: TestApp | null = null;
+  afterEach(() => app2?.close());
+  it('go up to 24, each with a key of its own (30.11: room for more free providers)', async () => {
+    app2 = createTestApp({ modules: ['agents'] });
+    const api = app2.client(agentsContract);
+    const list = await api.engineSave({ slot: 24, name: 'Z.AI GLM', baseUrl: 'https://api.z.ai/api/paas/v4', model: 'glm-4.7-flash', priority: 18, enabled: true, reqCap: 300, apiKey: 'key-zai-24' });
+    expect(list.find((e) => e.slot === 24)).toMatchObject({ name: 'Z.AI GLM', hasKey: true, model: 'glm-4.7-flash' });
+    expect(app2.ctx.secrets.get('agents.key.24')).toBe('key-zai-24');
+    await expect(api.engineSave({ slot: 25, name: 'x', baseUrl: 'https://x.test/v1', model: 'm', priority: 1, enabled: true })).rejects.toThrow();
+  });
+
+  it('a new engine checks itself: Cloudflare finds its account id by the token, a wrong key says so on its card (30.11)', async () => {
+    app2 = createTestApp({ modules: ['agents'] });
+    const api = app2.client(agentsContract);
+    const seen: string[] = [];
+    app2.http.handler = (url, init) => {
+      seen.push(url);
+      if (url === 'https://api.cloudflare.com/client/v4/accounts') return Response.json({ success: true, result: [{ id: '0123456789abcdef0123456789abcdef', name: 'me' }] });
+      const auth = new Headers(init?.headers).get('authorization');
+      if (url.startsWith('https://open.bigmodel.cn/') && auth === 'Bearer cn') return Response.json({ choices: [{ message: { role: 'assistant', content: 'ок' } }] });
+      if (url.endsWith('/chat/completions')) return auth === 'Bearer good' ? Response.json({ choices: [{ message: { role: 'assistant', content: 'ок' } }] }) : new Response('{"error":"invalid key"}', { status: 401 });
+      return new Response('no', { status: 404 });
+    };
+    await api.engineSave({ slot: 15, name: 'Cloudflare Workers AI', baseUrl: 'https://api.cloudflare.com/client/v4/accounts/ID_АККАУНТА/ai/v1', model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', priority: 25, enabled: true, apiKey: 'good' });
+    await api.engineSave({ slot: 16, name: 'Z.AI GLM', baseUrl: 'https://api.z.ai/api/paas/v4', model: 'glm-4.7-flash', priority: 18, enabled: true, apiKey: 'bad' });
+    // the checks run on their own after the save
+    await new Promise((r) => setTimeout(r, 50));
+    const list = await api.engines();
+    expect(list.find((e) => e.slot === 15)).toMatchObject({ baseUrl: 'https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/ai/v1', ok: 1, lastError: '' });
+    expect(list.find((e) => e.slot === 16)!.lastError).toMatch(/^проверка: HTTP 401/);
+    expect(seen).toContain('https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/ai/v1/chat/completions');
+    // a key from the Chinese Zhipu site: z.ai refuses it, bigmodel.cn takes it — the address switches by itself
+    await api.engineSave({ slot: 17, name: 'Z.AI GLM', baseUrl: 'https://api.z.ai/api/paas/v4', model: 'glm-4.7-flash', priority: 18, enabled: true, apiKey: 'cn' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await api.engines()).find((e) => e.slot === 17)).toMatchObject({ baseUrl: 'https://open.bigmodel.cn/api/paas/v4', ok: 1, lastError: '' });
+  });
+
+  it('an account id pasted into the wrong card finds its way home, and an address must be an address (30.11)', async () => {
+    app2 = createTestApp({ modules: ['agents'] });
+    const db = app2.ctx.db;
+    const id = 'abcdef0123456789abcdef0123456789';
+    db.prepare("INSERT OR REPLACE INTO agent_engines (slot, name, base_url, model, priority, enabled) VALUES (13, 'Gemini · Lite', ?, 'gemini-3.5-flash-lite', 19, 1)").run(id);
+    db.prepare("INSERT OR REPLACE INTO agent_engines (slot, name, base_url, model, priority, enabled) VALUES (15, 'Cloudflare Workers AI', 'https://api.cloudflare.com/client/v4/accounts/ID_АККАУНТА/ai/v1', '@cf/x', 25, 1)").run();
+    db.exec(readFileSync(join(__dirname, 'migrations', '023_account_id_home.sql'), 'utf8'));
+    const row = (slot: number) => db.prepare('SELECT base_url, last_error FROM agent_engines WHERE slot = ?').get(slot) as { base_url: string; last_error: string };
+    expect(row(15).base_url).toBe(`https://api.cloudflare.com/client/v4/accounts/${id}/ai/v1`);
+    expect(row(15).last_error).toMatch(/^проверка:/);
+    expect(row(13).base_url).toBe('https://generativelanguage.googleapis.com/v1beta/openai');
+    const api = app2.client(agentsContract);
+    await expect(api.engineSave({ slot: 13, name: 'Gemini · Lite', baseUrl: id, model: 'gemini-3.5-flash-lite', priority: 19, enabled: true })).rejects.toThrow();
   });
 });
 

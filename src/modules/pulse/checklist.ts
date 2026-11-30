@@ -15,7 +15,7 @@ export interface RuleResult {
   state: RuleState;
 }
 
-export type RuleId = 'top10' | 'top2' | 'dev' | 'insiders' | 'linked' | 'snipers' | 'bundlers' | 'authority' | 'dexPaid' | 'flow';
+export type RuleId = 'top10' | 'top2' | 'dev' | 'insiders' | 'linked' | 'snipers' | 'bundlers' | 'authority' | 'dexPaid' | 'flow' | 'bots';
 
 export interface RuleDef {
   id: RuleId;
@@ -36,6 +36,8 @@ export const RULES: RuleDef[] = [
   { id: 'authority', limit: 'mint и freeze отключены', weight: 3 },
   { id: 'dexPaid', limit: 'оплачен — хороший знак', weight: 1 },
   { id: 'flow', limit: 'покупателей больше, чем продавцов', weight: 1 },
+  // 30.11 night (a video on rug pulls): many buys from few wallets, the same small sums every few seconds — bots
+  { id: 'bots', limit: '≤ 3 покупки на одного покупателя за час', weight: 1 },
 ];
 
 /** below `ok` is fine, between `ok` and `bad` is a warning, above `bad` is a red flag */
@@ -46,12 +48,15 @@ export interface ChecklistInput {
   dexPaid: boolean;
   buysH1: number | null;
   sellsH1: number | null;
+  /** unique buyers over the hour (absent in old callers) */
+  buyersH1?: number | null;
 }
 
 export function checklist(input: ChecklistInput): RuleResult[] {
   const s = input.safety;
   const maxTop2 = s && s.top1Pct !== null ? Math.max(s.top1Pct, s.top2Pct ?? 0) : null;
   const flow = input.buysH1 !== null && input.sellsH1 !== null && input.buysH1 + input.sellsH1 >= 10 ? Math.round((input.buysH1 / (input.buysH1 + input.sellsH1)) * 100) : null;
+  const perBuyer = input.buysH1 !== null && input.buysH1 >= 20 && input.buyersH1 ? Math.round((input.buysH1 / input.buyersH1) * 10) / 10 : null;
   return [
     { id: 'top10', value: s?.top10Pct ?? null, state: band(s?.top10Pct ?? null, 25, 30) },
     { id: 'top2', value: maxTop2, state: band(maxTop2, 4, 5) },
@@ -63,6 +68,7 @@ export function checklist(input: ChecklistInput): RuleResult[] {
     { id: 'authority', value: s ? Number(s.mintAuthority) + Number(s.freezeAuthority) : null, state: s === null ? 'unknown' : s.mintAuthority || s.freezeAuthority ? 'bad' : 'ok' },
     { id: 'dexPaid', value: input.dexPaid ? 1 : 0, state: input.dexPaid ? 'ok' : 'warn' },
     { id: 'flow', value: flow, state: flow === null ? 'unknown' : flow >= 55 ? 'ok' : flow >= 45 ? 'warn' : 'bad' },
+    { id: 'bots', value: perBuyer, state: band(perBuyer, 3, 5) },
   ];
 }
 

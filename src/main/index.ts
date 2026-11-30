@@ -389,6 +389,10 @@ if (!app.requestSingleInstanceLock()) {
   app.commandLine.appendSwitch('lang', 'ru');
   Menu.setApplicationMenu(null);
 
+  // a stray throw in a background callback (a bad redirect, a dropped socket) goes to the log, not to a crash dialog that stops every loop
+  process.on('uncaughtException', (e) => log.error('uncaught exception', { error: e instanceof Error ? (e.stack ?? e.message) : String(e) }));
+  process.on('unhandledRejection', (e) => log.warn('unhandled rejection', { error: e instanceof Error ? e.message : String(e) }));
+
   app.on('second-instance', () => showWindow());
   app.on('before-quit', () => {
     if (!quitting) log.info('quit requested');

@@ -1116,15 +1116,19 @@ function Board() {
   );
 }
 
+// 30.11.2026 (checked against the providers' pages): what is free without a card, and what is not any more
 const PRESETS: { name: string; baseUrl: string; model: string; hint: string; priority?: number; reqCap?: number }[] = [
   { name: 'Claude (подписка)', baseUrl: 'claude-cli://local', model: 'sonnet', hint: 'без ключа и денег: тратит лимиты подписки Claude, в которую вошёл Claude Code на этом ПК; модели sonnet / opus / haiku', priority: 1, reqCap: 40 },
   { name: 'Claude (Anthropic)', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-5-5', hint: 'ключ: platform.claude.com → API keys; платный, по балансу консоли; первый в очереди, 40 запросов в день', priority: 1, reqCap: 40 },
   { name: 'Ollama (локально)', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3:8b', hint: 'без ключа и лимитов, работает на твоей видеокарте; нужен Ollama' },
-  { name: 'Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash', hint: 'ключ: aistudio.google.com' },
-  { name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', hint: 'ключ: console.groq.com' },
-  { name: 'OpenRouter free', baseUrl: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-chat-v3.1:free', hint: 'ключ: openrouter.ai' },
-  { name: 'Mistral', baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-small-latest', hint: 'ключ: console.mistral.ai' },
-  { name: 'Cerebras', baseUrl: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', hint: 'ключ: cloud.cerebras.ai; сильная открытая модель, очень быстро; точное имя бери из «список моделей»' },
+  { name: 'Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.5-flash-lite', hint: 'ключ: aistudio.google.com, без карты; каждая модель со своим дневным лимитом, один ключ на все; бесплатные запросы Google может брать для обучения', reqCap: 400 },
+  { name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', hint: 'ключ: console.groq.com, без карты; 1000 запросов в день на модель, но не больше 8K токенов в минуту — длинный бриф не влезет' },
+  { name: 'OpenRouter free', baseUrl: 'https://openrouter.ai/api/v1', model: 'nvidia/nemotron-3-ultra-550b-a55b:free', hint: 'ключ: openrouter.ai, без карты; 50 запросов в день на все бесплатные модели вместе (1000 — после разовой покупки кредитов на $10)', reqCap: 50 },
+  { name: 'Z.AI GLM', baseUrl: 'https://api.z.ai/api/paas/v4', model: 'glm-4.7-flash', hint: 'ключ: z.ai, без карты; glm-4.7-flash и glm-4.5-flash бесплатны, контекст до 200K — для длинных брифов и разборов', priority: 18, reqCap: 300 },
+  { name: 'SambaNova', baseUrl: 'https://api.sambanova.ai/v1', model: 'gpt-oss-120b', hint: 'ключ: cloud.sambanova.ai/apis; с ноября для бесплатного плана нужно привязать карту — по желанию; есть GLM-5.3 и gemma-4-31B-it', priority: 24, reqCap: 20 },
+  { name: 'Cloudflare Workers AI', baseUrl: 'https://api.cloudflare.com/client/v4/accounts/ID_АККАУНТА/ai/v1', model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', hint: 'dash.cloudflare.com → Workers AI → «Use REST API»: там API-токен и Account ID; в «Адрес» вставь ID вместо ID_АККАУНТА; ~100 запросов 70B в день бесплатно, на обучение не берут', priority: 25, reqCap: 100 },
+  { name: 'Mistral', baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-small-latest', hint: 'с 05.11.2026 API только с оплатой (бесплатный план без API)' },
+  { name: 'Cerebras', baseUrl: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', hint: 'с ноября 2026 только пробные $5 на 30 дней и нужна карта' },
 ];
 
 function EngineRow({ e }: { e: AgentEngine }) {
@@ -1132,6 +1136,7 @@ function EngineRow({ e }: { e: AgentEngine }) {
   const [reqCap, setReqCap] = useState(String(e.reqCap));
   const [tokenCap, setTokenCap] = useState(String(e.tokenCap));
   const [model, setModel] = useState(e.model);
+  const [baseUrl, setBaseUrl] = useState(e.baseUrl);
   const [models, setModels] = useState<string[] | null>(null);
   const resting = e.cooldownUntil && new Date(e.cooldownUntil).getTime() > Date.now();
   const save = (apiKey?: string) =>
@@ -1140,7 +1145,8 @@ function EngineRow({ e }: { e: AgentEngine }) {
         agents.engineSave({
           slot: e.slot,
           name: e.name,
-          baseUrl: e.baseUrl,
+          // a bare Cloudflare account id typed into the address goes where the placeholder is
+          baseUrl: /^[0-9a-f]{32}$/i.test(baseUrl.trim()) && e.baseUrl.includes('ID_АККАУНТА') ? e.baseUrl.replace('ID_АККАУНТА', baseUrl.trim().toLowerCase()) : baseUrl.trim() || e.baseUrl,
           model: model.trim() || e.model,
           priority: e.priority,
           enabled: e.enabled,
@@ -1167,6 +1173,13 @@ function EngineRow({ e }: { e: AgentEngine }) {
         <Badge>{`всего ок ${e.ok} · сбой ${e.fail}`}</Badge>
       </div>
       {e.lastError && <p className="dim" style={{ margin: '0 0 6px' }}>{e.lastError}</p>}
+      {!isCliUrl(e.baseUrl) && (
+        <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+          <Field label="Адрес">
+            <Input value={baseUrl} onChange={(ev) => setBaseUrl(ev.target.value)} mono />
+          </Field>
+        </div>
+      )}
       <div style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'flex-end' }}>
         <Field label="Модель">
           <Input value={model} onChange={(ev) => setModel(ev.target.value)} mono />
@@ -1379,7 +1392,7 @@ function Engines() {
   const engines = useQuery(() => agents.engines(), [], ['agents']);
   const autorun = useQuery(() => agents.autorun(), [], ['agents']);
   const list = engines.data ?? [];
-  const free = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].find((s) => !list.some((e) => e.slot === s));
+  const free = Array.from({ length: 24 }, (_, i) => i + 1).find((s) => !list.some((e) => e.slot === s));
   const add = (p: (typeof PRESETS)[number]) => {
     if (!free) return;
     void run(() => agents.engineSave({ slot: free, name: p.name, baseUrl: p.baseUrl, model: p.model, priority: p.priority ?? free * 10, enabled: true, reqCap: p.reqCap ?? 100, tokenCap: 0 }), `> ${p.name} добавлен — вставь ключ`);

@@ -24,7 +24,7 @@
     "ui:check": "node scripts/ui-check.cjs",
     "build": "npm run typecheck && electron-vite build",
     "dist:win": "npm run build && electron-builder --win --x64",
-    "dist:dir": "npm run build && electron-builder --dir",
+    "dist:dir": "npm run build && electron-builder --dir -c.electronDist=node_modules/electron/dist",
     "release:local": "node scripts/release/local.mjs",
     "bridge:install": "node scripts/bridge-install.mjs"
   },
