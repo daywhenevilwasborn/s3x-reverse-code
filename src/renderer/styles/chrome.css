@@ -919,7 +919,8 @@
   border-image-repeat: stretch;
 }
 :root[data-skin='chrome'] .jobs-tray__pill {
-  height: 30px;
+  /* the status bar's height, not 2 px more: taller, it lay over the bottom edge of every screen (01.12, ui:check) */
+  height: 28px;
   padding: 0 18px;
   background: transparent;
   border-style: solid; border-color: transparent;

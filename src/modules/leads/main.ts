@@ -25,7 +25,7 @@ import { isFollowUpDue } from './followup';
 import { snapshotBefore } from '@main/core/backup';
 import { LeadsService, policyFrom, readCandidates, readSentOn, snapshotOf } from './service';
 import { parseDetail } from './screen';
-import { signalsLine } from './signals';
+import { activityOf, signalsLine, whyNotWrite } from './signals';
 import type { SeoReport } from './seo-audit';
 import { SUPPLY_FLOOR, writableFirstLetters } from './supply';
 
@@ -303,7 +303,7 @@ export default defineModule({
       name: 'queue_leads',
       recordType: 'lead',
       description:
-        'The queue of leads worth writing to, best reason first, for ONE language (en = USA, pl = Poland). Only leads that may be contacted: not "do not contact", e-mail not known to be bad, status new or queued, strong or not yet screened. Returns id, name, channel, contact, url, niche, city, language, screen state/score, the notes, and `signals`: buying signals read from their own site (paying for Google/Meta ads, a page AI search cannot read, AI crawlers blocked, no schema, who made the site). A paid-ads signal next to a site problem is the strongest reason to write.',
+        'The queue of leads worth writing to, the busiest sites first (`activity`: real traffic, paid ads, a shop or ordering on the site, upkeep), then the best reason, for ONE language (en = USA, pl = Poland). Only leads that may be contacted: not "do not contact", e-mail not known to be bad, status new or queued, strong or not yet screened. Returns id, name, channel, contact, url, niche, city, language, screen state/score, the notes, and `signals`: buying signals read from their own site (paying for Google/Meta ads, a page AI search cannot read, AI crawlers blocked, no schema, who made the site). A paid-ads signal next to a site problem is the strongest reason to write.',
       // loose on purpose: a strict schema makes some engines refuse the whole call («limit» sent as "3", language forgotten), and the task hops engines for nothing
       args: z.object({ language: z.string().optional(), limit: z.union([z.number(), z.string()]).optional() }),
       run: (raw, t) => {
@@ -311,19 +311,36 @@ export default defineModule({
         if (!(LANGUAGES as readonly string[]).includes(language)) return { error: 'language is required: "en" for the USA, "pl" for Poland', count: 0, leads: [] };
         const n = Math.round(Number(raw.limit ?? 3));
         const args = { language, limit: Number.isFinite(n) ? Math.min(10, Math.max(1, n)) : 3 };
-        const rows = t.db.all<Record<string, unknown>>(
+        // 01.12: a lead with a letter already decided (waiting to go, sent, or taken off by the reviewer) is not offered
+        // again: the writers spent their turns on them and the office reported a stall. The outbox is the agents' table,
+        // so it is asked only where it exists (the leads module alone has none).
+        const outbox = !!t.db.get<{ n: number }>("SELECT 1 AS n FROM sqlite_master WHERE type = 'table' AND name = 'agent_outbox'", []);
+        const decided = outbox
+          ? `AND NOT EXISTS (SELECT 1 FROM agent_outbox o WHERE o.lead_id = leads.id AND (o.status IN ('ready', 'held', 'sent') OR (o.status = 'skipped' AND o.issues NOT LIKE '[учебный]%')))`
+          : '';
+        const rows = t.db.all<Record<string, unknown> & { status: string; screen_score: number; screen_detail: string }>(
           `SELECT id, name, channel, status, contact, url, niche, city, language, screen_state, screen_score, email_state, substr(notes, 1, 700) AS notes, screen_detail
            FROM leads
            WHERE language = ? AND do_not_contact = 0 AND email_state <> 'bad' AND status IN ('new', 'queued') AND screen_state IN ('strong', 'pending', 'nosite')
-             AND (channel <> 'email' OR contact <> '')
+             AND (channel <> 'email' OR contact <> '') ${decided}
            ORDER BY (status = 'queued') DESC, screen_score DESC, id ASC LIMIT ?`,
-          [args.language, args.limit],
+          [args.language, Math.min(120, args.limit * 12)],
         );
-        // the signals separately: the notes are cut at 700 characters and the «сигналы:» line sits near their end
-        const leads = rows.map(({ screen_detail, ...r }) => {
-          const s = parseDetail(String(screen_detail ?? ''))?.signals;
-          return { ...r, signals: s && s.words >= 0 ? signalsLine(s).replace(/^сигналы:\s*/, '') : '' };
-        });
+        // the signals separately: the notes are cut at 700 characters and the «сигналы:» line sits near their end.
+        // 01.12: the busiest sites first (traffic, ads, a shop) inside the same queue state, then the fault's weight
+        const leads = rows
+          .map(({ screen_detail, ...r }) => {
+            const d = parseDetail(String(screen_detail ?? ''));
+            const s = d?.signals;
+            const a = activityOf(s);
+            const skip = r.screen_state === 'nosite' ? null : whyNotWrite(String(r.url ?? ''), d?.problems ?? [], a.score, args.language);
+            return { ...r, signals: s && s.words >= 0 ? signalsLine(s).replace(/^сигналы:\s*/, '') : '', activity: a.score ? `${a.score}: ${a.why.join('; ')}` : '', rank: a.score, skip };
+          })
+          // 01.12: not their own site, a chain's branch page, or only «no booking» on a site nobody uses: not offered at all
+          .filter((r) => !r.skip)
+          .sort((x, y) => Number(y.status === 'queued') - Number(x.status === 'queued') || y.rank - x.rank || y.screen_score - x.screen_score)
+          .slice(0, args.limit)
+          .map(({ rank: _rank, skip: _skip, ...r }) => r);
         return { count: leads.length, leads };
       },
     }),
@@ -483,6 +500,8 @@ export default defineModule({
         if (speed.slow > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
         // the buying signals for leads looked at before 20.11 (ads, AI readiness, who made the site)
         if ((await svc.signalsBatch(4)) > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
+        // how much each lead uses its site (01.12): traffic, ads, a shop, upkeep; the letter queue puts the busiest first
+        if ((await svc.activityBatch(5)) > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
         const lookup = await svc.searchNoSite(3);
         if (lookup.found > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
         if (result.checked > 0) {

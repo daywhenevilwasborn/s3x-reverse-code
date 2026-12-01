@@ -46,6 +46,9 @@ function StateMap({ country, current, picked, coverage, onPick }: { country: Cou
   );
 }
 
+/** the brands and shops that sell through their own site (01.12): one chip picks them all */
+const BRANDS = NICHES.filter((n) => n.brand).map((n) => n.id);
+
 function FinderScreen() {
   const z = ru.finder;
   const jobs = useQuery(() => finder.jobs(), [], ['finder']);
@@ -83,16 +86,16 @@ function FinderScreen() {
         <div className="row row--wrap" style={{ gap: 40, alignItems: 'flex-start' }}>
           <div className="stack">
             <div className="row" style={{ gap: 6 }}>
-              {(['PL', 'US', 'GB'] as Country[]).map((code) => (
+              {(['PL', 'US', 'GB', 'CIS'] as Country[]).map((code) => (
                 <Chip
                   key={code}
                   active={country === code}
                   onClick={() => {
                     setCountry(code);
-                    setCurrent(code === 'PL' ? 'DS' : code === 'GB' ? 'LDN' : 'TX');
+                    setCurrent(code === 'PL' ? 'DS' : code === 'GB' ? 'LDN' : code === 'CIS' ? 'KAZ' : 'TX');
                   }}
                 >
-                  {code === 'PL' ? z.countryPL : code === 'GB' ? z.countryGB : z.countryUS}
+                  {code === 'PL' ? z.countryPL : code === 'GB' ? z.countryGB : code === 'CIS' ? z.countryCIS : z.countryUS}
                 </Chip>
               ))}
             </div>
@@ -104,7 +107,7 @@ function FinderScreen() {
               onPick={(code) => setCurrent(code)}
             />
             <div className="dim mono" style={{ maxWidth: 640, fontSize: 11 }}>
-              {z.note}
+              {country === 'CIS' ? z.noteCIS : z.note}
             </div>
           </div>
 
@@ -123,7 +126,7 @@ function FinderScreen() {
                   })
                 }
               >
-                {country === 'PL' ? z.wholeVoivodeship : country === 'GB' ? z.wholeRegion : z.wholeState}
+                {country === 'PL' ? z.wholeVoivodeship : country === 'GB' ? z.wholeRegion : country === 'CIS' ? z.wholeCountry : z.wholeState}
               </Chip>
               {state.cities.map((c) => {
                 const key = cityKey(c, state);
@@ -139,6 +142,12 @@ function FinderScreen() {
             <div className="row row--wrap" style={{ gap: 6 }}>
               <Chip active={niches.size === NICHES.length} onClick={() => setNiches(niches.size === NICHES.length ? new Set() : new Set(NICHES.map((n) => n.id)))}>
                 {z.allNiches}
+              </Chip>
+              <Chip
+                active={BRANDS.every((id) => niches.has(id)) && niches.size === BRANDS.length}
+                onClick={() => setNiches(BRANDS.every((id) => niches.has(id)) && niches.size === BRANDS.length ? new Set() : new Set(BRANDS))}
+              >
+                {z.brandNiches}
               </Chip>
               {NICHES.map((n) => (
                 <Chip key={n.id} active={niches.has(n.id)} onClick={() => setNiches((prev) => toggle(prev, n.id))}>

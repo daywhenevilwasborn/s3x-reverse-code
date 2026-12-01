@@ -13,8 +13,8 @@ export interface FinderState {
   row: number;
   col: number;
   cities: FinderCity[];
-  /** unset = the United States */
-  country?: 'PL' | 'GB';
+  /** unset = the United States; CIS = the Russian-speaking countries (one tile per country) */
+  country?: 'PL' | 'GB' | 'CIS';
 }
 
 const c = (name: string, lat: number, lon: number): FinderCity => ({ name, lat, lon });
@@ -103,10 +103,21 @@ export const STATES: FinderState[] = [
   { code: 'SWE', name: 'South West', country: 'GB', row: 4, col: 1, cities: [c('Bristol', 51.45, -2.59), c('Plymouth', 50.38, -4.14), c('Exeter', 50.72, -3.53), c('Bath', 51.38, -2.36), c('Bournemouth', 50.72, -1.88), c('Gloucester', 51.86, -2.24)] },
   { code: 'LDN', name: 'London', country: 'GB', row: 4, col: 2, cities: [c('London', 51.51, -0.13), c('Croydon', 51.37, -0.1), c('Stratford', 51.54, -0.0), c('Hammersmith', 51.49, -0.22), c('Camden', 51.54, -0.14)] },
   { code: 'SEE', name: 'South East', country: 'GB', row: 4, col: 3, cities: [c('Brighton', 50.82, -0.14), c('Southampton', 50.9, -1.4), c('Portsmouth', 50.82, -1.09), c('Oxford', 51.75, -1.26), c('Reading', 51.45, -0.97), c('Milton Keynes', 52.04, -0.76), c('Canterbury', 51.28, 1.08)] },
+  // Russian-speaking countries (01.12, Lelouch: если американцы молчат, писать тем, кто говорит по-русски; contact by
+  // e-mail, Telegram or WhatsApp, by hand for now). One tile per country, three-letter codes (ISO alpha-3), so no code
+  // clashes with a US state (MD, AZ), a voivodeship or a UK region. Not Russia and not Belarus: EU sanctions bar IT
+  // services to companies there for a business in Poland. Not Ukraine: writing there in Russian is not what we do.
+  { code: 'KAZ', name: 'Казахстан', country: 'CIS', row: 0, col: 1, cities: [c('Алматы', 43.24, 76.89), c('Астана', 51.13, 71.43), c('Шымкент', 42.32, 69.6), c('Караганда', 49.81, 73.09), c('Актобе', 50.28, 57.17), c('Павлодар', 52.29, 76.95), c('Усть-Каменогорск', 49.95, 82.61), c('Костанай', 53.21, 63.63)] },
+  { code: 'KGZ', name: 'Кыргызстан', country: 'CIS', row: 1, col: 2, cities: [c('Бишкек', 42.87, 74.59), c('Ош', 40.53, 72.8)] },
+  { code: 'UZB', name: 'Узбекистан', country: 'CIS', row: 1, col: 1, cities: [c('Ташкент', 41.31, 69.28), c('Самарканд', 39.65, 66.96)] },
+  { code: 'MDA', name: 'Молдова', country: 'CIS', row: 0, col: 0, cities: [c('Кишинёв', 47.01, 28.86), c('Бельцы', 47.76, 27.93)] },
+  { code: 'GEO', name: 'Грузия', country: 'CIS', row: 1, col: 0, cities: [c('Тбилиси', 41.72, 44.79), c('Батуми', 41.64, 41.63)] },
+  { code: 'ARM', name: 'Армения', country: 'CIS', row: 2, col: 0, cities: [c('Ереван', 40.18, 44.51), c('Гюмри', 40.79, 43.85)] },
+  { code: 'AZE', name: 'Азербайджан', country: 'CIS', row: 2, col: 1, cities: [c('Баку', 40.41, 49.87)] },
 ];
 
 
-export type Country = 'US' | 'PL' | 'GB';
+export type Country = 'US' | 'PL' | 'GB' | 'CIS';
 export const countryOf = (state: FinderState): Country => state.country ?? 'US';
 
 export const cityKey = (city: FinderCity, state: FinderState): string => `${city.name}, ${state.code}`;
@@ -144,7 +155,21 @@ export interface FinderNiche {
   osm: string[];
   /** whether a missing online booking is a reason to pitch */
   booking: boolean;
+  /** a brand or shop that sells through its site (01.12): offered as one group in the finder */
+  brand?: boolean;
+  /** the niche as a Russian-speaking lead's card says it (default: `ru` in lower case) */
+  rus?: string;
 }
+
+/** The niche word for a lead of this country. */
+export function nicheWord(niche: FinderNiche, country: Country): string {
+  if (country === 'PL') return niche.pl;
+  if (country === 'CIS') return niche.rus ?? niche.ru.toLowerCase();
+  return niche.lead;
+}
+
+/** The lead's language by the country it was found in. */
+export const languageOf = (country: Country): 'en' | 'pl' | 'ru' => (country === 'PL' ? 'pl' : country === 'CIS' ? 'ru' : 'en');
 
 export const NICHES: FinderNiche[] = [
   { id: 'tattoo', ru: 'Тату-студии', lead: 'tattoo studio', pl: 'studio tatuażu', osm: ['["shop"="tattoo"]'], booking: true },
@@ -173,4 +198,19 @@ export const NICHES: FinderNiche[] = [
   { id: 'escape', ru: 'Квест-комнаты', lead: 'escape room', pl: 'escape room', osm: ['["leisure"="escape_game"]'], booking: true },
   { id: 'optician', ru: 'Оптики', lead: 'optician', pl: 'optyk', osm: ['["shop"="optician"]'], booking: true },
   { id: 'gallery', ru: 'Галереи', lead: 'art gallery', pl: 'galeria sztuki', osm: ['["tourism"="gallery"]'], booking: false },
+  // 01.12 (Lelouch): brands and shops, small ones too, that really need their site and use it (they sell through it),
+  // and businesses that live on bookings from their own site. Chains drop out by the brand tag, as everywhere.
+  { id: 'boutique', ru: 'Бутики одежды', rus: 'бутик одежды', lead: 'clothing boutique', pl: 'butik odzieżowy', osm: ['["shop"="boutique"]', '["shop"="clothes"]'], booking: false, brand: true },
+  { id: 'jewelry', ru: 'Ювелирные', rus: 'ювелирный магазин', lead: 'jewelry store', pl: 'jubiler', osm: ['["shop"="jewelry"]'], booking: false, brand: true },
+  { id: 'cosmetics', ru: 'Косметика и парфюм', rus: 'магазин косметики', lead: 'cosmetics / skincare shop', pl: 'sklep kosmetyczny', osm: ['["shop"="cosmetics"]', '["shop"="perfumery"]'], booking: false, brand: true },
+  { id: 'gift', ru: 'Подарки и свечи', rus: 'магазин подарков', lead: 'gift shop', pl: 'sklep z upominkami', osm: ['["shop"="gift"]', '["shop"="candles"]'], booking: false, brand: true },
+  { id: 'chocolate', ru: 'Шоколад и сладости', rus: 'кондитерская', lead: 'chocolatier', pl: 'czekoladziarnia / cukiernia', osm: ['["shop"="chocolate"]', '["shop"="confectionery"]'], booking: false, brand: true },
+  { id: 'roaster', ru: 'Обжарщики кофе', rus: 'обжарщик кофе', lead: 'coffee roaster', pl: 'palarnia kawy', osm: ['["craft"="coffee_roaster"]', '["shop"="coffee"]'], booking: false, brand: true },
+  { id: 'wine', ru: 'Вино и напитки', rus: 'винный магазин', lead: 'wine shop', pl: 'sklep z winem', osm: ['["shop"="wine"]'], booking: false, brand: true },
+  { id: 'furniture', ru: 'Мебель и интерьер', rus: 'мебель и интерьер', lead: 'furniture / interior store', pl: 'sklep meblowy / wnętrza', osm: ['["shop"="furniture"]', '["shop"="interior_decoration"]'], booking: false, brand: true },
+  { id: 'bicycle', ru: 'Веломагазины', rus: 'веломагазин', lead: 'bike shop', pl: 'sklep rowerowy', osm: ['["shop"="bicycle"]'], booking: false, brand: true },
+  { id: 'petshop', ru: 'Зоомагазины', rus: 'зоомагазин', lead: 'pet store', pl: 'sklep zoologiczny', osm: ['["shop"="pet"]'], booking: false, brand: true },
+  { id: 'guesthouse', ru: 'Гостевые дома', rus: 'гостевой дом', lead: 'guest house / B&B', pl: 'pensjonat', osm: ['["tourism"="guest_house"]'], booking: true },
+  { id: 'hotel', ru: 'Небольшие отели', rus: 'отель', lead: 'boutique hotel', pl: 'hotel', osm: ['["tourism"="hotel"]["stars"!~"^[45]"]'], booking: true },
+  { id: 'fitness', ru: 'Фитнес-студии', rus: 'фитнес-студия', lead: 'fitness studio', pl: 'studio fitness', osm: ['["leisure"="fitness_centre"]'], booking: true },
 ];

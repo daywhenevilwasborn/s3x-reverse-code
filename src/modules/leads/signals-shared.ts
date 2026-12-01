@@ -19,7 +19,105 @@ export interface SiteSignals {
   h1: boolean;
   /** old software the page shows to everyone («WordPress 5.8», «jQuery 1.12.4»): a security reason to write (26.11) */
   outdated?: string[];
+
+  /*
+   * How much the business USES its site (01.12, Lelouch: «нужны те, кому сайт реально нужен и кто сайтом пользуется»;
+   * 90 US letters to cafés and bakeries, 0 replies). Read from the home page: a shop with a cart, online ordering,
+   * analytics, a newsletter form, a live chat. The ones below that need another request come from trafficBatch.
+   */
+  /** a shop with a cart on the site (the platform): they sell through it */
+  store?: string | null;
+  /** online ordering through the site (Toast, ChowNow, Square, …) */
+  ordering?: string | null;
+  /** web analytics on the page (Google Analytics / Tag Manager, …): someone looks at the numbers */
+  analytics?: boolean;
+  /** a newsletter / e-mail capture (Klaviyo, Mailchimp, …): they collect customers through the site */
+  newsletter?: boolean;
+  /** a live chat on the site */
+  chat?: boolean;
+  /**
+   * Real visits by Chrome users, as Google's Chrome UX Report knows them: 'yes' = the site has enough traffic for Google
+   * to publish field data, 'no' = too few visits for that. Unset = not asked yet.
+   */
+  traffic?: 'yes' | 'no';
+  /** the newest page date in the site's sitemap (YYYY-MM-DD): the site is kept up */
+  fresh?: string | null;
+  /** products in a Shopify store (its public products.json) */
+  products?: number;
+  /** when trafficBatch looked (YYYY-MM-DD) */
+  activityAt?: string;
 }
 
 /** Under this many words the page is a JavaScript shell: assistants that read without running scripts see it empty. */
 export const THIN_WORDS = 60;
+
+const DAY = 86_400_000;
+
+/**
+ * How much a business uses its site, 0..~14, with the reasons in Russian for the lead card and the writers. Real traffic
+ * (Google's field data) weighs most, then money spent on ads, then selling through the site, then upkeep.
+ */
+export function activityOf(s: SiteSignals | null | undefined, today = new Date()): { score: number; why: string[] } {
+  if (!s) return { score: 0, why: [] };
+  // the home page did not answer us (words -1): its traces say nothing, but Google's traffic and the sitemap still do
+  // (01.12: Vesper Physical Therapy refuses our reader, Google sees real visits)
+  const page = s.words >= 0;
+  let score = 0;
+  const why: string[] = [];
+  if (s.traffic === 'yes') (score += 4), why.push('живой трафик (у Google есть данные о посещениях)');
+  if (page && s.googleAds && s.metaAds) (score += 4), why.push('платит за рекламу в Google и Meta');
+  else if (page && s.googleAds) (score += 3), why.push('платит за рекламу в Google');
+  else if (page && s.metaAds) (score += 2), why.push('пиксель Meta (реклама/ретаргет)');
+  if (page && s.store) {
+    score += 2;
+    why.push(`продаёт через сайт (${s.store}${s.products ? `, товаров ${s.products}` : ''})`);
+    if ((s.products ?? 0) >= 20) score += 1;
+  }
+  if (page && s.ordering) (score += 2), why.push(`заказы онлайн (${s.ordering})`);
+  if (page && s.newsletter) (score += 1), why.push('собирает почты (рассылка)');
+  if (page && s.analytics) (score += 1), why.push('смотрит аналитику');
+  if (page && s.chat) (score += 1), why.push('живой чат');
+  if (s.fresh) {
+    const age = (today.getTime() - Date.parse(`${s.fresh}T00:00:00Z`)) / DAY;
+    if (age >= 0 && age <= 120) (score += 2), why.push(`сайт обновляли ${s.fresh}`);
+    else if (age >= 0 && age <= 365) (score += 1), why.push(`сайт обновляли ${s.fresh}`);
+  }
+  return { score, why };
+}
+
+/** Pages that are not the business's own site: a directory, a social profile, a booking or portfolio host's page. */
+const NOT_THEIR_SITE = /(?:^|\.)(?:thenearest\.org|yelp\.com|yellowpages\.com|mapquest\.com|foursquare\.com|tripadvisor\.com|facebook\.com|instagram\.com|linktr\.ee|google\.com|g\.page|booksy\.com|nextdoor\.com|manta\.com|bbb\.org|chamberofcommerce\.com)$/i;
+/** A page inside a chain's site (one location of many): the owner is a head office, not the person who reads the letter. */
+const CHAIN_PAGE = /\/(?:locations?|shops|stores|branches|clinics|offices)\/[^/]+/i;
+
+/**
+ * Why a lead is not worth a letter even though it may be contacted (01.12, the held letters of the night: a directory
+ * page, a chain's location page, a global brand's shop page, and a stack of «no online booking» letters to sites
+ * nobody visits — 90 such letters, 0 replies). Null = write. `problems` are the site check's codes.
+ */
+export function whyNotWrite(url: string, problems: readonly string[], activity: number, language = 'en'): string | null {
+  let host = '';
+  let path = '';
+  try {
+    const u = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+    host = u.hostname.replace(/^www\./, '');
+    path = u.pathname;
+  } catch {
+    return null;
+  }
+  if (!host) return null;
+  if (NOT_THEIR_SITE.test(host)) return `это не их сайт, а страница на ${host}`;
+  if (/\/(?:organization|organizations|listing|listings|biz|directory|members?)\/[^/]+/i.test(path)) return `это страница в каталоге на ${host}, а не их сайт`;
+  if (CHAIN_PAGE.test(path)) return 'страница одного филиала сети: письмо прочтёт не владелец';
+  const real = problems.filter((p) => !['no_tel', 'dated'].includes(p));
+  // the 90 letters without a reply were American: the Polish queue keeps its own rules
+  if (language === 'en' && real.length === 1 && real[0] === 'no_booking' && activity < 3) return 'только «нет онлайн-записи» у сайта без признаков жизни: такие письма не получили ни одного ответа';
+  return null;
+}
+
+/** One line for the notes and the lead card; empty when nothing says the site is used. */
+export function activityLine(s: SiteSignals | null | undefined, today = new Date()): string {
+  const a = activityOf(s, today);
+  if (!a.score) return s?.traffic === 'no' ? 'активность: у Google нет данных о посещениях (мало трафика)' : '';
+  return `активность ${a.score}: ${a.why.join('; ')}${s?.traffic === 'no' ? '; у Google нет данных о посещениях' : ''}`;
+}

@@ -3,7 +3,8 @@ import { nowIso } from '@main/core/clock';
 import { instagramHandle, pickSocial } from '@shared/social';
 import type { AppContext } from '@main/core/context';
 import type { LeadCreate } from '../leads/contract';
-import { cityBox, cityKey, countryOf, countryOfCity, findCity, NICHES, STATES, type Country, type FinderNiche } from './catalog';
+import { cityBox, cityKey, countryOf, countryOfCity, findCity, languageOf, NICHES, nicheWord, STATES, type Country, type FinderNiche } from './catalog';
+import { activityOf, signalsOf } from '../leads/signals';
 import type { FinderJob, FinderStart } from './contract';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'events'>;
@@ -25,7 +26,11 @@ export const AUTO_FLOOR = 30;
 /** where a missing online booking or ordering is the reason to write, best first */
 /** big local markets first (the catalog is ordered like the tile map, Alaska first) */
 const AUTO_STATES = ['TX', 'CA', 'FL', 'NY', 'IL', 'GA', 'AZ', 'CO', 'WA', 'NC', 'TN', 'OR', 'MN', 'MA', 'PA', 'OH', 'MI', 'NV', 'UT', 'MO', 'VA', 'NJ', 'MD', 'WI'];
-export const AUTO_NICHES = ['barber', 'salon', 'beauty', 'yoga', 'grooming', 'tattoo', 'physio', 'chiro', 'dance', 'martial', 'escape', 'dentist', 'optician', 'music', 'bakery', 'florist'];
+/**
+ * 01.12 (Lelouch): brands and shops that sell through their site and businesses that live on bookings from it come
+ * first; cafés and bakeries (670 of the base, 0 replies) are no longer searched by themselves.
+ */
+export const AUTO_NICHES = ['boutique', 'jewelry', 'cosmetics', 'furniture', 'gift', 'bicycle', 'guesthouse', 'fitness', 'dentist', 'chiro', 'physio', 'beauty', 'salon', 'tattoo', 'yoga', 'martial', 'dance', 'grooming', 'florist', 'wine', 'chocolate', 'roaster', 'petshop', 'optician', 'escape', 'music'];
 const NO_SITE = 'нет сайта в данных карты, по домену почты и в поиске (проверить вручную)';
 const NO_SITE_MAIL = 'нет сайта в данных карты и по домену почты (проверить вручную)';
 
@@ -51,7 +56,7 @@ const BUILDERS: [string, RegExp][] = [
   ['carrd', /carrd\.co/i],
 ];
 const BOOKING =
-  /versum|noona|znanylekarz|docplanner|bookero|reservio|planfi|ubook|booksy|squareup\.com|square\.site|getporter|vagaro|acuity|calendly|fresha|mindbody|glossgenius|opentable|resy\.com|toasttab|tock|zenoti|schedulicity|simplybook|setmore|appointy|jane\.app|zocdoc|mangomint|boulevard|clover\.com|order\.online/i;
+  /versum|noona|znanylekarz|docplanner|bookero|reservio|planfi|ubook|booksy|squareup\.com|square\.site|getporter|vagaro|acuity|calendly|fresha|mindbody|glossgenius|opentable|resy\.com|toasttab|tock|zenoti|schedulicity|simplybook|setmore|appointy|jane\.app|zocdoc|mangomint|boulevard|clover\.com|order\.online|yclients|dikidi|easyweek|sonline|bukza|arnica\.pro|ycl\.ink/i;
 const JUNK_MAIL = /(mystore|company\.com|yourdomain|domain\.com|youremail|sentry|wixpress|example|domain|email@|your@|name@|user@|@2x|\.png|\.jpg|\.webp|\.svg|godaddy|squarespace|wix\.com|schema\.org|cloudflare|booksy\.com|fonts?\b|latofonts|pixelspread)/i;
 const FREE_MAIL = ['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'aol.com', 'proton.me', 'protonmail.com', 'me.com', 'comcast.net', 'live.com', 'msn.com', 'att.net', 'sbcglobal.net', 'verizon.net'];
 /** pages that mean "there is no real site here": parked, expired, hosting placeholder, builder error */
@@ -79,7 +84,14 @@ const NOT_OWN_SITE =
   /(pkt\.pl|panoramafirm|zumi|aleo|gowork|znanylekarz|oferteo|fixly|olx|targeo|pyszne|wolt|glovo|trojmiasto|ceneo|booking\.com|gazeta\.pl|onet|wp\.pl|yelp|facebook|instagram|tripadvisor|mapquest|yellowpages|restaurantji|restaurantguru|chamberofcommerce|doordash|ubereats|grubhub|google|bing|yahoo|foursquare|linkedin|twitter|x\.com|tiktok|pinterest|youtube|opentable|wheree|placejoys|bbb\.org|manta|nextdoor|alignable|zomato|menupix|allmenus|seamless|postmates|toasttab|squareup|square\.site|linktr\.ee|wikipedia|reddit|patch\.com|eater|thumbtack|weddingwire|theknot|zola|etsy|groupon|clutch|zoominfo|birdeye|cylex|hotfrog|brownbook|citysearch|superpages|whitepages|apple\.com|booksy|vagaro|fresha|mindbody|classpass|expatexchange|snoflo|yelp\.|sites\.google|foodeist|waze|uber\.com|tock|resy|slicelife|beyondmenu|clover|toasttab|ezcater|cakeresume|indeed|glassdoor|ziprecruiter)/i;
 const NAME_STOPWORDS = new Set(['salon', 'gabinet', 'pracownia', 'kawiarnia', 'piekarnia', 'cukiernia', 'kwiaciarnia', 'fryzjer', 'barber', 'studio', 'zaklad', 'biuro', 'restauracja', 'the', 'and', 'cafe', 'coffee', 'bakery', 'shop', 'studio', 'gallery', 'florist', 'flowers', 'yoga', 'pilates', 'house', 'company', 'inc', 'llc', 'co']);
 /** Letters without accents ("Wrocław" = "wroclaw"), so a Polish name can be compared with a domain. */
-const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/gi, 'l');
+const CYR: Record<string, string> = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya', ә: 'a', ғ: 'g', қ: 'k', ң: 'n', ө: 'o', ұ: 'u', ү: 'u', һ: 'h', і: 'i' };
+/** Letters without accents ("Wrocław" = "wroclaw", «Золотой» = "zolotoy"), so a name can be compared with a domain. */
+const fold = (s: string): string =>
+  s
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/ł/gi, 'l')
+    .replace(/[а-яёәғқңөұүһі]/gi, (ch) => CYR[ch.toLowerCase()] ?? ch);
 const normName = (s: string): string => fold(s.toLowerCase()).replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
 
 /** Does the web address look like the business's own domain (its name in the host)? */
@@ -101,8 +113,8 @@ function looksLikeOwnSite(url: string, name: string): boolean {
 
 /** Looks for the business's own website with a plain web search (public results page, one polite request). */
 export async function searchSite(http: Deps['http'], name: string, city: string, country: Country = 'US'): Promise<string> {
-  const q = new URLSearchParams(country === 'PL' ? { q: `${name} ${city}`, kl: 'pl-pl' } : country === 'GB' ? { q: `${name} ${city}`, kl: 'uk-en' } : { q: `${name} ${city}` }).toString();
-  const lang = country === 'PL' ? 'pl-PL,pl;q=0.9,en;q=0.5' : country === 'GB' ? 'en-GB,en;q=0.9' : 'en-US,en;q=0.9';
+  const q = new URLSearchParams(country === 'PL' ? { q: `${name} ${city}`, kl: 'pl-pl' } : country === 'GB' ? { q: `${name} ${city}`, kl: 'uk-en' } : country === 'CIS' ? { q: `${name} ${city}`, kl: 'ru-ru' } : { q: `${name} ${city}` }).toString();
+  const lang = country === 'PL' ? 'pl-PL,pl;q=0.9,en;q=0.5' : country === 'GB' ? 'en-GB,en;q=0.9' : country === 'CIS' ? 'ru-RU,ru;q=0.9,en;q=0.5' : 'en-US,en;q=0.9';
   const response = await http(`https://html.duckduckgo.com/html/?${q}`, { headers: { 'user-agent': UA_BROWSER, 'accept-language': lang }, signal: AbortSignal.timeout(8_000) });
   if (!response.ok) throw new Error(`search HTTP ${response.status}`);
   const html = await response.text();
@@ -135,6 +147,14 @@ interface Place {
   instagram: string;
   /** Facebook page name from the business's own site (facebook.com/<this>) */
   facebook?: string;
+  /** Telegram username (t.me/<this>) and WhatsApp number: how the Russian-speaking countries are reached (01.12) */
+  telegram?: string;
+  whatsapp?: string;
+  /** the site speaks Russian (null = no site to read) */
+  russian?: boolean | null;
+  /** how much the business uses its site, read from the page (activityOf without the traffic) */
+  activity?: number;
+  activityWhy?: string[];
   /** social links on the site that do not look like this business: kept in the notes to check, never a contact */
   unsure?: string[];
   address: string;
@@ -164,6 +184,12 @@ interface Signals {
   legacy: boolean;
   /** the page invites offers / collaboration */
   invites: boolean;
+  telegram: string;
+  whatsapp: string;
+  /** the page (or a language version it links) is in Russian */
+  russian: boolean;
+  activity: number;
+  activityWhy: string[];
 }
 
 interface Scored extends Place {
@@ -209,6 +235,32 @@ async function readPage(http: Deps['http'], url: string): Promise<{ html: string
   return { html: Buffer.concat(chunks).toString('utf8'), final: response.url || url };
 }
 
+/** t.me paths that are not an account */
+const TG_SERVICE = /^(share|joinchat|iv|addstickers|addemoji|proxy|socks|s|c|setlanguage|login|confirmphone)$/i;
+
+/** The business's Telegram username from a page or a map tag («t.me/name», «@name», a full link), or ''. */
+export function telegramOf(text: string): string {
+  const m = /(?<![\w.-])(?:(?:https?:)?\/\/)?(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)\/([A-Za-z0-9_]{5,32})(?![A-Za-z0-9_/])/i.exec(text) ?? /^\s*@?([A-Za-z][A-Za-z0-9_]{4,31})\s*$/.exec(text);
+  return m && !TG_SERVICE.test(m[1]!) ? m[1]! : '';
+}
+
+/** The WhatsApp number from a page or a map tag (wa.me, api.whatsapp.com, a plain number in the tag), digits only, or ''. */
+export function whatsappOf(text: string, tag = false): string {
+  const m = /(?:wa\.me\/|api\.whatsapp\.com\/send\/?\?phone=|whatsapp:\/\/send\/?\?phone=)\+?(\d{8,15})/i.exec(text);
+  if (m) return m[1]!;
+  if (!tag) return '';
+  const digits = text.replace(/[^\d]/g, '');
+  return digits.length >= 8 && digits.length <= 15 ? digits : '';
+}
+
+const RU_WORDS = /(?<![а-яё])(?:для|услуги|контакты|цены|запись|записаться|доставка|заказать|телефон|адрес|работаем|наши|каталог|корзина|главная|о нас)(?![а-яё])/gi;
+
+/** The page is Russian, or links a Russian version of itself (a Georgian or Armenian site with «/ru/»). */
+export function speaksRussian(html: string, text: string): boolean {
+  if (/<html[^>]+lang=["']?ru/i.test(html) || /hreflang=["']ru/i.test(html) || /href=["'](?:https?:\/\/[^"']+)?\/ru(?:\/|["'])/i.test(html)) return true;
+  return (text.match(RU_WORDS) ?? []).length >= 3;
+}
+
 /** Reads a public homepage (first ~600 KB) and notes what a web designer would care about. */
 async function analyze(http: Deps['http'], url: string, name = ''): Promise<Signals> {
   let certBroken = false;
@@ -222,7 +274,7 @@ async function analyze(http: Deps['http'], url: string, name = ''): Promise<Sign
     page = await readPage(http, url.replace(/^https:/, 'http:')).catch(() => null);
   }
   if (!page) {
-    return { https: false, viewport: true, builder: 'custom/unknown', copyrightYear: null, booking: false, emails: [], instagram: '', facebook: '', unsure: [], bytes: 0, dead: false, certBroken: true, unreadable: true, legacy: false, invites: false };
+    return { https: false, viewport: true, builder: 'custom/unknown', copyrightYear: null, booking: false, emails: [], instagram: '', facebook: '', unsure: [], bytes: 0, dead: false, certBroken: true, unreadable: true, legacy: false, invites: false, telegram: '', whatsapp: '', russian: false, activity: 0, activityWhy: [] };
   }
   const { html, final } = page;
   // the plain address redirected to a working secure one: the problem is only the other spelling, not worth a pitch
@@ -250,6 +302,7 @@ async function analyze(http: Deps['http'], url: string, name = ''): Promise<Sign
   const ig = pickSocial(html, 'instagram', who);
   const fb = pickSocial(html, 'facebook', who);
   const viewport = low.includes('name="viewport"') || low.includes("name='viewport'");
+  const used = activityOf(signalsOf(html, null));
   return {
     https: final.startsWith('https://'),
     viewport,
@@ -267,6 +320,11 @@ async function analyze(http: Deps['http'], url: string, name = ''): Promise<Sign
     unreadable: false,
     legacy: LEGACY_GENERATOR.test(html) || (!viewport && /<font[\s>]|<center>/i.test(html)),
     invites: INVITES.test(text),
+    telegram: telegramOf(html),
+    whatsapp: whatsappOf(html),
+    russian: speaksRussian(html, text),
+    activity: used.score,
+    activityWhy: used.why,
   };
 }
 
@@ -534,6 +592,8 @@ export class FinderService {
         email: tag(t, 'email', 'contact:email'),
         // any spelling of the link; a platform's account or a broken link is no contact (see social.ts)
         instagram: instagramHandle(tag(t, 'contact:instagram', 'instagram')),
+        telegram: telegramOf(tag(t, 'contact:telegram', 'telegram')),
+        whatsapp: whatsappOf(tag(t, 'contact:whatsapp', 'whatsapp'), true),
         address: [tag(t, 'addr:housenumber'), tag(t, 'addr:street')].filter(Boolean).join(' '),
       };
       const have = places.get(name.toLowerCase());
@@ -546,7 +606,7 @@ export class FinderService {
       if (guess) (p.website = guess), (p.guessed = true);
     }
     // places with no site and no own-domain mail: ask a web search (a few at a time, politely)
-    const lookups = all.filter((p) => !p.website && (p.email || p.instagram)).slice(0, SEARCH_CAP);
+    const lookups = all.filter((p) => !p.website && (p.email || p.instagram || p.telegram || p.whatsapp)).slice(0, SEARCH_CAP);
     await inPool(lookups, 2, async (p) => {
       // after a few failures the search engine is blocking us: stop asking for a while instead of waiting on every place
       if (Date.now() < this.searchOffUntil) return;
@@ -572,17 +632,21 @@ export class FinderService {
         try {
           const sig = await analyze(this.deps.http, url, p.name);
           const { score, why } = pitchScore(sig, niche);
-          return { ...p, website: url, email: p.email || sig.emails[0] || '', instagram: p.instagram || sig.instagram, facebook: sig.facebook, unsure: sig.unsure, score, why };
+          return { ...p, website: url, email: p.email || sig.emails[0] || '', instagram: p.instagram || sig.instagram, facebook: sig.facebook, unsure: sig.unsure, telegram: p.telegram || sig.telegram, whatsapp: p.whatsapp || sig.whatsapp, russian: sig.unreadable ? null : sig.russian, activity: sig.activity, activityWhy: sig.activityWhy, score, why };
         } catch {
           // try the next spelling
         }
       }
       return p.guessed ? { ...p, website: '', score: 5, why: [p.searched ? NO_SITE : NO_SITE_MAIL] } : null;
     });
-    const noSite: Scored[] = all.filter((p) => !p.website && (p.instagram || p.email)).map((p) => ({ ...p, score: 5, why: [p.searched ? NO_SITE : 'нет сайта в данных карты (поиск недоступен, проверить вручную)'] }));
+    const reachable = (p: Place) => !!(p.email || p.instagram || (country === 'CIS' && (p.telegram || p.whatsapp)));
+    const noSite: Scored[] = all.filter((p) => !p.website && reachable(p)).map((p) => ({ ...p, russian: null, score: 5, why: [p.searched ? NO_SITE : 'нет сайта в данных карты (поиск недоступен, проверить вручную)'] }));
     return [...scored.filter((r): r is Scored => r !== null), ...noSite]
-      .filter((r) => r.score >= 1 && (r.email || r.instagram))
-      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+      .filter((r) => r.score >= 1 && reachable(r))
+      // the Russian-speaking countries: a site that shows no Russian at all is not for a Russian letter
+      .filter((r) => country !== 'CIS' || r.russian !== false)
+      // 01.12: a business that uses its site (a shop, ordering, ads, analytics) before one whose site nobody looks after
+      .sort((a, b) => b.score + (b.activity ?? 0) - (a.score + (a.activity ?? 0)) || a.name.localeCompare(b.name))
       .slice(0, perCell);
   }
 
@@ -594,10 +658,10 @@ export class FinderService {
     const siteKey = (u: string) => u.toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/\/+$/, '');
     const urls = new Set(known.map((l) => siteKey(l.url)).filter(Boolean));
     const today = nowIso(this.deps.clock).slice(0, 10);
-    const pl = countryOf(findCity(city)!.state) === 'PL';
+    const country = countryOf(findCity(city)!.state);
     let added = 0;
     for (const p of places) {
-      const url = p.website || (p.instagram ? `https://instagram.com/${p.instagram}` : '');
+      const url = p.website || (p.instagram ? `https://instagram.com/${p.instagram}` : p.telegram ? `https://t.me/${p.telegram}` : '');
       const nameKey = `${p.name}|${city}`.toLowerCase();
       if (names.has(nameKey) || (url && urls.has(siteKey(url)))) continue;
       // remember what this batch has just added: OpenStreetMap often lists one business twice under slightly different names
@@ -605,14 +669,15 @@ export class FinderService {
       if (url) urls.add(siteKey(url));
       this.addLead({
         name: p.name.slice(0, 200),
-        channel: p.email ? 'email' : 'instagram',
+        // a lead reached only by Telegram or WhatsApp is «other»: written to by hand (01.12)
+        channel: p.email ? 'email' : p.instagram ? 'instagram' : 'other',
         url,
-        contact: [p.email, p.instagram ? `instagram.com/${p.instagram}` : '', p.facebook ? `facebook.com/${p.facebook}` : '', p.phone].filter(Boolean).join('  '),
-        niche: pl ? niche.pl : niche.lead,
+        contact: [p.email, p.instagram ? `instagram.com/${p.instagram}` : '', p.telegram ? `t.me/${p.telegram}` : '', p.whatsapp ? `wa.me/${p.whatsapp}` : '', p.facebook ? `facebook.com/${p.facebook}` : '', p.phone].filter(Boolean).join('  '),
+        niche: nicheWord(niche, country),
         city,
-        language: pl ? 'pl' : 'en',
+        language: languageOf(country),
         status: 'new',
-        notes: `[finder ${today}] score ${p.score}: ${p.why.join('; ') || '—'}${p.address ? `\n${p.address}` : ''}${p.unsure?.length ? `\nсоцсети на сайте не похожи на этот бизнес (проверить, в контакты не взяты): ${p.unsure.join('  ')}` : ''}`,
+        notes: `[finder ${today}] score ${p.score}: ${p.why.join('; ') || '—'}${p.activity ? `\nактивность (по странице) ${p.activity}: ${(p.activityWhy ?? []).join('; ')}` : ''}${country === 'CIS' ? `\nязык сайта: ${p.russian ? 'есть русский' : 'сайта нет, проверить вручную'}` : ''}${p.address ? `\n${p.address}` : ''}${p.unsure?.length ? `\nсоцсети на сайте не похожи на этот бизнес (проверить, в контакты не взяты): ${p.unsure.join('  ')}` : ''}`,
       });
       added += 1;
     }

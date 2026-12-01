@@ -730,3 +730,16 @@
 .shell:has(.overlay) .dock__unread {
   z-index: 39;
 }
+
+/*
+ * A small window (01.12, ui:check): the corner orb and the microphone lay over the right edge of the lists («Открыть»
+ * on Сегодня, «↗» on Работы could not be clicked). There the microphone stands above the orb in one narrow column, and
+ * the screens keep that column free.
+ */
+@media (max-width: 1280px) {
+  .voicehud {
+    right: 40px !important;
+    bottom: 196px !important;
+  }
+  .main > .stage { right: 64px; }
+}

@@ -7,7 +7,7 @@ import { formatDateTime } from '@renderer/lib/format';
 import { useQuery } from '@renderer/lib/use-query';
 import { notify } from '@renderer/store/ui';
 import { leadsContract, type Lead } from './contract';
-import { THIN_WORDS } from './signals-shared';
+import { activityOf, THIN_WORDS } from './signals-shared';
 
 const leads = api(leadsContract);
 const t = ru.leads.seo;
@@ -41,6 +41,15 @@ export function SeoPanel({ lead }: { lead: Lead }) {
           {r ? t.again : t.run}
         </Button>
       </div>
+      {s && s.words >= 0 && (activityOf(s).score > 0 || s.traffic === 'no') && (
+        <div className="chips" title={t.activityHint}>
+          {activityOf(s).score > 0 && <Badge tone="accent" title={t.activityHint}>{t.activity(activityOf(s).score)}</Badge>}
+          {activityOf(s).why.map((w) => (
+            <Badge key={w}>{w}</Badge>
+          ))}
+          {s.traffic === 'no' && <Badge tone="warn">{t.noTraffic}</Badge>}
+        </div>
+      )}
       {s ? (
         <div className="chips">
           {s.googleAds && <Badge tone="accent">{t.googleAds}</Badge>}

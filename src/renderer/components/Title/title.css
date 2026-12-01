@@ -65,70 +65,179 @@
 .title-frame .title-stage-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 1.2s ease; }
 .title-frame .title-stage-canvas.is-in { opacity: 1; }
 
+/*
+ * 01.12 (Lelouch: «надписи мы не стилизовали»): the words are the system speaking. Lines are monospace, they decode out
+ * of glyphs (decode.tsx), the name REVERSE is chrome with a light running over it, and a boot log reports what comes up
+ * while the bar fills (BootLog.tsx). The corner and the log keep inside the window's frame.
+ */
+.title-screen {
+  --title-edge-x: 28px;
+  --title-edge-y: 22px;
+  --title-mono: var(--font-mono, 'Geist Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace);
+}
+:root[data-skin='chrome'][data-frame='object']:not([data-max]) .title-screen { --title-edge-x: 78px; --title-edge-y: 62px; }
+:root[data-skin='chrome'][data-frame='thin']:not([data-max]) .title-screen { --title-edge-x: calc(var(--frame-gap) + 22px); --title-edge-y: calc(var(--frame-gap) + 16px); }
+
 .title-corner {
   position: absolute;
   z-index: 3;
-  left: 28px;
-  top: 22px;
+  left: var(--title-edge-x);
+  top: var(--title-edge-y);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   font-size: 12px;
   letter-spacing: 0.32em;
   color: #e8ecf1;
   opacity: 0.9;
+  white-space: pre;
+  text-shadow: 0 0 14px rgba(0, 0, 0, 0.9);
 }
 
-/* the motto above the logo: three short lines, wide apart, quiet */
+/* the readout in the top right corner, as the site's loader watches its sigil (BootLog.tsx SigilReadout); on the
+   right because the left corner lies on the bright ring of the hole */
+.title-readout {
+  position: absolute;
+  z-index: 3;
+  right: var(--title-edge-x);
+  top: calc(var(--title-edge-y) + 40px);
+  text-align: right;
+  opacity: 0;
+  animation: title-fade 1s ease 1.6s forwards;
+  font-family: var(--title-mono);
+  font-size: 9px;
+  line-height: 1.5;
+  letter-spacing: 0.25em;
+  color: #8a929c;
+  text-shadow: 0 0 10px rgba(0, 0, 0, 0.95);
+}
+.title-readout p { margin: 0; }
+.title-readout__k { color: #b9c0c8; }
+.title-readout__k + .title-readout__v { margin-top: 3px; }
+.title-readout__v + .title-readout__k { margin-top: 10px; }
+.title-readout__v { font-variant-numeric: tabular-nums; white-space: pre; }
+
+/* the spade beside S3X, breathing (the site's loader) */
+.title-spade {
+  position: absolute;
+  z-index: 3;
+  left: calc(var(--title-edge-x) + 4.2em);
+  top: calc(var(--title-edge-y) - 1px);
+  font-size: 13px;
+  letter-spacing: 0.2em;
+  color: #e6ebf3;
+  text-shadow: 0 0 12px rgba(240, 244, 248, 0.55), 0 0 28px rgba(220, 228, 240, 0.28);
+  opacity: 0;
+  animation: title-fade 1s ease 2.2s forwards;
+}
+.title-spade span { display: inline-block; animation: title-breathe 3.6s ease-in-out infinite; }
+
+/*
+ * The motto above the logo and the name under it speak in the voice of the site's «S3X://SYSTEM»: monospace, italic,
+ * capitals far apart, a cold glow. The log stands under the name, as on the site.
+ */
 .title-motto {
   position: absolute;
   left: 50%;
-  top: min(9vh, calc(var(--sh) * 0.09));
+  top: max(calc(var(--title-edge-y) + 58px), min(11vh, calc(var(--sh) * 0.1)));
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.75em;
-  font-size: clamp(9px, calc(var(--sw) * 0.0078), 12px);
-  letter-spacing: 0.42em;
-  text-transform: uppercase;
-  color: #e8ecf1;
+  gap: 1.1em;
+  font-family: var(--title-mono);
+  white-space: pre;
   opacity: 0;
-  animation: title-in 1.6s ease 0.6s forwards;
-  text-shadow: 0 0 18px rgba(0, 0, 0, 0.9);
+  animation: title-in 0.65s ease 0.5s forwards;
+}
+.title-motto__line {
+  font-size: clamp(9px, calc(var(--sw) * 0.0062), 10.5px);
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: #99a2ad;
+  text-shadow: 0 0 14px rgba(0, 0, 0, 0.95);
+}
+.title-motto__sys,
+.title-word {
+  font-family: var(--title-mono);
+  font-style: italic;
+  text-transform: uppercase;
+  color: #dce2e9;
+  text-shadow: 0 0 16px rgba(255, 255, 255, 0.28), 0 0 32px rgba(220, 232, 248, 0.14), 0 0 3px rgba(0, 0, 0, 0.9);
+}
+.title-motto__sys {
+  font-size: clamp(11px, calc(var(--sw) * 0.0078), 13px);
+  letter-spacing: 0.5em;
+  margin-right: -0.5em;
 }
 
-/* REVERSE and the status under the logo */
+/* REVERSE and the log under the logo */
 .title-name {
   position: absolute;
   left: 50%;
   /* under the logo (its place in the screen-sized picture), but never down into the bar in a low window */
-  top: min(calc(50% + var(--sh) * 0.14), calc(100% - 255px));
+  top: min(calc(50% + var(--sh) * 0.13), calc(100% - 300px));
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
   opacity: 0;
-  animation: title-in 1.6s ease 1s forwards;
-  text-shadow: 0 0 22px rgba(0, 0, 0, 0.9);
+  animation: title-in 0.65s ease 1.1s forwards;
+}
+/* a soft shade behind the name and the log, so the lines read over the bright swirl of the hole */
+.title-name::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -40px -120px;
+  background: radial-gradient(closest-side, rgba(2, 3, 8, 0.82), rgba(2, 3, 8, 0.55) 55%, transparent);
+  pointer-events: none;
 }
 .title-word {
-  font-size: clamp(16px, calc(var(--sw) * 0.0155), 26px);
-  letter-spacing: 0.55em;
-  margin-right: -0.55em; /* letter-spacing trails the last letter: keep the word centred */
-  font-weight: 300;
+  font-size: clamp(14px, calc(var(--sw) * 0.0098), 17px);
+  letter-spacing: 0.5em;
+  margin-right: -0.5em; /* letter-spacing trails the last letter: keep the word centred */
+  margin-bottom: 1.9em;
 }
-.title-status {
-  margin-top: 1.1em;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.45em;
-  font-size: clamp(8px, calc(var(--sw) * 0.007), 11px);
-  letter-spacing: 0.3em;
-  text-transform: uppercase;
-  color: #c9ced6;
+
+/* the log: «> » lines that slide in, a block cursor after the last (the site's loader) */
+.title-log {
+  min-width: 268px;
+  min-height: calc(6 * 1.75em + 1.2em);
+  text-align: left;
+  font-family: var(--title-mono);
+  font-size: clamp(11px, calc(var(--sw) * 0.0072), 13px);
+  line-height: 1.75;
+  color: #99a2ad;
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow: 0 0 10px rgba(0, 0, 0, 0.95);
 }
-.title-dots { display: flex; gap: 6px; margin-top: 0.9em; }
-.title-dots i { width: 4px; height: 4px; border-radius: 50%; background: #e8ecf1; opacity: 0.25; transition: opacity 0.3s ease; }
-.title-dots i.is-on { opacity: 0.95; }
+.title-log__line { margin: 0; animation: title-line-in 0.2s ease-out both; }
+.title-log__gt { color: #5d646d; }
+.title-log__cursor {
+  display: inline-block;
+  width: 0.62em;
+  height: 1.1em;
+  margin-left: 0.9ch;
+  vertical-align: middle;
+  background: #6b737c;
+  animation: title-blink 0.8s ease-in-out infinite;
+}
+.title-loading__cursor {
+  display: inline-block;
+  width: 0.58em;
+  height: 1.05em;
+  margin-left: 0.6ch;
+  vertical-align: -0.18em;
+  background: #6b737c;
+  animation: title-blink 0.8s ease-in-out infinite;
+}
+/* a low window: the log keeps three lines, the newest */
+@media (max-height: 620px) {
+  .title-log { min-height: 0; }
+  .title-log__line:not(:nth-last-of-type(-n + 3)) { display: none; }
+}
 
 /* the loading bar: a live plate, wide, near the bottom */
 .title-loader {
@@ -158,19 +267,30 @@
 }
 .title-loading {
   margin-top: 0.4em;
-  font-size: clamp(9px, calc(var(--sw) * 0.0075), 12px);
-  letter-spacing: 0.42em;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 1.2ch;
+  font-family: var(--title-mono);
+  font-size: clamp(9px, calc(var(--sw) * 0.0068), 11.5px);
+  letter-spacing: 0.32em;
   text-transform: uppercase;
-  color: #e8ecf1;
-  min-width: 12em;
-  text-align: center;
+  color: #99a2ad;
+  min-width: 14em;
+  white-space: pre;
+  text-shadow: 0 0 12px rgba(0, 0, 0, 0.95);
 }
+.title-loading__pct { color: #e8ecf1; font-variant-numeric: tabular-nums; letter-spacing: 0.12em; }
+.title-loading__press { color: #e8ecf1; display: inline-flex; gap: 1.4ch; text-shadow: 0 0 10px rgba(232, 236, 241, 0.4), 0 0 12px rgba(0, 0, 0, 0.95); }
+.title-loading__press i { font-style: normal; color: #5d646d; }
 .title-screen.is-ready .title-loading { animation: title-pulse 1.8s ease-in-out infinite; }
 
 /* leaving: the words go first, quickly, then the stage flies into the hole */
 .title-screen.is-leaving .title-motto,
 .title-screen.is-leaving .title-name,
 .title-screen.is-leaving .title-loader,
+.title-screen.is-leaving .title-spade,
+.title-screen.is-leaving .title-readout,
 .title-screen.is-leaving .title-corner { animation: none; opacity: 0; transition: opacity 0.45s ease; }
 
 @keyframes title-in {
@@ -181,7 +301,24 @@
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
 }
+/* a log line comes on like a tube: a short flicker, then steady */
+@keyframes title-line-in {
+  from { opacity: 0; transform: translateX(-8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes title-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+@keyframes title-fade { to { opacity: 1; } }
+@keyframes title-breathe {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+  100% { background-position: 0% 0; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .title-motto, .title-name, .title-loader { animation: none; opacity: 1; }
+  .title-motto, .title-name, .title-loader, .title-spade, .title-readout { animation: none; opacity: 1; }
   .title-screen.is-ready .title-loading { animation: none; }
+  .title-spade span, .title-log__line, .title-log__cursor, .title-loading__cursor { animation: none; }
 }

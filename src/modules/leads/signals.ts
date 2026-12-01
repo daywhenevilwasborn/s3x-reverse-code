@@ -10,10 +10,48 @@ import { partVersions } from '@shared/web-versions';
  * Every signal is something the owner can check in ten seconds, like the rest of the site check.
  */
 export type { SiteSignals } from './signals-shared';
-export { THIN_WORDS } from './signals-shared';
+export { THIN_WORDS, activityOf, activityLine, whyNotWrite } from './signals-shared';
 
 const GOOGLE_ADS = /googleadservices\.com|gtag\(\s*['"]config['"]\s*,\s*['"]AW-\d|['"]AW-\d{6,}['"]|google_conversion_id/i;
 const META_PIXEL = /connect\.facebook\.net\/[^"']*\/fbevents\.js|fbq\(\s*['"]init['"]/i;
+
+/*
+ * How much the business uses its site (01.12): a shop with a cart, online ordering of its own (not a marketplace link),
+ * analytics, an e-mail capture, a live chat. Each is a script or a markup trace the platform leaves on every page.
+ */
+const STORES: [string, RegExp][] = [
+  ['Shopify', /cdn\.shopify\.com|Shopify\.theme|\.myshopify\.com/],
+  ['WooCommerce', /woocommerce|wc-ajax=|wc-cart/i],
+  ['BigCommerce', /cdn\d*\.bigcommerce\.com|data-stencil|bigcommerce\.com\/s-/i],
+  ['Squarespace Commerce', /sqs-add-to-cart|squarespace-commerce|Static\.SQUARESPACE_CONTEXT[^<]{0,4000}"commerce/i],
+  ['Square Online', /square\.site\/|cdn\d*\.editmysite\.com[^"']*commerce|squareup\.com\/store/i],
+  ['Ecwid', /app\.ecwid\.com|ecwid_product_browser/i],
+  ['Wix Stores', /wixstores|wix-ecommerce|"ecom":\s*\{/i],
+];
+const ORDERING: [string, RegExp][] = [
+  ['Toast', /toasttab\.com\/(?:online|order)/i],
+  ['ChowNow', /chownow\.com/i],
+  ['Square', /square\.site\/|squareup\.com\/(?:store|online-ordering)/i],
+  ['Clover', /clover\.com\/online-ordering/i],
+  ['Olo', /\.olo\.com|olo\.com\/menu/i],
+  ['BentoBox', /getbento\.com|bentobox/i],
+  ['Popmenu', /popmenu\.com|popmenucloud/i],
+  ['Owner.com', /ordering\.owner\.com/i],
+  ['Slice', /slicelife\.com/i],
+];
+const ANALYTICS = /googletagmanager\.com\/(?:gtag\/js|gtm\.js)|google-analytics\.com\/(?:analytics|ga)\.js|gtag\(\s*['"]config['"]\s*,\s*['"]G-|GTM-[A-Z0-9]{5,}|plausible\.io\/js|static\.hotjar\.com|clarity\.ms\/tag/i;
+const NEWSLETTER = /klaviyo|list-manage\.com|chimpstatic\.com|omnisend|constantcontact|mc4wp|convertkit|sendinblue|brevo\.com|mailerlite|flodesk/i;
+const CHAT = /embed\.tawk\.to|widget\.intercom\.io|code\.tidio\.co|cdn\.livechatinc\.com|client\.crisp\.chat|js\.driftt\.com|static\.zdassets\.com\/ekr|js\.hs-scripts\.com|podium\.com\/widget|birdeye[^"']*webchat/i;
+
+/** The shop platform with a cart on this page, or null. */
+export function storeOf(html: string): string | null {
+  return STORES.find(([, re]) => re.test(html))?.[0] ?? null;
+}
+
+/** The online-ordering system the page links or embeds, or null (a DoorDash/Grubhub link is a marketplace, not theirs). */
+export function orderingOf(html: string): string | null {
+  return ORDERING.find(([, re]) => re.test(html))?.[0] ?? null;
+}
 
 /** The crawlers of the AI assistants and AI search, by their user-agent tokens. */
 export const AI_BOTS = ['GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Claude-SearchBot', 'anthropic-ai', 'PerplexityBot', 'Google-Extended', 'CCBot', 'Applebot-Extended'] as const;
@@ -96,7 +134,37 @@ export function signalsOf(html: string, robots: string | null): SiteSignals {
     outdated: partVersions(html)
       .filter((v) => v.outdated)
       .map((v) => `${v.part} ${v.version}`),
+    store: storeOf(html),
+    ordering: orderingOf(html),
+    analytics: ANALYTICS.test(html),
+    newsletter: NEWSLETTER.test(html),
+    chat: CHAT.test(html),
   };
+}
+
+/** The newest <lastmod> date in a sitemap (or sitemap index), YYYY-MM-DD; null when there is none (a future date is ignored). */
+export function sitemapFreshness(xml: string, today = new Date()): string | null {
+  const limit = today.getTime() + 2 * 86_400_000;
+  let best: string | null = null;
+  for (const m of xml.matchAll(/<lastmod>\s*(\d{4}-\d{2}-\d{2})/gi)) {
+    const d = m[1]!;
+    const t = Date.parse(`${d}T00:00:00Z`);
+    if (!Number.isFinite(t) || t > limit) continue;
+    if (!best || d > best) best = d;
+  }
+  return best;
+}
+
+/** Products and the newest product date of a Shopify store, from its public /products.json. */
+export function shopifyProducts(json: string): { products: number; fresh: string | null } | null {
+  try {
+    const items = (JSON.parse(json) as { products?: { updated_at?: string; published_at?: string }[] }).products;
+    if (!Array.isArray(items)) return null;
+    const dates = items.map((p) => (p.updated_at ?? p.published_at ?? '').slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+    return { products: items.length, fresh: dates.sort().at(-1) ?? null };
+  } catch {
+    return null;
+  }
 }
 
 /** One line for the lead's notes (the letter writers and the office read the notes). Empty when there is nothing to say. */

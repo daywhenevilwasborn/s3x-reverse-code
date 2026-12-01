@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { PlateLayer, type PlateHandle } from '../../lib/live-plate';
 import { TitleStage } from './TitleStage';
 import type { FlightTarget } from './stage';
+import { BootLog, SigilReadout } from './BootLog';
+import { Decode } from './decode';
 import { windowContract } from '@shared/contracts/core';
 import { api } from '../../lib/api';
 import { useApp } from '../../store/app';
@@ -21,7 +23,6 @@ export function TitleScreen({ progress, onEnter }: { progress: number; onEnter?:
   const canvas = useRef<HTMLCanvasElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const plate = useRef<PlateHandle | null>(null);
-  const [dots, setDots] = useState(0);
   const [leaving, setLeaving] = useState<FlightTarget | null>(null);
   const ready = progress >= 1;
 
@@ -41,11 +42,6 @@ export function TitleScreen({ progress, onEnter }: { progress: number; onEnter?:
     // a breath of glass from the very start, so the bar is never an empty frame; full = lit
     plate.current?.set({ on: Math.max(0.04, Math.min(1, progress)), hover: 0 });
   }, [progress]);
-
-  useEffect(() => {
-    const t = window.setInterval(() => setDots((d) => (d + 1) % 4), 420);
-    return () => window.clearInterval(t);
-  }, []);
 
   useEffect(() => {
     if (!ready || leaving) return;
@@ -96,41 +92,47 @@ export function TitleScreen({ progress, onEnter }: { progress: number; onEnter?:
           </svg>
         </button>
       </div>
-      <div className="title-corner">S3X</div>
+      <div className="title-corner">
+        <Decode text="S3X" delay={200} ms={500} />
+      </div>
+      <SigilReadout progress={progress} />
       {/* the picture is laid out at the size of the whole screen and the window shows its middle: a small window crops
           it, never shrinks it (27.11, Lelouch) */}
       <div className="title-frame" style={{ width: screen.width, height: screen.height }}>
       <TitleStage leaving={leaving} onGone={() => leaving && onEnter?.(leaving)} />
       </div>
+      {/* under the logo, as on the S3X site's loader: the name in its «S3X://SYSTEM» voice, then the log (01.12) */}
       <div className="title-name">
         <div className="title-word">REVERSE</div>
-        <div className="title-status">
-          {ready ? (
-            <span>The system is open</span>
-          ) : (
-            <>
-              <span>Connecting</span>
-              <span>to the system</span>
-            </>
-          )}
-        </div>
-        <div className="title-dots" aria-hidden="true">
-          {[0, 1, 2].map((i) => (
-            <i key={i} className={ready || i < dots ? 'is-on' : ''} />
-          ))}
-        </div>
+        <BootLog progress={progress} />
       </div>
       <div className="title-motto">
-        <span>A different side</span>
-        <span>of the same void</span>
-        <span>S3X://SYSTEM</span>
+        <span className="title-motto__line">a different side of the same void</span>
+        <span className="title-motto__sys">S3X://SYSTEM</span>
+      </div>
+      <div className="title-spade" aria-hidden="true">
+        <span>♠</span>
       </div>
       <div className="title-loader">
         <div className="title-bar-box">
           <canvas ref={canvas} className="title-bar-canvas" aria-hidden="true" />
           <div ref={bar} className="title-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(Math.min(1, progress) * 100)} />
         </div>
-        <div className="title-loading">{ready ? 'Press space' : `Loading${'.'.repeat(dots)}`}</div>
+        <div className="title-loading">
+          {ready ? (
+            <span className="title-loading__press">
+              <i>[</i>
+              <Decode key="press" text="press space" ms={420} />
+              <i>]</i>
+            </span>
+          ) : (
+            <>
+              <span>loading</span>
+              <span className="title-loading__pct">{String(Math.round(Math.min(1, progress) * 100)).padStart(3, '0')}%</span>
+              <i className="title-loading__cursor" aria-hidden="true" />
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

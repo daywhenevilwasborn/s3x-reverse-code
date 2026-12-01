@@ -14,7 +14,7 @@ Hi,
 
 On a phone, wickhamhouse.yoga doesn't adapt to the screen, so someone looking for a class has to zoom and scroll sideways.
 
-I'm Lulu, a web designer for small businesses; you can see my work at madetobetouched.pages.dev. I can put together a simple site with your classes and a booking button. Interested?
+I'm Lulu, a web designer for small businesses. I can put together a simple site with your classes and a booking button. Interested?
 
 ${FOOTER}`;
 
@@ -84,7 +84,7 @@ describe('fix offer (2026-11-03)', () => {
   it('lint lets one list price through and stops any other', async () => {
     const { lintDraft } = await import('./letter-style');
     const foot = '\n\nLulu, madetobetouched / https://madetobetouched.pages.dev / ul. Przykładowa 1, 00-001 Wrocław, Poland / If you\'d rather not hear from me, reply "no" and I won\'t write again.';
-    const mk = (t: string) => ({ heading: 'Лид #1: X', body: `**Тема:** booking on x.com\n**Текст:** Hi, I couldn't find a way to book online on x.com. I'm Lulu (madetobetouched.pages.dev). ${t}${foot}` });
+    const mk = (t: string) => ({ heading: 'Лид #1: X', body: `**Тема:** booking on x.com\n**Текст:** Hi, I couldn't find a way to book online on x.com. I'm Lulu. ${t}${foot}` });
     expect(lintDraft(mk('I can set up online booking for $129. Want me to do it?'), 'us')).toEqual([]);
     expect(lintDraft(mk('I can do it for $300.'), 'us').join()).toMatch(/не из прайса/);
     expect(lintDraft(mk('For $129 or $49.'), 'us').join()).toMatch(/больше одной цены/);
@@ -159,12 +159,12 @@ describe('letters that sell (16.11: 85 letters, 0 replies)', () => {
   it('wants their site in the first sentence, not us', () => {
     expect(lintDraft(mk('x.com on a phone', "Hi, I'm Lulu, an independent web designer working remotely from Europe. On a phone, x.com is slow."), 'us').join()).toMatch(/начинается с представления/);
     expect(lintDraft(mk('x.com on a phone', 'Hello from Europe, I\'m Lulu. x.com is slow.'), 'us').join()).toMatch(/начинается с представления/);
-    expect(lintDraft(mk('x.com on a phone', 'Hi there,\n\nGoogle\'s phone test (PageSpeed) gives x.com 8 out of 100. I\'m Lulu, a web designer (madetobetouched.pages.dev). Want me to fix it?'), 'us')).toEqual([]);
+    expect(lintDraft(mk('x.com on a phone', 'Hi there,\n\nGoogle\'s phone test (PageSpeed) gives x.com 8 out of 100. I\'m Lulu, a web designer. Want me to fix it?'), 'us')).toEqual([]);
   });
 
   it('keeps the subject short, like a note from a person', () => {
     expect(lintDraft(mk('juniperco.com no ordering', 'Hi, I couldn\'t find a way to order online on x.com. I\'m Lulu.'), 'us').join()).toMatch(/диагноз/);
-    expect(lintDraft(mk('x.com shows "Not secure"', 'Hi, x.com shows "Not secure". I\'m Lulu, madetobetouched.pages.dev.'), 'us')).toEqual([]);
+    expect(lintDraft(mk('x.com shows "Not secure"', 'Hi, x.com shows "Not secure". I\'m Lulu.'), 'us')).toEqual([]);
     expect(lintDraft(mk('ordering on x.com', 'Hi, I couldn\'t find a way to order online on x.com, which can cause them to go elsewhere. I\'m Lulu.'), 'us').join()).toMatch(/общая фраза/);
     expect(lintDraft(mk('Cresswell Coffee Roasters website speed on phones and more things', 'Hi, x.com is slow. I\'m Lulu.'), 'us').join()).toMatch(/тема длинная/);
   });
@@ -192,7 +192,7 @@ describe('the moment of their customer (16.11, practice 5)', () => {
   });
 });
 
-describe('what the visitor sees comes first, our work in every letter (16.11, Lelouch)', () => {
+describe('what the visitor sees comes first (16.11, Lelouch)', () => {
   it('sells a visible fault before a missing booking, and names the new faults', () => {
     expect(fixOffers(['no_booking', 'placeholder'], 'us', 'bakery').map((o) => o.problem)).toEqual(['placeholder', 'no_booking']);
     expect(fixOffers(['no_tel', 'broken_links', 'no_booking'], 'us', 'salon').map((o) => o.problem)).toEqual(['broken_links', 'no_booking', 'no_tel']);
@@ -201,12 +201,23 @@ describe('what the visitor sees comes first, our work in every letter (16.11, Le
     expect(momentFor('placeholder', false, 3)).toMatch(/template|placeholder/);
   });
 
-  it('flags a letter without the portfolio link in its text (the footer does not count)', () => {
-    const b = { heading: 'Лид #1: X', body: '**Канал:** email\n**Тема:** ordering on x.com\n**Текст:**\nHi, I couldn' + "'" + 't find a way to order online on x.com. Lulu here. Want it?\n\nLulu, madetobetouched\nhttps://madetobetouched.pages.dev\nul. Przykładowa 1\nreply "no"' };
-    expect(lintDraft(b, 'us').join()).toMatch(/портфолио/);
+});
+
+/*
+ * 01.12 (test in Lelouch's Gmail): the same letter from studio@ went to Spam with the madetobetouched.pages.dev link
+ * and to the Inbox without it. The old rule «the portfolio link in every letter» (16.11) is replaced: the first e-mail
+ * carries no link; the two tests that wanted the link now want its absence.
+ */
+describe('no link in the first e-mail (01.12, Gmail spam test)', () => {
+  const mk = (text: string) => ({ heading: 'Лид #1: X', body: `**Канал:** email\n**Тема:** ordering on x.com\n**Текст:**\n${text}\n\nLulu, madetobetouched\nul. Przykładowa 1\nreply "no"` });
+
+  it('flags any link above the footer, not the plain domain of the lead', () => {
+    expect(lintDraft(mk("Hi, I couldn't find a way to order online on x.com. I'm Lulu; my work: madetobetouched.pages.dev. Want it?"), 'us').join()).toMatch(/Спам/);
+    expect(lintDraft(mk("Hi, I couldn't find a way to order online on x.com. I'm Lulu, see https://example.com/work. Want it?"), 'us').join()).toMatch(/Спам/);
+    expect(lintDraft(mk("Hi, I couldn't find a way to order online on x.com. I'm Lulu. Want it?"), 'us')).toEqual([]);
   });
 
-  it('every voice intro carries the portfolio link', () => {
-    for (const o of US_VOICE.open) expect(o).toMatch(/madetobetouched\.pages\.dev/);
+  it('no voice intro carries a link', () => {
+    for (const o of US_VOICE.open) expect(o).not.toMatch(/pages\.dev|https?:/);
   });
 });

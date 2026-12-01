@@ -151,6 +151,17 @@ const toFeedback = (r: FeedbackRow): AgentFeedback => ({
 
 const TASK_SQL = 'SELECT t.*, a.name AS agent_name FROM agent_tasks t JOIN agents a ON a.id = t.agent_id';
 
+/**
+ * A lesson the owner's later decision overturned, marked where the writer reads it. 16.11 the US writers learned «the
+ * portfolio link in EVERY letter»; 01.12 a test in Lelouch's Gmail showed that link sends the letter to Spam, so the
+ * first US letter carries no link. The old lessons stay in the history, their copy in the brief says they are void.
+ */
+export function supersededLesson(slug: string, note: string): string {
+  if (!/^letters(?:-us\d)?$/.test(slug)) return note;
+  if (!/портфолио|portfolio|pages\.dev/i.test(note)) return note;
+  return `${note} [ОТМЕНЕНО 01.12 в части ссылки: в первом письме США ссылок больше нет никаких (с ссылкой madetobetouched.pages.dev Gmail кладёт письмо в Спам), работы показываем в ответе]`;
+}
+
 type Deps = Pick<AppContext, 'db' | 'clock' | 'activity' | 'events'>;
 
 export class AgentsService {
@@ -1087,8 +1098,9 @@ ${outcome}`;
     if (agent.scope === 'client') parts.push('Граница: это клиентская/демо работа. Лор, имена моделей и сигилы S.3.X. в неё не переносить и на них не ссылаться.');
     if (agent.scope === 'brand') parts.push('Граница: это мир бренда S.3.X. Данные клиентов и их проекты сюда не приносить.');
     if (agent.outbound) parts.push('Всё, что покидает систему (письма, посты), — только черновик. Финальное «да» даёт Lelouch.');
-    if (bad.length) parts.push(`Ошибки, которые тебе уже указывали (не повторять):\n${bad.map((f) => `- ${f.note}`).join('\n')}`);
-    if (good.length) parts.push(`Что получилось хорошо (держать планку):\n${good.map((f) => `- ${f.note}`).join('\n')}`);
+    const lesson = (note: string) => supersededLesson(agent.slug, note);
+    if (bad.length) parts.push(`Ошибки, которые тебе уже указывали (не повторять):\n${bad.map((f) => `- ${lesson(f.note)}`).join('\n')}`);
+    if (good.length) parts.push(`Что получилось хорошо (держать планку):\n${good.map((f) => `- ${lesson(f.note)}`).join('\n')}`);
     // the work itself the owner rated good (22.11): the level, the tone and the length to keep; its facts belong to its own task
     const samples = good
       .filter((f) => f.task_id !== null)

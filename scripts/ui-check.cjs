@@ -71,7 +71,10 @@ function inspect() {
       const cs = getComputedStyle(a);
       if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
       const b = a.getBoundingClientRect();
-      if (x < b.left || x > b.right || y < b.top || y > b.bottom) {
+      // half out at the edge of a scrolling box counts as scrolled out too (01.12: a toggle 2 px above the bottom edge
+      // of the settings list was reported as covered by the list itself)
+      const edge = /(auto|scroll)/.test(cs.overflowY) ? Math.min(6, r.height / 2) : 0;
+      if (x < b.left || x > b.right || y < b.top + edge || y > b.bottom - edge) {
         clipped = true;
         break;
       }
@@ -91,7 +94,13 @@ function inspect() {
     if (cs.textOverflow === 'ellipsis' || el.querySelector('input, textarea, select')) continue;
     const text = (el.textContent || '').trim();
     if (!text || text.length > 40) continue;
-    if (el.scrollWidth > el.clientWidth + 2 && cs.overflowX !== 'visible') out.push(['clipped', `${name(el)} (${el.scrollWidth} > ${el.clientWidth})`]);
+    // the live chrome canvas is sized in 128 px steps and drawn in its corner (lib/live-controls.ts place): its clear
+    // rest overflows on purpose and says nothing about the label (01.12: 12 false «clipped» on the dropdowns)
+    const live = el.querySelector(':scope > canvas.livectl');
+    if (live) live.style.display = 'none';
+    const over = el.scrollWidth > el.clientWidth + 2;
+    if (live) live.style.display = '';
+    if (over && cs.overflowX !== 'visible') out.push(['clipped', `${name(el)} (${el.scrollWidth} > ${el.clientWidth})`]);
   }
   // picture: with the live controls on, a control that has its canvas must keep its mark
   if (document.documentElement.dataset.controls === 'live' && document.documentElement.dataset.skin === 'chrome') {

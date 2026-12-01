@@ -16,6 +16,7 @@ import { leadsService } from '../leads/main';
 import type { AgentsService } from './service';
 import { imapOf } from './inbox';
 import { countryOfCity } from '../finder/catalog';
+import { activityOf, whyNotWrite, type SiteSignals } from '../leads/signals-shared';
 import { foreignCountry, likeness, LIKENESS_LIMIT, lintDraft, splitDrafts, withUsFooter } from './letter-style';
 import { levelOf, mayGoUnseen, TRUST_WINDOW, XP_EVENTS } from './levels';
 import { asMailbox, MAILBOX_IDS, regionOf, WRITER_SLUGS, writerSlug, type MailboxId, type Region } from './outbox-types';
@@ -161,10 +162,48 @@ export function withTag(body: string, leadId: number): string {
   return body.replace(/(?:https?:\/\/)?madetobetouched\.pages\.dev\/?(?![\w?/-])/, `https://madetobetouched.pages.dev/?src=l${leadId}`);
 }
 
+/** The portfolio address in any spelling a letter has had (bare, https, with the lead tag ?src=l123). */
+const PORTFOLIO_URL = String.raw`(?:https?:\/\/)?madetobetouched\.pages\.dev(?:\/(?:\?src=[\w-]+)?)?`;
+
+/**
+ * A US letter without the portfolio link (01.12, a test in Lelouch's Gmail: the same letter from studio@ went to Spam
+ * with madetobetouched.pages.dev and to the Inbox without it). Takes out every way the writers' introduction carried the
+ * link («…; you can see my work at …», «(my work: …)», «Some of my work: …», a line of its own) and keeps the rest of the
+ * sentence. The letters already queued with the link go out through this too. What it cannot take out stays, and the
+ * caller holds the letter (`portfolioLeft`).
+ */
+export function withoutLinks(body: string): string {
+  const u = PORTFOLIO_URL;
+  return (
+    body
+      // «(my work: …)», «(examples: …)»
+      .replace(new RegExp(String.raw`[ \t]*\((?:my work|examples|portfolio|some of my work)\s*:?\s*${u}\)`, 'gi'), '')
+      // «…; you can see my work at …», «…; my portfolio is …», «…; my sites are at …»
+      .replace(new RegExp(String.raw`[ \t]*[;,][ \t]*(?:you can see my work at|see my work at|my portfolio is|my portfolio:|my sites are at|my work is at|my work:)[ \t]*${u}`, 'gi'), '')
+      // «… small businesses. Some of my work: ….»
+      .replace(new RegExp(String.raw`[ \t]*(?:some of my work|my work|examples|portfolio|my portfolio)[ \t]*:[ \t]*${u}\.?`, 'gi'), '')
+      // a sentence of its own («You can see my work at ….»)
+      .replace(new RegExp(String.raw`[ \t]*(?:you can see my work at|see my work at|my portfolio is|my work is at|you can see some of my work at)[ \t]*${u}[.!]?`, 'gi'), '')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/ +([.,;])/g, '$1')
+      .trim()
+  );
+}
+
+/** The part of a US letter above its footer still names a pages.dev address (the letter waits for a hand). */
+export const portfolioLeft = (body: string): boolean => /pages\.dev/i.test(body.split(/\n\s*Lulu,\s*madetobetouched/i)[0]!);
+
 /** A subject as a person writes it: no quotes or markdown around it, the first letter capital («angel's tattoos …»). */
 export function tidySubject(subject: string): string {
-  const s = subject.replace(/^[\s*"'«»“”]+|[\s*"'«»“”]+$/g, '').replace(/\s+/g, ' ');
-  return s ? s[0]!.toUpperCase() + s.slice(1) : s;
+  let s = subject.replace(/^[\s*«»“”]+|[\s*«»“”]+$/g, '').replace(/\s+/g, ' ');
+  // quotes around the whole subject go; a quote the subject itself opened stays closed (01.12: «shows "Not secure» lost its end)
+  if (/^["'].*["']$/.test(s) && (s.match(/"/g) ?? []).length === 2) s = s.slice(1, -1);
+  else if (((s.match(/"/g) ?? []).length) % 2 === 1) s = s.startsWith('"') ? s.slice(1) : s.endsWith('"') ? s.slice(0, -1) : `${s}"`;
+  s = s.trim();
+  // a domain stays as it is written (01.12: «kirkbyhouse.com on a phone» reads like a machine); a word gets its capital
+  if (!s || /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\b/.test(s)) return s;
+  return s[0]!.toUpperCase() + s.slice(1);
 }
 
 /** An English letter without long dashes: «… — $129» → «…, for $129», any other « — » → «, »; «themselves for $129» → «themselves, for $129». */
@@ -208,6 +247,18 @@ export function reviewFlags(screenDetail: string, notes: string): string[] {
   // only a lead looked at the old way, home page only, still needs the reviewer's own look at the site
   if (problems.includes('no_booking') && !/записи\/заказа нет: смотрел главную/.test(notes)) out.push('ПРОВЕРИТЬ НА САЙТЕ: правда ли нет записи/заказа (магазин или запись может быть на внешней платформе)');
   return out;
+}
+
+/** whyNotWrite for a lead's url and its screen_detail JSON (the queue's own filter, asked again when the draft comes). */
+export function notWorthWhy(url: string, screenDetail: string): string | null {
+  let d: { problems?: string[]; signals?: SiteSignals } = {};
+  try {
+    d = JSON.parse(screenDetail || '{}') as typeof d;
+  } catch {
+    d = {};
+  }
+  if (!url) return null;
+  return whyNotWrite(url, d.problems ?? [], activityOf(d.signals).score);
 }
 
 /**
@@ -709,17 +760,20 @@ export class OutboxService {
         continue;
       }
       // 16.11: the models keep writing «… themselves — $129»; a long dash reads as machine-made in an English e-mail
-      if (region === 'us') d.body = withUsFooter(withPortfolio(usDashes(d.body), 'us'));
+      // 01.12: no link in a US letter (it took the letter to Gmail's Spam); the Polish letters keep theirs for now
+      if (region === 'us') d.body = withUsFooter(withoutLinks(usDashes(d.body)));
       else d.body = withPortfolio(d.body, 'pl');
       d.subject = tidySubject(d.subject);
       // «blocked» = this address already bounced a letter for a reason other than «no such user»: writing again hurts the mailbox
       if (lead.channel !== 'email' || lead.doNotContact || lead.emailState === 'bad' || lead.emailState === 'blocked') continue;
       if ((region === 'pl') !== (lead.language === 'pl')) continue;
+      // a Russian-speaking lead (01.12) is never a US mailbox's: it is written to by hand
+      if (region === 'us' && lead.language !== 'en') continue;
       // the US mailboxes write to the USA only (05.11, Lelouch): an English lead of another country is never theirs
       if (region === 'us' && countryOfCity(lead.city) === 'GB') continue;
       const to = EMAIL.exec(lead.contact)?.[0];
       if (!to) continue;
-      d.body = withTag(d.body, lead.id);
+      if (region !== 'us') d.body = withTag(d.body, lead.id);
       const issues = lintDraft({ heading: block.heading, body: `**Канал:** email\n**Тема:** ${d.subject}\n**Текст:**\n${d.body}` }, region, this.ctx.settings.get().outreach.fixPrices);
       if (brandHit(`${d.subject}\n${d.body}`)) issues.push('в письме слова из мира бренда');
       // an office line in Russian inside an English letter (09.11: «Пропущены: #538 — движок вернул пустой ответ» in #91)
@@ -737,6 +791,11 @@ export class OutboxService {
       if (twin && twin.k >= LIKENESS_LIMIT) issues.push(`почти копия письма #${twin.id} (${Math.round(twin.k * 100)} % совпадает): перепиши своими словами`);
       const detail = (this.db.prepare('SELECT screen_detail FROM leads WHERE id = ?').get(lead.id) as { screen_detail: string } | undefined)?.screen_detail ?? '';
       issues.push(...reviewFlags(detail, lead.notes), ...factFlags(detail, `${d.subject}\n${d.body}`));
+      // 01.12: a lead the queue would no longer offer (not their site, a chain's branch, only «no booking» on a dead site)
+      if (region === 'us') {
+        const notWorth = notWorthWhy(lead.url, detail);
+        if (notWorth) issues.push(`не стоит письма: ${notWorth}`);
+      }
       const existing = this.db.prepare('SELECT id, status, issues FROM agent_outbox WHERE lead_id = ? ORDER BY id DESC').get(lead.id) as { id: number; status: string; issues: string } | undefined;
       if (existing && (existing.status === 'sent' || (existing.status === 'skipped' && !existing.issues.includes(PRACTICE_MARK)))) continue;
       // a draft waits for the owner's eyes unless the writer has earned trust (⟡03 FLOW and the owner keeps approving)
@@ -847,8 +906,14 @@ export class OutboxService {
         throw new DeskError('CONFLICT', `не отправлено, факт письма не подтвердился: ${verdict.reason}`);
       }
     }
-    // the letters queued before 28.11 get the lead's link and a tidy subject too; what is kept is what was sent
-    const body = withTag(item.body, item.lead_id);
+    // US letters go without the portfolio link (01.12: with it Gmail put the letter in Spam), also the ones queued before;
+    // Polish ones get the lead's link as before (28.11). What is kept is what was sent.
+    const body = item.region === 'us' ? withoutLinks(item.body) : withTag(item.body, item.lead_id);
+    if (item.region === 'us' && portfolioLeft(body)) {
+      const why = 'в письме осталась ссылка pages.dev (письма со ссылкой Gmail кладёт в Спам): убери её из текста';
+      this.db.prepare("UPDATE agent_outbox SET status = 'held', issues = ? WHERE id = ?").run(why, id);
+      throw new DeskError('CONFLICT', `не отправлено: ${why}`);
+    }
     const subject = tidySubject(item.subject);
     if (body !== item.body || subject !== item.subject) {
       this.db.prepare('UPDATE agent_outbox SET body = ?, subject = ? WHERE id = ?').run(body, subject, id);

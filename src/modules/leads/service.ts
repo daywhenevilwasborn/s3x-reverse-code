@@ -11,7 +11,7 @@ import { chooseTemplate, pickVariant, renderTemplate } from '@modules/templates/
 import { extractEmail, parseBounce, type BounceReason, type EmailState } from '@shared/email';
 import { checkEmail } from './email-check';
 import { checkSite, type SiteReport, findingFor, isSlow, readSignals, type SiteSpeed } from './site-check';
-import { signalsLine, type SiteSignals } from './signals';
+import { activityLine, activityOf, shopifyProducts, signalsLine, sitemapFreshness, type SiteSignals } from './signals';
 import { runSeoAudit, type SeoReport } from './seo-audit';
 import { claimsOf, judge, type PresendVerdict } from './presend';
 import { parseDetail, screenOf, STALE_DAYS, type ScreenState } from './screen';
@@ -115,8 +115,8 @@ export function policyFrom(settings: AppContext['settings']): FollowUpPolicy {
 
 export function readCandidates(db: ReadOnlyDb): LeadCandidate[] {
   return db
-    .all<{ id: number; channel: LeadChannel; status: LeadStatus; followups_sent: number; last_contact_on: string | null; next_followup_on: string | null; cooldown_until: string | null; screen_score: number }>(
-      "SELECT id, channel, status, followups_sent, last_contact_on, next_followup_on, cooldown_until, screen_score FROM leads WHERE status IN ('queued', 'sent') AND do_not_contact = 0 AND email_state != 'bad' AND NOT (channel = 'email' AND email_state = 'blocked')",
+    .all<{ id: number; channel: LeadChannel; status: LeadStatus; followups_sent: number; last_contact_on: string | null; next_followup_on: string | null; cooldown_until: string | null; screen_score: number; screen_detail: string }>(
+      "SELECT id, channel, status, followups_sent, last_contact_on, next_followup_on, cooldown_until, screen_score, CASE WHEN status = 'queued' THEN screen_detail ELSE '' END AS screen_detail FROM leads WHERE status IN ('queued', 'sent') AND do_not_contact = 0 AND email_state != 'bad' AND NOT (channel = 'email' AND email_state = 'blocked')",
     )
     .map((r) => ({
       id: r.id,
@@ -126,7 +126,9 @@ export function readCandidates(db: ReadOnlyDb): LeadCandidate[] {
       lastContactOn: r.last_contact_on,
       nextFollowUpOn: r.next_followup_on,
       cooldownUntil: r.cooldown_until,
-      priority: r.screen_score,
+      // 01.12 (Lelouch): a business that uses its site (traffic, ads, a shop) is written to before one whose site
+      // nobody visits, whatever the size of the fault we found
+      priority: r.screen_score + 2 * (r.screen_detail ? activityOf(parseDetail(r.screen_detail)?.signals).score : 0),
     }));
 }
 
@@ -879,6 +881,192 @@ export class LeadsService {
     return done;
   }
 
+  /** CrUX refused the key (its API is not switched on): asked again after this moment (ms), PageSpeed stands in meanwhile. */
+  private cruxOffUntil = 0;
+  /** PageSpeed looks per pass when CrUX is off: one look runs a whole Lighthouse test (10–40 s). */
+  static readonly PSI_TRAFFIC_PER_PASS = 2;
+
+  /**
+   * How much each lead USES its site (01.12, Lelouch: «нужны те, кому сайт реально нужен и кто сайтом пользуется»): the
+   * home page again for the shop/ordering/analytics traces, Google's Chrome UX Report for real visits (needs the
+   * PageSpeed key with the CrUX API on), the sitemap's newest date, and a Shopify store's product count. A few leads per
+   * pass, the ones that can still get a letter first. The result goes into the detail's signals and one «активность»
+   * line in the notes; the letter queue puts the busiest sites first (readCandidates).
+   */
+  async activityBatch(limit = 5, read: (url: string) => Promise<SiteSignals | null> = readSignals): Promise<number> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, url, notes, screen_detail FROM leads
+          WHERE do_not_contact = 0 AND status IN ('new', 'queued') AND screen_state IN ('strong', 'weak', 'pending')
+            AND screen_detail <> '' AND screen_detail NOT LIKE '%"activityAt"%' AND NOT ${LeadsService.NO_SITE_SQL}
+          ORDER BY CASE language WHEN 'en' THEN 0 ELSE 1 END, CASE status WHEN 'queued' THEN 0 ELSE 1 END, CASE channel WHEN 'email' THEN 0 ELSE 1 END, screen_score DESC, id LIMIT ?`,
+      )
+      .all(limit) as { id: number; url: string; notes: string; screen_detail: string }[];
+    const today = this.today();
+    const key = this.deps.secrets?.get('pagespeed.key') ?? '';
+    const psi = { left: LeadsService.PSI_TRAFFIC_PER_PASS };
+    let done = 0;
+    for (const row of rows) {
+      const detail = parseDetail(row.screen_detail);
+      if (!detail || !this.hasOwnSite({ url: row.url } as Lead)) continue;
+      let host: string;
+      try {
+        host = new URL(/^https?:\/\//i.test(row.url) ? row.url : `https://${row.url}`).hostname.toLowerCase();
+      } catch {
+        continue;
+      }
+      // the page traces: read again when the stored signals are older than the activity fields
+      let signals: SiteSignals | null = detail.signals && detail.signals.words >= 0 && detail.signals.store !== undefined ? detail.signals : null;
+      if (!signals) {
+        try {
+          signals = await read(row.url);
+        } catch {
+          signals = null;
+        }
+      }
+      const s: SiteSignals = { ...(signals ?? detail.signals ?? { googleAds: false, metaAds: false, schema: [], aiBlocked: [], agency: null, words: -1, h1: false }), activityAt: today };
+      if (key) {
+        const traffic = await this.trafficOf(host, key, psi);
+        if (traffic) s.traffic = traffic;
+      }
+      const sitemap = await this.readText(`https://${host}/sitemap.xml`, 1_500_000);
+      s.fresh = sitemap ? sitemapFreshness(sitemap, new Date(nowIso(this.deps.clock))) : null;
+      if (s.store === 'Shopify') {
+        const shop = shopifyProducts((await this.readText(`https://${host}/products.json?limit=250`, 2_000_000)) ?? '');
+        if (shop) {
+          s.products = shop.products;
+          if (shop.fresh && (!s.fresh || shop.fresh > s.fresh)) s.fresh = shop.fresh;
+        }
+      }
+      this.db.prepare('UPDATE leads SET screen_detail = ? WHERE id = ?').run(JSON.stringify({ ...detail, signals: s }), row.id);
+      const line = activityLine(s, new Date(nowIso(this.deps.clock)));
+      const notes = [...row.notes.split('\n').filter((l) => l.trim() !== '' && !l.startsWith('активность')), ...(line ? [line] : [])].join('\n').slice(0, 5000);
+      if (notes !== row.notes) this.update(row.id, { notes });
+      done += 1;
+    }
+    // leads looked at while Google could not say their traffic get it now, the ones that can get a letter first
+    if (key) {
+      const missing = this.db
+        .prepare(
+          `SELECT id, url, notes, screen_detail FROM leads
+            WHERE do_not_contact = 0 AND status IN ('new', 'queued') AND screen_detail LIKE '%"activityAt"%' AND screen_detail NOT LIKE '%"traffic"%'
+            ORDER BY CASE language WHEN 'en' THEN 0 ELSE 1 END, CASE status WHEN 'queued' THEN 0 ELSE 1 END, screen_score DESC, id LIMIT ?`,
+        )
+        .all(Math.max(1, limit - rows.length)) as { id: number; url: string; notes: string; screen_detail: string }[];
+      for (const row of missing) {
+        const detail = parseDetail(row.screen_detail);
+        if (!detail?.signals) continue;
+        let host: string;
+        try {
+          host = new URL(/^https?:\/\//i.test(row.url) ? row.url : `https://${row.url}`).hostname.toLowerCase();
+        } catch {
+          continue;
+        }
+        const traffic = await this.trafficOf(host, key, psi);
+        if (!traffic) break; // nobody can say it now: next pass
+        const s: SiteSignals = { ...detail.signals, traffic };
+        this.db.prepare('UPDATE leads SET screen_detail = ? WHERE id = ?').run(JSON.stringify({ ...detail, signals: s }), row.id);
+        const line = activityLine(s, new Date(nowIso(this.deps.clock)));
+        const notes = [...row.notes.split('\n').filter((l) => l.trim() !== '' && !l.startsWith('активность')), ...(line ? [line] : [])].join('\n').slice(0, 5000);
+        if (notes !== row.notes) this.update(row.id, { notes });
+        done += 1;
+      }
+    }
+    return done;
+  }
+
+  /**
+   * Real visits: CrUX first (fast, 150 a minute); when the key may not use it, Google PageSpeed, whose answer carries the
+   * same field data (`originLoadingExperience`), a few times a pass because each look runs a full Lighthouse test.
+   */
+  private async trafficOf(host: string, key: string, psi: { left: number }): Promise<'yes' | 'no' | null> {
+    if (this.deps.clock.now().getTime() >= this.cruxOffUntil) {
+      const crux = await this.cruxTraffic(host, key);
+      if (crux !== 'off') return crux;
+    }
+    if (psi.left <= 0) return null;
+    psi.left -= 1;
+    return this.psiTraffic(host, key);
+  }
+
+  /** PageSpeed's own CrUX block: field data for the origin = real visits; an answer without it = too few visits. */
+  private async psiTraffic(host: string, key: string): Promise<'yes' | 'no' | null> {
+    try {
+      const res = await this.deps.http(`https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(`https://${host}/`)}&strategy=mobile&category=performance&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(90_000) });
+      if (!res.ok) return null;
+      const j = (await res.json()) as { originLoadingExperience?: { metrics?: Record<string, unknown> }; loadingExperience?: { metrics?: Record<string, unknown>; origin_fallback?: boolean } };
+      const field = j.originLoadingExperience?.metrics ?? j.loadingExperience?.metrics;
+      return field && Object.keys(field).length > 0 ? 'yes' : 'no';
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Real visits of a site by Chrome users (Chrome UX Report): 'yes' when Google publishes field data for the origin (with
+   * or without www), 'no' when it has too few visits for that, null when CrUX could not be asked now, 'off' when the key
+   * may not use CrUX at all (one warning; asked again in 6 hours).
+   */
+  private async cruxTraffic(host: string, key: string): Promise<'yes' | 'no' | null | 'off'> {
+    const bare = host.replace(/^www\./, '');
+    let refused = false;
+    for (const origin of [`https://${bare}`, `https://www.${bare}`]) {
+      try {
+        const res = await this.deps.http(`https://chromeuxreport.googleapis.com/v1/records:queryRecord?key=${encodeURIComponent(key)}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ origin }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (res.ok) {
+          this.deps.health?.ok('crux', 'трафик сайтов лидов (Google CrUX)');
+          return 'yes';
+        }
+        const why = await res.text().catch(() => '');
+        if (res.status === 404) continue; // «chrome ux report data not found»: too few visits for this origin
+        if (res.status === 403 || /API[_ ]?key|PERMISSION_DENIED|SERVICE_DISABLED|has not been used/i.test(why)) {
+          this.cruxOffUntil = this.deps.clock.now().getTime() + 6 * 3_600_000;
+          this.deps.health?.fail('crux', 'трафик сайтов лидов (Google CrUX)', {
+            error: `Google не пускает ключ к Chrome UX Report (${res.status}): ${googleMessage(why)}`,
+            hint: 'в Google Cloud для ключа PageSpeed включи «Chrome UX Report API» (бесплатно, быстрее); пока трафик узнаётся медленнее через PageSpeed (2 лида в минуту)',
+          });
+          return 'off';
+        }
+        refused = true; // 429 / 5xx: ask again next pass
+      } catch {
+        refused = true;
+      }
+    }
+    return refused ? null : 'no';
+  }
+
+  /** A public text file of a site (sitemap, products.json), at most `cap` characters; null when it is not there. */
+  private async readText(url: string, cap: number): Promise<string | null> {
+    try {
+      const res = await this.deps.http(url, {
+        headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125 Safari/537.36' },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) return null;
+      const reader = res.body?.getReader();
+      if (!reader) return (await res.text()).slice(0, cap);
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      while (size < cap) {
+        const { done, value } = await reader.read();
+        if (done || !value) break;
+        chunks.push(value);
+        size += value.length;
+      }
+      void reader.cancel().catch(() => undefined);
+      const text = Buffer.concat(chunks).toString('utf8');
+      // a site that answers every address with its home page is not a sitemap
+      return /<html[\s>]/i.test(text.slice(0, 600)) ? null : text;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Google PageSpeed (mobile) for weak leads with a site of their own, one look per lead: a site that needs 5+ seconds
    * to show its main content and scores under 40 becomes a strong lead, with a reason the owner can check on Google
@@ -966,6 +1154,12 @@ export class LeadsService {
     const wasReachable = row.screen_checked_at ? (parseDetail(row.screen_detail)?.reachable ?? null) : null;
     const niche = (this.db.prepare('SELECT niche FROM leads WHERE id = ?').get(id) as { niche: string } | undefined)?.niche ?? '';
     const screen = screenOf(report, wasReachable, niche);
+    // what only the activity pass knows (traffic, sitemap date, products) outlives a new look at the page (01.12)
+    const prev = parseDetail(row.screen_detail)?.signals;
+    if (prev?.activityAt) {
+      const kept = { traffic: prev.traffic, fresh: prev.fresh, products: prev.products, activityAt: prev.activityAt };
+      screen.detail.signals = { ...(screen.detail.signals ?? prev), ...Object.fromEntries(Object.entries(kept).filter(([, v]) => v !== undefined)) };
+    }
     this.db
       .prepare('UPDATE leads SET screen_state = ?, screen_score = ?, screen_checked_at = ?, screen_detail = ? WHERE id = ?')
       .run(screen.state, screen.score, nowIso(this.deps.clock), JSON.stringify(screen.detail), id);
