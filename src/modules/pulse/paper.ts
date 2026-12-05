@@ -76,6 +76,8 @@ export interface PaperTrade {
   exitReason: string | null;
   pnlSol: number | null;
   pnlPct: number | null;
+  /** what a half sold early brought (already on the account); `valueSol` of an open trade counts it in, as its worth */
+  halfSol?: number | null;
 }
 
 export interface PaperStats {
@@ -149,6 +151,9 @@ interface TradeRow {
   hold_until?: string | null;
   trail_pct?: number | null;
   trail_arm_pct?: number | null;
+  /** sell half at +half_pct% (05.12); half_sol = what the half brought, already back on the account */
+  half_pct?: number | null;
+  half_sol?: number | null;
 }
 
 const round = (n: number, d = 6) => Math.round(n * 10 ** d) / 10 ** d;
@@ -212,7 +217,19 @@ export class PaperDesk {
     return Math.max(0, round(sol * (1 - a.haircutPct / 100) * (1 - a.feePct / 100) - a.prioritySol));
   }
 
-  async buy(input: { tokenId: number; sizeSol: number; reason: string; takeProfitPct: number | null; stopLossPct: number | null; by: string; strategy?: string; holdMin?: number; trailPct?: number; trailArmPct?: number }): Promise<PaperTrade> {
+  async buy(input: {
+    tokenId: number;
+    sizeSol: number;
+    reason: string;
+    takeProfitPct: number | null;
+    stopLossPct: number | null;
+    by: string;
+    strategy?: string;
+    holdMin?: number;
+    trailPct?: number;
+    trailArmPct?: number;
+    halfPct?: number;
+  }): Promise<PaperTrade> {
     const a = this.account();
     const tok = this.db.prepare('SELECT id, mint, symbol, stage, score, checklist, mcap_usd, rugged FROM pulse_tokens WHERE id = ?').get(input.tokenId) as
       | {
@@ -271,6 +288,7 @@ export class PaperDesk {
         .prepare('UPDATE pulse_paper_trades SET strategy = ?, hold_until = ? WHERE id = ?')
         .run(input.strategy ?? null, input.holdMin ? new Date(this.ctx.clock.now().getTime() + input.holdMin * 60_000).toISOString() : null, id);
     if (input.trailPct) this.db.prepare('UPDATE pulse_paper_trades SET trail_pct = ?, trail_arm_pct = ? WHERE id = ?').run(input.trailPct, input.trailArmPct ?? 0, id);
+    if (input.halfPct) this.db.prepare('UPDATE pulse_paper_trades SET half_pct = ? WHERE id = ?').run(input.halfPct, id);
     // follow the coin from now on: its history is the trade's story
     this.db.prepare('UPDATE pulse_tokens SET tracked = 1 WHERE id = ?').run(tok.id);
     await this.mark(id).catch(() => undefined);
@@ -289,11 +307,31 @@ export class PaperDesk {
       if (misses >= DEAD_AFTER) return this.close(id, 0, 'не продаётся: нет маршрута (rug или мёртвый пул)');
       return this.trade(id);
     }
-    const pct = round(((value - t.cost_sol) / t.cost_sol) * 100, 2);
+    // after the half, the position is the other half: its cost is half the cost, and its numbers are its own
+    const halved = t.half_sol !== null && t.half_sol !== undefined;
+    const basis = halved ? t.cost_sol / 2 : t.cost_sol;
+    const pct = round(((value - basis) / basis) * 100, 2);
+    // the half (05.12): sold at the market once the trade is half_pct% up, unless the take would end it all first
+    if (!halved && t.half_pct && pct >= t.half_pct && (t.take_profit_pct === null || t.take_profit_pct > t.half_pct)) {
+      const raw = BigInt(t.tokens_raw);
+      const halfRaw = raw / 2n;
+      const got = halfRaw > 0n ? await this.sellValue(t.mint, halfRaw) : null;
+      if (got !== null) {
+        const rest = Math.max(0, round(value - got));
+        const restPct = round(((rest - t.cost_sol / 2) / (t.cost_sol / 2)) * 100, 2);
+        this.db
+          .prepare('UPDATE pulse_paper_trades SET tokens_raw = ?, half_sol = ?, value_sol = ?, marked_at = ?, no_route = 0, best_pct = ?, worst_pct = MIN(COALESCE(worst_pct, 0), ?) WHERE id = ?')
+          .run((raw - halfRaw).toString(), got, rest, now, restPct, restPct, id);
+        this.db.prepare('UPDATE pulse_paper_account SET cash_sol = cash_sol + ? WHERE id = 1').run(got);
+        return this.trade(id);
+      }
+    }
     this.db
       .prepare('UPDATE pulse_paper_trades SET value_sol = ?, marked_at = ?, no_route = 0, best_pct = MAX(COALESCE(best_pct, ?), ?), worst_pct = MIN(COALESCE(worst_pct, ?), ?) WHERE id = ?')
       .run(value, now, pct, pct, pct, pct, id);
     if (t.take_profit_pct !== null && pct >= t.take_profit_pct) return this.close(id, value, `тейк-профит +${t.take_profit_pct}%`);
+    // with the half sold, the rest may not turn into a loss: its stop is its entry
+    if (halved && pct <= 0) return this.close(id, value, `безубыток после половины на +${t.half_pct}%`);
     if (t.stop_loss_pct !== null && pct <= -t.stop_loss_pct) return this.close(id, value, `стоп −${t.stop_loss_pct}%`);
     // the trailing stop: once the trade was this far up, a fall of trail% from its best sells (the winner ran, we keep most of it)
     if (t.trail_pct && t.best_pct !== null && t.best_pct >= (t.trail_arm_pct ?? 0)) {
@@ -319,13 +357,16 @@ export class PaperDesk {
     return this.close(id, value ?? 0, reason.trim() || (value === null ? 'не продаётся: нет маршрута' : 'закрыта вручную'));
   }
 
-  private close(id: number, exitSol: number, reason: string): PaperTrade {
+  /** Closes a position: `restSol` is what selling what is still held brought; a half sold earlier is already on the account. */
+  private close(id: number, restSol: number, reason: string): PaperTrade {
     const t = this.row(id);
+    const half = t.half_sol ?? 0;
+    const exitSol = round(restSol + half);
     const pnl = round(exitSol - t.cost_sol);
     this.db
       .prepare("UPDATE pulse_paper_trades SET status = 'closed', closed_at = ?, exit_sol = ?, exit_reason = ?, pnl_sol = ?, pnl_pct = ?, value_sol = ? WHERE id = ?")
-      .run(this.now(), exitSol, reason.slice(0, 200), pnl, round((pnl / t.cost_sol) * 100, 2), exitSol, id);
-    this.db.prepare('UPDATE pulse_paper_account SET cash_sol = cash_sol + ? WHERE id = 1').run(exitSol);
+      .run(this.now(), exitSol, (half ? `½ на +${t.half_pct}% (${half.toFixed(3)} SOL) · ${reason}` : reason).slice(0, 200), pnl, round((pnl / t.cost_sol) * 100, 2), exitSol, id);
+    this.db.prepare('UPDATE pulse_paper_account SET cash_sol = cash_sol + ? WHERE id = 1').run(restSol);
     return this.trade(id);
   }
 
@@ -363,7 +404,9 @@ export class PaperDesk {
       takeProfitPct: r.take_profit_pct,
       stopLossPct: r.stop_loss_pct,
       status: r.status,
-      valueSol: r.value_sol,
+      // an open trade is worth what is still held plus the half it sold (closed: value_sol is already the whole exit)
+      valueSol: r.value_sol === null ? null : r.status === 'open' && r.half_sol ? round(r.value_sol + r.half_sol) : r.value_sol,
+      halfSol: r.half_sol ?? null,
       markedAt: r.marked_at,
       bestPct: r.best_pct,
       worstPct: r.worst_pct,
@@ -386,7 +429,8 @@ export class PaperDesk {
     const closedAll = (this.db.prepare("SELECT * FROM pulse_paper_trades WHERE status = 'closed' AND closed_at >= ? ORDER BY closed_at ASC").all(account.createdAt) as TradeRow[]).map((r) =>
       this.toTrade(r),
     );
-    const equitySol = round(account.cashSol + open.reduce((s, t) => s + (t.valueSol ?? t.costSol), 0));
+    // the half an open trade sold is in the cash already: its worth counts once
+    const equitySol = round(account.cashSol + open.reduce((s, t) => s + (t.valueSol ?? t.costSol) - (t.halfSol ?? 0), 0));
     return {
       account,
       equitySol,

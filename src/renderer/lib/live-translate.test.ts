@@ -23,6 +23,16 @@ describe('Polish interface layer', () => {
     expect(toPolish('5 ждут «да»')).toBe('5 czeka na «tak»');
     expect(toPolish('сильная причина: 57')).toBe('mocny powód: 57');
   });
+  it('a whole-text pattern wins over cutting the text at « · »', () => {
+    expect(toPolish('сильных лидов: 313 · оферты молчат: 50 · ответили: 0')).toBe('mocnych leadów: 313 · oferty milczą: 50 · odpowiedzieli: 0');
+    expect(toPolish('> 1 действие ждёт подтверждения')).toBe('> 1 działanie czeka na potwierdzenie');
+  });
+  it('a list inside a pattern value is translated piece by piece', () => {
+    expect(toPolish('Лаборатория уже проверяет вперёд 6 стратегий с условием мира (сессия или SOL): если условия важны, они поднимутся по лестнице сами.'))
+      .toBe('Laboratorium sprawdza już naprzód 6 strategii z warunkiem świata (sesja albo SOL): jeśli warunki są ważne, same wejdą wyżej po drabinie.');
+    expect(toPolish('Сейчас не спят: Европа, США. Новых монет за час: 9 (120% от обычного часа за двое суток) — это пульс самих мемкоинов, главный «мировой» показатель для нас.'))
+      .toContain('Teraz nie śpią: Europa, USA.');
+  });
   it('leaves unknown and non-Russian texts alone', () => {
     expect(toPolish('Tidemark Tattoos')).toBeNull();
     expect(toPolish('какой-то текст из базы, которого нет в словаре')).toBeNull();

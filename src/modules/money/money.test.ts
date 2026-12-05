@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addMonths, chargesBetween, monthBounds, nextCharge, ratesFromNbp, toUsd, type Schedule } from './calc';
+import { addDays, addMonths, chargeFrom, chargesBetween, monthBounds, nextCharge, ratesFromNbp, toUsd, type Schedule } from './calc';
 
 const google: Schedule = { amountCents: 600, period: 'month', startOn: '2026-11-03', priceChangeOn: '2027-01-03', afterCents: 2399, endOn: null };
 
@@ -40,5 +40,14 @@ describe('money calc', () => {
   it('month bounds', () => {
     expect(monthBounds('2026-11-03')).toEqual({ from: '2026-11-01', to: '2026-11-30', key: '2026-11' });
     expect(monthBounds('2027-02-10').to).toBe('2027-02-28');
+  });
+});
+
+describe('charge time cutoff', () => {
+  it('rolls to the next charge once the ~2 a.m. charge has passed', () => {
+    const proton: Schedule = { amountCents: 1200, period: 'month', startOn: '2026-11-03', priceChangeOn: null, afterCents: null, endOn: null };
+    expect(nextCharge(proton, chargeFrom('2026-12-03', 1))?.on).toBe('2026-12-03');
+    expect(nextCharge(proton, chargeFrom('2026-12-03', 2))?.on).toBe('2027-01-03');
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
   });
 });

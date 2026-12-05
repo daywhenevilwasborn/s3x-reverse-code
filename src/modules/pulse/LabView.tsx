@@ -14,7 +14,7 @@ const t = ru.pulse.lab;
 
 type StatusPick = LabStatus | 'all' | 'live';
 const STATUSES: StatusPick[] = ['live', 'admitted', 'shadow', 'tried', 'dropped', 'all'];
-const FAMILIES: (Family | 'all')[] = ['all', 'momentum', 'dip', 'mcap', 'checked', 'early', 'seed'];
+const FAMILIES: (Family | 'all')[] = ['all', 'momentum', 'dip', 'mcap', 'checked', 'early', 'wave', 'seed'];
 
 const pct = (n: number | null | undefined): string => (n === null || n === undefined ? '—' : `${n > 0 ? '+' : ''}${n}%`);
 const tone = (n: number | null | undefined) => (n === null || n === undefined ? '' : n > 0 ? 'pulse__up' : n < 0 ? 'pulse__down' : '');
@@ -168,6 +168,10 @@ export function LabView({ onOpenToken }: { onOpenToken: (id: number) => void }) 
                       {t.ofTrades(r.fwdN)}
                       {r.open ? ` · ${t.open(r.open)}` : ''}
                     </div>
+                  </td>
+                  <td className="mono">
+                    {r.demoN ? <span className={tone(r.demoSol)}>{r.demoSol > 0 ? '+' : ''}{r.demoSol.toFixed(3)}</span> : <span className="pulse__dim">—</span>}
+                    <div className="pulse__dim">{r.demoN ? t.ofTrades(r.demoN) : r.status === 'admitted' ? t.demoWaiting : ''}</div>
                   </td>
                   <td>
                     <Road r={r} b={b} />

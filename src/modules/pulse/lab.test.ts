@@ -3,7 +3,7 @@ import { createTestApp, type TestApp } from '@main/testing/harness';
 import { cleanCandles, exitOf, mulberry32, signalOf, type Story, type Strategy } from './backtest';
 import { cross, genomeId, LAB, labAdmitted, labBoard, labForward, labStep, luckBar, mutate, P, pctStats, randomGenome, toStrategy, type Genome } from './lab';
 import { liveSignal, type LiveCoin } from './live';
-import { markShadow, openShadow, shadowExit } from './shadow';
+import { liquidityPulled, markShadow, openShadow, shadowExit } from './shadow';
 import type { Candle } from './sources';
 import { inSession, solTrendAt } from './regime';
 
@@ -160,6 +160,12 @@ describe('the learning trades', () => {
     expect(shadowExit(t, 1.1, T0 + 3_600_000, false, false)).toEqual({ mult: 1.1, reason: 'время' });
     expect(shadowExit(t, 1.1, T0 + 3_600_000, true, false)?.reason).toBe('торги затихли');
     expect(shadowExit(t, 1.1, T0, false, true)?.reason).toContain('обвал');
+    // 04.12: a rug sells for nothing, as on the demo account; a drained pool is a rug even with a price still showing
+    expect(shadowExit(t, 1.4, T0, false, true)?.mult).toBe(0);
+    expect(liquidityPulled(60_000, 2.58)).toBe(true);
+    expect(liquidityPulled(60_000, 2_000)).toBe(true);
+    expect(liquidityPulled(60_000, 40_000)).toBe(false);
+    expect(liquidityPulled(null, null)).toBe(false);
     // a refused print at the end: the last trusted price, never zero (13 trades were counted −100% on 29.11)
     expect(shadowExit({ ...t, last: 1.4 }, null, T0 + 3_600_000, false, false)).toEqual({ mult: 1.4, reason: 'время' });
     expect(shadowExit({ ...t, last: 1.4 }, null, T0 + 3_600_000, true, false)).toEqual({ mult: 0.7, reason: 'торги затихли' });
@@ -220,6 +226,34 @@ describe('the learning trades', () => {
     expect(status('weak')).toBe('dropped');
     expect(status('young')).toBe('shadow');
     expect(out).toContain('отброшена: weak');
+  });
+
+  it('every strategy that passes trades the demo account at once, no places to wait for; minus in SOL on the demo drops it (04.12)', () => {
+    app = createTestApp({ now: '2026-12-04T10:00:00', modules: ['pulse'] });
+    const db = app.ctx.db;
+    let tok = 1;
+    const add = (id: string, status: string, n: number, win: number) => {
+      db.prepare("INSERT INTO pulse_lab (id, family, name, about, strategy, born_at, status, score) VALUES (?, 'cap', ?, 'тест', ?, '2026-12-01T08:00:00Z', ?, 1)").run(id, id, JSON.stringify({ id }), status);
+      for (let i = 0; i < n; i++)
+        db.prepare("INSERT INTO pulse_shadow (strategy, token_id, opened_at, entry_price, tp, sl, hold_until, status, pnl_pct) VALUES (?, ?, '2026-12-04T00:00:00Z', 1, 50, 20, '2026-12-04T01:00:00Z', 'closed', ?)").run(id, tok++, i % 10 < win ? 20 : -5);
+    };
+    const demoTrades = (id: string, n: number, pnlSol: number) => {
+      for (let i = 0; i < n; i++)
+        db.prepare("INSERT INTO pulse_paper_trades (mint, symbol, reason, opened_at, cost_sol, size_sol, tokens_raw, status, closed_at, pnl_sol, pnl_pct, strategy) VALUES ('M', 'S', 'тест', '2026-12-04T00:00:00Z', 0.1, 0.1, '1', 'closed', '2026-12-04T01:00:00Z', ?, 0, ?)").run(pnlSol, id);
+    };
+    const status = (id: string) => (db.prepare('SELECT status FROM pulse_lab WHERE id = ?').get(id) as { status: string }).status;
+    for (let i = 0; i < 5; i++) add(`old${i}`, 'admitted', 200, 5);
+    for (let i = 0; i < 8; i++) add(`new${i}`, 'shadow', 200, 5);
+    add('loserOnDemo', 'admitted', 200, 5);
+    demoTrades('loserOnDemo', 20, -0.01);
+    demoTrades('old1', 10, 0.02);
+    const out = labForward(app.ctx).join('\n');
+    for (let i = 0; i < 8; i++) expect(status(`new${i}`)).toBe('admitted');
+    expect(status('loserOnDemo')).toBe('dropped');
+    expect(out).toContain('снята с демо-счёта и отброшена: loserOnDemo');
+    // the best on the demo account comes first
+    expect(labAdmitted(db)[0]?.id).toBe('old1');
+    expect(labAdmitted(db)).toHaveLength(13);
   });
 
   it('a price far above anything seen is not a price', () => {

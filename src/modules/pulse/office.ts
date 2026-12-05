@@ -27,7 +27,7 @@ export interface PulseRecipe {
 }
 
 /** hard limits of the trader, whatever the model says; the size itself comes from the risk rules (risk.ts) */
-export const TRADER_LIMITS = { maxEntries: 2, maxOpen: 6, minSizeSol: 0.05, minScore: 60, defaultTp: 100, defaultSl: 40 };
+export const TRADER_LIMITS = { maxEntries: 2, maxOpen: 10, minSizeSol: 0.05, minScore: 60, defaultTp: 100, defaultSl: 40 };
 
 const usd = (n: number | null) => (n === null ? '—' : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}k` : `$${Math.round(n)}`);
 const pct = (n: number | null) => (n === null ? '—' : `${n > 0 ? '+' : ''}${Math.round(n)}%`);

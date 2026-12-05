@@ -49,6 +49,23 @@ export interface Strategy {
     guard?: { top10Max: number; insidersMax?: number; linkedMax?: number };
     /** the price is this far below the highest price of the coin so far, % (buying the dip after the first pump) */
     dip?: { fromPct: number; toPct: number };
+    /**
+     * «the second wave» (05.12, a TikTok of a memecoin trader: «не торопился… дождался, пока интерес розницы пропадёт,
+     * останутся те, кто готов холдить»): the coin fell at least `ddMin`% from its peak, and over the last `min` minutes its
+     * price stayed within `rangePct`% (high over low) — the dump is over, the coin still trades, nobody chases it
+     */
+    base?: { min: number; rangePct: number; ddMin: number };
+    /**
+     * the volume traded since the launch at least this, USD (05.12, Axiom filters of a trader: «global fees paid ≥ 1.5 SOL
+     * filters out 99% of the rug coins»). The fees every trader paid grow with the volume (~1% of it on the launchpads), so
+     * the volume since the launch is the free, honest stand-in for them
+     */
+    cumVolUsd?: number;
+    /**
+     * the developer's past is not a red flag (05.12): no rug before, not a serial launcher. Read from the first check, so
+     * the entry waits for it; a check without the rule (before 05.12, or no developer named) passes
+     */
+    devClean?: boolean;
     /** only while this part of the world is awake (UTC hours [fromH, toH), wrapping past midnight) — regime.ts */
     session?: { fromH: number; toH: number };
     /** only while SOL went this way over the last hours — regime.ts */
@@ -63,6 +80,11 @@ export interface Strategy {
   /** a trailing stop: once the price was `trailArm`% up, sell when it falls `trail`% from its best (lets a winner run) */
   trail?: number;
   trailArm?: number;
+  /**
+   * sell half once the price is `half`% up, and from then the stop of the other half is the entry price (05.12, the same
+   * trader: «вторая часть продалась после миграции» — the body back first, the rest runs for free)
+   */
+  half?: number;
   baseline?: boolean;
   /** one of the generated variants of a family (VARIANTS), not a hand-written strategy */
   variant?: boolean;
@@ -324,6 +346,25 @@ export function guardHolds(g: NonNullable<Strategy['entry']['guard']>, rules: { 
   return true;
 }
 
+/**
+ * «The second wave» on the candles up to `k`: far enough below the peak, and the last `min` minutes quiet — at least
+ * three candles in the window (a coin nobody trades has no base, only silence), their highs and lows within `rangePct`%.
+ */
+export function baseHolds(b: NonNullable<Strategy['entry']['base']>, cs: Candle[], k: number, peak: number): boolean {
+  const c = cs[k]!;
+  if (!(peak > 0) || (1 - c.c / peak) * 100 < b.ddMin) return false;
+  const from = c.t + STEP_MS - b.min * 60_000;
+  let hi = 0,
+    lo = Infinity,
+    n = 0;
+  for (let j = k; j >= 0 && cs[j]!.t >= from; j--) {
+    hi = Math.max(hi, cs[j]!.h);
+    lo = Math.min(lo, cs[j]!.l);
+    n++;
+  }
+  return n >= 3 && lo > 0 && (hi / lo - 1) * 100 <= b.rangePct;
+}
+
 /** The candle whose close decides the entry, or null when the strategy never enters this coin. */
 export function signalOf(s: Strategy, st: Story, rnd: () => number = Math.random): number | null {
   const e = s.entry;
@@ -335,15 +376,19 @@ export function signalOf(s: Strategy, st: Story, rnd: () => number = Math.random
   }
   if (e.mcap && !st.supply) return null;
   if (e.guard && !guardHolds(e.guard, first?.rules ?? null)) return null;
+  if (e.devClean && (!first || first.rules.some((r) => r.id === 'devHistory' && r.state === 'bad'))) return null;
   const ok: number[] = [];
   let peak = 0;
+  // the volume since the launch, up to and with this candle (the history begins at the launch: born = the first candle)
+  let cum = 0;
   for (let k = 0; k < cs.length - 1; k++) {
     peak = Math.max(peak, cs[k]!.h);
+    cum += cs[k]!.v;
     const close = cs[k]!.t + STEP_MS;
     const age = (close - st.born) / 60_000;
     if (age < e.minAgeMin) continue;
     if (age > e.maxAgeMin) break;
-    if (e.check && close < first!.at) continue;
+    if ((e.check || e.devClean) && close < first!.at) continue;
     // the fill is the next candle; a long silence in between makes the signal stale
     if (cs[k + 1]!.t - close > 30 * 60_000) continue;
     if (e.minVolUsd1h && vol1h(cs, k) < e.minVolUsd1h) continue;
@@ -360,6 +405,8 @@ export function signalOf(s: Strategy, st: Story, rnd: () => number = Math.random
       const dd = (1 - cs[k]!.c / peak) * 100;
       if (dd < e.dip.fromPct || dd > e.dip.toPct) continue;
     }
+    if (e.cumVolUsd && cum < e.cumVolUsd) continue;
+    if (e.base && !baseHolds(e.base, cs, k, peak)) continue;
     if (e.session && !inSession(close, e.session)) continue;
     if (e.sol && !solFits(e.sol, st.solTrend?.(close) ?? null)) continue;
     if (e.liq) {
@@ -376,33 +423,41 @@ export function signalOf(s: Strategy, st: Story, rnd: () => number = Math.random
 export function exitOf(s: Strategy, st: Story, f: number): { t: number; mult: number; reason: string } {
   const cs = st.candles;
   const entry = cs[f]!.o;
-  const stop = entry * (1 - s.sl / 100);
   const target = entry * (1 + s.tp / 100);
+  const halfAt = s.half ? entry * (1 + s.half / 100) : 0;
   const until = cs[f]!.t + s.holdMin * 60_000;
   let best = entry;
+  // the half sold at `halfMult` of the entry price, if it was; the rest ends below
+  let halfMult: number | null = null;
+  const done = (t: number, mult: number, reason: string) =>
+    halfMult === null ? { t, mult, reason } : { t, mult: 0.5 * halfMult + 0.5 * mult, reason: `½ на +${s.half}% · ${reason}` };
   for (let j = f; j < cs.length; j++) {
     const c = cs[j]!;
-    if (c.t >= until) return { t: c.t, mult: c.o / entry, reason: 'время' };
+    if (c.t >= until) return done(c.t, c.o / entry, 'время');
+    // after the half, the rest's stop is the entry: the body is back, the rest may not turn into a loss
+    const stop = halfMult !== null ? Math.max(entry, entry * (1 - s.sl / 100)) : s.sl < 100 ? entry * (1 - s.sl / 100) : 0;
     // the trailing stop follows the best price seen before this candle (inside one candle the order is unknown)
     const trailing = s.trail && best >= entry * (1 + (s.trailArm ?? 0) / 100) ? best * (1 - s.trail / 100) : 0;
-    const floor = Math.max(s.sl < 100 ? stop : 0, trailing);
+    const floor = Math.max(stop, trailing);
     // the stop first: inside one candle we cannot know the order, so assume the worse
     if (floor > 0 && c.l <= floor) {
       const level = Math.min(c.o, floor);
       // a crash candle (a rug, a dump through the stop) fills near its low, not at the stop
-      if (c.l < 0.3 * level) return { t: c.t + STEP_MS / 2, mult: c.l / entry, reason: 'обвал' };
-      return { t: c.t + STEP_MS / 2, mult: level / entry, reason: trailing > 0 && trailing >= (s.sl < 100 ? stop : 0) ? 'трейлинг' : 'стоп' };
+      if (c.l < 0.3 * level) return done(c.t + STEP_MS / 2, c.l / entry, 'обвал');
+      return done(c.t + STEP_MS / 2, level / entry, trailing > 0 && trailing >= stop ? 'трейлинг' : halfMult !== null ? 'безубыток' : 'стоп');
     }
-    if (c.h >= target) return { t: c.t + STEP_MS / 2, mult: Math.max(c.o, target) / entry, reason: 'тейк' };
+    // the half before the take when both are in one candle: the half's level is the lower one
+    if (halfAt && halfMult === null && c.h >= halfAt && halfAt < target) halfMult = Math.max(c.o, halfAt) / entry;
+    if (c.h >= target) return done(c.t + STEP_MS / 2, Math.max(c.o, target) / entry, 'тейк');
     best = Math.max(best, c.h);
   }
   const last = cs[cs.length - 1]!;
   if (until <= st.coversTo) {
     // the time ran out after the last trade: if nobody traded for the last hour, the coin is barely sellable
-    if (last.t + STEP_MS < until - 60 * 60_000) return { t: until, mult: (last.c / entry) * 0.5, reason: 'торги затихли' };
-    return { t: until, mult: last.c / entry, reason: 'время' };
+    if (last.t + STEP_MS < until - 60 * 60_000) return done(until, (last.c / entry) * 0.5, 'торги затихли');
+    return done(until, last.c / entry, 'время');
   }
-  return { t: last.t + STEP_MS, mult: last.c / entry, reason: 'конец данных' };
+  return done(last.t + STEP_MS, last.c / entry, 'конец данных');
 }
 
 /** Net result in SOL of a position of `size` SOL that ended at `mult` of its entry price. */

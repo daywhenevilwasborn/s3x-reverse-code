@@ -15,7 +15,7 @@ export interface RuleResult {
   state: RuleState;
 }
 
-export type RuleId = 'top10' | 'top2' | 'dev' | 'insiders' | 'linked' | 'snipers' | 'bundlers' | 'authority' | 'dexPaid' | 'flow' | 'bots';
+export type RuleId = 'top10' | 'top2' | 'dev' | 'insiders' | 'linked' | 'snipers' | 'bundlers' | 'authority' | 'dexPaid' | 'flow' | 'bots' | 'devHistory';
 
 export interface RuleDef {
   id: RuleId;
@@ -38,6 +38,9 @@ export const RULES: RuleDef[] = [
   { id: 'flow', limit: 'покупателей больше, чем продавцов', weight: 1 },
   // 30.11 night (a video on rug pulls): many buys from few wallets, the same small sums every few seconds — bots
   { id: 'bots', limit: '≤ 3 покупки на одного покупателя за час', weight: 1 },
+  // 05.12 (werksiz, «мемкоин стратегия ч.2»: «смотри статистику дева»): the coins this wallet launched before, as
+  // Pulse saw them. A dev who rugged before, or launched three and more with none migrated, launches the next one alike
+  { id: 'devHistory', limit: 'без рагов; не 3+ монеты без миграции', weight: 2 },
 ];
 
 /** below `ok` is fine, between `ok` and `bad` is a warning, above `bad` is a red flag */
@@ -50,6 +53,29 @@ export interface ChecklistInput {
   sellsH1: number | null;
   /** unique buyers over the hour (absent in old callers) */
   buyersH1?: number | null;
+  /** the developer's earlier coins as Pulse saw them (null: the checker did not name the developer) */
+  devHistory?: DevHistory | null;
+}
+
+/** The coins one wallet launched before this one, counted from Pulse's own base at the moment of the check. */
+export interface DevHistory {
+  /** earlier coins of the same developer */
+  coins: number;
+  /** of them: rugged (the checker said so, or the liquidity was pulled) */
+  rugs: number;
+  /** of them: migrated off the launchpad curve */
+  migrated: number;
+}
+
+/**
+ * The developer's past: a rug before is a red flag; three and more coins with none migrated is a serial launcher, a red
+ * flag too; one or two that went nowhere is a warning; a migrated coin and no rugs is fine. A first coin (none seen
+ * before) is unknown: Pulse sees only part of the market, a clean slate proves nothing.
+ */
+export function devRule(h: DevHistory | null | undefined): RuleResult {
+  if (!h) return { id: 'devHistory', value: null, state: 'unknown' };
+  const state: RuleState = h.rugs > 0 ? 'bad' : h.coins === 0 ? 'unknown' : h.migrated > 0 ? 'ok' : h.coins >= 3 ? 'bad' : 'warn';
+  return { id: 'devHistory', value: h.coins, state };
 }
 
 export function checklist(input: ChecklistInput): RuleResult[] {
@@ -69,6 +95,7 @@ export function checklist(input: ChecklistInput): RuleResult[] {
     { id: 'dexPaid', value: input.dexPaid ? 1 : 0, state: input.dexPaid ? 'ok' : 'warn' },
     { id: 'flow', value: flow, state: flow === null ? 'unknown' : flow >= 55 ? 'ok' : flow >= 45 ? 'warn' : 'bad' },
     { id: 'bots', value: perBuyer, state: band(perBuyer, 3, 5) },
+    devRule(input.devHistory),
   ];
 }
 

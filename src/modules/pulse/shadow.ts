@@ -41,30 +41,52 @@ interface OpenRow {
   price_usd: number | null;
   updated_at: string | null;
   rugged: number | null;
+  liquidity_usd: number | null;
+  half: number | null;
+  half_mult: number | null;
+}
+
+/** Whether the half of a learning trade is sold now: the multiple it sells at (the level asked), or null. Pure. */
+export function shadowHalf(t: { half: number | null; halfMult: number | null; tp: number }, mult: number | null, stale: boolean): number | null {
+  if (!t.half || t.halfMult !== null || mult === null || stale) return null;
+  // a take at or below the half's level ends the whole trade first
+  if (t.tp < 100_000 && t.tp <= t.half) return null;
+  return mult >= 1 + t.half / 100 ? 1 + t.half / 100 : null;
 }
 
 /** How a learning trade ends now, or null while it lives on. Pure, for the tests. */
 export function shadowExit(
-  t: { tp: number; sl: number; trail: number | null; trailArm: number | null; holdUntil: number; best: number; last?: number },
+  t: { tp: number; sl: number; trail: number | null; trailArm: number | null; holdUntil: number; best: number; last?: number; half?: number | null; halfMult?: number | null },
   mult: number | null,
   now: number,
   stale: boolean,
   rugged: boolean,
 ): { mult: number; reason: string } | null {
-  if (rugged) return { mult: Math.min(mult ?? 1, 1) * 0.1, reason: 'обвал (rug)' };
+  const hm = t.halfMult ?? null;
+  // with the half sold, the trade's result is half of each, and the rest's stop is the entry
+  const done = (m: number, reason: string) => (hm === null ? { mult: m, reason } : { mult: 0.5 * hm + 0.5 * m, reason: `½ на +${t.half}% · ${reason}` });
+  // 04.12: a rug sells for nothing — the demo account gets no route and closes at 0, so the learning trade does too
+  if (rugged) return done(0, 'обвал (rug)');
   if (mult !== null && !stale) {
-    if (t.sl < 100 && mult <= 1 - t.sl / 100) return { mult, reason: 'стоп' };
-    if (t.trail && t.best >= 1 + (t.trailArm ?? 0) / 100 && mult <= t.best * (1 - t.trail / 100)) return { mult, reason: 'трейлинг' };
+    if (hm !== null && mult <= 1) return done(mult, 'безубыток');
+    if (t.sl < 100 && mult <= 1 - t.sl / 100) return done(mult, 'стоп');
+    if (t.trail && t.best >= 1 + (t.trailArm ?? 0) / 100 && mult <= t.best * (1 - t.trail / 100)) return done(mult, 'трейлинг');
     // the take fills at the take (a price seen once a minute may have flown past it; count only what was asked)
-    if (t.tp < 100_000 && mult >= 1 + t.tp / 100) return { mult: 1 + t.tp / 100, reason: 'тейк' };
+    if (t.tp < 100_000 && mult >= 1 + t.tp / 100) return done(1 + t.tp / 100, 'тейк');
   }
   if (now >= t.holdUntil) {
     // no price now (a print we refused, or none at all): the last price we trusted, not zero — zero counted a living coin as −100%
     const known = mult ?? t.last ?? 1;
-    if (stale) return { mult: known * 0.5, reason: 'торги затихли' };
-    return { mult: known, reason: 'время' };
+    if (stale) return done(known * 0.5, 'торги затихли');
+    return done(known, 'время');
   }
   return null;
+}
+
+/** The pool is gone: liquidity under $500, or under 5% of what it was at the entry. */
+export function liquidityPulled(atEntry: number | null, now: number | null): boolean {
+  if (now === null || now === undefined) return false;
+  return now < Math.max(500, (atEntry ?? 0) * 0.05);
 }
 
 /** Marks every open learning trade at the live price and closes those whose exit came. Returns how many closed. */
@@ -75,12 +97,14 @@ export function markShadow(ctx: AppContext, fr: Friction, solUsd: number, upSinc
   const open = db
     .prepare(
       `SELECT s.id, s.strategy, s.token_id, s.entry_price, s.liq_usd, s.tp, s.sl, s.trail, s.trail_arm, s.hold_until, s.best_mult, s.last_mult, s.marked_at,
-              t.price_usd, t.updated_at, t.rugged
+              s.half, s.half_mult, t.price_usd, t.updated_at, t.rugged, t.liquidity_usd
        FROM pulse_shadow s LEFT JOIN pulse_tokens t ON t.id = s.token_id WHERE s.status = 'open'`,
     )
     .all() as OpenRow[];
   const mark = db.prepare('UPDATE pulse_shadow SET best_mult = ?, last_mult = ?, marked_at = ? WHERE id = ?');
   const close = db.prepare("UPDATE pulse_shadow SET status = 'closed', closed_at = ?, exit_mult = ?, exit_reason = ?, pnl_pct = ?, last_mult = ?, best_mult = ? WHERE id = ?");
+  const markRug = db.prepare('UPDATE pulse_tokens SET rugged = 1 WHERE id = ?');
+  const markHalf = db.prepare('UPDATE pulse_shadow SET half_mult = ? WHERE id = ?');
   const voidGap = db.prepare("UPDATE pulse_shadow SET status = 'void', closed_at = ?, exit_reason = ? WHERE id = ?");
   // the first minutes after REVERSE woke up (a restart, an update): prices are still the ones from before it slept
   const waking = now - upSince < SHADOW.staleMs;
@@ -99,7 +123,24 @@ export function markShadow(ctx: AppContext, fr: Friction, solUsd: number, upSinc
     // a price far above anything seen a minute ago is a print nobody could trade at (backtest.ts cleanCandles): not a price
     const mult = seen !== null && seen > SHADOW.maxJump * Math.max(1, r.last_mult, r.best_mult) ? null : seen;
     const best = mult !== null && !stale ? Math.max(r.best_mult, mult) : r.best_mult;
-    const x = shadowExit({ tp: r.tp, sl: r.sl, trail: r.trail, trailArm: r.trail_arm, holdUntil: Date.parse(r.hold_until), best: r.best_mult, last: r.last_mult }, mult, now, stale, r.rugged === 1);
+    // 04.12: the pool drained while the last price still shows (the demo account found «no route» on coins the learning
+    // trades closed at the take): a liquidity pull is a rug, whatever RugCheck said when the coin was checked
+    const pulled = liquidityPulled(r.liq_usd, r.liquidity_usd);
+    if (pulled && r.rugged !== 1) markRug.run(r.token_id);
+    // the half first: sold at its level this minute, the rest is judged from the next one with its stop at the entry
+    const half = pulled || r.rugged === 1 ? null : shadowHalf({ half: r.half, halfMult: r.half_mult, tp: r.tp }, mult, stale);
+    if (half !== null) {
+      markHalf.run(half, r.id);
+      mark.run(best, mult ?? r.last_mult, at, r.id);
+      continue;
+    }
+    const x = shadowExit(
+      { tp: r.tp, sl: r.sl, trail: r.trail, trailArm: r.trail_arm, holdUntil: Date.parse(r.hold_until), best: r.best_mult, last: r.last_mult, half: r.half, halfMult: r.half_mult },
+      mult,
+      now,
+      stale,
+      r.rugged === 1 || pulled,
+    );
     if (!x) {
       mark.run(best, mult ?? r.last_mult, at, r.id);
       continue;
@@ -131,7 +172,7 @@ export function openShadow(ctx: AppContext, strategies: Strategy[]): string[] {
     (db.prepare(`SELECT strategy || ':' || token_id AS k FROM pulse_shadow WHERE token_id IN (${coins.map(() => '?').join(',')})`).all(...coins.map((c) => c.id)) as { k: string }[]).map((r) => r.k),
   );
   const put = db.prepare(
-    'INSERT OR IGNORE INTO pulse_shadow (strategy, token_id, symbol, opened_at, entry_price, liq_usd, tp, sl, trail, trail_arm, hold_until, marked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT OR IGNORE INTO pulse_shadow (strategy, token_id, symbol, opened_at, entry_price, liq_usd, tp, sl, trail, trail_arm, hold_until, marked_at, half) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   const out: string[] = [];
   for (const c of coins) {
@@ -142,7 +183,7 @@ export function openShadow(ctx: AppContext, strategies: Strategy[]): string[] {
       // the cheap checks first; the coin's story is read once and only when some strategy may want it
       if (live === undefined) live = liveCoin(ctx, c.id);
       if (!live || liveSignal(s, live) !== null) continue;
-      put.run(s.id, c.id, c.symbol, at, c.price_usd, c.liquidity_usd, s.tp, s.sl, s.trail ?? null, s.trail ? (s.trailArm ?? 0) : null, new Date(now + s.holdMin * 60_000).toISOString(), at);
+      put.run(s.id, c.id, c.symbol, at, c.price_usd, c.liquidity_usd, s.tp, s.sl, s.trail ?? null, s.trail ? (s.trailArm ?? 0) : null, new Date(now + s.holdMin * 60_000).toISOString(), at, s.half ?? null);
       out.push(`${c.symbol}: ${s.id}`);
     }
   }

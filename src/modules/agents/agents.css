@@ -1181,7 +1181,16 @@
 }
 
 /* Twitch clip workers: their own column left of the map, in Twitch purple, never mixed with the office (06.11) */
-.office--twitch { grid-template-columns: 250px minmax(0, 1fr) 360px; }
+/* the Twitch column is there only while the clip workers report; without it the map keeps the middle and the width
+   (04.12: on a PC with no Twitch bot the map fell into the 250px column and the empty side took the map's place) */
+.office--twitch { grid-template-columns: 250px minmax(0, 1fr) clamp(280px, 24vw, 360px); }
+.office--twitch:not(:has(> .twitchcol)) { grid-template-columns: minmax(0, 1fr) clamp(280px, 24vw, 360px); }
+.office { grid-template-columns: minmax(0, 1fr) clamp(280px, 24vw, 360px); }
+@media (max-width: 1100px) {
+  .office,
+  .office--twitch,
+  .office--twitch:not(:has(> .twitchcol)) { grid-template-columns: 1fr; }
+}
 .twitchcol {
   --tw: #9146ff;
   display: flex;

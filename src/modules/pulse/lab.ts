@@ -32,8 +32,11 @@ export const LAB = {
   /** tried strategies kept (the best by score); the rest are forgotten, only counted */
   keepTried: 1500,
   /** at most `perFamily` of one family and `perEntry` with the very same entry trade forward at once: variety, not 40 clones */
-  shadow: { minTrain: 30, minValid: 10, minTrainZ: 1.5, overRandomPct: 3, max: 40, perFamily: 10, perEntry: 2 },
-  admit: { minFwd: 30, zMin: 1.65, zMax: 3, max: 5 },
+  shadow: { minTrain: 30, minValid: 10, minTrainZ: 1.5, overRandomPct: 3, max: 80, perFamily: 20, perEntry: 2 },
+  /** no cap on how many are admitted (04.12, Lelouch: «лучших нужно отбирать быстрее, а не ставить рамки в 5»): every one
+   *  that passes trades the demo account in SOL, and the account's risk rules decide the money. `demoMin`: after this many
+   *  closed demo trades a strategy in minus in SOL (real fees and slippage, which learning trades do not pay) is dropped */
+  admit: { minFwd: 30, zMin: 1.65, zMax: 3, demoMin: 15 },
   /** a shadow with this many learning trades and no admission makes room for others */
   giveUpFwd: 150,
   /** from this many, a shadow that could not reach the luck bar even at its pace so far makes room earlier (30.11) */
@@ -94,6 +97,21 @@ export const P = {
     [50_000, 1e12],
     [50_000, 250_000],
   ] as [number, number][],
+  /**
+   * 05.12, six TikToks of Lelouch on memecoins. «Вторая волна» (werksiz): not the start, not the first dump — the coin
+   * fell `ddMin`% from its peak and the last `min` minutes it only stood within `rangePct`%
+   */
+  base: [
+    { min: 30, rangePct: 15, ddMin: 40 },
+    { min: 30, rangePct: 25, ddMin: 50 },
+    { min: 60, rangePct: 20, ddMin: 50 },
+    { min: 60, rangePct: 30, ddMin: 60 },
+    { min: 120, rangePct: 30, ddMin: 60 },
+  ],
+  /** «global fees paid ≥ 1.5 SOL» (Insentos, Axiom): the volume since the launch, USD — the fees grow with it (~1%) */
+  cum: [10_000, 25_000, 50_000, 100_000, 250_000],
+  /** «половина на ×2» (werksiz): sell half at +X%, the rest's stop is the entry */
+  half: [50, 100, 200],
 };
 
 /** A strategy as indices into P: what the search changes, crosses and remembers. */
@@ -116,12 +134,19 @@ export interface Genome {
   liq?: number;
   /** optional too: index into P.guard */
   guard?: number;
+  /** optional too (05.12): index into P.base («вторая волна»), P.cum (volume since the launch), P.half (half at +X%) */
+  base?: number;
+  cum?: number;
+  half?: number;
+  /** optional too (05.12): 1 = only coins whose developer has no bad past (no rug, not a serial launcher) */
+  dev?: number;
 }
 
-export const FAMILIES = ['momentum', 'dip', 'mcap', 'checked', 'early', 'seed'] as const;
+export const FAMILIES = ['momentum', 'dip', 'mcap', 'checked', 'early', 'wave', 'seed'] as const;
 export type Family = (typeof FAMILIES)[number];
 
 export function familyOf(g: Genome): Family {
+  if (g.base !== undefined) return 'wave';
   if (g.dip) return 'dip';
   if (g.move) return 'momentum';
   if (g.mcap !== null) return 'mcap';
@@ -159,6 +184,22 @@ export function randomGenome(rnd: () => number): Genome {
   if (rnd() < 0.4) g.liq = pick(rnd, P.liq.length);
   // and look at who holds the coin: a dev at 0 % is no guarantee, the top 10 tell more (30.11 night)
   if (rnd() < 0.3) g.guard = pick(rnd, P.guard.length);
+  // 05.12 (the TikToks): some wait for the second wave instead of the start or the first dump — it needs a coin old
+  // enough to have had a peak, a dump and a quiet hour
+  if (rnd() < 0.15) {
+    g.base = pick(rnd, P.base.length);
+    g.move = null;
+    g.dip = null;
+    g.age = Math.max(g.age, 3);
+  }
+  // some ask for the volume since the launch (the fees all traders paid), some sell half on the way up
+  if (rnd() < 0.2) g.cum = pick(rnd, P.cum.length);
+  // some look at the developer's past first
+  if (rnd() < 0.2) g.dev = 1;
+  if (rnd() < 0.25) {
+    const h = pick(rnd, P.half.length);
+    if (P.tp[g.tp]! > P.half[h]!) g.half = h;
+  }
   return g;
 }
 
@@ -168,7 +209,7 @@ export function mutate(g0: Genome, rnd: () => number): Genome {
   const step = () => (rnd() < 0.5 ? -1 : 1);
   const times = rnd() < 0.3 ? 2 : 1;
   for (let i = 0; i < times; i++) {
-    switch (pick(rnd, 15)) {
+    switch (pick(rnd, 19)) {
       case 0:
         g.age = clampI(g.age + step(), P.age.length);
         break;
@@ -228,10 +269,38 @@ export function mutate(g0: Genome, rnd: () => number): Genome {
         else if (rnd() < 0.3) delete g.guard;
         else g.guard = clampI(g.guard + step(), P.guard.length);
         break;
+      case 15:
+        // the second wave is an entry of its own: switching it on puts the move and the dip away
+        if (g.base === undefined) {
+          g.base = pick(rnd, P.base.length);
+          g.move = null;
+          g.dip = null;
+          g.age = Math.max(g.age, 3);
+        } else if (rnd() < 0.3) delete g.base;
+        else g.base = clampI(g.base + step(), P.base.length);
+        break;
+      case 16:
+        if (g.cum === undefined) g.cum = pick(rnd, P.cum.length);
+        else if (rnd() < 0.3) delete g.cum;
+        else g.cum = clampI(g.cum + step(), P.cum.length);
+        break;
+      case 17:
+        if (g.half === undefined) g.half = pick(rnd, P.half.length);
+        else if (rnd() < 0.3) delete g.half;
+        else g.half = clampI(g.half + step(), P.half.length);
+        break;
+      case 18:
+        if (g.dev === undefined) g.dev = 1;
+        else delete g.dev;
+        break;
       default:
         g.arm = clampI(g.arm + step(), P.arm.length);
     }
   }
+  // a half at or above the take never comes: the take ends the trade first
+  if (g.half !== undefined && P.tp[g.tp]! <= P.half[g.half]!) delete g.half;
+  // a move or a dip switched on beside the second wave: the wave goes, one entry at a time
+  if (g.base !== undefined && (g.move || g.dip)) delete g.base;
   return g;
 }
 
@@ -253,6 +322,11 @@ export function cross(a: Genome, b: Genome): Genome {
     ...(a.sol !== undefined ? { sol: a.sol } : {}),
     ...(a.liq !== undefined ? { liq: a.liq } : {}),
     ...(a.guard !== undefined ? { guard: a.guard } : {}),
+    ...(a.base !== undefined ? { base: a.base } : {}),
+    ...(a.cum !== undefined ? { cum: a.cum } : {}),
+    ...(a.dev !== undefined ? { dev: a.dev } : {}),
+    // the half is part of the exit: the other's, if its take leaves room for it
+    ...(b.half !== undefined && P.tp[b.tp]! > P.half[b.half]! ? { half: b.half } : {}),
   };
 }
 
@@ -267,6 +341,7 @@ export const FAMILY_NAME: Record<Family, string> = {
   mcap: 'Окно капитализации',
   checked: 'Чек-лист',
   early: 'Ранний вход',
+  wave: 'Вторая волна',
   seed: 'Исходная',
 };
 
@@ -317,26 +392,53 @@ export function toStrategy(g: Genome): Strategy {
     entry.guard = { ...gd };
     parts.push(`антираг: топ-10 ≤ ${gd.top10Max}%${gd.insidersMax !== undefined ? `, инсайдеры ≤ ${gd.insidersMax}%` : ''}${gd.linkedMax !== undefined ? ', без связанных кошельков' : ''}`);
   }
+  const bs = g.base !== undefined ? P.base[g.base] : undefined;
+  if (bs) {
+    entry.base = { ...bs };
+    parts.push(`вторая волна: цена ≥ ${bs.ddMin}% ниже пика и ${hours(bs.min)} стоит в коридоре ${bs.rangePct}%`);
+  }
+  const cum = g.cum !== undefined ? P.cum[g.cum] : undefined;
+  if (cum) {
+    entry.cumVolUsd = cum;
+    parts.push(`объём с запуска ≥ ${money(cum)} (≈ комиссии всех трейдеров ≥ ${'$'}${Math.round(cum / 100)})`);
+  }
+  if (g.dev) {
+    entry.devClean = true;
+    parts.push('дев без плохого прошлого (не рагал, не запускает пачками)');
+  }
   const tp = P.tp[g.tp]!;
   const sl = P.sl[g.sl]!;
   const holdMin = P.hold[g.hold]!;
   const trail = P.trail[g.trail]!;
   const arm = P.arm[g.arm]!;
+  const half = g.half !== undefined && P.half[g.half]! < tp ? P.half[g.half]! : 0;
   const exits = [tp >= 100_000 ? 'без тейка' : `тейк +${tp}%`, sl >= 100 ? 'без стопа' : `стоп −${sl}%`];
+  if (half) exits.unshift(`половина на +${half}%, у остатка стоп в точке входа`);
   if (trail) exits.push(`трейлинг −${trail}% от лучшей цены после +${arm}%`);
   exits.push(`держать до ${hours(holdMin)}`);
   const fam = familyOf(g);
-  const key = g.dip ? `−${entry.dip!.fromPct}…${entry.dip!.toPct}%` : g.move ? `+${entry.move!.fromPct}% за ${entry.move!.min} мин` : g.mcap !== null ? `${money(entry.mcap!.from)}–${money(entry.mcap!.to)}` : g.score !== null ? `≥ ${entry.check!.minScore}` : `${a0}–${a1} мин`;
-  const exitKey = `${tp >= 100_000 ? 'без тейка' : `+${tp}`}/${sl >= 100 ? 'без стопа' : `−${sl}`}${trail ? ` · трейл ${trail}` : ''} · ${hours(holdMin)}`;
+  const key = bs
+    ? `−${bs.ddMin}%+, коридор ${bs.rangePct}% ${hours(bs.min)}`
+    : g.dip
+      ? `−${entry.dip!.fromPct}…${entry.dip!.toPct}%`
+      : g.move
+        ? `+${entry.move!.fromPct}% за ${entry.move!.min} мин`
+        : g.mcap !== null
+          ? `${money(entry.mcap!.from)}–${money(entry.mcap!.to)}`
+          : g.score !== null
+            ? `≥ ${entry.check!.minScore}`
+            : `${a0}–${a1} мин`;
+  const exitKey = `${half ? `½+${half} · ` : ''}${tp >= 100_000 ? 'без тейка' : `+${tp}`}/${sl >= 100 ? 'без стопа' : `−${sl}`}${trail ? ` · трейл ${trail}` : ''} · ${hours(holdMin)}`;
   return {
     id: genomeId(g),
-    name: `${FAMILY_NAME[fam]} ${key}${lq ? ` · ликв ${lq[1] >= 1e12 ? `≥${money(lq[0])}` : `${money(lq[0])}–${money(lq[1])}`}` : ''}${gd ? ` · топ10≤${gd.top10Max}%` : ''}${ses ? ` · ${ses.name}` : ''}${way ? ` · SOL${way === 'up' ? '↑' : '↓'}` : ''} · ${exitKey}`,
+    name: `${FAMILY_NAME[fam]} ${key}${lq ? ` · ликв ${lq[1] >= 1e12 ? `≥${money(lq[0])}` : `${money(lq[0])}–${money(lq[1])}`}` : ''}${cum ? ` · объём≥${money(cum)}` : ''}${g.dev ? ' · дев чист' : ''}${gd ? ` · топ10≤${gd.top10Max}%` : ''}${ses ? ` · ${ses.name}` : ''}${way ? ` · SOL${way === 'up' ? '↑' : '↓'}` : ''} · ${exitKey}`,
     about: `${FAMILY_NAME[fam]}: ${parts.join(', ')}. Выход: ${exits.join(', ')}.`,
     entry,
     tp,
     sl,
     holdMin,
     ...(trail ? { trail, trailArm: arm } : {}),
+    ...(half ? { half } : {}),
   };
 }
 
@@ -693,43 +795,59 @@ export function labForward(ctx: AppContext): string[] {
   const db = ctx.db;
   const at = nowIso(ctx.clock);
   const out: string[] = [];
-  const rows = db.prepare("SELECT id, name, status FROM pulse_lab WHERE status IN ('shadow', 'admitted')").all() as { id: string; name: string; status: LabStatus }[];
+  const rows = db.prepare("SELECT id, name, status, family FROM pulse_lab WHERE status IN ('shadow', 'admitted')").all() as { id: string; name: string; status: LabStatus; family: string }[];
   if (!rows.length) return out;
   const pnl = db.prepare("SELECT pnl_pct FROM pulse_shadow WHERE strategy = ? AND status = 'closed' AND pnl_pct IS NOT NULL");
   const bar = luckBar(triedForward(db));
-  let admittedNow = countOf(db, 'admitted');
-  for (const r of rows) {
+  const a = LAB.admit;
+  type Row = { id: string; name: string; status: LabStatus; family: string; st: ReturnType<typeof pctStats> };
+  const all: Row[] = rows.map((r) => {
     const st = pctStats((pnl.all(r.id) as { pnl_pct: number }[]).map((x) => x.pnl_pct));
     db.prepare('UPDATE pulse_lab SET fwd_n = ?, fwd_mean = ?, fwd_robust = ?, fwd_z = ?, fwd_sum = ? WHERE id = ?').run(st.n, st.mean, st.robust, st.z, st.sum, r.id);
-    const a = LAB.admit;
-    if (r.status === 'shadow') {
-      if (st.n >= a.minFwd && (st.mean ?? 0) > 0 && (st.robust ?? 0) > 0 && (st.z ?? 0) >= bar) {
-        if (admittedNow < a.max) {
-          setStatus(db, r.id, 'admitted', `вперёд: ${st.n} учебных сделок, ${fmt(st.mean)} в среднем, ${st.z} ст. ошибки ≥ планки ${bar}`, at);
-          admittedNow++;
-          out.push(`допущена к демо-счёту: ${r.name}`);
-        }
-      } else if (st.n >= a.minFwd && (st.mean ?? 0) <= 0) {
-        setStatus(db, r.id, 'dropped', `вперёд в минус: ${st.n} учебных сделок, ${fmt(st.mean)} в среднем`, at);
-        out.push(`отброшена: ${r.name}`);
-      } else if (st.n >= 15 && (st.z ?? 0) <= -2) {
-        // 30.11: plainly losing already — no need to wait for 30
-        setStatus(db, r.id, 'dropped', `вперёд уверенно в минус: ${st.n} учебных сделок, ${fmt(st.mean)} в среднем, ${st.z} ст. ошибки`, at);
-        out.push(`отброшена: ${r.name}`);
-      } else if (st.n >= LAB.futilityFwd && (st.z ?? 0) * Math.sqrt(LAB.giveUpFwd / st.n) < bar - 1) {
-        // 30.11 (faster learning): even at the same pace it would not come near the luck bar by the last trade, so its
-        // place goes to a new candidate now instead of after 150 trades
-        const proj = Math.round((st.z ?? 0) * Math.sqrt(LAB.giveUpFwd / st.n) * 100) / 100;
-        setStatus(db, r.id, 'dropped', `не дотянется до планки ${bar}: при том же темпе к ${LAB.giveUpFwd} сделкам было бы ${proj} ст. ошибки`, at);
-        out.push(`отброшена: ${r.name}`);
-      } else if (st.n >= LAB.giveUpFwd) {
-        setStatus(db, r.id, 'dropped', `за ${st.n} учебных сделок не поднялась выше планки удачи`, at);
-        out.push(`отброшена: ${r.name}`);
-      }
-    } else if (st.n >= a.minFwd && ((st.robust ?? 0) <= 0 || (st.z ?? 0) < 1)) {
-      setStatus(db, r.id, 'shadow', `вперёд перестала держать плюс (${fmt(st.mean)}, ${st.z} ст. ошибки) — снята с демо-счёта, учится дальше`, at);
-      admittedNow--;
+    return { ...r, st };
+  });
+  const z = (r: Row) => r.st.z ?? -99;
+  const passes = (r: Row) => r.st.n >= a.minFwd && (r.st.mean ?? 0) > 0 && (r.st.robust ?? 0) > 0 && z(r) >= bar;
+  const demo = demoStats(db);
+
+  // 1. the admitted: the demo account in SOL is the real test; the learning trades still watch the edge
+  for (const r of all.filter((x) => x.status === 'admitted')) {
+    const d = demo.get(r.id);
+    if (d && d.n >= a.demoMin && d.sumSol < 0) {
+      setStatus(db, r.id, 'dropped', `на демо-счёте в минус: ${d.n} сделок, ${d.sumSol.toFixed(3)} SOL (комиссии и проскальзывание съедают учебный плюс)`, at);
+      r.status = 'dropped';
+      out.push(`снята с демо-счёта и отброшена: ${r.name}`);
+    } else if (r.st.n >= a.minFwd && ((r.st.robust ?? 0) <= 0 || z(r) < 1)) {
+      setStatus(db, r.id, 'shadow', `вперёд перестала держать плюс (${fmt(r.st.mean)}, ${r.st.z} ст. ошибки) — снята с демо-счёта, учится дальше`, at);
+      r.status = 'shadow';
       out.push(`снята с демо-счёта: ${r.name}`);
+    }
+  }
+  // 2. every shadow that passed goes to the demo account at once: no places to wait for
+  for (const r of all.filter((x) => x.status === 'shadow' && passes(x))) {
+    setStatus(db, r.id, 'admitted', `вперёд: ${r.st.n} учебных сделок, ${fmt(r.st.mean)} в среднем, ${r.st.z} ст. ошибки ≥ планки ${bar}`, at);
+    r.status = 'admitted';
+    out.push(`допущена к демо-счёту: ${r.name}`);
+  }
+
+  // 3. the shadows that did not pass: down when losing or hopeless
+  for (const r of all.filter((x) => x.status === 'shadow' && !passes(x))) {
+    const st = r.st;
+    if (st.n >= a.minFwd && (st.mean ?? 0) <= 0) {
+      setStatus(db, r.id, 'dropped', `вперёд в минус: ${st.n} учебных сделок, ${fmt(st.mean)} в среднем`, at);
+      out.push(`отброшена: ${r.name}`);
+    } else if (st.n >= 15 && (st.z ?? 0) <= -2) {
+      // 30.11: plainly losing already — no need to wait for 30
+      setStatus(db, r.id, 'dropped', `вперёд уверенно в минус: ${st.n} учебных сделок, ${fmt(st.mean)} в среднем, ${st.z} ст. ошибки`, at);
+      out.push(`отброшена: ${r.name}`);
+    } else if (st.n >= LAB.futilityFwd && (st.z ?? 0) * Math.sqrt(LAB.giveUpFwd / st.n) < bar - 1) {
+      // 30.11 (faster learning): even at the same pace it would not come near the luck bar by the last trade
+      const proj = Math.round((st.z ?? 0) * Math.sqrt(LAB.giveUpFwd / st.n) * 100) / 100;
+      setStatus(db, r.id, 'dropped', `не дотянется до планки ${bar}: при том же темпе к ${LAB.giveUpFwd} сделкам было бы ${proj} ст. ошибки`, at);
+      out.push(`отброшена: ${r.name}`);
+    } else if (st.n >= LAB.giveUpFwd) {
+      setStatus(db, r.id, 'dropped', `за ${st.n} учебных сделок не поднялась выше планки удачи`, at);
+      out.push(`отброшена: ${r.name}`);
     }
   }
   return out;
@@ -759,10 +877,24 @@ function recordRun(ctx: AppContext, coins: number): void {
 
 // ── what the others read ────────────────────────────────────────────────────
 
-/** The strategies the forward test admitted to the demo account, the strongest first. */
+/** Each strategy's closed demo trades: how many and the SOL they made, fees and slippage paid. */
+export function demoStats(db: Db): Map<string, { n: number; sumSol: number }> {
+  const rows = db.prepare("SELECT strategy, COUNT(*) AS n, COALESCE(SUM(pnl_sol), 0) AS s FROM pulse_paper_trades WHERE status = 'closed' AND strategy IS NOT NULL GROUP BY strategy").all() as { strategy: string; n: number; s: number }[];
+  return new Map(rows.map((r) => [r.strategy, { n: r.n, sumSol: r.s }]));
+}
+
+/** The strategies the forward test admitted to the demo account: the best on the demo account first (SOL per trade, once
+ *  it has a few trades there), then by the learning trades. When several fire on one coin, the first takes it. */
 export function labAdmitted(db: Db): Strategy[] {
   if (!hasTable(db, 'pulse_lab')) return [];
-  return (db.prepare("SELECT strategy FROM pulse_lab WHERE status = 'admitted' ORDER BY fwd_z DESC").all() as { strategy: string }[]).map((r) => parse<Strategy>(r.strategy)).filter((s): s is Strategy => !!s);
+  const rows = db.prepare("SELECT id, strategy, fwd_z FROM pulse_lab WHERE status = 'admitted'").all() as { id: string; strategy: string; fwd_z: number | null }[];
+  const demo = hasTable(db, 'pulse_paper_trades') ? demoStats(db) : new Map<string, { n: number; sumSol: number }>();
+  // SOL per demo trade once there are 5 of them; until then 0 — after the proven, before the losing
+  const perTrade = (id: string) => { const d = demo.get(id); return d && d.n >= 5 ? d.sumSol / d.n : 0; };
+  return rows
+    .sort((x, y) => perTrade(y.id) - perTrade(x.id) || (y.fwd_z ?? -99) - (x.fwd_z ?? -99))
+    .map((r) => parse<Strategy>(r.strategy))
+    .filter((s): s is Strategy => !!s);
 }
 
 /** The strategies that trade forward (learning trades): the shadow and the admitted. */
@@ -814,6 +946,9 @@ export interface LabStrategyRow {
   fwdRobust: number | null;
   fwdZ: number | null;
   fwdSum: number | null;
+  /** closed demo-account trades of this strategy and the SOL they made, fees and slippage paid */
+  demoN: number;
+  demoSol: number;
   open: number;
 }
 
@@ -869,6 +1004,7 @@ export function labBoard(ctx: AppContext, q: string, status: LabStatus | 'all' |
     const text = `${r.name} ${r.about} ${r.id} ${r.status_why ?? ''} ${FAMILY_NAME[r.family] ?? ''}`.toLowerCase();
     return words.every((w) => text.includes(w));
   };
+  const demo = hasTable(db, 'pulse_paper_trades') ? demoStats(db) : new Map<string, { n: number; sumSol: number }>();
   const rows = (
     db
       .prepare(
@@ -904,6 +1040,8 @@ export function labBoard(ctx: AppContext, q: string, status: LabStatus | 'all' |
       fwdRobust: r.fwd_robust,
       fwdZ: r.fwd_z,
       fwdSum: r.fwd_sum,
+      demoN: demo.get(r.id)?.n ?? 0,
+      demoSol: Math.round((demo.get(r.id)?.sumSol ?? 0) * 1000) / 1000,
       open: r.open,
     }),
   );

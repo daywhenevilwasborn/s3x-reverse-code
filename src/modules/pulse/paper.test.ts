@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { pulseContract } from './contract';
-import { parseQuote, statsOf } from './paper';
+import { PaperDesk, parseQuote, statsOf } from './paper';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -163,5 +163,39 @@ describe('paper account', () => {
       cashSol: 5,
       resets: 1,
     });
+  });
+
+  it('half at +X%: the half is sold at the quote and back on the account, the rest stops at its entry (05.12)', async () => {
+    app = createTestApp({ now: '2026-12-05T13:00:00', modules: ['pulse'] });
+    const pulse = app.client(pulseContract);
+    const id = seedToken(app);
+    const state = { solPerToken: 0.000001, dead: false };
+    app.http.handler = market(state);
+    const desk = new PaperDesk(app.ctx);
+    const t = await desk.buy({ tokenId: id, sizeSol: 1, reason: 'вторая волна', takeProfitPct: null, stopLossPct: 40, by: 'code:test', halfPct: 100 });
+    const cash0 = (await pulse.paper()).account.cashSol;
+
+    // ×2.5: the half goes, the trade stays open
+    state.solPerToken *= 2.5;
+    const half = await desk.mark(t.id);
+    expect(half.status).toBe('open');
+    expect(half.halfSol!).toBeGreaterThan(1.1);
+    let b = await pulse.paper();
+    expect(b.account.cashSol).toBeCloseTo(cash0 + half.halfSol!, 6);
+    // the position's worth counts the half once: equity = cash + what is still held
+    const held = b.open[0]!.valueSol! - b.open[0]!.halfSol!;
+    expect(b.equitySol).toBeCloseTo(b.account.cashSol + held, 6);
+    expect(b.open[0]!.valueSol!).toBeGreaterThan(2);
+
+    // back to the entry price: the rest is sold at its entry (not at the −40 % stop), the whole trade is in plus
+    state.solPerToken /= 2.5;
+    const done = await desk.mark(t.id);
+    expect(done.status).toBe('closed');
+    expect(done.exitReason).toMatch(/½ на \+100%.*безубыток/);
+    expect(done.pnlSol!).toBeGreaterThan(0.5);
+    b = await pulse.paper();
+    // every SOL is counted once: the start plus the trade's result
+    expect(b.account.cashSol).toBeCloseTo(10 + done.pnlSol!, 6);
+    expect(b.open).toHaveLength(0);
   });
 });

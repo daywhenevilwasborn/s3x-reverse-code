@@ -163,7 +163,7 @@ export const pulseContract = defineContract('pulse', {
     z.object({
       q: z.string().max(100).prefault(''),
       status: z.enum(['all', 'live', 'tried', 'shadow', 'admitted', 'dropped']).prefault('all'),
-      family: z.enum(['all', 'momentum', 'dip', 'mcap', 'checked', 'early', 'seed']).prefault('all'),
+      family: z.enum(['all', 'momentum', 'dip', 'mcap', 'checked', 'early', 'wave', 'seed']).prefault('all'),
     }),
   ).returns<LabBoard>(),
 

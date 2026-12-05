@@ -104,6 +104,34 @@ ${A}, ${A}`)).toEqual([B, A]);
     expect(walletCard(whale, [], now).traps.join(' ')).toMatch(/кит/);
   });
 
+  it('three more traps (05.12): flips in minutes for its copiers, buys every new coin, has gone quiet', () => {
+    const now = Date.parse('2026-12-05T12:00:00Z');
+    const s = (mint: string, side: 'buy' | 'sell', sol: number, at: number): Swap => ({ sig: `${mint}${side}${at}`, wallet: W, mint, side, sol, tokens: 1000, price: sol / 1000, feeSol: 0.0001, at });
+    // in, and out 2–3 minutes later, coin after coin: it earns on those who copy it
+    const flipper = Array.from({ length: 8 }, (_, k) => [s(`f${k}`, 'buy', 0.5, now - 3_600_000 * (k + 1)), s(`f${k}`, 'sell', 0.6, now - 3_600_000 * (k + 1) + 150_000)]).flat();
+    const fc = walletCard(flipper, [], now);
+    expect(fc.flipShare).toBe(100);
+    expect(fc.traps.join(' ')).toMatch(/зарабатывает на тех, кто его копирует/);
+    // seconds are a bot, not a flipper: one trap, not two
+    expect(fc.traps.join(' ')).not.toMatch(/бот/);
+    // 30 new coins a day for two days: one early win among them says nothing
+    const spray = [0, 1].flatMap((d) =>
+      Array.from({ length: 30 }, (_, k) => [s(`p${d}_${k}`, 'buy', 0.2, now - (d + 1) * 86_400_000 + k * 60_000), s(`p${d}_${k}`, 'sell', 0.25, now - (d + 1) * 86_400_000 + k * 60_000 + 7_200_000)]).flat(),
+    );
+    const sc = walletCard(spray, [], now);
+    expect(sc.coinsPerDay).toBe(30);
+    expect(sc.traps.join(' ')).toMatch(/новых монет в день/);
+    // nothing for ten days: nothing to copy
+    const idle = Array.from({ length: 6 }, (_, k) => [s(`i${k}`, 'buy', 1, now - 12 * 86_400_000), s(`i${k}`, 'sell', 1.4, now - 10 * 86_400_000)]).flat();
+    const ic = walletCard(idle, [], now);
+    expect(ic.idleDays).toBe(10);
+    expect(ic.traps.join(' ')).toMatch(/неактивен/);
+    expect(ic.verdict).toBe('trap');
+    // a calm, choosy, living wallet: none of the three
+    const calm = Array.from({ length: 6 }, (_, k) => [s(`c${k}`, 'buy', 1, now - 2 * 86_400_000 + k * 3_600_000), s(`c${k}`, 'sell', 1.5, now - 86_400_000 + k * 3_600_000)]).flat();
+    expect(walletCard(calm, [], now).traps.join(' ')).not.toMatch(/копирует|новых монет|неактивен/);
+  });
+
   it('watches a wallet: the first look reads its past, a fresh buy gets a copy 3 s later at the next swap, its sell closes it', async () => {
     app = createTestApp({ now: '2026-11-30T12:00:00Z', modules: ['pulse'] });
     const now = app.ctx.clock.now().getTime();

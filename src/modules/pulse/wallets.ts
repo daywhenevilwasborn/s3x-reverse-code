@@ -183,6 +183,15 @@ export interface WalletCard {
   ownShare: number | null;
   /** coins sold within 10 s of the buy, % — a bot */
   botShare: number | null;
+  /**
+   * coins sold 10 s – 5 min after the buy, % (05.12, a TikTok on finding wallets: «покупает, а через 2–3 минуты продаёт —
+   * скорее всего зарабатывает на тех, кто копирует его сделки»)
+   */
+  flipShare?: number | null;
+  /** new coins bought per day it traded (the same video: «если покупает каждую новую монету подряд, одна удачная ничего не говорит») */
+  coinsPerDay?: number | null;
+  /** days since its last swap («давно ничего не покупал — пользы не будет») */
+  idleDays?: number | null;
   medianHoldS: number | null;
   medianFeeSol: number | null;
   medianBuySol: number | null;
@@ -207,7 +216,8 @@ export function walletCard(swaps: Swap[], copies: { ret: number | null; gap: num
     stale = 0,
     own = 0,
     edge = 0,
-    bot = 0;
+    bot = 0,
+    flip = 0;
   const pnl: number[] = [];
   const holds: number[] = [];
   // where our reading of its past begins: a coin only sold in its first day may have been bought before that
@@ -245,10 +255,21 @@ export function walletCard(swaps: Swap[], copies: { ret: number | null; gap: num
       pnl.push(got);
       if (got > 0) wins++;
       if (firstSell && firstSell.at - buys[0]!.at < 10_000) bot++;
+      else if (firstSell && firstSell.at - buys[0]!.at <= 300_000) flip++;
     } else if (now - buys[buys.length - 1]!.at > 86_400_000) stale++;
   }
   const pos = pnl.filter((x) => x > 0);
   const posSum = pos.reduce((a, b) => a + b, 0);
+  // the days it bought on (UTC), and the coins it first bought on them
+  const buyDays = new Set<string>();
+  let bought = 0;
+  for (const list of byMint.values()) {
+    const b = list.find((s) => s.side === 'buy');
+    if (!b) continue;
+    bought++;
+    for (const s of list) if (s.side === 'buy') buyDays.add(new Date(s.at).toISOString().slice(0, 10));
+  }
+  const lastAt = swaps.reduce((m, s) => Math.max(m, s.at), 0);
   const c = copies.filter((x) => x.status === 'closed' && x.ret !== null);
   const card: WalletCard = {
     swaps: swaps.length,
@@ -260,6 +281,9 @@ export function walletCard(swaps: Swap[], copies: { ret: number | null; gap: num
     topShare: posSum > 0 ? r1((Math.max(...pos) / posSum) * 100) : null,
     ownShare: byMint.size - edge ? r1((own / (byMint.size - edge)) * 100) : null,
     botShare: closed ? r1((bot / closed) * 100) : null,
+    flipShare: closed ? r1((flip / closed) * 100) : null,
+    coinsPerDay: buyDays.size ? r1(bought / buyDays.size) : null,
+    idleDays: lastAt ? r1((now - lastAt) / 86_400_000) : null,
     medianHoldS: r1(median(holds)),
     medianFeeSol: median(swaps.filter((s) => s.side === 'buy').map((s) => s.feeSol)),
     medianBuySol: r1(median(swaps.filter((s) => s.side === 'buy').map((s) => s.sol))),
@@ -282,6 +306,11 @@ export function walletCard(swaps: Swap[], copies: { ret: number | null; gap: num
   if (card.medianFeeSol !== null && card.medianFeeSol >= 0.005) card.traps.push(`платит ~${card.medianFeeSol.toFixed(3)} SOL за место первым в блоке — копия войдёт дороже`);
   if (card.medianBuySol !== null && card.medianBuySol >= WALLETS.sizeSol * 40) card.traps.push(`входит по ~${card.medianBuySol} SOL — кит, его вход сам двигает цену`);
   if (card.copies.gap !== null && card.copies.n >= 5 && card.copies.gap >= WALLETS.pause.maxGapPct) card.traps.push(`копия входит дороже на ${card.copies.gap}%`);
+  // 05.12, a video on finding the wallets that enter strong coins early: three more ways a good-looking wallet is no use
+  if (!thin && card.flipShare && card.flipShare >= 50) card.traps.push(`${card.flipShare}% монет продаёт через 10 с – 5 мин — похоже, зарабатывает на тех, кто его копирует`);
+  if (card.coinsPerDay !== null && card.coinsPerDay !== undefined && card.coinsPerDay >= 25 && buyDays.size >= 2)
+    card.traps.push(`покупает ~${card.coinsPerDay} новых монет в день — ранний вход в одну удачную ничего не значит`);
+  if (card.idleDays !== null && card.idleDays !== undefined && card.idleDays >= 7) card.traps.push(`не торговал ${Math.floor(card.idleDays)} дн — неактивен, копировать нечего`);
   card.verdict = card.traps.length ? 'trap' : card.copies.n >= WALLETS.pause.minCopies && (card.copies.mean ?? 0) > 0 ? 'copy' : 'watch';
   if (thin) card.traps.unshift(thin);
   return card;

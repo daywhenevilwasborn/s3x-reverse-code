@@ -188,6 +188,8 @@ export interface SafetyReport {
   /** risk lines of the checker: name and level (danger, warn, info) */
   risks: { name: string; level: string }[];
   launchpad: string;
+  /** the wallet that launched the coin ('' when the checker does not say) */
+  creator?: string;
 }
 
 export function parseRugcheck(json: unknown): SafetyReport | null {
@@ -222,6 +224,7 @@ export function parseRugcheck(json: unknown): SafetyReport | null {
     rugged: r['rugged'] === true,
     risks: rows(r['risks']).map((x) => ({ name: str(x['name']).slice(0, 80), level: str(x['level']) || 'info' })),
     launchpad: str(obj(r['launchpad'])['name']),
+    creator: str(r['creator']),
   };
 }
 

@@ -91,8 +91,12 @@ function Month({ title, m }: { title: string; m: MonthTotal }) {
     <Panel title={`${title} · ${m.key}`}>
       <div className="stack" style={{ gap: 6 }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <span className="dim">расход</span>
+          <span className="dim">расход за месяц (план)</span>
           <span className="mono">{usd(m.expenseUsd)}</span>
+        </div>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <span className="dim">уже списано</span>
+          <span className="mono">{usd(m.spentUsd)}</span>
         </div>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <span className="dim">доход{m.projectsUsd ? ` (проекты ${usd(m.projectsUsd)})` : ''}</span>
@@ -148,6 +152,13 @@ function MoneyScreen() {
             <Month title="Этот месяц" m={s.month} />
             <Month title="Следующий" m={s.nextMonth} />
           </div>
+
+          <Panel title={`Всего ушло${s.spentTotal.from ? ` с ${s.spentTotal.from}` : ''}`}>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <span className="dim">{s.spentTotal.charges} списаний · по сегодняшнему курсу</span>
+              <span className="mono">{usd(s.spentTotal.usd)}</span>
+            </div>
+          </Panel>
 
           <Panel title="Списания в ближайший месяц">
             {s.upcoming.length === 0 ? (

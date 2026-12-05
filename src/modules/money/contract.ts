@@ -27,6 +27,8 @@ export interface MoneyItem {
 export interface MonthTotal {
   key: string;
   expenseUsd: number;
+  /** expense charges of the month already taken from the card (after ~2 a.m. of their day) */
+  spentUsd: number;
   incomeUsd: number;
   /** paid client projects of the month, already in incomeUsd */
   projectsUsd: number;
@@ -74,6 +76,8 @@ export interface MoneySummary {
   rates: { pln: number | null; eur: number | null; onDate: string | null };
   month: MonthTotal;
   nextMonth: MonthTotal;
+  /** every expense charge already taken since the first item, at today's rates */
+  spentTotal: { from: string | null; usd: number; charges: number };
   items: MoneyItem[];
   upcoming: { on: string; name: string; amount: number; currency: string; usd: number | null }[];
   claude: ClaudeAccount[];

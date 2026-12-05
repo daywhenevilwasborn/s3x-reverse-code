@@ -5,7 +5,7 @@ import { DeskError } from '@shared/ipc';
 import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
 import type { Db } from '@main/db/connection';
-import { checklist, redFlags, scoreOf, type RuleResult } from './checklist';
+import { checklist, redFlags, scoreOf, type DevHistory, type RuleResult } from './checklist';
 import { PaperDesk } from './paper';
 import { cleanCandles, packCandles, runBacktests, type BacktestReport, type Friction } from './backtest';
 import { labBoard, labRejudge, labStep, type Family, type LabBoard, type LabStatus } from './lab';
@@ -56,6 +56,7 @@ export const SOURCES: SourceDef[] = [
   { id: 'dex-listed', label: 'DexScreener · профили и бусты', everyMin: 5 },
   { id: 'dex-refresh', label: 'DexScreener · цены токенов', everyMin: 1 },
   { id: 'rugcheck', label: 'Rugcheck · проверка токенов', everyMin: 1 },
+  { id: 'dev-fill', label: 'Rugcheck · разработчики монет, проверенных до 05.12 (дозаполнение)', everyMin: 1 },
   { id: 'macro', label: 'Рынок · страх/жадность, капитализация, SOL', everyMin: 15 },
   { id: 'news', label: 'Новости · RSS', everyMin: 10 },
   { id: 'paper', label: 'Демо-счёт · оценка позиций и входы допущенных стратегий', everyMin: 1 },
@@ -89,6 +90,8 @@ const CHECK_AFTER_MS = 4 * 60_000;
 const RECHECK_MS = 6 * 3_600_000;
 /** checks per minute */
 const CHECKS_PER_TICK = 2;
+/** developers of the coins checked before 05.12, read a minute */
+const CREATOR_FILL_PER_TICK = 2;
 /** DexScreener reads 30 tokens per request; this many requests per refresh */
 const REFRESH_BATCHES = 6;
 /** a snapshot per token at most this often */
@@ -258,6 +261,8 @@ export class PulseService {
         return this.refreshPrices();
       case 'rugcheck':
         return this.checkDue();
+      case 'dev-fill':
+        return this.fillCreators();
       case 'macro':
         return this.collectMacro();
       case 'news':
@@ -453,7 +458,9 @@ export class PulseService {
     const res = await this.get(`${RUGCHECK}/${row.mint}/report`, 'application/json', RUGCHECK_TIMEOUT_MS);
     // a token too young or too odd for the checker: note it as checked, so the queue moves on
     const report = res.ok ? parseRugcheck(await res.json()) : null;
-    const results: RuleResult[] = checklist({ safety: report, dexPaid: row.dex_paid === 1, buysH1: row.buys_h1, sellsH1: row.sells_h1, buyersH1: row.buyers_h1 });
+    if (report?.creator) this.db.prepare('UPDATE pulse_tokens SET creator = ? WHERE id = ?').run(report.creator, id);
+    const devHistory = report?.creator ? this.devHistory(report.creator, id) : null;
+    const results: RuleResult[] = checklist({ safety: report, dexPaid: row.dex_paid === 1, buysH1: row.buys_h1, sellsH1: row.sells_h1, buyersH1: row.buyers_h1, devHistory });
     const score = report ? scoreOf(results, report.rugged) : null;
     this.db
       .prepare('UPDATE pulse_tokens SET checklist = ?, score = ?, checked_at = ?, rugged = ? WHERE id = ?')
@@ -464,6 +471,41 @@ export class PulseService {
     const flags = redFlags(results);
     this.event('rugcheck', 'check', report ? `${row.symbol || row.mint.slice(0, 6)} · ${score ?? '?'}/100${flags.length ? ` · флаги: ${flags.join(', ')}` : ''}${report.rugged ? ' · RUGGED' : ''}` : `${row.symbol || row.mint.slice(0, 6)} · проверка не прочиталась (HTTP ${res.status})`, id);
     return this.token(id);
+  }
+
+  /**
+   * The coins this developer launched before this one, as Pulse knows them now: only what was known at the check goes
+   * into it (the check is kept as it was), so a replay never learns from the future.
+   */
+  devHistory(creator: string, id: number): DevHistory {
+    const r = this.db
+      .prepare(
+        `SELECT COUNT(*) AS coins, COALESCE(SUM(o.rugged = 1), 0) AS rugs, COALESCE(SUM(o.stage = 'migrated'), 0) AS migrated
+           FROM pulse_tokens o, pulse_tokens t
+          WHERE t.id = ? AND o.creator = ? AND o.id <> t.id AND COALESCE(o.created_at, o.first_seen_at) < COALESCE(t.created_at, t.first_seen_at)`,
+      )
+      .get(id, creator) as DevHistory;
+    return { coins: Number(r.coins), rugs: Number(r.rugs), migrated: Number(r.migrated) };
+  }
+
+  /**
+   * The coins checked before the developer was kept (before 05.12): their developer is read once, newest first, a few a
+   * minute (rugcheck is unpublished, so gently). Only the name is kept: their old checks stay as they were.
+   */
+  private async fillCreators(): Promise<number> {
+    const due = this.db
+      .prepare("SELECT id, mint FROM pulse_tokens WHERE creator IS NULL AND checklist IS NOT NULL ORDER BY COALESCE(created_at, first_seen_at) DESC LIMIT ?")
+      .all(CREATOR_FILL_PER_TICK) as { id: number; mint: string }[];
+    let n = 0;
+    for (const d of due) {
+      const res = await this.get(`${RUGCHECK}/${d.mint}/report`, 'application/json', RUGCHECK_TIMEOUT_MS).catch(() => null);
+      if (res && res.status === 429) break;
+      const report = res?.ok ? parseRugcheck(await res.json()) : null;
+      // '' = the checker did not say: not asked again
+      this.db.prepare('UPDATE pulse_tokens SET creator = ? WHERE id = ?').run(report?.creator ?? '', d.id);
+      if (report?.creator) n++;
+    }
+    return n;
   }
 
   // ── market and news ────────────────────────────────────────────────────────

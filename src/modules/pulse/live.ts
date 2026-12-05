@@ -31,6 +31,10 @@ export interface LiveCoin {
   move: (min: number) => number | null;
   /** how far the price is below the highest price seen for the coin, %, or null when unknown */
   fromPeak?: () => number | null;
+  /** high over low of the price over the last `min` minutes, %, with how many points it rests on; null when unknown */
+  range?: (min: number) => { pct: number; n: number } | null;
+  /** the volume traded since the launch, USD (the coins the lab trades are under a day old: their 24 h volume is all of it) */
+  cumVolUsd?: number | null;
   /** the moment of the decision (for the session) and SOL's change over the last hours (regime.ts) */
   nowMs?: number;
   solTrend?: () => number | null;
@@ -58,6 +62,20 @@ export function liveSignal(s: Strategy, c: LiveCoin): string | null {
     if (d === null) return 'пик цены неизвестен';
     if (d < e.dip.fromPct || d > e.dip.toPct) return `от пика −${Math.round(d)}% вне ${e.dip.fromPct}…${e.dip.toPct}%`;
   }
+  if (e.devClean) {
+    if (!c.checked) return 'не проверена: прошлое дева неизвестно';
+    if (c.rules.some((r) => r.id === 'devHistory' && r.state === 'bad')) return 'дев уже рагал или запускает пачками';
+  }
+  if (e.cumVolUsd && (c.cumVolUsd ?? 0) < e.cumVolUsd) return `объём с запуска ${Math.round(c.cumVolUsd ?? 0)} < ${e.cumVolUsd}`;
+  if (e.base) {
+    const d = c.fromPeak?.() ?? null;
+    if (d === null) return 'пик цены неизвестен';
+    if (d < e.base.ddMin) return `от пика −${Math.round(d)}% < ${e.base.ddMin}%: слива ещё не было`;
+    const r = c.range?.(e.base.min) ?? null;
+    // three points at least, as on the candles: two prices are a line, not a base
+    if (!r || r.n < 3) return `мало цен за ${e.base.min} мин`;
+    if (r.pct > e.base.rangePct) return `за ${e.base.min} мин ходит на ${Math.round(r.pct)}% > ${e.base.rangePct}%: ещё не успокоилась`;
+  }
   if (e.liq && !((c.liqUsd ?? 0) >= e.liq.from && (c.liqUsd ?? 0) <= e.liq.to)) return 'ликвидность вне окна';
   if (e.guard && !guardHolds(e.guard, c.checked ? c.rules : null)) return 'антираг: топ-10 / инсайдеры / связанные выше порога';
   if (e.session && !inSession(c.nowMs ?? Date.now(), e.session)) return `не та сессия (${e.session.fromH}–${e.session.toH} UTC)`;
@@ -83,9 +101,22 @@ function solNow(ctx: AppContext, now: number): number | null {
 /** A live coin from the database: the latest numbers and the price snapshots for its recent move. */
 export function liveCoin(ctx: AppContext, id: number): LiveCoin | null {
   const t = ctx.db
-    .prepare('SELECT id, symbol, created_at, first_seen_at, vol_h1, mcap_usd, liquidity_usd, price_usd, score, checklist, rugged FROM pulse_tokens WHERE id = ?')
+    .prepare('SELECT id, symbol, created_at, first_seen_at, vol_h1, vol_h24, mcap_usd, liquidity_usd, price_usd, score, checklist, rugged FROM pulse_tokens WHERE id = ?')
     .get(id) as
-    | { id: number; symbol: string; created_at: string | null; first_seen_at: string; vol_h1: number | null; mcap_usd: number | null; liquidity_usd: number | null; price_usd: number | null; score: number | null; checklist: string | null; rugged: number }
+    | {
+        id: number;
+        symbol: string;
+        created_at: string | null;
+        first_seen_at: string;
+        vol_h1: number | null;
+        vol_h24: number | null;
+        mcap_usd: number | null;
+        liquidity_usd: number | null;
+        price_usd: number | null;
+        score: number | null;
+        checklist: string | null;
+        rugged: number;
+      }
     | undefined;
   if (!t) return null;
   const now = ctx.clock.now().getTime();
@@ -99,6 +130,7 @@ export function liveCoin(ctx: AppContext, id: number): LiveCoin | null {
     symbol: t.symbol,
     ageMin: (now - new Date(t.created_at ?? t.first_seen_at).getTime()) / 60_000,
     volH1: t.vol_h1,
+    cumVolUsd: t.vol_h24 ?? t.vol_h1,
     mcapUsd: t.mcap_usd,
     liqUsd: t.liquidity_usd,
     score: t.score,
@@ -123,11 +155,22 @@ export function liveCoin(ctx: AppContext, id: number): LiveCoin | null {
       }
       return peak ? (1 - t.price_usd / peak) * 100 : null;
     },
+    range: (min) => {
+      if (!t.price_usd) return null;
+      const r = ctx.db
+        .prepare('SELECT MAX(price_usd) AS hi, MIN(price_usd) AS lo, COUNT(*) AS n FROM pulse_snapshots WHERE token_id = ? AND at >= ? AND price_usd > 0')
+        .get(t.id, new Date(now - min * 60_000).toISOString()) as { hi: number | null; lo: number | null; n: number };
+      if (!r.n || !r.hi || !r.lo) return { pct: 0, n: 1 };
+      const hi = Math.max(r.hi, t.price_usd);
+      const lo = Math.min(r.lo, t.price_usd);
+      return { pct: (hi / lo - 1) * 100, n: r.n + 1 };
+    },
   };
 }
 
 /** at most this many code entries a minute, and never more open positions than this */
-export const AUTO = { perTick: 2, maxOpen: 6, minSizeSol: 0.05 };
+// 04.12: more admitted strategies, more positions; the money is still capped by the risk rules (≤ 10% of the account open)
+export const AUTO = { perTick: 3, maxOpen: 10, minSizeSol: 0.05 };
 
 /** One minute of the proven strategies on the live coins. Returns what was entered. */
 export async function autoTrade(ctx: AppContext): Promise<string[]> {
@@ -166,6 +209,7 @@ export async function autoTrade(ctx: AppContext): Promise<string[]> {
         strategy: s.id,
         holdMin: s.holdMin,
         ...(s.trail ? { trailPct: s.trail, trailArmPct: s.trailArm ?? 0 } : {}),
+        ...(s.half ? { halfPct: s.half } : {}),
       });
       out.push(`${t.symbol}: ${s.id}, ${t.costSol.toFixed(3)} SOL`);
     } catch {

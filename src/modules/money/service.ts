@@ -5,7 +5,7 @@ import { nowIso } from '@main/core/clock';
 import type { AppContext } from '@main/core/context';
 import { projectsService } from '../projects/main';
 import { directionUse } from './directions';
-import { addMonths, chargesBetween, monthBounds, nextCharge, ratesFromNbp, toUsd, type Rates, type Schedule } from './calc';
+import { addDays, addMonths, chargeFrom, chargesBetween, monthBounds, nextCharge, ratesFromNbp, toUsd, type Rates, type Schedule } from './calc';
 import type { Category, ClaudeAccount, EngineUse, MoneyItem, MoneyItemInput, MoneySummary, MonthTotal } from './contract';
 
 /** Where the status line of each Claude Code account writes its limits (see D:\claude-eye\usage\README.txt). */
@@ -36,7 +36,7 @@ export const localDay = (d: Date): string => d.toLocaleDateString('sv-SE');
 /** First start: the subscriptions known on 2026-11-03 (amounts to be checked against the bank). */
 const SEED: MoneyItemInput[] = [
   { kind: 'expense', name: 'Claude Pro · Глаз', amount: 20, currency: 'USD', period: 'month', startOn: '2026-11-03', priceChangeOn: null, after: null, endOn: null, category: 'ai', notes: 'второй аккаунт (Глаз); сумму сверить по чеку' },
-  { kind: 'expense', name: 'Claude Pro · Лливель', amount: 20, currency: 'USD', period: 'month', startOn: '2026-11-19', priceChangeOn: null, after: null, endOn: null, category: 'ai', notes: 'списание 19-го; сумму сверить по чеку' },
+  { kind: 'expense', name: 'Claude Pro · Лливель', amount: 20, currency: 'USD', period: 'month', startOn: '2026-11-14', priceChangeOn: null, after: null, endOn: null, category: 'ai', notes: 'списание 14-го около 2 ночи; сумму сверить по чеку' },
   { kind: 'expense', name: 'Proton Mail Plus', amount: 12, currency: 'PLN', period: 'month', startOn: '2026-11-03', priceChangeOn: null, after: null, endOn: null, category: 'mail', notes: 'Bridge для автоотправки писем (ящик США)' },
   { kind: 'expense', name: 'Google AI Plus', amount: 6, currency: 'PLN', period: 'month', startOn: '2026-11-03', priceChangeOn: '2027-01-03', after: 23.99, endOn: null, category: 'ai', notes: 'вводная цена 3 месяца; с января обычная (23,99 zł с июня 2026)' },
 ];
@@ -50,6 +50,11 @@ export class MoneyService {
 
   today(): string {
     return localDay(this.ctx.clock.now());
+  }
+
+  /** From which day charges are still to come: after ~2 a.m. today's charge has already been taken. */
+  chargeFromDay(): string {
+    return chargeFrom(this.today(), this.ctx.clock.now().getHours());
   }
 
   seedIfEmpty(): void {
@@ -133,10 +138,10 @@ export class MoneyService {
   }
 
   private items(rates: Rates): MoneyItem[] {
-    const today = this.today();
+    const from = this.chargeFromDay();
     return this.rows().map((r) => {
       const s = schedule(r);
-      const next = nextCharge(s, today);
+      const next = nextCharge(s, from);
       const cents = next?.cents ?? r.amount_cents;
       const usd = toUsd(cents, r.currency, rates);
       return {
@@ -160,14 +165,19 @@ export class MoneyService {
 
   private monthTotal(day: string, rates: Rates): MonthTotal {
     const { from, to, key } = monthBounds(day);
+    const ahead = this.chargeFromDay();
     let expense = 0;
+    let spent = 0;
     let income = 0;
     const unconverted: string[] = [];
     for (const r of this.rows()) {
       for (const c of chargesBetween(schedule(r), from, to)) {
         const usd = toUsd(c.cents, r.currency, rates);
         if (usd === null) unconverted.push(`${r.name}: ${c.cents / 100} ${r.currency}`);
-        else if (r.kind === 'expense') expense += usd;
+        else if (r.kind === 'expense') {
+          expense += usd;
+          if (c.on < ahead) spent += usd;
+        }
         else income += usd;
       }
     }
@@ -179,7 +189,26 @@ export class MoneyService {
       else projects += usd;
     }
     income += projects;
-    return { key, expenseUsd: round2(expense), incomeUsd: round2(income), projectsUsd: round2(projects), net: round2(income - expense), unconverted };
+    return { key, expenseUsd: round2(expense), spentUsd: round2(spent), incomeUsd: round2(income), projectsUsd: round2(projects), net: round2(income - expense), unconverted };
+  }
+
+  /** All expense charges already taken, from the earliest item on (today's rates: a guide, not a bank statement). */
+  private spentTotal(rates: Rates): MoneySummary['spentTotal'] {
+    const last = addDays(this.chargeFromDay(), -1);
+    let usd = 0;
+    let charges = 0;
+    let from: string | null = null;
+    for (const r of this.rows()) {
+      if (r.kind !== 'expense') continue;
+      if (!from || r.start_on < from) from = r.start_on;
+      for (const c of chargesBetween(schedule(r), r.start_on, last)) {
+        const v = toUsd(c.cents, r.currency, rates);
+        if (v === null) continue;
+        usd += v;
+        if (c.cents > 0) charges += 1;
+      }
+    }
+    return { from, usd: round2(usd), charges };
   }
 
   /** Each Claude Code account's last known 5-hour and weekly limits (written by its status line). */
@@ -252,7 +281,7 @@ export class MoneyService {
     const upcoming: MoneySummary['upcoming'] = [];
     for (const r of this.rows()) {
       if (r.kind !== 'expense') continue;
-      for (const c of chargesBetween(schedule(r), today, until)) upcoming.push({ on: c.on, name: r.name, amount: c.cents / 100, currency: r.currency, usd: toUsd(c.cents, r.currency, rates) });
+      for (const c of chargesBetween(schedule(r), this.chargeFromDay(), until)) upcoming.push({ on: c.on, name: r.name, amount: c.cents / 100, currency: r.currency, usd: toUsd(c.cents, r.currency, rates) });
     }
     upcoming.sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : a.name.localeCompare(b.name)));
     return {
@@ -260,6 +289,7 @@ export class MoneyService {
       rates: this.ratesInfo(),
       month: this.monthTotal(today, rates),
       nextMonth: this.monthTotal(addMonths(`${today.slice(0, 7)}-01`, 1), rates),
+      spentTotal: this.spentTotal(rates),
       items: this.items(rates),
       upcoming,
       claude: await this.claude(),

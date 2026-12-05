@@ -63,12 +63,38 @@ const PLURALS: [RegExp, string | ((...m: string[]) => string)][] = [
 // the most specific patterns first: «Проект #{0} «{1}»: этап → {2}» must win over «Проект #{0}»
 patterns.sort((x, y) => y.re.source.length - x.re.source.length);
 
+/** the first dictionary pattern that matches the whole text, with its values put back in */
+function byPattern(t: string): string | null {
+  for (const p of patterns) {
+    const m = p.re.exec(t);
+    if (!m) continue;
+    // a value inside the text may itself be a known word («Ukryj w menu: Контент»)
+    const val = (i: number): string => {
+      const v = m[i] ?? '';
+      const known = exact.get(v.trim()) ?? (/^\d+ \S+$/.test(v.trim()) ? toPolish(v)?.trim() : undefined);
+      if (known !== undefined) return known;
+      // a list inside the value («Европа, США», «почта → сайт сильный → отправлено»): each piece on its own
+      for (const sep of [' → ', ', ', ' · ']) {
+        if (!v.includes(sep)) continue;
+        const bits = v.split(sep);
+        const tr = bits.map((b) => exact.get(b.trim()) ?? b);
+        if (tr.some((x, j) => x !== bits[j])) return tr.join(sep);
+      }
+      return v;
+    };
+    return p.pl.replace(/\{(\d+)\}/g, (_, n: string) => val(p.order.indexOf(Number(n)) + 1));
+  }
+  return null;
+}
+
 /** The Polish text for a Russian one, or null when the dictionary does not know it. */
 export function toPolish(text: string): string | null {
   const t = text.trim();
   if (!t || !/[а-яё]/i.test(t)) return null;
   const hit = exact.get(t);
   let out: string | null = hit ?? null;
+  // a whole-text pattern («сильных лидов: {0} · оферты молчат: {1} · …») wins over cutting the text at « · »
+  if (out === null && t.includes(' · ')) out = byPattern(t);
   // «A · B · C»: every part on its own (a list of channels, a region with a count…)
   if (out === null && t.includes(' · ')) {
     const bits = t.split(' · ');
@@ -86,19 +112,7 @@ export function toPolish(text: string): string | null {
       break;
     }
   }
-  if (out === null) {
-    for (const p of patterns) {
-      const m = p.re.exec(t);
-      if (!m) continue;
-      // a value inside the text may itself be a known word («Ukryj w menu: Контент»)
-      const val = (i: number): string => {
-        const v = m[i] ?? '';
-        return exact.get(v.trim()) ?? (/^\d+ \S+$/.test(v.trim()) ? (toPolish(v)?.trim() ?? v) : v);
-      };
-      out = p.pl.replace(/\{(\d+)\}/g, (_, n: string) => val(p.order.indexOf(Number(n)) + 1));
-      break;
-    }
-  }
+  if (out === null) out = byPattern(t);
   // «label: 57» where only the label is known
   if (out === null) {
     const m = /^(.+?)(:\s*[\d\s.,%]+)$/.exec(t);

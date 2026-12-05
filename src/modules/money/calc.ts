@@ -48,6 +48,21 @@ export function chargesBetween(s: Schedule, from: string, to: string): Charge[] 
   return out;
 }
 
+/** The day + n calendar days (YYYY-MM-DD). */
+export function addDays(day: string, n: number): string {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number];
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
+}
+
+/** Subscriptions are taken from the card at about 2 a.m. local time (owner, 03.12.2026). */
+export const CHARGE_HOUR = 2;
+
+/** The first day whose charge is still ahead: today until CHARGE_HOUR, tomorrow after it. */
+export function chargeFrom(today: string, localHour: number): string {
+  return localHour >= CHARGE_HOUR ? addDays(today, 1) : today;
+}
+
 /** The next charge on or after the day, or null when there is none. */
 export function nextCharge(s: Schedule, day: string): Charge | null {
   return chargesBetween(s, day, addMonths(day, s.period === 'year' ? 13 : 2))[0] ?? null;

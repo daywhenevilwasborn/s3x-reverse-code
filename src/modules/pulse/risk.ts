@@ -44,7 +44,10 @@ export function dayStart(now: Date): string {
 /** The day's result in SOL: closed trades since midnight plus how the positions opened since are doing now. */
 export function dayPnl(db: Db, sinceIso: string): number {
   const closed = db.prepare("SELECT COALESCE(SUM(pnl_sol), 0) AS s FROM pulse_paper_trades WHERE status = 'closed' AND closed_at >= ?").get(sinceIso) as { s: number };
-  const open = db.prepare("SELECT COALESCE(SUM(COALESCE(value_sol, cost_sol) - cost_sol), 0) AS s FROM pulse_paper_trades WHERE status = 'open'").get() as { s: number };
+  // an open trade that sold its half is worth what it holds plus that half (05.12)
+  const open = db
+    .prepare("SELECT COALESCE(SUM(COALESCE(value_sol, cost_sol) + COALESCE(half_sol, 0) - cost_sol), 0) AS s FROM pulse_paper_trades WHERE status = 'open'")
+    .get() as { s: number };
   return closed.s + open.s;
 }
 

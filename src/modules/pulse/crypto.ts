@@ -68,7 +68,8 @@ export const CRYPTO = {
     minFolds: 3,
     minBreadth: 0.45,
   },
-  admit: { minFwd: 30, max: 5 },
+  /** no cap on how many (04.12): every one that passes the forward test is admitted */
+  admit: { minFwd: 30 },
   giveUpFwd: 200,
   keepTried: 1500,
 };
@@ -806,7 +807,6 @@ export function cryptoForward(ctx: AppContext): string[] {
   }[];
 
   const bar = luckBar(Math.max(2, rows.length + count(db, 'dropped')));
-  let admitted = count(db, 'admitted');
   const del = db.prepare('DELETE FROM pulse_crypto_trades WHERE strategy = ?');
   const ins = db.prepare('INSERT OR REPLACE INTO pulse_crypto_trades (strategy, pair, side, entry_t, entry, exit_t, exit, ret, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   for (const r of rows) {
@@ -824,8 +824,7 @@ export function cryptoForward(ctx: AppContext): string[] {
       out.push(line);
     };
     if (r.status === 'shadow') {
-      if (st.n >= CRYPTO.admit.minFwd && (st.mean ?? 0) > 0 && z >= bar && admitted < CRYPTO.admit.max) {
-        admitted++;
+      if (st.n >= CRYPTO.admit.minFwd && (st.mean ?? 0) > 0 && z >= bar) {
         set('admitted', `вперёд: ${st.n} учебных сделок, ${st.mean}% в среднем, ${z} ст. ош. ≥ планки ${bar}`, `крипта: допущена — ${r.name}`);
       } else if (st.n >= CRYPTO.admit.minFwd && (st.mean ?? 0) <= 0) set('dropped', `вперёд в минус: ${st.n} сделок, ${st.mean}% в среднем`, `крипта: отброшена — ${r.name}`);
       else if (st.n >= 15 && z <= -2) set('dropped', `вперёд уверенно в минус: ${st.n} сделок, ${z} ст. ош.`, `крипта: отброшена — ${r.name}`);
@@ -837,7 +836,6 @@ export function cryptoForward(ctx: AppContext): string[] {
         );
       else if (st.n >= CRYPTO.giveUpFwd) set('dropped', `за ${st.n} учебных сделок не поднялась выше планки удачи`, `крипта: отброшена — ${r.name}`);
     } else if (st.n >= CRYPTO.admit.minFwd && ((st.mean ?? 0) <= 0 || z < 1)) {
-      admitted--;
       set('shadow', `вперёд перестала держать плюс (${st.mean}%, ${z}) — снята, учится дальше`, `крипта: снята с допуска — ${r.name}`);
     }
   }
