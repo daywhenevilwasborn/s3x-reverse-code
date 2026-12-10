@@ -45,7 +45,7 @@ export function proposeActionSpec(kinds: readonly ActionKind[]): ToolSpec {
   return {
     name: PROPOSE_ACTION,
     description:
-      'Propose a change or an outbound message. NOTHING is executed now: the proposal goes to the pending list and runs only after the user clicks confirm. Available kinds:\n' +
+      'Propose a change or an outbound message. Anything that sends data outside, and most changes, go to the pending list and run only after the user clicks confirm. Internal, reversible work (such as a task for the office) may run at once when the owner\'s autonomy level allows it: the answer then says done_automatically and carries the result, and the owner can undo it in the decision journal. Available kinds:\n' +
       catalogue,
     parameters: {
       type: 'object',

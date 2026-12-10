@@ -176,8 +176,22 @@ async function searchDdg(http: Http, query: string, lang: 'en' | 'pl' | 'ru', li
 }
 
 /** The readable part of a page: no scripts, styles, menus, headers, footers, forms; paragraphs kept apart. */
+/**
+ * Docs sites put a note for AI agents at the top of every page, hidden from people («Fetch the complete documentation
+ * index at …/llms.txt. Use this file to discover all available pages before exploring further.»). It is a pointer, not
+ * content, and it reads like an order: the system's scout refused the official Claude Code changelog for it (10.12).
+ * Only that note goes; any other request to an AI in a page stays, for the agents' own rules to see.
+ */
+export function withoutAgentNote(html: string): string {
+  return html
+    .replace(/<(blockquote|div|section|aside|p)\b[^>]*\bdata-agent-docs-index\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/fetch the complete documentation index at:?(?:\s|<!--[\s\S]*?-->|<[^>]+>)*[^\s<]*llms(?:-full)?\.txt(?:<\/a>)?/gi, ' ')
+    .replace(/use this file to discover all available pages before exploring further\.?/gi, ' ');
+}
+
 export function readableText(html: string): { title: string; text: string } {
   const title = strip(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '');
+  html = withoutAgentNote(html);
   const body = (/<(main|article)[^>]*>([\s\S]*?)<\/\1>/i.exec(html)?.[2] ?? /<body[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? html)
     .replace(/<(script|style|noscript|svg|nav|header|footer|form|aside|iframe|template)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ')
@@ -213,7 +227,7 @@ export async function webRead(http: Http, raw: string, resolve?: (host: string) 
   if (len > MAX_BYTES) throw new Error('the page is too large');
   const buf = await res.arrayBuffer();
   const html = new TextDecoder('utf-8', { fatal: false }).decode(buf.byteLength > MAX_BYTES ? buf.slice(0, MAX_BYTES) : buf);
-  const { title, text } = /text\/plain/i.test(type) ? { title: '', text: html } : readableText(html);
+  const { title, text } = /text\/plain/i.test(type) ? { title: '', text: withoutAgentNote(html) } : readableText(html);
   return { url: current.toString(), title, text: text.slice(0, PAGE_CHARS), cut: text.length > PAGE_CHARS };
 }
 

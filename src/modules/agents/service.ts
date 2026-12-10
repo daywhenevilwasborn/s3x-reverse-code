@@ -7,6 +7,11 @@ import type { AppContext } from '@main/core/context';
 import type { Galaxy, AgentDecision, AgentProposal, AgentDetail, AgentEngine, AgentEvent, AgentFeedback, AgentInfo, AgentTask, AgentTaskStatus, Department } from './contract';
 import { pickPlaybooks } from './playbooks';
 import { FOLLOW_UP_TASKS, INITIAL_TASKS, PIPELINES, ROSTER } from './roster';
+import { asMailbox, mailboxOfWriter } from './outbox-types';
+import { passwordReadable } from './mail-reach';
+import { backfillEngines, kindOf, ledger as ledgerOf, type LedgerRow, type WorkKind } from './dispatch';
+import { Archive } from './archive';
+import { QUEST_BRIEF, SCOUT_SLUG, TERMINAL_QUEST } from './system-learning';
 
 interface AgentRow {
   id: number;
@@ -162,7 +167,7 @@ export function supersededLesson(slug: string, note: string): string {
   return `${note} [ОТМЕНЕНО 01.12 в части ссылки: в первом письме США ссылок больше нет никаких (с ссылкой madetobetouched.pages.dev Gmail кладёт письмо в Спам), работы показываем в ответе]`;
 }
 
-type Deps = Pick<AppContext, 'db' | 'clock' | 'activity' | 'events'>;
+type Deps = Pick<AppContext, 'db' | 'clock' | 'activity' | 'events' | 'secrets'>;
 
 export class AgentsService {
   constructor(private readonly deps: Deps) {}
@@ -259,17 +264,21 @@ export class AgentsService {
     ].join('\n');
   }
 
-  /** a mailbox that is switched on and was checked: only then is a writer's daily letters task worth starting */
+  /**
+   * a mailbox that is switched on, was checked and whose password this computer can read: only then is a writer's daily
+   * letters task worth starting (a password saved on another computer reads back empty, nothing could go out: 09.12)
+   */
   private mailboxReady(id: string): boolean {
     const r = this.db.prepare("SELECT enabled, verified_at FROM agent_mailboxes WHERE id = ?").get(id) as { enabled: number; verified_at: string | null } | undefined;
-    return Boolean(r?.enabled && r.verified_at);
+    const box = asMailbox(id);
+    return Boolean(r?.enabled && r.verified_at) && box !== null && passwordReadable(this.deps, box);
   }
 
   dailyRoutines(): number {
     const now = this.deps.clock.now();
     const day = toDayKey(now);
     if (this.meta('autorun') !== '1' || now.getHours() < 8 || this.meta('routine_day') === day) return 0;
-    const jobs: [string, string, string][] = [
+    const jobs: [string, string, string, WorkKind?][] = [
       ['dispatcher', 'Отчёт по движкам (ежедневно)', 'Состояние движков и бюджет на сегодня.'],
       ['qa', 'Прогнать typecheck и тесты (ежедневно)', 'run_check typecheck и test.'],
       ['llivel', 'Утренняя сводка по офису (ежедневно)', 'Что в очереди, что ждёт «да», сбои.'],
@@ -294,11 +303,17 @@ export class AgentsService {
     // new interface work of recent.design gathered on Saturday for the day the look of REVERSE is taken up again
     if (now.getDay() === 4) jobs.push(['security', 'Аудит кода REVERSE по шаблонам риска (еженедельно)', 'Поиск мест риска в коде и оценка каждого: безопасно / проверить / риск.']);
     if (now.getDay() === 6) jobs.push(['curator', 'Референсы интерфейсов с recent.design (еженедельно)', 'Новые работы раздела Interface — в заметку системы.']);
+    // S3X://SYSTEM learns by itself (10.12, plan 04): the scout every morning, the quests every Sunday (earlier when
+    // knowledge piles up, system-learning.ts); «стоп саморазвитию» (meta selfdev = 0) holds only these, «Тишина» all
+    if (this.meta('selfdev') !== '0') {
+      jobs.push([SCOUT_SLUG, 'Разведка для S3X://SYSTEM (ежедневно)', 'Тема дня по кругу; находки со ссылкой и датой — в архив (сырьё), их проверит сито.', 'research']);
+      if (now.getDay() === 0) jobs.push(['llivel', 'Квесты саморазвития (еженедельно)', QUEST_BRIEF, 'plan']);
+    }
     let made = 0;
-    for (const [slug, title, brief] of jobs) {
+    for (const [slug, title, brief, kind] of jobs) {
       const row = this.db.prepare('SELECT id FROM agents WHERE slug = ?').get(slug) as { id: number } | undefined;
       if (!row) continue;
-      this.createTask(row.id, title, brief);
+      this.createTask(row.id, title, brief, kind ? { kind } : {});
       made += 1;
     }
     // the office checks itself twice a week (Monday, Thursday), not every day: the days are for work that brings something in
@@ -306,6 +321,9 @@ export class AgentsService {
     const healthAgents = new Set(['dogfood', 'auditor']);
     for (const r of this.db.prepare('SELECT r.agent_id AS agentId, r.title, r.brief, a.slug FROM agent_routines r JOIN agents a ON a.id = r.agent_id WHERE r.on_ = 1').all() as { agentId: number; title: string; brief: string; slug: string }[]) {
       if (healthAgents.has(r.slug)) continue; // the health conveyor already runs these two
+      // a letter writer whose mailbox cannot send writes nothing: its own routine would only say so twice a day (09.12)
+      const box = mailboxOfWriter(r.slug);
+      if (box && !this.mailboxReady(box)) continue;
       this.createTask(r.agentId, `${r.title} (ежедневно)`, r.brief);
       made += 1;
     }
@@ -331,6 +349,49 @@ export class AgentsService {
   /** Removes a task that has not started yet (undo of a hand-off made by the Eye). */
   deleteQueuedTask(id: number): boolean {
     return this.db.prepare("DELETE FROM agent_tasks WHERE id = ? AND status = 'queued'").run(id).changes > 0;
+  }
+
+  /** Stops a conveyor that has not started yet: its first stage leaves the queue and the run is closed. */
+  cancelRun(runId: number): boolean {
+    const first = this.db.prepare('SELECT id FROM agent_tasks WHERE run_id = ? ORDER BY stage LIMIT 1').get(runId) as { id: number } | undefined;
+    if (!first || !this.deleteQueuedTask(first.id)) return false;
+    this.db.prepare("UPDATE agent_runs SET status = 'failed', updated_at = ? WHERE id = ?").run(nowIso(this.deps.clock), runId);
+    return true;
+  }
+
+  /** S3X://SYSTEM's dispatcher (09.12): the kind of work a task is and where it came from (REVERSE or a terminal). */
+  taskMeta(id: number): { kind: string; origin: string } {
+    return (this.db.prepare('SELECT kind, origin FROM agent_tasks WHERE id = ?').get(id) as { kind: string; origin: string } | undefined) ?? { kind: '', origin: '' };
+  }
+
+  setKind(id: number, kind: string): void {
+    this.db.prepare("UPDATE agent_tasks SET kind = ? WHERE id = ? AND kind = ''").run(kind, id);
+  }
+
+  /** The engine and model that gave a task's answer: the quality ledger reads it. */
+  markEngine(id: number, slot: number, model: string): void {
+    this.db.prepare('UPDATE agent_tasks SET engine_slot = ?, engine_model = ? WHERE id = ?').run(slot, model, id);
+  }
+
+  /** Opus answers of the Claude subscription engine today (the dispatcher keeps Opus for plans, a few a day). */
+  opusToday(): number {
+    return Number(this.meta(`cli.opus.${this.dayKey()}`) ?? 0) || 0;
+  }
+
+  countOpus(): void {
+    this.setMeta(`cli.opus.${this.dayKey()}`, String(this.opusToday() + 1));
+  }
+
+  /** The quality ledger over the last `days`; the first call fills in who answered in the 14 days before it existed. */
+  ledger(days = 14): LedgerRow[] {
+    const now = this.deps.clock.now().getTime();
+    if (this.meta('ledger.backfill') !== '1') {
+      backfillEngines(this.db, new Date(now - 14 * 86_400_000).toISOString(), (t) =>
+        kindOf({ title: t.title }, { slug: t.slug, department: t.department, outbound: t.outbound === 1 }, ROSTER.find((r) => r.slug === t.slug)),
+      );
+      this.setMeta('ledger.backfill', '1');
+    }
+    return ledgerOf((sql, params) => this.db.prepare(sql).all(...params), new Date(now - days * 86_400_000).toISOString());
   }
 
   /** "While you were away": what the office did since the person last looked. Null when there is nothing to tell. */
@@ -522,8 +583,11 @@ export class AgentsService {
     const serial = (agentId: number, title: string): boolean =>
       (this.db.prepare('SELECT title FROM agent_tasks WHERE agent_id = ?').all(agentId) as { title: string }[]).filter((r) => stem(r.title) === stem(title)).length > 1;
     for (const l of liked) if (!/^\s*\[урок/i.test(l.note) && !serial(l.agentId, l.title) && stage(l.agentId, `Развить: ${l.title.replace(/^Развить: /, '')}`, `Ты отметил прошлый результат «${l.title}» как хороший: «${l.note}». Сделай следующий шаг в том же направлении, не повторяя сделанное.`, `ты отметил «${l.title}» как хорошее: «${l.note.slice(0, 120)}»`)) made += 1;
+    // the system's own learning (scout, sieve, quests) comes back by itself: no «again» or «make it a routine» for it
     const failed = this.db
-      .prepare("SELECT agent_id AS agentId, title, brief, id FROM agent_tasks WHERE status = 'failed' AND updated_at >= ? ORDER BY updated_at DESC LIMIT 6")
+      .prepare(
+        "SELECT agent_id AS agentId, title, brief, id FROM agent_tasks WHERE status = 'failed' AND updated_at >= ? AND agent_id NOT IN (SELECT id FROM agents WHERE slug IN ('sys-scout', 'sys-sieve')) AND title NOT LIKE 'Квесты саморазвития%' ORDER BY updated_at DESC LIMIT 6",
+      )
       .all(since(3)) as { agentId: number; title: string; brief: string; id: number }[];
     for (const f of failed) {
       if (/^Ещё раз: /.test(f.title)) continue;
@@ -535,6 +599,7 @@ export class AgentsService {
         `SELECT t.agent_id AS agentId, t.title, t.brief, COUNT(*) AS n FROM agent_tasks t JOIN agents a ON a.id = t.agent_id
          WHERE t.status = 'done' AND a.outbound = 0 AND t.run_id IS NULL AND t.updated_at >= ? AND t.title NOT LIKE '%(ежедневно)%' AND t.title NOT LIKE '%(еженедельно)%'
            AND t.title NOT LIKE 'Сделать рутиной:%' AND t.title NOT LIKE 'Ещё раз:%' AND t.title NOT LIKE 'Развить:%'
+           AND a.slug NOT IN ('sys-scout', 'sys-sieve') AND t.title NOT LIKE 'Квесты саморазвития%'
            AND NOT EXISTS (SELECT 1 FROM agent_feedback f WHERE f.task_id = t.id AND f.verdict = 'bad')
          GROUP BY t.agent_id, lower(t.title) HAVING COUNT(*) >= 3 ORDER BY n DESC LIMIT 4`,
       )
@@ -600,16 +665,22 @@ ${outcome}`;
    * becomes a correction in the agent's brief («Ошибки, которые тебе уже указывали»). One per agent a day at most.
    */
   proposeLesson(agentId: number, taskId: number, lesson: string, why: string): boolean {
+    return this.proposeLessonId(agentId, taskId, lesson, why) !== null;
+  }
+
+  /** The same as proposeLesson, with the proposal's id (the archive of S3X://SYSTEM links its cards to it). */
+  proposeLessonId(agentId: number, taskId: number, lesson: string, why: string): number | null {
     const day = nowIso(this.deps.clock).slice(0, 10);
     const today = this.db.prepare("SELECT 1 FROM agent_proposals WHERE agent_id = ? AND kind = 'lesson' AND substr(created_at, 1, 10) = ?").get(agentId, day);
-    if (today) return false;
+    if (today) return null;
     const text = lesson.replace(/\s+/g, ' ').trim().slice(0, 240);
     const fp = `lesson:${agentId}:${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()}`;
     const r = this.db
       .prepare("INSERT OR IGNORE INTO agent_proposals (fingerprint, agent_id, title, brief, why, created_at, kind, task_id) VALUES (?, ?, ?, ?, ?, ?, 'lesson', ?)")
       .run(fp, agentId, text, text, why.slice(0, 400), nowIso(this.deps.clock), taskId);
-    if (r.changes) this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
-    return r.changes > 0;
+    if (!r.changes) return null;
+    this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+    return Number(r.lastInsertRowid);
   }
 
   /**
@@ -708,6 +779,14 @@ ${outcome}`;
   }
 
   proposalAct(id: number, approve: boolean): AgentTask | null {
+    const task = this.actOnProposal(id, approve);
+    // the archive of S3X://SYSTEM: the cards a quest or lesson stood on become rules on «да», checked facts on «нет»
+    new Archive(this.db, () => this.deps.clock.now()).decided(id, approve);
+    if (task) this.db.prepare('UPDATE archive_quests SET task_id = ? WHERE proposal_id = ?').run(task.id, id);
+    return task;
+  }
+
+  private actOnProposal(id: number, approve: boolean): AgentTask | null {
     const kind = (this.db.prepare("SELECT kind FROM agent_proposals WHERE id = ? AND status = 'proposed'").get(id) as { kind: string } | undefined)?.kind;
     if (kind === 'lesson') {
       const l = this.db.prepare('SELECT agent_id AS agentId, task_id AS taskId, brief FROM agent_proposals WHERE id = ?').get(id) as { agentId: number; taskId: number | null; brief: string };
@@ -732,6 +811,12 @@ ${outcome}`;
       const real = row.title.slice('Сделать рутиной: '.length);
       this.db.prepare('INSERT OR IGNORE INTO agent_routines (agent_id, title, brief, every, created_at) VALUES (?, ?, ?, ?, ?)').run(row.agentId, real, row.brief, 'daily', nowIso(this.deps.clock));
       this.decide('routine', 'fire', row.agentId, null, `«${real}» теперь ежедневная рутина`);
+      this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+      return null;
+    }
+    // a quest for the terminal (S3X://SYSTEM): code of REVERSE, done by Llivel or the Eye; the office has nothing to run
+    if (approve && row.title.startsWith(TERMINAL_QUEST)) {
+      this.decide('routine', 'fire', row.agentId, null, `квест ждёт Лливель или Глаза в терминале: ${row.title.slice(TERMINAL_QUEST.length)}`);
       this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
       return null;
     }
@@ -999,7 +1084,7 @@ ${outcome}`;
     return toTask(row);
   }
 
-  createTask(agentId: number, title: string, brief: string): AgentTask {
+  createTask(agentId: number, title: string, brief: string, opts: { kind?: string; origin?: string } = {}): AgentTask {
     const agent = this.agent(agentId);
     // «dismiss denylists the fingerprint» (StarNet scout): an idea you rejected within two weeks is not made again
     const again = this.rejectedTwin(agentId, title);
@@ -1010,8 +1095,8 @@ ${outcome}`;
     const now = nowIso(this.deps.clock);
     const id = Number(
       this.db
-        .prepare('INSERT INTO agent_tasks (agent_id, title, brief, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(agentId, title, brief, 'queued', now, now).lastInsertRowid,
+        .prepare('INSERT INTO agent_tasks (agent_id, title, brief, status, created_at, updated_at, kind, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(agentId, title, brief, 'queued', now, now, opts.kind ?? '', opts.origin ?? '').lastInsertRowid,
     );
     this.deps.activity.add('agents', 'agent.task', { title, agent: agent.name }, id);
     return this.task(id);

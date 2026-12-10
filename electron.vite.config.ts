@@ -2,6 +2,7 @@ import { defineConfig } from 'electron-vite';
 import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
 import { resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
 
 /**
  * Strict Content-Security-Policy for the production bundle.
@@ -36,12 +37,17 @@ const DEV_CSP = [
   "object-src 'none'",
 ].join('; ');
 
+// The project's real folder: on a PC where D: is a mapped folder (the second PC: D: = C:\build) vite resolves the html
+// inputs to the real path while the root stays on D:, and the build fails with «fileName … absolute nor relative
+// paths» (05.12). Every path starts from the real folder, so both agree wherever the build runs.
+const ROOT = realpathSync.native(__dirname);
+
 // keep in sync with tsconfig.base.json "paths" and vitest.config.mts
 const aliases = {
-  '@shared': resolve(__dirname, 'src/shared'),
-  '@main': resolve(__dirname, 'src/main'),
-  '@renderer': resolve(__dirname, 'src/renderer'),
-  '@modules': resolve(__dirname, 'src/modules'),
+  '@shared': resolve(ROOT, 'src/shared'),
+  '@main': resolve(ROOT, 'src/main'),
+  '@renderer': resolve(ROOT, 'src/renderer'),
+  '@modules': resolve(ROOT, 'src/modules'),
 };
 
 function cspPlugin(): Plugin {
@@ -61,28 +67,28 @@ export default defineConfig({
   main: {
     resolve: { alias: aliases },
     build: {
-      rolldownOptions: { input: { index: resolve(__dirname, 'src/main/index.ts') } },
+      rolldownOptions: { input: { index: resolve(ROOT, 'src/main/index.ts') } },
     },
   },
   preload: {
     resolve: { alias: aliases },
     build: {
       rolldownOptions: {
-        input: { index: resolve(__dirname, 'src/preload/index.ts'), toast: resolve(__dirname, 'src/preload/toast.ts') },
+        input: { index: resolve(ROOT, 'src/preload/index.ts'), toast: resolve(ROOT, 'src/preload/toast.ts') },
         // sandboxed preloads must be a single CommonJS file
         output: { format: 'cjs' },
       },
     },
   },
   renderer: {
-    root: resolve(__dirname, 'src/renderer'),
+    root: resolve(ROOT, 'src/renderer'),
     resolve: { alias: aliases },
     plugins: [react(), cspPlugin()],
     build: {
       rolldownOptions: {
         input: {
-          index: resolve(__dirname, 'src/renderer/index.html'),
-          toast: resolve(__dirname, 'src/renderer/toast/toast.html'),
+          index: resolve(ROOT, 'src/renderer/index.html'),
+          toast: resolve(ROOT, 'src/renderer/toast/toast.html'),
         },
       },
     },

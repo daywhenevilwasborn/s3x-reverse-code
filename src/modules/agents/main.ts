@@ -25,6 +25,15 @@ import { OutboxService, type MailboxId } from './outbox';
 import { DeskError } from '@shared/ipc';
 import { isSilent } from '@main/core/silence';
 import { judgeSeries, type SeriesRun } from './stall';
+import { NOT_PLANNED, parsePlan } from './recipes';
+import { KIND_TITLE, ledger, WORK_KINDS, type WorkKind } from './dispatch';
+import { DEPARTMENT_INFO, ROSTER } from './roster';
+import { LAYER_TITLE, LAYERS, type Layer } from './archive';
+import { archiveOf, queueSieve, selfdevOn } from './system-learning';
+import { qualityReport } from './quality';
+import { zHttpUrl } from '@shared/schemas';
+import { toDayKey } from '@shared/dates';
+import type { Department } from './contract';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
@@ -84,6 +93,11 @@ export default defineModule({
         feed: ({ agentId, limit }) => svc.feed(limit, agentId),
         overview: () => svc.overview(),
         galaxy: () => svc.galaxy(),
+        quality: ({ days }) => qualityReport(ctx.db, ctx.clock.now(), days, selfdevOn(svc)),
+        selfdevSet: ({ on }) => {
+          svc.setMeta('selfdev', on ? '1' : '0');
+          return { on };
+        },
         detail: ({ id }) => svc.detail(id),
         tasks: ({ status }) => svc.tasks(status),
         taskCreate: ({ agentId, title, brief }) => svc.createTask(agentId, title, brief),
@@ -218,31 +232,201 @@ export default defineModule({
       const w = word.trim().toLowerCase();
       return svc.overview().find((a) => a.slug.toLowerCase() === w) ?? svc.overview().find((a) => a.name.trim().toLowerCase() === w);
     };
+    // the archive of S3X://SYSTEM from a terminal: a find goes in as raw and the sieve judges it like the scout's own
+    const addFind = (p: { title: string; what: string; url: string; benefit?: string; date?: string; sources?: string[]; from?: string }): { id: number; fresh: boolean; text: string } => {
+      const r = archiveOf(ctx).add({ title: p.title, what: p.what, url: p.url, benefit: p.benefit ?? '', date: p.date ?? '', sources: p.sources ?? [], topic: 'из терминала' }, { foundBy: p.from?.trim() ? `terminal:${p.from.trim().toLowerCase()}` : 'reverse' });
+      if (!r.fresh) return { ...r, text: `уже в архиве: #${r.id}` };
+      const sieve = selfdevOn(svc) ? queueSieve(ctx, svc) : null;
+      return { ...r, text: `в архив (сырьё): #${r.id}${sieve ? `; сито получило задачу #${sieve}` : ''}` };
+    };
+    const finishQuest = (p: { quest: number; note: string; from?: string }): string => {
+      const q = ctx.db.prepare("SELECT q.who, p.status, p.title FROM archive_quests q JOIN agent_proposals p ON p.id = q.proposal_id WHERE q.proposal_id = ?").get(p.quest) as { who: string; status: string; title: string } | undefined;
+      if (!q) throw new Error(`нет квеста #${p.quest} (archive_quests)`);
+      if (q.status !== 'approved') throw new Error(`квест #${p.quest} ещё не одобрен владельцем на Алтаре`);
+      const by = p.from?.trim() ? ` (${p.from.trim()})` : '';
+      ctx.db.prepare('UPDATE archive_quests SET done_at = ?, note = ? WHERE proposal_id = ?').run(ctx.clock.now().toISOString(), truncate(`${p.note}${by}`, 1000), p.quest);
+      return `квест #${p.quest} сделан: ${truncate(q.title, 120)}`;
+    };
+    const setSelfdev = (on: boolean): string => {
+      svc.setMeta('selfdev', on ? '1' : '0');
+      return on ? 'саморазвитие S3X://SYSTEM включено: разведчик, сито и квесты работают' : 'стоп саморазвитию: разведчик, сито и квесты стоят, остальной Офис работает';
+    };
+    const isAuto = (word: string): boolean => !word.trim() || /^(auto|авто|s3x|s3x:\/\/system|система)$/i.test(word.trim());
+    // where a task came from: a terminal names itself («llivel», «eye»); REVERSE's own proposals leave it empty
+    const originOf = (from: string | undefined): string => (from?.trim() ? `terminal:${from.trim().toLowerCase()}` : '');
+    const placeTask = (p: { agent: string; title: string; brief: string; kind?: WorkKind; from?: string }): { id: number; text: string } => {
+      if (isAuto(p.agent)) {
+        const hq = agentByWord('llivel');
+        if (!hq) throw new Error('нет штаба (Лливель) в офисе');
+        const title = /^цель[:\s]/i.test(p.title) ? p.title : `Цель: ${p.title}`;
+        const t = svc.createTask(hq.id, title, p.brief, { kind: 'plan', origin: originOf(p.from) });
+        return { id: t.id, text: `цель #${t.id}: штаб S3X://SYSTEM составит план и раздаст агентам (итог: office_job ${t.id})` };
+      }
+      const target = agentByWord(p.agent);
+      if (!target) throw new Error(`нет агента «${p.agent}»; есть: ${svc.overview().map((a) => a.slug).join(', ')}`);
+      const t = svc.createTask(target.id, p.title, p.brief, { ...(p.kind ? { kind: p.kind } : {}), origin: originOf(p.from) });
+      return { id: t.id, text: `задача #${t.id} для «${target.name}»` };
+    };
+    /**
+     * A plan written outside the office goes through the same rules as the headquarters' own (parsePlan): known agents
+     * only, not the office's keepers, at most six stages, and a stage that prepares something for outside only last.
+     */
+    const launchPlan = (p: { goal: string; steps: { agent: string; title: string; brief?: string }[]; context?: string; from?: string }): { goalId: number; runId: number; text: string } => {
+      const team = svc.overview();
+      const slugOf = (word: string): string => agentByWord(word)?.slug ?? word.trim().toLowerCase();
+      const { steps, dropped } = parsePlan(
+        JSON.stringify(p.steps.map((st) => ({ ...st, agent: slugOf(st.agent) }))),
+        new Set(team.map((a) => a.slug)),
+        new Set(team.filter((a) => a.outbound).map((a) => a.slug)),
+      );
+      if (steps.length === 0) throw new Error(`в плане не осталось стадий${dropped.length ? `: убраны ${dropped.join(', ')}` : ''}`);
+      const hq = agentByWord('llivel');
+      if (!hq) throw new Error('нет штаба (Лливель) в офисе');
+      const goal = p.goal.replace(/^цель[:\s]+/i, '').trim();
+      const by = p.from?.trim() ? ` (${p.from.trim()})` : '';
+      const t = svc.createTask(hq.id, `Цель: ${goal}`, [p.context ?? '', `План прислан из терминала${by}.`].filter(Boolean).join('\n\n'), { kind: 'plan', origin: originOf(p.from) });
+      svc.setTaskState(
+        t.id,
+        'done',
+        `План из терминала${by}: ${steps.length} стад.${dropped.length ? `; убраны: ${dropped.join(', ')}` : ''}\n\n${steps.map((st, i) => `${i + 1}. ${st.agent}: ${st.title}`).join('\n')}`,
+      );
+      const runId = svc.startPlan(t.id, goal, steps, p.context ?? '');
+      return { goalId: t.id, runId, text: `цель #${t.id}: конвейер #${runId}, ${steps.length} стад.${dropped.length ? ` (убраны: ${dropped.join(', ')})` : ''}; итог: office_job ${t.id}` };
+    };
     return [
       defineAction({
         kind: 'agent.task',
         module: 'agents',
         outbound: false,
         assistant: true,
-        schema: z.object({ agent: z.string().trim().min(1).max(40), title: z.string().trim().min(1).max(200), brief: z.string().max(4000).default('') }),
-        describe: (p) => ({ title: `Задача агенту «${p.agent}»: ${truncate(p.title, 80)}`, preview: p.brief }),
-        execute: (p) => {
-          const target = agentByWord(p.agent);
-          if (!target) throw new Error(`нет агента «${p.agent}»; есть: ${svc.overview().map((a) => a.slug).join(', ')}`);
-          return `поставлена задача #${svc.createTask(target.id, p.title, p.brief).id} для «${target.name}»`;
-        },
+        // no agent (or «auto») = S3X://SYSTEM decides: the task becomes a goal for the headquarters, which plans and hands out
+        schema: z.object({
+          agent: z
+            .string()
+            .trim()
+            .max(40)
+            .default('')
+            .describe("the agent's slug or name (office_agents lists them); empty or 'auto' = S3X://SYSTEM's headquarters plans the goal and hands it out"),
+          title: z.string().trim().min(1).max(200),
+          brief: z.string().max(4000).default(''),
+          kind: z.enum(WORK_KINDS).optional().describe('kind of work, when the title does not say it: picks the engines and the Claude model'),
+          from: z.string().trim().max(20).default('').describe("who sends it from a terminal: 'llivel' or 'eye'; kept as the task's origin"),
+        }),
+        describe: (p) => ({ title: isAuto(p.agent) ? `Цель для S3X://SYSTEM: ${truncate(p.title, 80)}` : `Задача агенту «${p.agent}»: ${truncate(p.title, 80)}`, preview: p.brief }),
+        execute: (p) => `поставлена ${placeTask(p).text}`,
         autonomy: {
           level: 1,
           run: (p) => {
-            const target = agentByWord(p.agent);
-            if (!target) throw new Error(`нет агента «${p.agent}»`);
-            const task = svc.createTask(target.id, p.title, p.brief);
-            return { message: `задача #${task.id} для «${target.name}»`, undo: { taskId: task.id } };
+            const placed = placeTask(p);
+            return { message: placed.text, undo: { taskId: placed.id } };
           },
           undo: (data) => {
             const { taskId } = data as { taskId: number };
             return svc.deleteQueuedTask(taskId) ? `задача #${taskId} снята` : `задача #${taskId} уже в работе, не снимаю`;
           },
+        },
+      }),
+      defineAction({
+        kind: 'agent.plan',
+        module: 'agents',
+        outbound: false,
+        assistant: true,
+        // the terminal's way into the same conveyor: Llivel or the Eye wrote the plan, the headquarters only runs it
+        schema: z.object({
+          goal: z.string().trim().min(1).max(300),
+          steps: z
+            .array(z.object({ agent: z.string().trim().min(1).max(40), title: z.string().trim().min(1).max(200), brief: z.string().max(2000).default('') }))
+            .min(1)
+            .max(6)
+            .describe("the stages in order; each stage gets the previous one's result; known agents only, not the office's keepers; a stage that prepares something for outside only last (it still waits for the owner's yes)"),
+          context: z.string().max(4000).default('').describe('what every stage should know'),
+          from: z.string().trim().max(20).default('').describe("who sends it from a terminal: 'llivel' or 'eye'"),
+        }),
+        describe: (p) => ({ title: `План для S3X://SYSTEM: ${truncate(p.goal, 80)} (${p.steps.length} стад.)`, preview: p.steps.map((st, i) => `${i + 1}. ${st.agent}: ${st.title}`).join('\n') }),
+        execute: (p) => launchPlan(p).text,
+        autonomy: {
+          level: 1,
+          run: (p) => {
+            const launched = launchPlan(p);
+            return { message: launched.text, undo: { runId: launched.runId } };
+          },
+          undo: (data) => {
+            const { runId } = data as { runId: number };
+            return svc.cancelRun(runId) ? `конвейер #${runId} снят` : `конвейер #${runId} уже в работе, не снимаю`;
+          },
+        },
+      }),
+      defineAction({
+        kind: 'archive.add',
+        module: 'agents',
+        outbound: false,
+        assistant: true,
+        // a terminal brings a find: it goes in as raw, and the sieve judges it like the scout's own (archive.ts)
+        schema: z.object({
+          title: z.string().trim().min(1).max(200),
+          what: z.string().trim().min(1).max(1200).describe('the fact itself, in 1–3 sentences'),
+          url: zHttpUrl.describe('where it is written: the sieve trusts an official source, or two different sites'),
+          benefit: z.string().trim().max(400).default('').describe('how it can help S3X://SYSTEM'),
+          date: z.string().trim().max(40).default(''),
+          sources: z.array(zHttpUrl).max(5).default([]).describe('other pages saying the same'),
+          from: z.string().trim().max(20).default('').describe("who brings it from a terminal: 'llivel' or 'eye'"),
+        }),
+        describe: (p) => ({ title: `В архив S3X://SYSTEM: ${truncate(p.title, 80)}`, preview: `${p.what}\n${p.url}` }),
+        execute: (p) => addFind(p).text,
+        autonomy: {
+          level: 1,
+          run: (p) => {
+            const r = addFind(p);
+            return { message: r.text, undo: { id: r.id, fresh: r.fresh } };
+          },
+          undo: (data) => {
+            const { id, fresh } = data as { id: number; fresh: boolean };
+            if (!fresh) return `находка #${id} была в архиве и раньше: не трогаю`;
+            return archiveOf(ctx).remove(id) ? `находка #${id} убрана из архива` : `находку #${id} уже проверило сито: не убираю`;
+          },
+        },
+      }),
+      defineAction({
+        kind: 'archive.quest_done',
+        module: 'agents',
+        outbound: false,
+        assistant: true,
+        // a quest the owner approved, done in a terminal (code of REVERSE): the mark closes it in archive_quests
+        schema: z.object({
+          quest: z.number().int().positive().describe('the quest id (archive_quests); it must have the owner\'s «да»'),
+          note: z.string().trim().min(1).max(1000).describe('what was done: commit, files, how it was checked'),
+          from: z.string().trim().max(20).default('').describe("who did it: 'llivel' or 'eye'"),
+        }),
+        describe: (p) => ({ title: `Квест #${p.quest} сделан`, preview: p.note }),
+        execute: (p) => finishQuest(p),
+        autonomy: {
+          level: 1,
+          run: (p) => ({ message: finishQuest(p), undo: { quest: p.quest } }),
+          undo: (data) => {
+            const { quest } = data as { quest: number };
+            ctx.db.prepare("UPDATE archive_quests SET done_at = NULL, note = '' WHERE proposal_id = ?").run(quest);
+            return `квест #${quest} снова открыт`;
+          },
+        },
+      }),
+      defineAction({
+        kind: 'system.selfdev',
+        module: 'agents',
+        outbound: false,
+        assistant: true,
+        // the owner's admin switch over self-development (plan 04 «Стоп саморазвитию»): stopping runs at once, starting
+        // again waits for his click, so a terminal can never switch the learning back on by itself
+        schema: z.object({ on: z.boolean().describe('true: the scout, the sieve and the quests work; false: «стоп саморазвитию», the rest of the office works on') }),
+        describe: (p) => ({ title: p.on ? 'Включить саморазвитие S3X://SYSTEM' : 'Стоп саморазвитию S3X://SYSTEM', preview: 'Разведчик, сито и квесты. Остальной Офис не меняется.' }),
+        execute: (p) => setSelfdev(p.on),
+        autonomy: {
+          level: 1,
+          allows: (p) => !p.on,
+          run: (p) => {
+            const was = selfdevOn(svc);
+            return { message: setSelfdev(p.on), undo: { was } };
+          },
+          undo: (data) => setSelfdev((data as { was: boolean }).was),
         },
       }),
     ];
@@ -262,12 +446,13 @@ export default defineModule({
         const engines = t.db.all<{ name: string; model: string; enabled: number; day_req: number; req_cap: number; day_tokens: number; token_cap: number; cooldown_until: string | null }>(
           'SELECT name, model, enabled, day_req, req_cap, day_tokens, token_cap, cooldown_until FROM agent_engines ORDER BY priority',
         );
+        // a rest that has ended is history (09.12: «resting_until 03.12» made working engines look asleep)
         const paused = t.db.get<{ value: string }>("SELECT value FROM agent_meta WHERE key = 'paused'")?.value === '1';
         return {
           paused,
           tasks: Object.fromEntries(counts.map((c) => [c.status, c.n])),
           running_or_waiting: live,
-          engines: engines.map((e) => ({ name: e.name, model: e.model, enabled: e.enabled === 1, today: `${e.day_req}${e.req_cap ? `/${e.req_cap}` : ''} запросов, ${e.day_tokens}${e.token_cap ? `/${e.token_cap}` : ''} токенов`, resting_until: e.cooldown_until })),
+          engines: engines.map((e) => ({ name: e.name, model: e.model, enabled: e.enabled === 1, today: `${e.day_req}${e.req_cap ? `/${e.req_cap}` : ''} запросов, ${e.day_tokens}${e.token_cap ? `/${e.token_cap}` : ''} токенов`, resting_until: e.cooldown_until && Date.parse(e.cooldown_until) > t.now.getTime() ? e.cooldown_until : null })),
         };
       },
     }),
@@ -298,6 +483,163 @@ export default defineModule({
       },
     }),
     defineTool({
+      name: 'archive_items',
+      recordType: 'office',
+      description:
+        "S3X://SYSTEM's archive, what the system learned, by layer: сырьё (raw, not confirmed yet, burns in 14 days), проверено (confirmed, of little use now), знание (confirmed and useful, waits for a quest), правило (the owner said «да»), отсеяно (dropped by the sieve: advert, duplicate, foreign text). Newest first, with the count of every layer. Add a find with propose_action archive.add.",
+      args: z.object({ layer: z.enum(LAYERS).optional(), q: z.string().trim().max(80).optional(), limit: z.number().int().min(1).max(50).default(20) }),
+      run: (args, t) => {
+        type Row = { id: number; layer: string; title: string; summary: string; benefit: string; url: string; source_date: string; score: number | null; verdict: string; found_by: string; checked_by: string; proposal_id: number | null; created_at: string };
+        const where: string[] = [];
+        const params: unknown[] = [];
+        if (args.layer) {
+          where.push('layer = ?');
+          params.push(args.layer);
+        }
+        if (args.q) {
+          where.push('(title LIKE ? OR summary LIKE ? OR benefit LIKE ? OR url LIKE ?)');
+          params.push(`%${args.q}%`, `%${args.q}%`, `%${args.q}%`, `%${args.q}%`);
+        }
+        params.push(args.limit);
+        const title = (layer: string): string => LAYER_TITLE[layer as Layer] ?? layer;
+        const rows = t.db.all<Row>(
+          `SELECT id, layer, title, summary, benefit, url, source_date, score, verdict, found_by, checked_by, proposal_id, created_at FROM archive_items ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`,
+          params,
+        );
+        return {
+          counts: Object.fromEntries(t.db.all<{ layer: string; n: number }>('SELECT layer, COUNT(*) AS n FROM archive_items GROUP BY layer').map((r) => [title(r.layer), r.n])),
+          items: rows.map((r) => ({ id: r.id, layer: title(r.layer), title: r.title, what: truncate(r.summary, 300), benefit: r.benefit, url: r.url, date: r.source_date, score: r.score, verdict: r.verdict, found_by: r.found_by, checked_by: r.checked_by, quest: r.proposal_id, at: r.created_at })),
+        };
+      },
+    }),
+    defineTool({
+      name: 'archive_quests',
+      recordType: 'office',
+      description:
+        "The quests and lessons S3X://SYSTEM's headquarters put on the Altar from its archive: a quest for the office (on «да» it becomes a goal), a quest for the terminal (code of REVERSE: work for Llivel or the Eye), a lesson for an agent; the owner's decision (ждёт / да / нет), the plan, the knowledge it stands on, the office task it became, and whether a terminal quest is done. A terminal quest with «да» and not done waits for Llivel or the Eye; when it is done: propose_action archive.quest_done.",
+      args: z.object({ status: z.enum(['waiting', 'approved', 'dismissed', 'all']).default('all'), limit: z.number().int().min(1).max(30).default(15) }),
+      run: (args, t) => {
+        const map = { waiting: 'proposed', approved: 'approved', dismissed: 'dismissed' } as const;
+        const rows = t.db.all<{ id: number; who: string; title: string; brief: string; why: string; status: string; agent: string; task_id: number | null; cards: string; done_at: string | null; note: string; created_at: string }>(
+          `SELECT p.id, q.who, p.title, p.brief, p.why, p.status, a.name AS agent, q.task_id, q.cards, q.done_at, q.note, q.created_at FROM archive_quests q JOIN agent_proposals p ON p.id = q.proposal_id JOIN agents a ON a.id = p.agent_id ${args.status === 'all' ? '' : 'WHERE p.status = ?'} ORDER BY q.proposal_id DESC LIMIT ?`,
+          args.status === 'all' ? [args.limit] : [map[args.status], args.limit],
+        );
+        return rows.map((r) => {
+          let ids: number[] = [];
+          try {
+            ids = (JSON.parse(r.cards) as unknown[]).filter((x): x is number => Number.isInteger(x));
+          } catch {
+            ids = [];
+          }
+          const cards = ids.length ? t.db.all<{ id: number; title: string; url: string; layer: string }>(`SELECT id, title, url, layer FROM archive_items WHERE id IN (${ids.map(() => '?').join(', ')})`, ids) : [];
+          return {
+            id: r.id,
+            kind: r.who === 'lesson' ? `урок агенту «${r.agent}»` : r.who === 'office' ? 'квест для Офиса' : 'квест для терминала',
+            title: r.title,
+            decision: r.status === 'proposed' ? 'ждёт' : r.status === 'approved' ? 'да' : 'нет',
+            plan: truncate(r.brief, 800),
+            why: r.why,
+            cards: cards.map((c) => ({ id: c.id, title: c.title, url: c.url, layer: LAYER_TITLE[c.layer as Layer] ?? c.layer })),
+            task_id: r.task_id,
+            done: r.done_at ? { at: r.done_at, note: r.note } : null,
+            at: r.created_at,
+          };
+        });
+      },
+    }),
+    defineTool({
+      name: 'office_agents',
+      recordType: 'office',
+      description:
+        "The office team, for plans: each agent's slug, name, department, what it does, what it may use (web, code, checks, heavy = big models first), whether it prepares things for outside (then it may only be the last stage of a plan), whether plans may include it, and its own engine if one is set. Use the slugs in agent.task and agent.plan.",
+      args: z.object({}),
+      run: (_args, t) => {
+        const engines = new Map(t.db.all<{ slot: number; name: string }>('SELECT slot, name FROM agent_engines').map((e) => [e.slot, e.name]));
+        return t.db.all<{ slug: string; name: string; department: string; role: string; outbound: number; prefer_slot: number }>('SELECT slug, name, department, role, outbound, prefer_slot FROM agents ORDER BY sort, id').map((a) => {
+          const stock = ROSTER.find((r) => r.slug === a.slug);
+          return {
+            id: a.slug,
+            name: a.name,
+            department: DEPARTMENT_INFO[a.department as Department]?.title ?? a.department,
+            does: truncate(stock?.plain ?? a.role, 160),
+            can: [stock?.web ? 'web' : '', stock?.code ? 'code' : '', stock?.checks ? 'checks' : '', stock?.heavy ? 'heavy' : ''].filter(Boolean),
+            outbound: a.outbound === 1,
+            plannable: !NOT_PLANNED.has(a.slug),
+            engine: a.prefer_slot ? (engines.get(a.prefer_slot) ?? null) : null,
+          };
+        });
+      },
+    }),
+    defineTool({
+      name: 'office_job',
+      recordType: 'office',
+      description:
+        "One job of S3X://SYSTEM by the id of its goal task (agent.task without an agent and agent.plan return it): the plan's stages in order with agent, status, kind of work, the engine and model that answered and an excerpt of each result, then the summary once the conveyor is done. For an ordinary task id: that task with its kind and engine.",
+      args: z.object({ task_id: z.number().int().positive() }),
+      run: (args, t) => {
+        type Row = { id: number; title: string; status: string; result: string; origin: string; kind: string; engine: string | null; model: string; agent: string; stage: number };
+        const cols = 't.id, t.title, t.status, t.result, t.origin, t.kind, e.name AS engine, t.engine_model AS model, a.name AS agent, t.stage';
+        const from = 'FROM agent_tasks t JOIN agents a ON a.id = t.agent_id LEFT JOIN agent_engines e ON e.slot = t.engine_slot';
+        const engineOf = (r: Row): string | null => (r.engine ? `${r.engine}${r.model ? ` (${r.model})` : ''}` : null);
+        const goal = t.db.get<Row>(`SELECT ${cols} ${from} WHERE t.id = ?`, [args.task_id]);
+        if (!goal) return { found: false, id: args.task_id };
+        const pipe = t.db.get<{ id: number; steps: string }>('SELECT id, steps FROM agent_pipelines WHERE slug = ?', [`goal-${goal.id}`]);
+        if (!pipe) {
+          const planning = /^цель[:\s]/i.test(goal.title) && (goal.status === 'queued' || goal.status === 'running');
+          return { id: goal.id, title: goal.title, agent: goal.agent, status: goal.status, ...(planning ? { note: 'штаб ещё составляет план' } : {}), kind: goal.kind, engine: engineOf(goal), origin: goal.origin || 'reverse', result: truncate(goal.result, 2500) };
+        }
+        const run = t.db.get<{ id: number; status: string }>('SELECT id, status FROM agent_runs WHERE pipeline_id = ? ORDER BY id DESC LIMIT 1', [pipe.id]);
+        const steps = JSON.parse(pipe.steps) as { agent: string; title: string }[];
+        const tasks = run ? t.db.all<Row>(`SELECT ${cols} ${from} WHERE t.run_id = ? ORDER BY t.stage`, [run.id]) : [];
+        const last = tasks.find((x) => x.stage === steps.length - 1);
+        return {
+          id: goal.id,
+          title: goal.title,
+          origin: goal.origin || 'reverse',
+          plan: truncate(goal.result, 1200),
+          conveyor: run ? { id: run.id, status: run.status } : null,
+          stages: steps.map((st, i) => {
+            const x = tasks.find((y) => y.stage === i);
+            return { stage: i + 1, agent: x?.agent ?? st.agent, title: st.title, status: x?.status ?? 'pending', task_id: x?.id ?? null, kind: x?.kind ?? '', engine: x ? engineOf(x) : null, excerpt: x?.result ? truncate(x.result, 300) : '' };
+          }),
+          summary: last && (last.status === 'done' || last.status === 'waiting') ? truncate(last.result, 2500) : null,
+        };
+      },
+    }),
+    defineTool({
+      name: 'office_jobs',
+      recordType: 'office',
+      description: "S3X://SYSTEM's latest goals, from REVERSE and from the terminals, newest first: the goal task id (for office_job), its title, where it came from and how far its conveyor got.",
+      args: z.object({ limit: z.number().int().min(1).max(30).default(10) }),
+      run: (args, t) =>
+        t.db
+          .all<{ id: number; title: string; status: string; origin: string; created_at: string }>(
+            "SELECT t.id, t.title, t.status, t.origin, t.created_at FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE a.slug = 'llivel' AND t.title LIKE 'Цель:%' ORDER BY t.id DESC LIMIT ?",
+            [args.limit],
+          )
+          .map((g) => {
+            const run = t.db.get<{ id: number; status: string; steps: string }>('SELECT r.id, r.status, p.steps FROM agent_pipelines p JOIN agent_runs r ON r.pipeline_id = p.id WHERE p.slug = ? ORDER BY r.id DESC LIMIT 1', [`goal-${g.id}`]);
+            const done = run ? (t.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM agent_tasks WHERE run_id = ? AND status IN ('done', 'waiting')", [run.id])?.n ?? 0) : 0;
+            const total = run ? (JSON.parse(run.steps) as unknown[]).length : 0;
+            return { id: g.id, title: g.title, origin: g.origin || 'reverse', at: g.created_at, conveyor: run ? `${run.status}: ${done}/${total}` : g.status === 'done' ? 'без конвейера' : 'план составляется' };
+          }),
+    }),
+    defineTool({
+      name: 'office_quality',
+      recordType: 'office',
+      description:
+        "S3X://SYSTEM's quality ledger: for each kind of work (план, код, текст, поиск, сортировка, общее), engine and model, the tasks it answered in the last days — useful, empty, failed — the owner's good/bad marks and letters sent or skipped from them, with a score. The dispatcher reads it to put engines that keep failing a kind last.",
+      args: z.object({ days: z.number().int().min(1).max(60).default(14), kind: z.enum(WORK_KINDS).optional() }),
+      run: (args, t) => {
+        const names = new Map(t.db.all<{ slot: number; name: string }>('SELECT slot, name FROM agent_engines').map((e) => [e.slot, e.name]));
+        const rows = ledger((sql, params) => t.db.all(sql, params), new Date(t.now.getTime() - args.days * 86_400_000).toISOString()).filter((r) => !args.kind || r.kind === args.kind);
+        return {
+          days: args.days,
+          rows: rows.map((r) => ({ id: `${r.kind}:${r.slot}:${r.model}`, kind: KIND_TITLE[r.kind], engine: names.get(r.slot) ?? `#${r.slot}`, model: r.model, runs: r.runs, useful: r.useful, empty: r.empty, failed: r.failed, good: r.good, bad: r.bad, letters_sent: r.sent, letters_skipped: r.skipped, score: Math.round(r.score * 100) / 100 })),
+        };
+      },
+    }),
+    defineTool({
       name: 'away_report',
       recordType: 'task',
       description:
@@ -320,6 +662,23 @@ export default defineModule({
   start: (ctx) => {
     ctx.log.info('agents: office ready');
     voiceService(ctx).warm();
+    // the quality ledger learns once who answered in the two weeks before it existed: the dispatcher does not start blind
+    try {
+      agentsService(ctx).ledger(1);
+    } catch (error) {
+      ctx.log.warn('agents: quality ledger backfill failed', error);
+    }
+    // since 10.12 a find in the archive is its address and title (archive.ts): the rows from before get the new key once
+    try {
+      const svc = agentsService(ctx);
+      if (svc.meta('archive_fp') !== '2') {
+        const n = archiveOf(ctx).refingerprint();
+        svc.setMeta('archive_fp', '2');
+        if (n) ctx.log.info(`agents: archive gave ${n} finds the new key`);
+      }
+    } catch (error) {
+      ctx.log.warn('agents: archive refingerprint failed', error);
+    }
     // engines with a key that never answered yet check themselves a little after the start (30.11 night)
     if (!process.env['VITEST']) {
       const t = setTimeout(() => {
@@ -344,6 +703,16 @@ export default defineModule({
       presenceTick(ctx, svc, now);
     } catch (error) {
       ctx.log.warn('agents: away watch failed', error);
+    }
+    // the archive of S3X://SYSTEM lets expired finds go, once a day (archive.ts: raw and dropped 14 days, checked 90)
+    if (!silent && lastArchiveBurn.get(ctx) !== toDayKey(now)) {
+      lastArchiveBurn.set(ctx, toDayKey(now));
+      try {
+        const gone = archiveOf(ctx).burn();
+        if (gone) ctx.log.info(`agents: archive let ${gone} expired finds go`);
+      } catch (error) {
+        ctx.log.warn('agents: archive burn failed', error);
+      }
     }
     // the stall guard reads the office's own record every 15 minutes (cheap: one query)
     if (now.getTime() - (lastStallCheck.get(ctx) ?? 0) >= 15 * 60_000) {
@@ -386,6 +755,7 @@ export default defineModule({
 });
 
 const lastStallCheck = new WeakMap<AppContext, number>();
+const lastArchiveBurn = new WeakMap<AppContext, string>();
 
 /**
  * The stall guard across runs (stall.ts): a recurring job of the office whose last three runs did nothing becomes a broken
@@ -407,6 +777,9 @@ export function stallCheck(ctx: AppContext, now: Date): { stalls: number } {
     });
   }
   for (const job of fine) if (ctx.health.broken().some((b) => b.job === job)) ctx.health.ok(job, 'застой рутины');
+  // an engine switched off is not broken any more: its old «ключ не принят» leaves the pulse (Mistral 402, 29.11–09.12)
+  const off = new Set((ctx.db.prepare('SELECT slot FROM agent_engines WHERE enabled = 0').all() as { slot: number }[]).map((r) => `engine.${r.slot}`));
+  for (const b of ctx.health.broken()) if (off.has(b.job)) ctx.health.retire(b.job, 'движок выключен');
   return { stalls: stalls.length };
 }
 

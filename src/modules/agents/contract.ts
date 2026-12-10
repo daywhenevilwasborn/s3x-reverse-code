@@ -314,6 +314,10 @@ export const agentsContract = defineContract('agents', {
   pauseSet: mutation(z.object({ paused: z.boolean() })).returns<{ paused: boolean }>(),
   autorun: query(NoInput).returns<{ on: boolean }>(),
   autorunSet: mutation(z.object({ on: z.boolean() })).returns<{ on: boolean }>(),
+  /** The quality screen (10.12): agents and engines over 7 / 14 / 30 days, what the checks caught, the owner's marks, what the system learned. */
+  quality: query(z.object({ days: z.union([z.literal(7), z.literal(14), z.literal(30)]).prefault(14) }).prefault({})).returns<import('./quality').QualityReport>(),
+  /** The owner's switch over S3X://SYSTEM's self-development (the scout, the sieve, the quests); the rest of the office works on. */
+  selfdevSet: mutation(z.object({ on: z.boolean() })).returns<{ on: boolean }>(),
   /** The ledger of the office's own decisions, newest first, and the day's leash (starts allowed per day, how many agents at once). */
   decisions: query(z.object({ limit: z.number().int().min(1).max(200).prefault(40) }).prefault({})).returns<AgentDecision[]>(),
   /** Hand-edit an agent's goal and rules (hot: used from its next run); reset restores the built-in text. */

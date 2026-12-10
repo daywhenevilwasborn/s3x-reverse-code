@@ -10,8 +10,8 @@ import { ProviderError, type ChatMessage, type ChatResponse, type ToolCall, type
 import { moduleTools, PROPOSE_ACTION, proposeActionSpec, ProposeArgsSchema, toolSpec } from '@main/system/tools';
 import type { ToolContext } from '@main/system/tool-types';
 import { toDayKey } from '@shared/dates';
-import type { AgentTask } from './contract';
-import { ROSTER } from './roster';
+import type { AgentInfo, AgentTask } from './contract';
+import { ROSTER, type RosterEntry } from './roster';
 import type { AgentsService } from './service';
 import { vaultService } from '../notes/main';
 import { levelOf } from './levels';
@@ -23,6 +23,8 @@ import { OutboxService } from './outbox';
 import { mailboxOfWriter } from './outbox-types';
 import { agentToolbox, TAINT_MARK } from './tools';
 import { CLI_MODELS, ClaudeCliProvider, isCli } from './claude-cli';
+import { kindOf, OPUS_DAY_CAP, qualityBySlot, route, type Route } from './dispatch';
+import { applyLearning } from './system-learning';
 import { KeyPool, resolveKey, splitKeys } from './keypool';
 import { LoopBreaker, callKey, echoedCalls, isContextOverflow, isTransient, looksLikeToolMarkup, retryDelayMs, shrinkMessages, textToolCalls, type TurnCall } from './guards';
 
@@ -144,6 +146,8 @@ const quiet = (messages: ChatMessage[], baseUrl: string): ChatMessage[] =>
 
 export class AgentRunner {
   private readonly busy = new Set<number>();
+  /** the dispatcher's decision for each task while it runs (dispatch.ts) */
+  private readonly routes = new Map<number, Route>();
   private readonly pool = new KeyPool();
   /** agents that are working on an autorun task right now */
   private readonly working = new Set<number>();
@@ -278,6 +282,23 @@ export class AgentRunner {
     });
   }
 
+  /**
+   * The dispatcher's order of engines and Claude model for one task (dispatch.ts): its kind (given, or read from the agent
+   * and title), how much of the Claude engine's day is used, today's Opus count and this kind's quality ledger.
+   */
+  private routeFor(taskId: number, title: string, agent: AgentInfo, stock: RosterEntry | undefined): Route {
+    const kind = kindOf({ title, kind: this.svc.taskMeta(taskId).kind }, { slug: agent.slug, department: agent.department, outbound: agent.outbound }, stock);
+    this.svc.setKind(taskId, kind);
+    // only the engines that can answer now, as chat() takes them: the reason in the log then names one that really answers
+    const engines = this.ready(Boolean(stock?.heavy)).filter((e) => agent.scope === 'client' || !clientOnlyEngine(e.base_url));
+    const cli = this.svc.engineRows().find((e) => isCli(e.base_url));
+    const used = cli && cli.day_key === this.svc.dayKey() ? cli.day_req : 0;
+    const cliYoung = cli ? (cli.req_cap > 0 ? used < cli.req_cap / 2 : used < 40) : false;
+    // the owner's choice for the system's scout and sieve: Claude first on any PC, whatever slot it has there
+    const favourite = agent.preferSlot || (stock?.claude ? (engines.find((e) => isCli(e.base_url))?.slot ?? 0) : 0);
+    return route({ kind, engines, favourite, cliYoung, opusLeft: this.svc.opusToday() < OPUS_DAY_CAP, quality: qualityBySlot(this.svc.ledger(14), kind) });
+  }
+
   /** One model call; if the first engine refuses, the next takes the very same conversation. Returns null when nobody can answer. */
   async chat(taskId: number | null, messages: ChatMessage[], tools: ToolSpec[], heavy = false, signal?: AbortSignal, preferSlot = 0): Promise<ChatResponse | null> {
     const note = (text: string, kind: string): void => {
@@ -288,7 +309,12 @@ export class AgentRunner {
     const favourite = agent ? agent.preferSlot : preferSlot;
     // an engine that may train on our requests takes client work only
     const order = this.ready(heavy).filter((e) => agent?.scope === 'client' || !clientOnlyEngine(e.base_url));
-    if (favourite) order.sort((x, y) => Number(y.slot === favourite) - Number(x.slot === favourite));
+    // a task the dispatcher routed takes its order (the favourite is already first in it); other calls keep the old rule
+    const routed = taskId !== null ? this.routes.get(taskId) : undefined;
+    if (routed) {
+      const pos = new Map(routed.order.map((slot, i) => [slot, i]));
+      order.sort((x, y) => (pos.get(x.slot) ?? Number.MAX_SAFE_INTEGER) - (pos.get(y.slot) ?? Number.MAX_SAFE_INTEGER));
+    } else if (favourite) order.sort((x, y) => Number(y.slot === favourite) - Number(x.slot === favourite));
     const nowMs = (): number => this.deps.clock.now().getTime();
     for (const e of order) {
       const stored = this.keysOf(e.slot);
@@ -296,8 +322,10 @@ export class AgentRunner {
       const candidates: { key: string | null; index: number }[] = isLocal(e.base_url) || isCli(e.base_url) ? [{ key: null, index: -1 }] : this.pool.available(e.slot, stored, nowMs());
       for (const [attemptNo, cand] of candidates.entries()) {
         try {
+          // the Claude subscription engine answers with the model the dispatcher chose for this kind of work
+          const useModel = isCli(e.base_url) && routed ? routed.cliModel : e.model;
           const provider = isCli(e.base_url)
-            ? new ClaudeCliProvider({ baseUrl: e.base_url, model: e.model })
+            ? new ClaudeCliProvider({ baseUrl: e.base_url, model: useModel })
             : new OpenAICompatibleProvider({
                 baseUrl: e.base_url,
                 model: e.model,
@@ -354,6 +382,8 @@ export class AgentRunner {
           const spent = (response.usage?.promptTokens ?? 0) + (response.usage?.completionTokens ?? 0);
           this.svc.spend(e.slot, spent);
           this.svc.engineResult(e.slot, true, '', null);
+          if (taskId !== null) this.svc.markEngine(taskId, e.slot, response.model ?? useModel);
+          if (isCli(e.base_url) && useModel === 'opus') this.svc.countOpus();
           this.ctx.health.ok(`engine.${e.slot}`, `движок ${e.name}`);
           this.ctx.health.ok('engines', 'движки агентов (хоть один отвечает)');
           note(`${e.name}${stored.length > 1 ? ` [ключ ${cand.index + 1}/${stored.length}]` : ''} (${response.model ?? e.model}): ответ, ${spent} ток.`, 'engine');
@@ -481,6 +511,11 @@ ${steps.length + 1}. Лливель: итог по цели${dropped.length ? `
         this.svc.setTaskState(taskId, 'queued', task.result);
         return this.svc.task(taskId);
       }
+
+      // S3X://SYSTEM's dispatcher: the kind of work decides the order of engines and the Claude model, and says why
+      const plan = this.routeFor(taskId, task.title, agent, stock);
+      this.routes.set(taskId, plan);
+      this.svc.appendLog(taskId, `распределитель: ${plan.reason}`, 'engine');
 
       const system = `${this.svc.brief(agent.id, taskId, this.readFile)}\n\nОбщие правила:\n- ${COMMON_RULES}`;
       const allowed = new Set(stock?.data ?? []);
@@ -719,6 +754,19 @@ ${factBlock(doubts)}`;
       const wrong = [stopped ? `цикл остановлен: ${stopped}` : '', invented.length ? `ссылки без источника: ${invented.length}` : '', answer.includes('⚠ Сверка цифр с источниками') ? 'цифры расходятся с источниками' : ''].filter(Boolean);
       if (wrong.length) void this.lesson(taskId, agent.id, task.title, wrong.join('; '));
       if (agent.slug === 'llivel' && /^цель[:\s]/i.test(task.title.trim())) answer = this.launchPlan(taskId, task.title, task.brief, answer);
+      // S3X://SYSTEM learns (system-learning.ts): the scout's finds go to the archive, the sieve moves them through its
+      // layers, the headquarters' quests and lessons go to the Altar
+      if (recipe) {
+        try {
+          const done = applyLearning(this.ctx, this.svc, agent.slug, taskId, task.title, answer, evidence);
+          if (done) {
+            for (const line of done) this.svc.appendLog(taskId, line, 'step');
+            answer = `${answer}\n\n**Что сделал код:**\n${done.map((l) => `- ${l}`).join('\n')}`;
+          }
+        } catch (e) {
+          this.svc.appendLog(taskId, `архив: ответ не применён — ${truncate(e instanceof Error ? e.message : String(e), 160)}`, 'error');
+        }
+      }
       // the Pulse department acts on its answer through code that checks it (pulse/office.ts): paper entries, lessons
       if ((agent.slug === 'pulse-trader' || agent.slug === 'pulse-reviewer') && recipe) {
         try {
@@ -737,6 +785,7 @@ ${factBlock(doubts)}`;
       return this.svc.task(taskId);
     } finally {
       this.busy.delete(taskId);
+      this.routes.delete(taskId);
     }
   }
 

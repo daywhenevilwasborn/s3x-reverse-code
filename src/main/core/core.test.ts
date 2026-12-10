@@ -175,6 +175,20 @@ describe('secret store', () => {
     app.close();
   });
 
+  it('writes one warning per key and stored value when a secret cannot be decrypted on this computer (2026-12-09)', () => {
+    const app = createTestApp({ modules: [] });
+    const warn = vi.fn();
+    const otherMachine = { ...fakeCipher, decrypt: (): string => { throw new Error('encrypted for another Windows user'); } };
+    const store = new SecretStore(app.paths.secretsFile, otherMachine, { ...silentLogger, warn }, new EventBus());
+    store.set('assistant.apiKey', 'sk-test-123');
+    for (let i = 0; i < 3; i += 1) expect(store.get('assistant.apiKey')).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    store.set('assistant.apiKey', 'sk-test-456'); // a value saved again is tried, and reported, afresh
+    expect(store.get('assistant.apiKey')).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(2);
+    app.close();
+  });
+
   it('validates values and never falls back to plain text', () => {
     const app = createTestApp({ modules: [] });
     expect(() => app.ctx.secrets.set('discord.webhookUrl', 'https://evil.example.com/api/webhooks/1/x')).toThrow(DeskError);

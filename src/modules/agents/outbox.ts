@@ -6,7 +6,6 @@
  * the renderer can read back.
  */
 import nodemailer from 'nodemailer';
-import type { SecretKey } from '@shared/secrets';
 import { DeskError } from '@shared/ipc';
 import { canWriteFirst } from '@shared/domain';
 import { truncate } from '@shared/text';
@@ -20,6 +19,7 @@ import { activityOf, whyNotWrite, type SiteSignals } from '../leads/signals-shar
 import { foreignCountry, likeness, LIKENESS_LIMIT, lintDraft, splitDrafts, withUsFooter } from './letter-style';
 import { levelOf, mayGoUnseen, TRUST_WINDOW, XP_EVENTS } from './levels';
 import { asMailbox, MAILBOX_IDS, regionOf, WRITER_SLUGS, writerSlug, type MailboxId, type Region } from './outbox-types';
+import { forgetPassword, mailPassKey, NO_PASSWORD_HERE, passwordReadable } from './mail-reach';
 
 export type { MailboxId, Region };
 export { MAILBOX_IDS, regionOf, writerSlug };
@@ -89,11 +89,15 @@ export function setMailerFactory(f: MailerFactory | null): void {
   factory = f ?? defaultFactory;
 }
 
-const passKey = (id: MailboxId) => `mail.pass.${id}` as SecretKey;
+const passKey = mailPassKey;
 const MAX_FAILS = 3;
 /** Pause between two letters of ONE mailbox (05.11: 3 minutes, plus a minute every other letter so it is not a metronome). */
 const MIN_GAP_MIN = 3;
 const HOLD_MS = 3 * 3_600_000;
+/** The words of a writer's run that found nobody to write to (recipes.ts lettersBatch: «empty» and «exhausted»). */
+const NO_LEADS = /нет подходящих лидов|не осталось лидов/;
+/** How long such a writer rests unless new leads come (the day's circle still starts it every morning). */
+const EMPTY_REST_MS = 12 * 3_600_000;
 
 /**
  * Warm-up of a mailbox (decided 2026-11-03): days since the first letter it sent → letters a day. A free proton.me address
@@ -502,6 +506,8 @@ export class OutboxService {
     const row = r ?? this.row(id);
     const own = this.ownRoom(row);
     if (!row.enabled || !row.verified_at) return { room: 0, cap: 0, open: own.open, reason: 'ящик не подключён или не проверен' };
+    // checked and on, but its password cannot be read on this computer: nothing can go out, so nothing is written (09.12)
+    if (!passwordReadable(this.ctx, row.id)) return { room: 0, cap: 0, open: own.open, reason: NO_PASSWORD_HERE };
     return { ...own, reason: own.room ? '' : `ящик на сегодня занят: отправлено ${this.sentToday(row.id)}, ждут ${own.open}, день ${own.cap}` };
   }
 
@@ -555,11 +561,27 @@ export class OutboxService {
       const busy = this.db.prepare("SELECT 1 FROM agent_tasks WHERE agent_id = ? AND status IN ('queued', 'running') LIMIT 1").get(agent.id);
       const last = Number(this.svc.meta(`nudge.${r.id}`) || 0);
       if (busy || now.getTime() - last < 3 * 3_600_000) continue;
+      if (this.restsWithoutLeads(agent.id, now)) continue;
       this.svc.setMeta(`nudge.${r.id}`, String(now.getTime()));
       this.svc.createTask(agent.id, `Письма следующим лидам (${this.label(r.id)})`, `Очередь дошла до ящика «${this.label(r.id)}»: письма следующим свободным лидам, только для этого ящика. Ничего не отправлять.`);
       made += 1;
     }
     return made;
+  }
+
+  /**
+   * The writer's last run found no lead it could write to, and no new lead has come since: it is not woken again for half a
+   * day. Before 09.12 it was asked every three hours, each empty run waited for the owner's «да» and the board of США 2 filled
+   * with twelve identical «Письма следующим лидам» that all said «в очереди нет подходящих лидов». A run that wrote letters
+   * changes nothing here: the mailbox's room still decides (its drafts are in the outbox already, the «да» is for the board).
+   */
+  private restsWithoutLeads(agentId: number, now: Date): boolean {
+    const last = this.db
+      .prepare("SELECT result, updated_at FROM agent_tasks WHERE agent_id = ? AND status IN ('done', 'waiting') ORDER BY id DESC LIMIT 1")
+      .get(agentId) as { result: string; updated_at: string } | undefined;
+    if (!last || !NO_LEADS.test(last.result)) return false;
+    if (now.getTime() - Date.parse(last.updated_at) >= EMPTY_REST_MS) return false;
+    return !this.db.prepare('SELECT 1 FROM leads WHERE created_at > ? LIMIT 1').get(last.updated_at);
   }
 
   mailboxes(): MailboxInfo[] {
@@ -581,7 +603,8 @@ export class OutboxService {
       auto: r.auto === 1,
       verifiedAt: r.verified_at,
       lastError: r.last_error,
-      hasPassword: this.ctx.secrets.get(passKey(r.id)) !== null,
+      // the list is asked on every refresh of the screen: a password this computer cannot read is not decrypted each time
+      hasPassword: passwordReadable(this.ctx, r.id),
       window: windowText(r.region),
     }));
   }
@@ -603,6 +626,7 @@ export class OutboxService {
     if (id === regionOf(id)) throw new DeskError('CONFLICT', 'первый ящик региона не удаляется: его можно выключить');
     this.row(id);
     this.ctx.secrets.clear(passKey(id));
+    forgetPassword(this.ctx, id);
     // letters still waiting go to the region's first mailbox (they were written to the same rules); the sent ones keep the trace
     this.db.prepare("UPDATE agent_outbox SET mailbox = ? WHERE mailbox = ? AND status IN ('ready', 'held', 'failed')").run(regionOf(id), id);
     this.db.prepare('UPDATE agent_outbox SET mailbox = ? WHERE mailbox = ?').run(`${id}~${this.now().slice(0, 10)}`, id);
@@ -619,7 +643,10 @@ export class OutboxService {
     this.db
       .prepare('UPDATE agent_mailboxes SET preset = ?, host = ?, port = ?, secure = ?, user = ?, from_name = ?, from_email = ?, per_day = ?, enabled = ? WHERE id = ?')
       .run(input.preset ?? 'custom', input.host.trim(), input.port, input.secure ? 1 : 0, input.user.trim(), input.fromName.trim() || 'Lulu', input.fromEmail.trim(), input.perDay, input.enabled ? 1 : 0, id);
-    if (input.password) this.ctx.secrets.set(passKey(id), input.password);
+    if (input.password) {
+      this.ctx.secrets.set(passKey(id), input.password);
+      forgetPassword(this.ctx, id);
+    }
     // other access data or a new password: the connection must be checked again, and the autosender stops until it is
     if (input.password || before.host !== input.host.trim() || before.port !== input.port || before.user !== input.user.trim() || before.secure !== (input.secure ? 1 : 0)) {
       this.db.prepare("UPDATE agent_mailboxes SET verified_at = NULL, auto = 0, fails = 0, last_error = '' WHERE id = ?").run(id);
@@ -631,6 +658,7 @@ export class OutboxService {
   clearPassword(id: MailboxId): MailboxInfo[] {
     this.row(id);
     this.ctx.secrets.clear(passKey(id));
+    forgetPassword(this.ctx, id);
     this.db.prepare('UPDATE agent_mailboxes SET verified_at = NULL, auto = 0 WHERE id = ?').run(id);
     return this.mailboxes();
   }
@@ -648,7 +676,8 @@ export class OutboxService {
   imapAccess(id: MailboxId): { host: string; port: number; secure: boolean; user: string; pass: string } | null {
     const row = this.db.prepare('SELECT * FROM agent_mailboxes WHERE id = ?').get(id) as MailboxRow | undefined;
     if (!row) return null;
-    const pass = this.ctx.secrets.get(passKey(id));
+    // the reply reader asks every round: an unreadable password is not tried again each time (each try logs a warning: 09.12)
+    const pass = passwordReadable(this.ctx, id) ? this.ctx.secrets.get(passKey(id)) : null;
     const imap = imapOf(row.preset);
     if (!row.verified_at || !row.user || !pass || !imap) return null;
     return { ...imap, user: row.user, pass };

@@ -78,6 +78,20 @@ export class JobHealth {
     }
   }
 
+  /**
+   * The job is not expected to work any more (an engine switched off by hand): its broken mark goes away quietly. `ok()`
+   * would say «Снова работает», which would not be true (09.12: Mistral's «402» hung in the pulse after it was off).
+   */
+  retire(job: string, why: string): void {
+    const prev = this.row(job);
+    if (!prev) return;
+    this.db.prepare('DELETE FROM job_health WHERE job = ?').run(job);
+    if (prev.ok === 0) {
+      this.activity.add('core', 'job.retired', { job, label: prev.label, why });
+      this.events.emit({ type: 'data:changed', namespace: 'health' });
+    }
+  }
+
   /** The job could not do its work. Returns true when this call made it count as broken (a toast went out). */
   fail(job: string, label: string, failure: JobFailure): boolean {
     const now = nowIso(this.clock);

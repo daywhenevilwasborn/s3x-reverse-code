@@ -18,6 +18,7 @@ import { Cathedral } from './cathedral/Cathedral';
 import './agents.css';
 import { ARCHETYPE_TEXT, archetypeOf, LAYERS, levelOf, XP_EVENTS } from './levels';
 import { agentsContract, TASK_STATUSES, type MailboxInfo, type OutboxItem, type AgentEngine, type AgentEvent, type AgentInfo, type AgentTask, type AgentTaskStatus, type Department } from './contract';
+import { QualityTab } from './QualityTab';
 import { DEPARTMENT_INFO } from './roster';
 
 const agents = api(agentsContract);
@@ -1435,14 +1436,14 @@ function Engines() {
 const OFFICE_VIEW_KEY = 'reverse.office.view';
 
 function AgentsScreen({ params }: ScreenProps) {
-  const [tab, setTab] = useState<'llivel' | 'office' | 'pipes' | 'wall' | 'feed' | 'board' | 'engines' | 'mail'>('llivel');
+  const [tab, setTab] = useState<'llivel' | 'office' | 'pipes' | 'wall' | 'feed' | 'board' | 'quality' | 'engines' | 'mail'>('llivel');
   const [selected, setSelected] = useState<number | null>(null);
   // another screen can open an agent here (the front office's «в офис →»): the office tab with that agent picked
   useEffect(() => {
     if (params.id) {
       setTab('office');
       setSelected(params.id);
-    } else if (params.tab === 'pipes' || params.tab === 'office') setTab(params.tab);
+    } else if (params.tab === 'pipes' || params.tab === 'office' || params.tab === 'quality') setTab(params.tab);
   }, [params.id, params.tab, params.nonce]);
   const overview = useQuery(() => agents.overview(), [], ['agents']);
   const list = overview.data ?? [];
@@ -1472,7 +1473,7 @@ function AgentsScreen({ params }: ScreenProps) {
 
   // the tab's content comes in from the side its tab lies on (lib/swap.ts)
   const swapRef = useRef<HTMLDivElement>(null);
-  useSwapIn(swapRef, tab, ['llivel', 'office', 'pipes', 'wall', 'feed', 'board', 'engines', 'mail']);
+  useSwapIn(swapRef, tab, ['llivel', 'office', 'pipes', 'wall', 'feed', 'board', 'quality', 'engines', 'mail']);
   // КАРТА ⇄ СОБОР: the other view comes in from its side too
   const mapRef = useRef<HTMLDivElement>(null);
   useSwapIn(mapRef, officeView, ['map', 'cathedral']);
@@ -1496,6 +1497,7 @@ function AgentsScreen({ params }: ScreenProps) {
             { id: 'wall' as const, label: 'Витрина' },
             { id: 'feed' as const, label: 'Лента' },
             { id: 'board' as const, label: 'Задачи' },
+            { id: 'quality' as const, label: 'Качество' },
             { id: 'engines' as const, label: 'Движки' },
             { id: 'mail' as const, label: 'Почта' },
           ]}
@@ -1517,6 +1519,14 @@ function AgentsScreen({ params }: ScreenProps) {
       )}
       {tab === 'feed' && <FeedTab list={list} />}
       {tab === 'board' && <Board />}
+      {tab === 'quality' && (
+        <QualityTab
+          onOpenAgent={(id) => {
+            setSelected(id);
+            setTab('office');
+          }}
+        />
+      )}
       {tab === 'engines' && <Engines />}
       {tab === 'mail' && <Mail />}
       {tab === 'office' && (

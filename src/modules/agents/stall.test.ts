@@ -75,6 +75,15 @@ describe('the stall guard across runs (22.11)', () => {
     expect(stalls).toHaveLength(0);
   });
 
+  it('a report that only retells another job\'s stall is not a stall itself (the tester, 30.11–09.12)', () => {
+    const quote = '## Испытание\n\n- застой: Автор писем · США 2: Письма следующим лидам США · партия 6: НЕ РАБОТАЕТ с 2026-12-06 17:10: 8 раза подряд без толку: «Сегодня писем не готовлю: в очереди нет подходящих лидов.»\n- Офис отвечает, задачи идут';
+    const runs = [1, 2, 3].map((d) => run('Испытание офиса как пользователем', 'done', quote, d, 'dogfood'));
+    expect(judgeSeries(runs, NOW).stalls).toEqual([]);
+    // its own words still count: a tester that itself could do nothing is a stall
+    const own = [1, 2, 3].map((d) => run('Испытание офиса как пользователем', 'done', 'Испытание не удалось: окно не открылось', d, 'dogfood'));
+    expect(judgeSeries(own, NOW).stalls).toHaveLength(1);
+  });
+
   it('reaches the pulse of background jobs and heals when the job produces again', async () => {
     app = createTestApp({ modules: ['agents'] });
     const agent = (await app.client(agentsContract).overview()).find((a) => a.slug === 'hunter')!;
@@ -94,6 +103,22 @@ describe('the stall guard across runs (22.11)', () => {
     finish('- [9] WordPress fix · Acme', new Date(now.getTime() - 60_000).toISOString());
     expect(stallCheck(app.ctx, now).stalls).toBe(0);
     expect(app.ctx.health.broken().some((b) => b.label.startsWith('застой:'))).toBe(false);
+  });
+
+  it('takes an engine switched off out of the pulse quietly, without «снова работает» (2026-12-09)', async () => {
+    app = createTestApp({ modules: ['agents'] });
+    const api = app.client(agentsContract);
+    await api.engineSave({ slot: 1, name: 'One', baseUrl: 'https://one.test/v1', model: 'm', priority: 10, enabled: true, apiKey: 'key-one-1' });
+    app.ctx.health.fail('engine.1', 'движок One', { error: 'HTTP 402: You need a subscription', hint: 'ключ или аккаунт движка не принят' });
+    expect(app.ctx.health.broken().some((b) => b.job === 'engine.1')).toBe(true);
+    // still on: a broken key stays in the pulse until someone fixes it
+    stallCheck(app.ctx, app.ctx.clock.now());
+    expect(app.ctx.health.broken().some((b) => b.job === 'engine.1')).toBe(true);
+    app.ctx.db.prepare('UPDATE agent_engines SET enabled = 0 WHERE slot = 1').run();
+    const toasts = app.notifier.shown.length;
+    stallCheck(app.ctx, app.ctx.clock.now());
+    expect(app.ctx.health.broken().some((b) => b.job === 'engine.1')).toBe(false);
+    expect(app.notifier.shown.slice(toasts).some((n) => n.title.startsWith('Снова работает'))).toBe(false);
   });
 });
 

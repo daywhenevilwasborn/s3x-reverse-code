@@ -23,6 +23,7 @@ const isSecretKey = (key: string): key is SecretKey => (SECRET_KEYS as readonly 
  * never in logs, never sent back to the renderer (`status()` only says which slots are set).
  */
 export class SecretStore {
+  private readonly warned = new Set<string>();
   constructor(
     private readonly file: string,
     private readonly cipher: Cipher,
@@ -92,7 +93,13 @@ export class SecretStore {
       this.log.registerSecret(value);
       return value;
     } catch (error) {
-      this.log.warn(`secret "${key}" could not be decrypted (different Windows user or machine?)`, error);
+      // one line per key and stored value: on another computer every module asks again each round (09.12, the second
+      // PC: ~460 lines an hour of the same «could not be decrypted»); a new value saved for the key is tried afresh
+      const seen = `${key}\u0000${encoded}`;
+      if (!this.warned.has(seen)) {
+        this.warned.add(seen);
+        this.log.warn(`secret "${key}" could not be decrypted (different Windows user or machine?); not repeated for this value`, error);
+      }
       return null;
     }
   }

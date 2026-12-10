@@ -5,6 +5,7 @@ import { agentsContract } from './contract';
 import { agentsService } from './main';
 import { inWindow, OutboxService, parseDraft, PRACTICE_MARK, setMailerFactory, TAINTED_ISSUE, tidyBody, usDashes } from './outbox';
 import { splitDrafts } from './letter-style';
+import { NO_PASSWORD_HERE } from './mail-reach';
 
 let app: TestApp;
 afterEach(() => {
@@ -465,5 +466,62 @@ describe('test letters', () => {
     expect(usDashes('in 1–2 days')).toBe('in 1–2 days');
     expect(usDashes('so clients book themselves for $129, usually')).toBe('so clients book themselves, for $129, usually');
     expect(usDashes('at the price, for $129')).toBe('at the price, for $129');
+  });
+});
+
+describe('the balance of the office (2026-12-09)', () => {
+  it('takes no drafts for a mailbox whose password this computer cannot read, and takes them again once it is typed here', async () => {
+    const { api, svc } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    agentsService(app.ctx).setMeta('autorun', '1');
+    // saved on another computer: the store gives nothing back here (a kept answer lasts ten minutes)
+    app.ctx.secrets.clear('mail.pass.us');
+    app.clock.set('2026-10-15T14:11:00Z');
+    expect(svc.draftRoom('us')).toMatchObject({ room: 0, reason: NO_PASSWORD_HERE });
+    // the day's circle has run (the setup's letters task is today's) and the writer is free, yet nobody is woken
+    app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done'").run();
+    expect(svc.nudge()).toBe(0);
+    // the password typed again on this computer: after the check the writer works again at once
+    await api.mailboxSave({ region: 'us', preset: 'proton', host: '127.0.0.1', port: 1025, secure: false, user: 'me@proton.me', fromName: 'Lulu', fromEmail: 'me@proton.me', perDay: 5, enabled: true, password: 'app pass word' });
+    await api.mailboxVerify({ region: 'us' });
+    expect(svc.draftRoom('us').room).toBe(5);
+    expect(svc.nudge()).toBe(1);
+  });
+
+  it('decrypts a password this computer cannot read once per ten minutes, not on every list or reply round', async () => {
+    const { svc } = await setup();
+    app.ctx.secrets.clear('mail.pass.us');
+    app.clock.set('2026-10-15T14:11:00Z'); // past the answer kept from the setup
+    const get = vi.spyOn(app.ctx.secrets, 'get');
+    for (let i = 0; i < 5; i += 1) {
+      expect(svc.mailboxes().find((m) => m.id === 'us')?.hasPassword).toBe(false);
+      expect(svc.readable()).toEqual([]);
+    }
+    expect(get.mock.calls.filter(([key]) => key === 'mail.pass.us')).toHaveLength(1);
+  });
+
+  it('lets a writer that found no leads rest until a new lead comes, instead of asking it again every three hours', async () => {
+    const { api, leads, svc, task } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    const s = agentsService(app.ctx);
+    s.setMeta('autorun', '1');
+    // the writer's starting tasks are done: it is free
+    app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done' WHERE agent_id = (SELECT agent_id FROM agent_tasks WHERE id = ?)").run(task.id);
+    s.setTaskState(task.id, 'waiting', '**Письма США**\n\nСегодня писем не готовлю: в очереди нет подходящих лидов.');
+    expect(svc.nudge()).toBe(0);
+    app.clock.set('2026-10-15T17:30:00Z');
+    expect(svc.nudge()).toBe(0); // three and a half hours later there is still nobody new to write to
+    await leads.create({ name: 'Cafe Two', channel: 'email', contact: 'two@example.com', city: 'Austin, TX', niche: 'cafe', language: 'en', url: '' });
+    expect(svc.nudge()).toBe(1);
+  });
+
+  it('wakes a writer as before when its last run wrote letters', async () => {
+    const { api, svc, task } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    const s = agentsService(app.ctx);
+    s.setMeta('autorun', '1');
+    app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done' WHERE agent_id = (SELECT agent_id FROM agent_tasks WHERE id = ?)").run(task.id);
+    s.setTaskState(task.id, 'waiting', '## Лид #1: Cafe One\n**Тема:** a website for cafe one');
+    expect(svc.nudge()).toBe(1);
   });
 });

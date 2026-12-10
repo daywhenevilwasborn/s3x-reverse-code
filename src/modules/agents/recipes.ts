@@ -16,6 +16,7 @@ import { CODE_ROOTS } from './tools';
 import { AltarService } from '../altar/service';
 import { hasTable } from '@main/db/util';
 import { newsRecipe, reviewerRecipe, scoutRecipe, traderRecipe } from '../pulse/office';
+import { QUEST_TASK, questRecipe, SCOUT_SLUG, SIEVE_SLUG, systemScoutRecipe, systemSieveRecipe } from './system-learning';
 
 /**
  * Recipes: for work a program can do, a program does it. The model is asked once, at the end, to judge
@@ -598,7 +599,7 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
 }
 
 /** Agents the headquarters never plans for: itself, the eye, and the ones that only look after the office. */
-const NOT_PLANNED = new Set(['llivel', 'eye', 'dispatcher', 'auditor', 'dogfood', 'janitor', 'ledger']);
+export const NOT_PLANNED = new Set(['llivel', 'eye', 'dispatcher', 'auditor', 'dogfood', 'janitor', 'ledger', 'sys-scout', 'sys-sieve']);
 
 export interface PlanStep {
   agent: string;
@@ -1108,6 +1109,10 @@ export async function pickRecipe(slug: string, c: Ctx): Promise<Recipe | null> {
   const text = c.taskTitle.toLowerCase();
   if (slug === 'fo-hunter') return foHunt(c);
   if (slug === 'fo-auditor') return foAudit(c);
+  // S3X://SYSTEM learns by itself (system-learning.ts): the scout's day, the sieve, the headquarters' quests
+  if (slug === SCOUT_SLUG) return systemScoutRecipe(c.ctx, c.emit);
+  if (slug === SIEVE_SLUG) return systemSieveRecipe(c.ctx, c.emit);
+  if (slug === 'llivel' && QUEST_TASK.test(c.taskTitle.trim())) return questRecipe(c.ctx, c.svc, NOT_PLANNED, c.emit);
   // the Pulse department: code gathers the facts, the model judges them once (pulse/office.ts)
   if (slug.startsWith('pulse-') && hasTable(c.ctx.db, 'pulse_tokens')) {
     if (slug === 'pulse-news') return newsRecipe(c.ctx);

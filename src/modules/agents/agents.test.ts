@@ -455,6 +455,23 @@ describe('agents module', () => {
     expect(asked.some((u) => u.includes('one.test'))).toBe(true); // it was resting, so the work went on to the next
   });
 
+  it('starts no letters work for a mailbox whose password this computer cannot read (2026-12-09)', async () => {
+    app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents'] });
+    const api = app.client(agentsContract);
+    const svc = agentsService(app.ctx);
+    // on and checked, but saved on another computer: its password reads back empty here
+    app.ctx.db.prepare("INSERT INTO agent_mailboxes (id, region, preset, host, port, secure, per_day, enabled, verified_at) VALUES ('us', 'us', 'proton', '127.0.0.1', 1025, 0, 5, 1, '2026-10-15T09:00:00Z')").run();
+    const writer = (await api.overview()).find((a) => a.slug === 'letters')!;
+    app.ctx.db.prepare('INSERT INTO agent_routines (agent_id, title, brief, on_, created_at) VALUES (?, ?, ?, 1, ?)').run(writer.id, 'Письма следующим лидам США · утро', '', '2026-10-15T09:00:00Z');
+    await api.autorunSet({ on: true });
+    // the same Thursday as below gives 10 with a mailbox that can send: here neither the conveyor nor the writer's routine starts
+    // (since 10.12 the scout of S3X://SYSTEM is one of the morning's jobs)
+    expect(svc.dailyRoutines()).toBe(9);
+    const titles = (await api.tasks({})).map((t) => t.title);
+    expect(titles.some((t) => t.startsWith('Письма следующим лидам США'))).toBe(false);
+    expect(app.ctx.db.prepare("SELECT COUNT(*) AS n FROM agent_runs r JOIN agent_pipelines p ON p.id = r.pipeline_id WHERE p.slug = 'letters'").get()).toEqual({ n: 0 });
+  });
+
   it('queues the daily routine once, only while autorun is on, and finishes code-only jobs even when no engine is ready', async () => {
     app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents'] });
     const api = app.client(agentsContract);
@@ -463,10 +480,12 @@ describe('agents module', () => {
     expect(svc.dailyRoutines()).toBe(0); // autorun is off
     // the US mailbox is on and checked, the Polish one is not: only the US letters conveyor starts
     app.ctx.db.prepare("INSERT INTO agent_mailboxes (id, region, preset, host, port, secure, per_day, enabled, verified_at) VALUES ('us', 'us', 'proton', '127.0.0.1', 1025, 0, 5, 1, '2026-10-15T09:00:00Z')").run();
+    // since 09.12 a mailbox can send only with a password this computer can read (mail-reach.ts)
+    app.ctx.secrets.set('mail.pass.us', 'p');
     await api.autorunSet({ on: true });
-    expect(svc.dailyRoutines()).toBe(9); // a Thursday: the security audit is weekly (Thursday), the demo review Sunday; no Polish mailbox, so no Polish letters task
+    expect(svc.dailyRoutines()).toBe(10); // a Thursday: the security audit is weekly (Thursday), the demo review Sunday; no Polish mailbox, so no Polish letters task; since 10.12 the system's scout every morning
     expect(svc.dailyRoutines()).toBe(0); // once per day
-    expect((await api.tasks({})).length).toBe(before + 9);
+    expect((await api.tasks({})).length).toBe(before + 10);
     expect((await api.tasks({})).some((t) => t.title.startsWith('Аудит кода REVERSE'))).toBe(true);
     expect((await api.tasks({})).some((t) => t.title.includes('Польши'))).toBe(false);
 

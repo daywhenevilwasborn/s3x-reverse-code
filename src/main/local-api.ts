@@ -43,7 +43,9 @@ export function localTools(ctx: AppContext): { specs: ToolSpec[]; call(name: str
         if (!parsed.ok) return { result: { proposed: false, error: parsed.error }, isError: true };
         try {
           const action = ctx.actions.propose({ kind: parsed.args.kind, payload: parsed.args.payload, source: 'assistant', note: `Claude Code: ${parsed.args.reason ?? ''}` });
-          return { result: { proposed: true, action_id: action.id, title: action.title, status: action.status === 'done' ? 'done_automatically' : 'pending_user_confirmation' }, isError: false };
+          // a change the autonomy level lets through runs at once: its result (e.g. «цель #123 …») tells the terminal where to look
+          const done = action.status === 'done';
+          return { result: { proposed: true, action_id: action.id, title: action.title, status: done ? 'done_automatically' : 'pending_user_confirmation', ...(done && action.result ? { result: action.result } : {}) }, isError: false };
         } catch (e) {
           return { result: { proposed: false, error: e instanceof Error ? e.message : String(e) }, isError: true };
         }

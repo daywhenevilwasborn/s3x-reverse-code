@@ -36,12 +36,20 @@ export const seriesKey = (r: Pick<SeriesRun, 'agent' | 'title'>): string => `${r
 const STREAK = 3;
 const FRESH_DAYS = 3;
 
-const stalled = (r: SeriesRun): boolean => r.status === 'failed' || (r.status === 'done' && NOTHING_DONE.test(r.result));
+/**
+ * A line that retells a broken job of the pulse («- застой: … без толку: «Сегодня писем не готовлю…»») is a quote, not the
+ * run's own words: the office tester reported the US 2 writer's stall and became «stalled» itself, a stall about a stall
+ * (30.11–09.12). Such lines are left out before the words of a run are judged.
+ */
+const QUOTED_STALL = /застой:|без толку|НЕ РАБОТАЕТ с/i;
+export const ownWords = (result: string): string => result.split('\n').filter((l) => !QUOTED_STALL.test(l)).join('\n');
+
+const stalled = (r: SeriesRun): boolean => r.status === 'failed' || (r.status === 'done' && NOTHING_DONE.test(ownWords(r.result)));
 
 /** the first line of the result that says what went wrong, short */
 function excerptOf(r: SeriesRun): string {
   if (r.status === 'failed' && !NOTHING_DONE.test(r.result)) return 'задача провалилась';
-  const line = r.result.split('\n').map((l) => l.replace(/[*#_`]+/g, '').trim()).find((l) => NOTHING_DONE.test(l)) ?? r.result.trim();
+  const line = ownWords(r.result).split('\n').map((l) => l.replace(/[*#_`]+/g, '').trim()).find((l) => NOTHING_DONE.test(l)) ?? r.result.trim();
   return line.length > 140 ? `${line.slice(0, 139)}…` : line;
 }
 
