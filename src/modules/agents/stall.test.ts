@@ -105,6 +105,28 @@ describe('the stall guard across runs (22.11)', () => {
     expect(app.ctx.health.broken().some((b) => b.label.startsWith('застой:'))).toBe(false);
   });
 
+  it('a writer held by the balance is no stall: its mailbox cannot send from this computer (11.12)', async () => {
+    app = createTestApp({ modules: ['agents'] });
+    const writer = (await app.client(agentsContract).overview()).find((a) => a.slug === 'letters')!;
+    const svc = agentsService(app.ctx);
+    const now = app.ctx.clock.now();
+    for (const n of [3, 2, 1]) {
+      const t = svc.createTask(writer.id, 'Письма следующим лидам США · утро (ежедневно)', '');
+      app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done', result = ?, updated_at = ? WHERE id = ?").run('Сегодня писем не готовлю: в очереди нет подходящих лидов.', new Date(now.getTime() - n * 86_400_000).toISOString(), t.id);
+    }
+    // the stall was raised while the mailbox could still send (at home)
+    app.ctx.db.prepare("INSERT INTO agent_mailboxes (id, region, preset, host, port, secure, per_day, enabled, verified_at) VALUES ('us', 'us', 'proton', '127.0.0.1', 1025, 0, 5, 1, ?)").run(now.toISOString());
+    const runs = app.ctx.db
+      .prepare("SELECT t.id, a.slug AS agent, a.name AS agentName, t.title, t.status, t.result, t.updated_at AS updatedAt FROM agent_tasks t JOIN agents a ON a.id = t.agent_id")
+      .all() as Parameters<typeof judgeSeries>[0][number][];
+    const [stall] = judgeSeries(runs, now).stalls;
+    app.ctx.health.fail(stall!.job, `застой: ${stall!.label}`, { error: '3 раза подряд без толку' });
+    expect(app.ctx.health.broken()).toHaveLength(1);
+    // here the password reads back empty (saved on another computer): the writer is held on purpose, not stalled
+    stallCheck(app.ctx, now);
+    expect(app.ctx.health.broken().some((b) => b.label.startsWith('застой: Автор писем'))).toBe(false);
+  });
+
   it('takes an engine switched off out of the pulse quietly, without «снова работает» (2026-12-09)', async () => {
     app = createTestApp({ modules: ['agents'] });
     const api = app.client(agentsContract);

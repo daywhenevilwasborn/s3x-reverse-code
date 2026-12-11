@@ -39,7 +39,7 @@ const CHAINS =
 
 /** Polish chains and big networks: not a pitch for a small studio */
 const CHAINS_PL =
-  /\b(żabka|zabka|biedronka|rossmann|hebe|costa coffee|green caffè nero|green caffe nero|starbucks|pizza hut|kfc|burger king|mcdonald|tchibo|empik|lux ?med|medicover|enel-?med|diagnostyka|dentim|neodentica|vulco|euromaster|feu vert|norauto|bosch car service|oponeo|metrohouse|freedom nieruchomości|home ?broker|re\/max|remax|century 21|cukiernia sowa|wedel|smyk|inglot|douglas|sephora)\b/i;
+  /(?<![\wÀ-ɏ])(żabka|zabka|biedronka|rossmann|hebe|costa coffee|green caffè nero|green caffe nero|starbucks|pizza hut|kfc|burger king|mcdonald|tchibo|empik|lux ?med|medicover|enel-?med|diagnostyka|dentim|neodentica|vulco|euromaster|feu vert|norauto|bosch car service|oponeo|metrohouse|freedom nieruchomości|home ?broker|re\/max|remax|century 21|cukiernia sowa|wedel|smyk|inglot|douglas|sephora)(?![\wÀ-ɏ])/i;
 
 const BUILDERS: [string, RegExp][] = [
   ['webwave', /webwave/i],

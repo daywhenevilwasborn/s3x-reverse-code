@@ -4,6 +4,9 @@
  *
  * The check is deliberately narrow, to never hide a real separate business: the same city, and a shared brand core of at
  * least 6 letters taken from the name or the site's domain, after the generic words of the niche and the place are dropped.
+ * And the same trade (11.12): a place name is a brand core too («Brindle tattoo», «Brindle Dental Group», «Ashby Avenue
+ * Tattoo», «Ashby Avenue Family Dental»), and four real businesses waited for an answer from a «sister» they never had.
+ * Two leads on one website are one business whatever their trades (a chain's location pages).
  */
 
 /** words that say what or where the business is, not who it is */
@@ -57,16 +60,31 @@ export interface SiblingLead {
   name: string;
   url: string;
   city: string;
+  /** the trade («tattoo studio», «dentist»); unknown = not compared */
+  niche?: string;
+}
+
+/** the first word of the trade: «tattoo studio» → «tattoo», «guest house / B&B» → «guest» */
+function trade(niche: string | undefined): string {
+  return (niche ?? '').toLowerCase().match(/[a-z\u00c0-\u024f\u0400-\u04ff]{3,}/)?.[0] ?? '';
+}
+
+/** the whole host without www: two leads on it are one business */
+function host(url: string): string {
+  return url.toLowerCase().match(/^(?:https?:\/\/)?(?:www\.)?([^/:?#]+)/)?.[1] ?? '';
 }
 
 /** The first already-contacted lead that is the same business as `lead`, or null. */
 export function siblingOf(lead: SiblingLead, contacted: readonly SiblingLead[]): SiblingLead | null {
   const mine = brandKeys(lead);
-  if (!mine.length) return null;
   for (const other of contacted) {
     if (other.id === lead.id || !sameCity(lead.city, other.city)) continue;
+    if (domainRoot(lead.url) !== '' && host(lead.url) === host(other.url)) return other;
+    if (!mine.length) continue;
+    const [a, b] = [trade(lead.niche), trade(other.niche)];
+    if (a && b && a !== b) continue;
     const theirs = brandKeys(other);
-    if (mine.some((a) => theirs.some((b) => overlap(a, b)))) return other;
+    if (mine.some((x) => theirs.some((y) => overlap(x, y)))) return other;
   }
   return null;
 }

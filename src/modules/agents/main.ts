@@ -22,6 +22,7 @@ import { AgentsService } from './service';
 import { sharedListener, sharedVoice, stopSharedVoice, VoiceService } from './voice';
 import { InboxService } from './inbox';
 import { OutboxService, type MailboxId } from './outbox';
+import { mailboxOfWriter } from './outbox-types';
 import { DeskError } from '@shared/ipc';
 import { isSilent } from '@main/core/silence';
 import { judgeSeries, type SeriesRun } from './stall';
@@ -770,7 +771,15 @@ export function stallCheck(ctx: AppContext, now: Date): { stalls: number } {
     )
     .all(since) as SeriesRun[];
   const { stalls, fine } = judgeSeries(runs, now);
+  const svc = agentsService(ctx);
   for (const s of stalls) {
+    // a writer whose mailbox cannot send from this computer is held by the balance on purpose (09.12): it is not run, so
+    // its last runs never change and the old «stall» stood on the board for days (US 2 on the travel computer, 09–11.12)
+    const box = mailboxOfWriter(s.agent);
+    if (box && !svc.mailboxReady(box)) {
+      if (ctx.health.broken().some((b) => b.job === s.job)) ctx.health.retire(s.job, 'автор стоит по балансу: его ящик не отправляет с этого компьютера');
+      continue;
+    }
     ctx.health.fail(s.job, `застой: ${s.label}`, {
       error: `${s.runs} раза подряд без толку: «${s.excerpt}»`,
       hint: 'открой задачу в Офисе: причина в её итоге; работа сама скажет «снова работает», когда даст результат',

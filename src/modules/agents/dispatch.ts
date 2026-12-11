@@ -94,7 +94,7 @@ export function cliModelFor(kind: WorkKind, configured: string, opusLeft: boolea
 /** Words in an engine's name that say what the owner set it up for («Mistral · Large (письма)», «… (стратегия)»). */
 const NAME_HINT: Record<WorkKind, RegExp | null> = {
   plan: /стратег|план/i,
-  code: /\bкод|\bcode/i,
+  code: /(?<![а-яё])код|\bcode/i,
   write: /письм|текст/i,
   research: /разбор|поиск|исслед|длинн/i,
   quick: /сортир/i,

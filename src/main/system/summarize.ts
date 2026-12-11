@@ -37,7 +37,7 @@ export function splitHistory<T>(messages: readonly T[], keep: number): { older: 
 /** How many new messages must fall out of the window before a paid fold is made. */
 export const FOLD_EVERY = 8;
 
-const REFUSAL_OPEN = /^(?:i\s*['’]?m sorry|i am sorry|sorry[,.!\s]|i apologi[sz]e|my apologies|unfortunately,?\s+i|as an ai|i\s+(?:can['’]?t|cannot|am unable|won['’]?t|must decline)|извин|к сожалению|я не могу|не могу (?:выполнить|помочь|предоставить))/i;
+const REFUSAL_OPEN = /^(?:i\s*['’]?m sorry|i am sorry|sorry[,.!\s]|i apologi[sz]e|my apologies|unfortunately,?\s+i\b|as an ai\b|i\s+(?:can['’]?t|cannot|am unable|won['’]?t|must decline)\b|извин|к сожалению|я не могу|не могу (?:выполнить|помочь|предоставить))/i;
 
 /** A short apology with no summary in it: a refusal must never replace the memory of a conversation (the idea is StarNet's). */
 export function looksLikeRefusal(text: string): boolean {

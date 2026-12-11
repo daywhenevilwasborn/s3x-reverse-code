@@ -57,9 +57,22 @@ describe('the last look before sending: the letter’s facts against the site no
   it('reads the facts a letter states, and the speed numbers it quotes', () => {
     expect(claimsOf(SLOW)).toEqual(['slow']);
     expect(claimsOf(BOOK)).toEqual(['no_booking']);
-    expect(claimsOf(CERT)).toEqual(['cert', 'no_mobile']);
+    // «Not secure» is what browsers say without HTTPS or with a bad certificate: either supports it (11.12)
+    expect(claimsOf(CERT)).toEqual(['cert', 'no_https', 'no_mobile']);
     expect(claimsOf('Hi. x.com now shows a domain parking page, so people cannot find you.')).toEqual(['unreachable']);
     expect(quotedSpeed(SLOW)).toEqual({ lcp: 13.8, score: 13 });
+  });
+
+  it('reads a broken image as a broken image, also with its file name, and never as a site that is down (11.12)', () => {
+    // the six letters of 01–08.12 the writers' check called a lie: the last look would have held them again
+    expect(claimsOf('Hi,\n\nAn image on the paxtonshop2.com homepage doesn\'t load: "image-1.png".\n\nA visitor gets an empty spot.')).toEqual(['broken_media']);
+    expect(claimsOf('Hi,\n\nOn the homepage of maddoxlane.com, an image called "image-asset.jpeg" doesn\'t load.')).toEqual(['broken_media']);
+    expect(claimsOf('Hi,\n\nOn the underhillco.com homepage, the image "blue-model.png" does not load.')).toEqual(['broken_media']);
+    expect(claimsOf('Hi,\n\nOn the homepage of sheldonworks.com, an image file called "logo.svg" does not load.')).toEqual(['broken_media']);
+    // the site itself is still the site
+    expect(claimsOf('Hi,\n\npowerswellness.com doesn\'t load right now.')).toEqual(['unreachable']);
+    expect(claimsOf('Hi,\n\nYour website doesn\'t load, so nobody sees the photos.')).toEqual(['unreachable']);
+    expect(claimsOf('Hi,\n\nThe x.com homepage shows a parking page, and the photos are gone.')).toEqual(['unreachable']);
   });
 
   it('reads past an intro that starts with the name and stops at the signature (16.11, Penrow & Vance)', () => {

@@ -12,6 +12,8 @@ import { truncate } from '@shared/text';
 import { isAcceptAll } from '@shared/email';
 import type { AppContext } from '@main/core/context';
 import { leadsService } from '../leads/main';
+import { CLAIM_SAY, claimEvidence, quoteOf, supports } from '../leads/presend';
+import type { SiteProblem } from '../leads/site-check';
 import type { AgentsService } from './service';
 import { imapOf } from './inbox';
 import { countryOfCity } from '../finder/catalog';
@@ -24,6 +26,9 @@ import { forgetPassword, mailPassKey, NO_PASSWORD_HERE, passwordReadable } from 
 export type { MailboxId, Region };
 export { MAILBOX_IDS, regionOf, writerSlug };
 export const REGIONS: Region[] = ['us', 'pl'];
+
+/** when the writers' old declines were last read into the leads (OutboxService.settleOldDeclines) */
+const lastDeclineSweep = new WeakMap<AppContext, number>();
 
 import type { MailboxInfo, OutboxItem } from './outbox-types';
 export type { MailboxInfo, OutboxItem };
@@ -270,21 +275,28 @@ export function notWorthWhy(url: string, screenDetail: string): string | null {
  * («your website does not load» to a site that opens); such a letter must never go out as it is.
  */
 export function factFlags(screenDetail: string, text: string): string[] {
-  let d: { problems?: string[]; reachable?: boolean } = {};
+  let d: { problems?: SiteProblem[]; reachable?: boolean } = {};
   try {
     d = JSON.parse(screenDetail || '{}') as typeof d;
   } catch {
     d = {};
   }
-  const problems = d.problems ?? [];
   const out: string[] = [];
-  const down = problems.includes('unreachable') || problems.includes('parked');
-  if (d.reachable && !down && /(?:does ?n[o']t|did ?n[o']t|won'?t|is ?n[o']t|not) load|not loading|inaccessible|can'?t be reached|(?:site|website) (?:is|was|went|goes) down\b/i.test(text))
-    out.push('ЛОЖЬ: письмо говорит, что сайт не открывается, а проверка его открыла');
-  if (!problems.includes('no_booking') && /(?:could ?n[o']t|can'?t|cannot|no way to)(?: find a way to)? (?:book|order)|no (?:online )?(?:booking|ordering)\b/i.test(text))
-    out.push('ЛОЖЬ: письмо говорит, что нет записи/заказа, а проверка их нашла');
-  if (!problems.includes('cert') && !problems.includes('no_https') && /certificate|security warning|not secure/i.test(text))
-    out.push('ЛОЖЬ: письмо говорит о предупреждении безопасности, а проверка его не нашла');
+  // 11.12: the same reading of the letter as the last look before sending (leads/presend.ts), every fact the letter
+  // states, each remark with the sentence it stands on. Until then three patterns of their own read three facts here,
+  // and one took «an image … doesn't load» for «the site is down»: six honest letters were taken off for it.
+  if (Array.isArray(d.problems)) {
+    const problems = d.problems;
+    const down = problems.includes('unreachable') || problems.includes('parked');
+    for (const { claim, sentence } of claimEvidence(text)) {
+      if (claim === 'slow') continue; // measured before sending, not looked up
+      if (claim === 'unreachable') {
+        if (d.reachable === true && !down) out.push(`ЛОЖЬ: письмо говорит, что сайт не открывается, а проверка его открыла${quoteOf(sentence)}`);
+        continue;
+      }
+      if (!supports(claim, problems)) out.push(`ЛОЖЬ: письмо говорит «${CLAIM_SAY[claim]}», а проверка сайта этого не нашла${quoteOf(sentence)}`);
+    }
+  }
   if (/\*\*(?:Итог|Сделано|Осталось)|Ждёт решения|черновик|Lelouch|Пропущен[оы]:|движок/i.test(text)) out.push('в письмо попал отчёт агента');
   return out;
 }
@@ -301,6 +313,40 @@ export function parseDraft(block: { heading: string; body: string }): ParsedDraf
   const body = tidyBody(block.body.slice(at).replace(/^\*\*(?:Текст|Черновик|Письмо):\*\*\s*/i, ''));
   if (!subject || /^не нужна|^\(?не нужн/i.test(subject) || !body) return null;
   return { leadId: Number(id), name, subject, body, channel };
+}
+
+/**
+ * What a writer said about a lead it wrote NO letter for (11.12). The model judges the lead before writing: «Пропущены:
+ * #2181 — сайт не живой…», «⚠ проверить: сайт ведёт на …», «Письмо не написано. …». Nothing kept that judgment: the lead
+ * stayed «queued» and strong, the finder counted it as stock and slept (25 of the 30 queued US leads on 11.12, no search
+ * since 08.12), and a week later the writer spent another model call to say the same. A writer's decline is read only from
+ * its own block (the code's «Пропущено без письма:» list and an engine that answered nothing are not its judgment).
+ */
+const DECLINED = /Пропущен|письмо не (?:написано|пишу|готовлю)|не пишу|черновик не (?:писал|написан)|⚠\s*проверить/i;
+const NO_JUDGMENT = /движок вернул пустой ответ|нет свободного движка/i;
+
+export function declinesOf(text: string): { leadId: number; reason: string }[] {
+  const out = new Map<number, string>();
+  for (const block of splitDrafts(text)) {
+    if (parseDraft(block)) continue;
+    const id = Number(/Лид\s*#\s*(\d+)/.exec(block.heading)?.[1] ?? 0);
+    if (!id || out.has(id)) continue;
+    // the block ends where the code's own list of skipped leads begins (the runner appends it after the last lead)
+    const own = block.body.split('\n').slice(1).join('\n').split(/^\s*Пропущено без письма:/m)[0]!;
+    const lines = own
+      .split('\n')
+      .filter((l) => !NO_JUDGMENT.test(l))
+      .map((l) => l.replace(/[*_`>]+/g, '').replace(/^\s*[-–•]\s*/, '').trim())
+      .filter(Boolean);
+    if (!lines.some((l) => DECLINED.test(l))) continue;
+    const line = lines.find((l) => /Пропущен/i.test(l)) ?? lines.find((l) => /⚠\s*проверить/i.test(l)) ?? lines.find((l) => DECLINED.test(l))!;
+    const reason = line
+      .replace(/^Пропущен\S*\s*:?\s*/i, '')
+      .replace(new RegExp(`^#\\s*${id}\\b\\s*[—–:-]?\\s*`), '')
+      .trim();
+    out.set(id, reason.length > 220 ? `${reason.slice(0, 219)}…` : reason);
+  }
+  return [...out].map(([leadId, reason]) => ({ leadId, reason }));
 }
 
 interface MailboxRow {
@@ -841,7 +887,55 @@ export class OutboxService {
       added += 1;
     }
     if (added > 0) this.svc.appendLog(taskId, `в очередь отправки добавлено писем: ${added}`, 'result');
+    if (!practice) {
+      const out = this.settleDeclines(taskId, text);
+      if (out.length) this.svc.appendLog(taskId, `без письма по решению автора, из очереди убраны: ${out.map((id) => `#${id}`).join(', ')} (причина записана в заметки лида)`, 'result');
+    }
     return added;
+  }
+
+  /**
+   * A lead the writer declined leaves the queue with the writer's reason in its notes (11.12), as the code's own checks do
+   * («убран из очереди»). Only a lead still «queued» with no letter of its own sent or waiting; a lead whose notes already
+   * carry this task's line is left alone (the owner may have put it back). Returns the lead ids taken out.
+   */
+  settleDeclines(taskId: number, text: string): number[] {
+    const leads = leadsService(this.ctx);
+    const day = this.now().slice(0, 10).split('-').reverse().slice(0, 2).join('.');
+    const out: number[] = [];
+    for (const d of declinesOf(text)) {
+      let lead;
+      try {
+        lead = leads.get(d.leadId);
+      } catch {
+        continue;
+      }
+      if (lead.status !== 'queued' || lead.notes.includes(`задача #${taskId}]`)) continue;
+      const letter = this.db.prepare("SELECT 1 FROM agent_outbox WHERE lead_id = ? AND status IN ('sent', 'ready', 'held')").get(lead.id);
+      if (letter) continue;
+      const line = `[автор писем ${day}, задача #${taskId}] письма нет: ${d.reason || 'автор не стал писать'}`;
+      leads.update(lead.id, { status: 'new', notes: lead.notes ? `${lead.notes}\n${line}` : line });
+      out.push(lead.id);
+    }
+    return out;
+  }
+
+  /**
+   * The same for the writers' answers of the last three weeks (11.12): the declines written before this was kept. Cheap
+   * (text only), at most once an hour from the autosender's minute.
+   */
+  settleOldDeclines(now: Date, days = 21): number {
+    const since = new Date(now.getTime() - days * 86_400_000).toISOString();
+    const rows = this.db
+      .prepare(
+        `SELECT t.id, t.result, t.title FROM agent_tasks t JOIN agents a ON a.id = t.agent_id
+         WHERE a.slug IN (${WRITER_SLUGS.map((s) => `'${s}'`).join(', ')}) AND t.status IN ('waiting', 'done') AND t.updated_at >= ? AND t.result LIKE '%Лид #%'
+         ORDER BY t.id`,
+      )
+      .all(since) as { id: number; result: string; title: string }[];
+    let n = 0;
+    for (const r of rows) if (!/учебн|тренировк/i.test(r.title)) n += this.settleDeclines(r.id, r.result).length;
+    return n;
   }
 
   skip(id: number): OutboxItem[] {
@@ -859,9 +953,15 @@ export class OutboxService {
     return this.items();
   }
 
-  /** Releases a held draft for the autosender after the owner read it. */
+  /**
+   * Releases a held draft for the autosender after the owner read it. The checks' remarks it was held with are kept in
+   * `overridden` (11.12): a reviewer who lets a letter go over a remark says the check was wrong this time, and the
+   * office counts that per check (check-audit.ts) — a check that is wrong more often than right is found by itself.
+   */
   release(id: number): OutboxItem[] {
-    this.db.prepare("UPDATE agent_outbox SET status = 'ready', issues = '' WHERE id = ? AND status IN ('held', 'failed')").run(id);
+    this.db
+      .prepare("UPDATE agent_outbox SET status = 'ready', overridden = CASE WHEN issues <> '' THEN issues ELSE overridden END, issues = '' WHERE id = ? AND status IN ('held', 'failed')")
+      .run(id);
     return this.items();
   }
 
@@ -966,7 +1066,7 @@ export class OutboxService {
       const fails = row.fails + 1;
       this.db.prepare('UPDATE agent_mailboxes SET fails = ?, last_error = ?, auto = CASE WHEN ? >= ? THEN 0 ELSE auto END WHERE id = ?').run(fails, message, fails, MAX_FAILS, boxId);
       if (fails >= MAX_FAILS) this.note(`автоотправка (${label}) остановлена: ${MAX_FAILS} сбоя подряд (${message})`);
-      const auth = /535|auth|login|credentials/i.test(message);
+      const auth = /\b535\b|auth|login|credentials/i.test(message);
       this.ctx.health.fail(`mail.${boxId}`, `отправка писем · ${label}`, {
         error: `${auth ? 'ящик не пускает: ' : ''}${message}`.slice(0, 200),
         hint: auth
@@ -1019,10 +1119,17 @@ export class OutboxService {
     const now = this.ctx.clock.now();
     this.awardOutcomes();
     this.closeSettled(now);
+    if (now.getTime() - (lastDeclineSweep.get(this.ctx) ?? 0) >= 3_600_000) {
+      lastDeclineSweep.set(this.ctx, now.getTime());
+      const n = this.settleOldDeclines(now);
+      if (n) this.ctx.log.info(`outbox: ${n} leads the writers had declined left the queue`);
+    }
     for (const region of REGIONS) {
       if (!inWindow(region, now)) continue;
       for (const box of this.rows(region)) {
         if (!box.enabled || !box.verified_at || !box.auto) continue;
+        // a computer that cannot read this mailbox's password (it was saved on another one) does not try every minute
+        if (!passwordReadable(this.ctx, box.id)) continue;
         const today = this.sentToday(box.id);
         if (today >= this.dayOf(box)) continue;
         const next = this.db.prepare("SELECT id FROM agent_outbox WHERE mailbox = ? AND status = 'ready' ORDER BY id LIMIT 1").get(box.id) as { id: number } | undefined;

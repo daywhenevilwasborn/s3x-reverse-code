@@ -256,7 +256,7 @@ describe('finder keeps the US letter queue fed (2026-11-04)', () => {
     const add = db.prepare(
       "INSERT INTO leads (name, channel, contact, city, language, status, screen_state, email_state, last_contact_on, search_text, created_at, updated_at) VALUES (?, 'email', ?, 'Austin, TX', 'en', ?, ?, ?, ?, '', ?, ?)",
     );
-    const ok = (name: string) => Number(add.run(name, `${name}@x.test`, 'new', 'strong', 'ok', null, at, at).lastInsertRowid);
+    const ok = (name: string) => Number(add.run(name, `${name}@x.test`, 'queued', 'strong', 'ok', null, at, at).lastInsertRowid);
     ok('a');
     ok('b');
     const sent = ok('c');
@@ -264,6 +264,8 @@ describe('finder keeps the US letter queue fed (2026-11-04)', () => {
     add.run('weak', 'w@x.test', 'new', 'weak', 'ok', null, at, at);
     add.run('bad', 'z@x.test', 'queued', 'strong', 'bad', null, at, at);
     add.run('written', 'y@x.test', 'sent', 'strong', 'ok', '2026-11-19', at, at);
+    // 11.12: strong but out of the queue = a writer took it out (a builder site, its own «no»): not stock
+    add.run('taken out', 't@x.test', 'new', 'strong', 'ok', null, at, at);
     const { writableFirstLetters } = await import('../leads/supply');
     expect(writableFirstLetters(db, 'en')).toBe(2);
     expect(writableFirstLetters(db, 'pl')).toBe(0);

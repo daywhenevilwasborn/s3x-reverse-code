@@ -31,7 +31,8 @@ function SysLog() {
 export const ARCHIVED_SCREENS = ['dashboard', 'tasks', 'templates', 'system'];
 
 const GROUPS: { title: string; ids: string[] }[] = [
-  { title: 'Лливель', ids: ['agents'] },
+  // 11.12: the habitat of S3X://SYSTEM, where the learning loop lives and is watched, beside the office it learns from
+  { title: 'Лливель', ids: ['agents', 'habitat'] },
   { title: 'Работа', ids: ['dashboard', 'today', 'altar', 'market', 'tasks', 'projects'] },
   // 28.11 Lelouch: the memecoin market, its own section (agents of its own come with it)
   { title: 'Пульс', ids: ['pulse'] },

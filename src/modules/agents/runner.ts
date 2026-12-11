@@ -50,6 +50,18 @@ export function cooldownMinutes(error: string): number {
   return 5;
 }
 
+/**
+ * A refusal that waiting will not heal (11.12, plan 04 §3.6): the service wants payment, or does not accept the key. A
+ * rate or daily limit (429, even when it mentions billing) is a rest, not a decision; a moderation refusal is about one
+ * request, not the account.
+ */
+export function needsPayOrKey(error: string): boolean {
+  const code = Number(/HTTP (\d{3})/.exec(error)?.[1] ?? 0);
+  if (code === 429 || /moderation|flagged/i.test(error)) return false;
+  if (code === 401 || code === 402 || code === 403) return true;
+  return /payment required|insufficient (?:credits?|balance|funds)|(?:invalid|incorrect)[^a-z]*(?:api[^a-z]*)?key|pass a valid api key|api key not valid|unauthori[sz]ed|account (?:is )?(?:disabled|suspended|deactivated)|need a subscription/i.test(error);
+}
+
 /** "Please try again in 21.05s" / "in 850ms" from a rate-limit message, in seconds; null when absent. */
 export function retryAfterSeconds(error: string): number | null {
   const m = /try again in ([\d.]+)\s*(ms|s|m)(?![a-z])/i.exec(error);
@@ -165,6 +177,16 @@ export class AgentRunner {
   /** Is there an engine that can answer right now (a key, not resting, budget left)? */
   anyReady(): boolean {
     return this.ready().length > 0;
+  }
+
+  /**
+   * The engines that can answer right now, in priority order, as a caller outside a task sees them (no client-only
+   * engine): the habitat's two review keys pick engines of different families from it.
+   */
+  readyEngines(): { slot: number; name: string; model: string; cli: boolean; local: boolean }[] {
+    return this.ready()
+      .filter((e) => !clientOnlyEngine(e.base_url))
+      .map((e) => ({ slot: e.slot, name: e.name, model: e.model, cli: isCli(e.base_url), local: isLocal(e.base_url) }));
   }
 
   /** The slot's own secret, or the one of another slot of the same provider (see resolveKey). */
@@ -320,6 +342,7 @@ export class AgentRunner {
       const stored = this.keysOf(e.slot);
       // a local engine has no key; a cloud one tries each free key in turn before the engine as a whole is given up on
       const candidates: { key: string | null; index: number }[] = isLocal(e.base_url) || isCli(e.base_url) ? [{ key: null, index: -1 }] : this.pool.available(e.slot, stored, nowMs());
+      let refused = 0; // keys of this engine that answered «pay» or «key not accepted» in this round
       for (const [attemptNo, cand] of candidates.entries()) {
         try {
           // the Claude subscription engine answers with the model the dispatcher chose for this kind of work
@@ -398,13 +421,30 @@ export class AgentRunner {
           if (lastKey) this.svc.engineResult(e.slot, false, message, until.toISOString());
           note(`${e.name}${stored.length > 1 ? ` [ключ ${cand.index + 1}]` : ''}: ${truncate(message, 160)} → ${lastKey ? 'передаю следующему движку' : 'беру следующий ключ'}`, 'error');
           this.deps.log.warn(`agent engine ${e.name} failed`, error);
-          // a refused key / ended account is broken until a person fixes it; a rate limit or a rest is normal for free engines
-          if (/(401|402|403)|unauthori[sz]ed|invalid[^a-z]*(api[^a-z]*)?key|api key not valid|incorrect api key|insufficient|credit|billing|payment required|account (is )?(disabled|suspended)/i.test(message))
-            this.ctx.health.fail(`engine.${e.slot}`, `движок ${e.name}`, { error: truncate(message, 160), hint: 'ключ или аккаунт движка не принят: Офис → Движки (новый ключ или другой движок первым)' });
+          // a refused key / ended account is broken until a person fixes it; a rate limit or a rest is normal for free engines.
+          // (Until 11.12 the codes here were never seen: the word boundaries around them had turned into backspace characters.)
+          if (needsPayOrKey(message)) {
+            refused += 1;
+            // 11.12 (plan 04 §3.6): every key of a cloud engine refused, so waiting will not heal it. It is switched off and
+            // left alone until the owner decides (a new key, payment, or back on by hand), instead of being knocked on
+            // every day and shouting every 12 hours, as Mistral's «402» did for a week.
+            if (lastKey && refused === stored.length && candidates.length === stored.length && !isLocal(e.base_url) && !isCli(e.base_url)) this.switchOff(e, message);
+            else this.ctx.health.fail(`engine.${e.slot}`, `движок ${e.name}`, { error: truncate(message, 160), hint: 'ключ или аккаунт движка не принят: Офис → Движки (новый ключ или другой движок первым)' });
+          }
         }
       }
     }
     return null;
+  }
+
+  /** An engine that wants payment or a new key: off, marked, one toast; back on only by the owner (Офис → Движки). */
+  private switchOff(e: { slot: number; name: string }, message: string): void {
+    const d = this.ctx.clock.now();
+    const day = `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+    this.svc.switchOffEngine(e.slot, `нужна оплата или ключ — выключен ${day}, ждёт твоего решения: ${truncate(message, 200)}`);
+    this.ctx.health.retire(`engine.${e.slot}`, 'выключен до решения: нужна оплата или ключ');
+    this.ctx.activity.add('agents', 'engine.off', { name: e.name, error: truncate(message, 120) }, e.slot);
+    this.ctx.notifier.show({ title: `Выключила движок: ${e.name}`, body: `Нужна оплата или ключ: ${truncate(message, 120)} · Включить: Офис → Движки`.slice(0, 240), kind: 'system', tone: 'new' });
   }
 
   /** The front door for finished work: a real note in the vault's system folder (only when the vault allows the system to write). */
@@ -811,7 +851,7 @@ ${factBlock(doubts)}`;
         false,
       );
       const text = (r?.message.content ?? '').split('\n').map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim()).find(Boolean) ?? '';
-      if (!text || /^нет\b/i.test(text) || text.length < 15) return;
+      if (!text || /^нет(?![а-яё])/i.test(text) || text.length < 15) return;
       if (this.svc.proposeLesson(agentId, taskId, text, what)) this.svc.appendLog(taskId, `урок на Алтарь (ждёт «да»): ${truncate(text, 140)}`, 'step');
     } catch (error) {
       this.deps.log.warn('agents: a lesson could not be drafted', error);

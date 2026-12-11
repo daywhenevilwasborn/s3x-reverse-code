@@ -1,0 +1,68 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { createTestApp, type TestApp } from '@main/testing/harness';
+import { agentsContract } from './contract';
+import { agentsService } from './main';
+import { dayReflection, reflectionText } from './reflection';
+
+let app: TestApp;
+afterEach(() => app?.close());
+
+const NOW = '2026-12-12T07:30:00Z';
+
+describe('the day told in Llivel’s voice (11.12, plan 04 §3.8)', () => {
+  it('says what it noticed, where the balance is off, what it did and what it proposes — every line from a record', async () => {
+    app = createTestApp({ now: NOW, modules: ['agents', 'leads', 'finder'] });
+    const db = app.ctx.db;
+    const svc = agentsService(app.ctx);
+    const writer = (await app.client(agentsContract).overview()).find((a) => a.slug === 'letters')!;
+    // a mailbox saved on another computer: on and checked, its password reads back empty here
+    db.prepare("INSERT INTO agent_mailboxes (id, region, preset, host, port, secure, per_day, enabled, verified_at) VALUES ('us.2', 'us', 'proton', '127.0.0.1', 1025, 0, 5, 1, ?)").run(NOW);
+    const lead = db.prepare(
+      "INSERT INTO leads (name, channel, contact, city, language, status, screen_state, screen_detail, notes, email_state, search_text, created_at, updated_at) VALUES (?, 'email', ?, 'Austin, TX', 'en', ?, ?, ?, ?, 'ok', '', ?, ?)",
+    );
+    // each letter has its own lead (one letter per lead), already written to: not part of the stock
+    const letter = db.prepare("INSERT INTO agent_outbox (region, mailbox, lead_id, to_addr, subject, body, status, issues, created_at, sent_at) VALUES ('us', 'us.2', ?, ?, 's', 'b', ?, '', ?, ?)");
+    for (const [i, [status, sentAt]] of ([['ready', null], ['ready', null], ['held', null], ['sent', '2026-12-11T18:00:00Z']] as const).entries()) {
+      const to = `l${i}@letter.example`;
+      const id = Number(lead.run(`Letter ${i}`, to, 'sent', '', '{}', '', NOW, NOW).lastInsertRowid);
+      letter.run(id, to, status, NOW, sentAt);
+    }
+    lead.run('Gym One', 'one@gym.example', 'queued', 'strong', '{}', '', NOW, NOW);
+    for (let i = 0; i < 60; i += 1) lead.run(`Shop ${i}`, `s${i}@shop.example`, 'new', 'weak', '{"builder":"Squarespace"}', '', NOW, NOW);
+    lead.run('Gym Two', 'two@gym.example', 'new', 'strong', '{}', '[автор писем 11.12, задача #5] письма нет: сайт не живой', NOW, NOW);
+    lead.run('Gym Three', 'three@gym.example', 'new', 'strong', '{}', '[автор писем 12.12, задача #6] письма нет: страница филиала', NOW, NOW);
+    db.prepare("INSERT INTO finder_auto (cell, at) VALUES ('Chicago, IL|gift', '2026-12-08T19:06:51Z')").run();
+    db.prepare("INSERT OR REPLACE INTO agent_engines (slot, name, base_url, model, priority, enabled, req_cap) VALUES (6, 'Claude · Глаз (Pro)', 'claude-cli', 'sonnet', 30, 1, 120)").run();
+    db.prepare("INSERT INTO agent_engine_days (day, slot, req, tokens) VALUES ('2026-12-11', 6, 83, 500000)").run();
+    // the habitat's keys answered on the same Claude (a minimal stand-in for its table)
+    db.prepare('CREATE TABLE habitat_exam_answers (at TEXT NOT NULL, model TEXT NOT NULL)').run();
+    for (let i = 0; i < 48; i += 1) db.prepare("INSERT INTO habitat_exam_answers (at, model) VALUES ('2026-12-11T04:11:00Z', 'sonnet')").run();
+    app.ctx.health.fail('leads.crux', 'трафик сайтов лидов (Google CrUX)', { error: 'Google не пускает ключ (403)', hint: 'включи «Chrome UX Report API» для ключа PageSpeed' });
+    svc.decide('routine', 'skip', null, null, 'не ставлю, прошлый результат ещё ждёт тебя: Сценарист (#1006)');
+    const reply = svc.createTask(writer.id, 'Ответ лиду #77: Cafe One', '');
+
+    const text = reflectionText(dayReflection(app.ctx, svc, new Date(NOW)), NOW);
+    expect(text).toContain('**Сводка Лливель · 12.12**');
+    expect(text).toContain(`ответили лиды: #77: Cafe One (черновик ответа — задача #${reply.id})`);
+    expect(text).toContain('за сутки ушло 1 письмо');
+    expect(text).toContain('на проверке 1 письмо');
+    expect(text).toContain('Claude · Глаз (Pro) 11.12: 83 из 120 запросов; ключи «Среды» 48 (экзамен 48)');
+    expect(text).toContain('2 письма готовы к отправке из ящика us.2, но с этого компьютера не уйдут');
+    expect(text).toContain('для первых писем США в очереди 1 лид при пороге 20; поиск новых мест последний раз 08.12 (Chicago, IL, gift)');
+    expect(text).toContain('трафик сайтов лидов (Google CrUX): Google не пускает ключ (403)');
+    expect(text).toContain('убрала из очереди 2 лида, которым автор писем сам отказал');
+    expect(text).toContain('не ставлю, прошлый результат ещё ждёт тебя: Сценарист (#1006)');
+    expect(text).toContain('60 лидов США на конструкторах');
+    expect(text).toContain('на главном компьютере свести базу');
+    expect(text).toContain('включи «Chrome UX Report API» для ключа PageSpeed');
+    // the order of the parts
+    const at = (s: string) => text.indexOf(s);
+    expect(at('Что я заметила:') < at('Где перекос:') && at('Где перекос:') < at('Что сделала сама:') && at('Что сделала сама:') < at('Что предлагаю:')).toBe(true);
+  });
+
+  it('a quiet day says so instead of inventing something', () => {
+    app = createTestApp({ now: NOW, modules: ['agents'] });
+    const text = reflectionText(dayReflection(app.ctx, agentsService(app.ctx), new Date(NOW)), NOW);
+    expect(text).toContain('Ничего заметного: всё идёт своим ходом.');
+  });
+});

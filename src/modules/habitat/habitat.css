@@ -1,0 +1,1522 @@
+/*
+ * «Среда» — the habitat of S3X://SYSTEM (11.12). Lelouch's reference: a holographic system window over an object, with
+ * cut corners, bundles of circuit traces, dot fields and tiles split blue/violet. Here it is made of REVERSE's own
+ * tokens: the blue and violet are the archetype colours --frame and --glitch, the frames are the approved chrome
+ * hairlines, the readouts mono. No grain, no scan lines, no photo backgrounds (rejected 18.11). Every animation is cut
+ * by reduced motion.
+ */
+.habitat {
+  --holo-a: var(--frame);
+  --holo-b: var(--glitch);
+  --holo-w: var(--accent-spade);
+  --hab-high: #52b08c; /* the quality screen's green, lifted for colour-blind checks */
+  --hab-mid: var(--frame);
+  --hab-low: #b0424a;
+  --hab-none: var(--dim);
+  --holo-fill: linear-gradient(100deg, color-mix(in srgb, var(--holo-b) 34%, transparent), color-mix(in srgb, var(--holo-a) 22%, transparent) 62%, color-mix(in srgb, var(--holo-b) 12%, transparent));
+  --holo-tile: linear-gradient(160deg, color-mix(in srgb, var(--holo-a) 46%, #0a0d18), color-mix(in srgb, var(--holo-b) 34%, #0b0814));
+  --holo-glow: 0 0 14px color-mix(in srgb, var(--holo-b) 42%, transparent);
+  --dots: radial-gradient(circle, color-mix(in srgb, var(--holo-w) 20%, transparent) 0.7px, transparent 1.1px) 0 0 / 7px 7px;
+}
+
+.hab {
+  container: hab / inline-size;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--space-5) var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.hab-boot {
+  margin: auto;
+  font: 500 12px var(--font-mono);
+  letter-spacing: 0.3em;
+  color: var(--muted);
+  animation: hab-blink 1.2s steps(2, jump-none) infinite;
+}
+
+/* ---------- a cut-corner glass panel (the sections below the world) ---------- */
+.hab-loop,
+.hab-key,
+.hab-exam,
+.hab-codex,
+.hab-stream {
+  position: relative;
+  min-width: 0;
+  padding: 12px 16px 14px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--panel) 82%, transparent), color-mix(in srgb, var(--bg) 55%, transparent));
+  border: 1px solid var(--hair);
+  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+  animation: hab-rise 0.6s var(--ease-out) both;
+}
+.hab-loop::before,
+.hab-key::before,
+.hab-exam::before,
+.hab-codex::before,
+.hab-stream::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--chrome-2) 20%, #fff 50%, var(--chrome-2) 80%, transparent);
+  opacity: 0.45;
+}
+/* the cut corners keep their hairline: a diagonal in each */
+.hab-loop::after,
+.hab-key::after,
+.hab-exam::after,
+.hab-codex::after,
+.hab-stream::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(135deg, transparent 8.2px, var(--hair2) 8.5px, transparent 9.4px) top left / 12px 12px no-repeat,
+    linear-gradient(135deg, transparent 2.6px, var(--hair2) 3px, transparent 3.8px) bottom right / 12px 12px no-repeat;
+}
+
+.hab-sec__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 30px;
+  margin-bottom: var(--space-2);
+  flex-wrap: wrap;
+}
+.hab-sec__title {
+  font: 500 11px var(--font-mono);
+  letter-spacing: 0.26em;
+  color: var(--chrome-1);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--holo-a) 40%, transparent);
+}
+.hab-sec__hint {
+  font: 400 11px var(--font-ui);
+  color: var(--dim);
+}
+.hab-sec__head > .btn,
+.hab-sec__head > .tabs {
+  margin-left: auto;
+}
+
+/* ---------- the mode switch in the header ---------- */
+.hab-modes {
+  display: flex;
+  border: 1px solid var(--hair2);
+  background: color-mix(in srgb, var(--panel) 80%, transparent);
+}
+.hab-modes button {
+  font: 500 11px/1 var(--font-mono);
+  letter-spacing: 0.08em;
+  padding: 7px 11px;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  transition:
+    color var(--dur) var(--ease),
+    background var(--dur) var(--ease);
+}
+.hab-modes button + button {
+  border-left: 1px solid var(--hair);
+}
+.hab-modes button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--hover);
+}
+.hab-modes button.is-on {
+  color: var(--on-chrome);
+  background: var(--chrome-gradient);
+}
+.hab-modes button:focus-visible {
+  outline: 1px solid var(--module-accent);
+  outline-offset: -1px;
+}
+
+/* ---------- the stage: the world and the unit window ---------- */
+.hab__stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1.62fr) minmax(340px, 1fr);
+  gap: var(--space-4);
+  align-items: stretch;
+}
+
+.hab-world {
+  position: relative;
+  min-width: 0;
+  aspect-ratio: 1000 / 640;
+  align-self: start;
+  border: 1px solid var(--hair);
+  background:
+    var(--dots),
+    radial-gradient(ellipse at 50% 50%, color-mix(in srgb, var(--holo-b) 10%, transparent), transparent 62%),
+    linear-gradient(180deg, #030306, #000);
+  clip-path: polygon(18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%, 0 18px);
+  overflow: hidden;
+  animation: hab-rise 0.7s var(--ease-out) both;
+}
+.hab-world::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(135deg, transparent 12.2px, var(--chrome-3) 12.7px, transparent 13.6px) top left / 18px 18px no-repeat,
+    linear-gradient(135deg, transparent 4.4px, var(--chrome-3) 4.9px, transparent 5.8px) bottom right / 18px 18px no-repeat,
+    linear-gradient(90deg, transparent, color-mix(in srgb, var(--chrome-1) 55%, transparent) 30%, transparent 70%) top 0 left 18px / calc(100% - 18px) 1px no-repeat;
+}
+.hab-world__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.habitat[data-phase='night'] .hab-world__svg {
+  filter: brightness(0.8) saturate(0.85);
+}
+
+.hab-world__clock {
+  position: absolute;
+  top: 12px;
+  right: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-family: var(--font-mono);
+  pointer-events: none;
+}
+.hab-world__time {
+  font-size: 19px;
+  letter-spacing: 0.12em;
+  color: var(--chrome-1);
+  text-shadow: 0 0 12px color-mix(in srgb, var(--holo-a) 65%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.hab-world__date {
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  color: var(--muted);
+}
+
+.hab-radar {
+  animation: hab-radar-in 1s var(--ease-out) both;
+  transform-origin: 500px 320px;
+}
+.hab-ring {
+  fill: none;
+  stroke: var(--hair2);
+  stroke-width: 1;
+}
+.hab-ring--frame {
+  stroke: color-mix(in srgb, var(--chrome-2) 55%, transparent);
+}
+.hab-ring--ticks {
+  stroke: color-mix(in srgb, var(--holo-w) 42%, transparent);
+  stroke-width: 6;
+  stroke-dasharray: 1 12.73;
+}
+.hab-ring--spin {
+  stroke: color-mix(in srgb, var(--holo-a) 62%, transparent);
+  stroke-width: 1.3;
+  stroke-dasharray: 64 10 4 10 150 24 8 24 30 14;
+}
+.hab-ring--band {
+  stroke: var(--hair);
+  stroke-dasharray: 1 5;
+}
+.hab-ring--inner {
+  stroke: color-mix(in srgb, var(--holo-b) 55%, transparent);
+  stroke-dasharray: 3 7;
+}
+.hab-sector {
+  stroke: var(--hair-faint);
+}
+.hab-sector__label {
+  font: 500 10.5px var(--font-mono);
+  letter-spacing: 0.16em;
+  fill: var(--muted);
+}
+.hab-sector__count {
+  fill: var(--dim);
+}
+.hab-spin {
+  transform-origin: 0 0;
+  animation: hab-spin 160s linear infinite;
+}
+.hab-spin--rev {
+  animation-duration: 90s;
+  animation-direction: reverse;
+}
+
+.hab-trace {
+  stroke: color-mix(in srgb, var(--holo-a) 45%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+}
+.hab-trace--selected {
+  stroke: color-mix(in srgb, var(--holo-w) 45%, transparent);
+  stroke-dasharray: none;
+}
+.hab-packet {
+  fill: #fff;
+  filter: drop-shadow(0 0 3px var(--holo-b)) drop-shadow(0 0 2px #fff);
+}
+
+/* the core */
+.hab-core {
+  cursor: pointer;
+  outline: none;
+}
+.hab-core__body {
+  stroke-width: 1.6;
+  transform-origin: 0 0;
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--holo-b) 55%, transparent));
+  animation: hab-breathe 6s ease-in-out infinite;
+}
+.hab-core.is-selected .hab-core__body,
+.hab-core:focus-visible .hab-core__body {
+  stroke-width: 2.6;
+  filter: drop-shadow(0 0 16px color-mix(in srgb, var(--holo-w) 60%, transparent));
+}
+.hab-core__dash {
+  fill: none;
+  stroke: color-mix(in srgb, var(--holo-w) 50%, transparent);
+  stroke-dasharray: 2 5;
+}
+.hab-core__t1,
+.hab-core__t2 {
+  font: 600 9px var(--font-mono);
+  letter-spacing: 0.22em;
+  fill: var(--chrome-1);
+  text-anchor: middle;
+  pointer-events: none;
+}
+.hab-core__t2 {
+  fill: var(--holo-w);
+}
+.hab-keys {
+  transform-origin: 0 0;
+  animation: hab-spin 40s linear infinite;
+}
+.hab-keys__node {
+  fill: #090a10;
+  stroke: var(--chrome-2);
+  stroke-width: 1.2;
+  transition: fill var(--dur-page) var(--ease);
+}
+.hab-keys.is-hot {
+  animation-duration: 9s;
+}
+.hab-keys.is-hot .hab-keys__node {
+  fill: var(--holo-w);
+  stroke: #fff;
+  filter: drop-shadow(0 0 6px var(--holo-b));
+}
+
+/* the units */
+.hab-unit {
+  --hab-c: var(--hab-none);
+  cursor: pointer;
+  outline: none;
+  animation: hab-unit-in 0.6s var(--ease-out) both;
+  animation-delay: var(--d, 0ms);
+}
+.hab-unit--high {
+  --hab-c: var(--hab-high);
+}
+.hab-unit--mid {
+  --hab-c: var(--hab-mid);
+}
+.hab-unit--low {
+  --hab-c: var(--hab-low);
+}
+.hab-unit__hit {
+  fill: transparent;
+}
+.hab-unit__track {
+  fill: none;
+  stroke: var(--hair);
+  stroke-width: 1.5;
+}
+.hab-unit__arc {
+  fill: none;
+  stroke: var(--hab-c);
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 3px var(--hab-c));
+}
+.hab-unit__frame {
+  fill: rgba(4, 5, 9, 0.9);
+  stroke: color-mix(in srgb, var(--chrome-2) 55%, transparent);
+  stroke-width: 1;
+  transition:
+    stroke var(--dur) var(--ease),
+    fill var(--dur) var(--ease);
+}
+.hab-unit__sigil rect {
+  fill: var(--text);
+  opacity: 0.92;
+}
+.hab-unit.is-dormant {
+  opacity: 0.55;
+}
+.hab-unit.is-dormant .hab-unit__sigil rect {
+  fill: var(--muted);
+}
+.hab-unit__pulse {
+  fill: none;
+  stroke: var(--hab-c);
+  stroke-width: 1.4;
+  transform-origin: 0 0;
+  animation: hab-pulse 1.8s var(--ease-out) infinite;
+}
+.hab-unit.hab-unit--none .hab-unit__pulse {
+  stroke: var(--text);
+}
+.hab-unit__flag {
+  fill: var(--glitch-text);
+  animation: hab-blink 1.6s steps(2, jump-none) infinite;
+}
+.hab-unit__brackets {
+  fill: none;
+  stroke: var(--holo-w);
+  stroke-width: 1.4;
+  transform-origin: 0 0;
+  animation: hab-brackets 1.6s ease-in-out infinite alternate;
+}
+.hab-unit__name {
+  font: 500 9.5px var(--font-mono);
+  letter-spacing: 0.04em;
+  fill: var(--text);
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: #000;
+  stroke-width: 3px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur) var(--ease);
+}
+.hab-unit:hover .hab-unit__name,
+.hab-unit:focus-visible .hab-unit__name,
+.hab-unit.is-selected .hab-unit__name {
+  opacity: 1;
+}
+.hab-unit:hover .hab-unit__frame,
+.hab-unit:focus-visible .hab-unit__frame {
+  stroke: var(--chrome-1);
+}
+.hab-unit:focus-visible .hab-unit__track {
+  stroke: var(--module-accent);
+}
+.hab-unit.is-selected .hab-unit__frame {
+  stroke: var(--holo-w);
+  fill: color-mix(in srgb, var(--holo-b) 24%, #05060a);
+}
+
+/* the HUD inside the world */
+.hab-hud__title {
+  font: 600 13px var(--font-mono);
+  letter-spacing: 0.24em;
+  fill: var(--chrome-1);
+}
+.hab-hud__sub {
+  font: 500 10px var(--font-mono);
+  letter-spacing: 0.2em;
+  fill: var(--muted);
+}
+.hab-hud__key {
+  font: 400 10px var(--font-mono);
+  letter-spacing: 0.06em;
+  fill: var(--dim);
+}
+.hab-hud__val {
+  font: 500 11.5px var(--font-mono);
+  fill: var(--text);
+}
+.hab-hud__rule {
+  stroke: var(--hair2);
+}
+.hab-legend__dot--high {
+  fill: var(--hab-high);
+}
+.hab-legend__dot--mid {
+  fill: var(--hab-mid);
+}
+.hab-legend__dot--low {
+  fill: var(--hab-low);
+}
+.hab-legend__dot--none {
+  fill: none;
+  stroke: var(--dim);
+}
+
+/* ---------- the unit window ---------- */
+.unitwin {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 30px 26px 18px 22px;
+  background:
+    var(--dots),
+    linear-gradient(170deg, color-mix(in srgb, var(--holo-a) 12%, #05060c), #020204 58%, color-mix(in srgb, var(--holo-b) 10%, #030206));
+  clip-path: polygon(5% 0, 100% 0, 100% 95%, 95% 100%, 0 100%, 0 5%);
+  overflow: hidden;
+  isolation: isolate;
+  animation: hab-rise 0.7s var(--ease-out) both 0.08s;
+}
+.unitwin.is-live {
+  background:
+    var(--dots),
+    linear-gradient(170deg, color-mix(in srgb, var(--holo-a) 18%, #05060c), #020204 58%, color-mix(in srgb, var(--holo-b) 16%, #030206));
+}
+.unitwin__frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+.unitwin__edge {
+  fill: none;
+  stroke: color-mix(in srgb, var(--chrome-1) 62%, transparent);
+  stroke-width: 1.4;
+}
+.unitwin__edge--inner {
+  stroke: color-mix(in srgb, var(--holo-w) 22%, transparent);
+  stroke-width: 1;
+}
+.unitwin__traces {
+  position: absolute;
+  width: 180px;
+  height: 64px;
+  pointer-events: none;
+  z-index: 1;
+}
+.unitwin__traces--tl {
+  top: 2px;
+  left: 34px;
+}
+.unitwin__traces--br {
+  bottom: 2px;
+  right: 34px;
+  transform: rotate(180deg);
+}
+.unitwin__trace {
+  fill: none;
+  stroke: color-mix(in srgb, var(--holo-w) 24%, transparent);
+  stroke-width: 1;
+}
+.unitwin__trace--pulse {
+  stroke: color-mix(in srgb, var(--holo-w) 90%, transparent);
+  stroke-width: 1.3;
+  stroke-dasharray: 22 320;
+  filter: drop-shadow(0 0 3px var(--holo-b));
+  animation: hab-trace 5.2s linear infinite;
+  animation-delay: var(--o, 0ms);
+}
+.unitwin__barcode {
+  position: absolute;
+  top: 16%;
+  right: 9px;
+  width: 6px;
+  height: 46%;
+  z-index: 1;
+  opacity: 0.55;
+  background: repeating-linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--holo-w) 45%, transparent) 0 2px,
+    transparent 2px 5px,
+    color-mix(in srgb, var(--holo-w) 22%, transparent) 5px 6px,
+    transparent 6px 10px
+  );
+}
+.unitwin__type {
+  position: relative;
+  z-index: 3;
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: -14px -8px 12px 0;
+  padding: 5px 14px 5px 10px;
+  font: 500 11px var(--font-mono);
+  letter-spacing: 0.14em;
+  color: #fff;
+  background: var(--holo-fill);
+  border: 1px solid color-mix(in srgb, var(--holo-w) 48%, transparent);
+  clip-path: polygon(8px 0, 100% 0, 100% 100%, 0 100%, 0 8px);
+  text-shadow: var(--holo-glow);
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.unitwin__typeicon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1px solid currentColor;
+  font-size: 10px;
+}
+.unitwin__body {
+  position: relative;
+  z-index: 3;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(124px, 0.74fr) minmax(0, 1.5fr);
+  grid-template-areas:
+    'id rows'
+    'foot foot';
+  grid-template-rows: auto 1fr;
+  gap: 14px 14px;
+  animation: hab-materialize 0.55s var(--ease-out) both;
+}
+.unitwin__id {
+  grid-area: id;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 8px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--holo-b) 28%, transparent), transparent 42%),
+    var(--dots);
+  border: 1px solid color-mix(in srgb, var(--holo-w) 26%, transparent);
+  clip-path: polygon(10px 0, 100% 0, 100% 100%, 0 100%, 0 10px);
+}
+.unitwin__idlabel {
+  font: 500 10.5px var(--font-mono);
+  letter-spacing: 0.26em;
+  color: var(--muted);
+}
+.unitwin__code {
+  max-width: 100%;
+  font: 600 14.5px var(--font-mono);
+  letter-spacing: 0.08em;
+  color: var(--chrome-1);
+  text-shadow: var(--holo-glow);
+  white-space: nowrap;
+  overflow: hidden;
+  animation: hab-type 0.7s steps(12) both 0.2s;
+}
+.unitwin__portrait {
+  width: min(100%, 136px);
+  aspect-ratio: 1;
+}
+.unitwin__dot {
+  fill: color-mix(in srgb, var(--holo-w) 72%, transparent);
+}
+.unitwin__portrait.is-high .unitwin__dot {
+  fill: var(--hab-high);
+}
+.unitwin__portrait.is-mid .unitwin__dot {
+  fill: color-mix(in srgb, var(--holo-a) 90%, #fff);
+}
+.unitwin__portrait.is-low .unitwin__dot {
+  fill: var(--hab-low);
+}
+.unitwin__ring {
+  fill: none;
+  stroke: var(--hair2);
+  stroke-dasharray: 1 3;
+  transform-origin: 0 0;
+  animation: hab-spin 60s linear infinite;
+}
+.unitwin__sigil rect {
+  fill: #fff;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--holo-a) 85%, transparent));
+}
+.unitwin__name {
+  font: 500 12.5px/1.3 var(--font-ui);
+  color: var(--text);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.unitwin__model {
+  font: 400 10px/1.3 var(--font-mono);
+  color: var(--dim);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.unitwin__rows {
+  grid-area: rows;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.unitwin__row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 8px;
+  animation: hab-tile-in 0.55s var(--ease-out) both;
+  animation-delay: calc(140ms + var(--i, 0) * 70ms);
+}
+.unitwin__tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 56px;
+  padding: 4px;
+  background: var(--holo-tile);
+  border: 1px solid color-mix(in srgb, var(--holo-w) 52%, transparent);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  color: #fff;
+  text-shadow:
+    0 0 10px color-mix(in srgb, var(--holo-a) 90%, transparent),
+    var(--holo-glow);
+  overflow: hidden;
+}
+/* the reference's tiles are split blue | violet: our two archetype colours, side by side */
+.unitwin__tile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0 55%, color-mix(in srgb, var(--holo-b) 40%, transparent) 55% 100%);
+  mix-blend-mode: screen;
+  opacity: 0.38;
+  pointer-events: none;
+}
+.unitwin__tile > * {
+  position: relative;
+  z-index: 1;
+}
+.unitwin__tile.is-high {
+  border-color: color-mix(in srgb, var(--hab-high) 75%, transparent);
+}
+.unitwin__tile.is-low {
+  border-color: color-mix(in srgb, var(--hab-low) 80%, transparent);
+}
+.unitwin__tile.is-none {
+  border-color: var(--hair2);
+}
+.unitwin__big {
+  font: 600 23px/1 var(--font-mono);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.unitwin__big small {
+  margin: 0 3px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.unitwin__big--word {
+  font-size: 16px;
+  letter-spacing: 0.12em;
+}
+.unitwin__frac {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font: 600 17px/1.05 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.unitwin__frac b:first-child {
+  padding-bottom: 2px;
+  margin-bottom: 2px;
+  border-bottom: 2px solid currentColor;
+}
+.unitwin__bar {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 7px 14px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--holo-b) 22%, transparent), color-mix(in srgb, var(--holo-a) 10%, transparent));
+  border: 1px solid color-mix(in srgb, var(--holo-w) 30%, transparent);
+  clip-path: polygon(10px 0, 100% 0, 100% 100%, 0 100%, 0 10px);
+  overflow: hidden;
+}
+.unitwin__bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.1) 45%, transparent 60%);
+  transform: translateX(-100%);
+  animation: hab-glint 7s ease-in-out infinite;
+  animation-delay: calc(var(--i, 0) * 0.9s + 1s);
+  pointer-events: none;
+}
+.unitwin__fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--fill);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--holo-b) 46%, transparent), color-mix(in srgb, var(--holo-a) 32%, transparent));
+  border-right: 2px solid color-mix(in srgb, var(--holo-w) 85%, transparent);
+  animation: hab-fill 0.9s var(--ease-out) both 0.35s;
+}
+.unitwin__label {
+  position: relative;
+  font: 600 12.5px var(--font-mono);
+  letter-spacing: 0.2em;
+  color: #fff;
+  text-shadow: var(--holo-glow);
+}
+.unitwin__sub {
+  position: relative;
+  font: 400 11.5px/1.35 var(--font-ui);
+  color: color-mix(in srgb, var(--text) 84%, transparent);
+  overflow-wrap: anywhere;
+}
+.unitwin__foot {
+  grid-area: foot;
+  align-self: end;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+}
+.unitwin__foot p {
+  margin: 0;
+  font: 400 12px/1.4 var(--font-ui);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.unitwin__k {
+  margin-right: 8px;
+  font: 500 10px var(--font-mono);
+  letter-spacing: 0.2em;
+  color: var(--chrome-2);
+}
+
+.hab-strip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.hab-strip i {
+  display: block;
+  width: 9px;
+  height: 12px;
+  clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px);
+}
+.hab-strip i.is-u {
+  background: var(--hab-high);
+}
+.hab-strip i.is-e {
+  background: var(--glitch);
+}
+.hab-strip i.is-f {
+  background: var(--hab-low);
+}
+.hab-strip--empty {
+  font: 400 11px var(--font-ui);
+  color: var(--dim);
+}
+
+/* ---------- the loop ---------- */
+.hab-loop__line {
+  display: flex;
+  align-items: stretch;
+}
+.hab-node {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  background:
+    var(--dots),
+    linear-gradient(160deg, color-mix(in srgb, var(--holo-a) 12%, transparent), color-mix(in srgb, var(--holo-b) 8%, transparent));
+  border: 1px solid var(--hair2);
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  animation: hab-tile-in 0.5s var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+.hab-node.is-hot {
+  border-color: color-mix(in srgb, var(--holo-w) 52%, transparent);
+}
+.hab-node__title {
+  font: 500 10px var(--font-mono);
+  letter-spacing: 0.22em;
+  color: var(--muted);
+}
+.hab-node__value {
+  font: 600 25px/1.05 var(--font-mono);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.hab-node.is-hot .hab-node__value {
+  color: #fff;
+  text-shadow: var(--holo-glow);
+}
+.hab-node__sub {
+  font: 400 11px/1.3 var(--font-ui);
+  color: var(--dim);
+}
+.hab-wire {
+  flex: 0 0 26px;
+  align-self: center;
+  height: 2px;
+  background: var(--hair2);
+}
+.hab-wire.is-live {
+  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--holo-w) 90%, transparent) 0 4px, transparent 4px 10px);
+  background-size: 20px 2px;
+  animation: hab-wire 0.9s linear infinite;
+}
+.hab-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 3px;
+}
+.hab-dot.is-u {
+  background: var(--hab-high);
+}
+.hab-dot.is-e {
+  background: var(--glitch);
+}
+.hab-dot.is-f {
+  background: var(--hab-low);
+}
+
+/* ---------- the keys and their exam ---------- */
+.hab__keys {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.35fr);
+  gap: var(--space-4);
+  align-items: stretch;
+}
+.hab-key {
+  animation-delay: calc(var(--i, 0) * 80ms);
+}
+.hab-key__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.hab-key__sigil {
+  width: 26px;
+  height: 26px;
+  flex: none;
+}
+.hab-key__sigil rect {
+  fill: var(--holo-w);
+  filter: drop-shadow(0 0 2px var(--holo-b));
+}
+.hab-key__title {
+  font: 600 12px var(--font-mono);
+  letter-spacing: 0.2em;
+  color: var(--chrome-1);
+}
+.hab-key__model {
+  margin-left: auto;
+  max-width: 46%;
+  padding: 2px 6px;
+  font: 400 10.5px var(--font-mono);
+  color: var(--muted);
+  border: 1px solid var(--hair);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hab-key__about {
+  margin: 0 0 10px;
+  font: 400 12px/1.4 var(--font-ui);
+  color: var(--muted);
+}
+.hab-key__warn {
+  margin: -4px 0 10px;
+  padding: 6px 9px;
+  font: 400 11.5px/1.4 var(--font-ui);
+  color: var(--text);
+  border-left: 2px solid var(--glitch);
+  background: color-mix(in srgb, var(--glitch) 12%, transparent);
+}
+.hab-key__nums {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.hab-key__nums span {
+  display: flex;
+  flex-direction: column;
+  font: 400 10.5px var(--font-ui);
+  color: var(--dim);
+}
+.hab-key__nums b {
+  font: 600 18px/1.1 var(--font-mono);
+  color: var(--text);
+}
+.hab-key__brier {
+  display: block;
+  margin-top: 6px;
+  font: 400 10.5px var(--font-mono);
+  color: var(--dim);
+}
+.hab-key__recent {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+}
+.hab-key__recenthead {
+  display: block;
+  margin-bottom: 7px;
+  font: 500 10px var(--font-mono);
+  letter-spacing: 0.22em;
+  color: var(--chrome-2);
+}
+.hab-key__recent ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hab-key__recent li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  animation: hab-ev-in 0.45s var(--ease-out) both;
+  animation-delay: calc(200ms + var(--i, 0) * 60ms);
+}
+.hab-key__recent .hab-word {
+  flex: none;
+  min-width: 54px;
+  text-align: center;
+}
+.hab-key__lesson {
+  flex: 1;
+  min-width: 0;
+  font: 400 12px/1.35 var(--font-ui);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hab-key__quiet {
+  font: 400 11.5px var(--font-ui);
+  color: var(--dim);
+}
+.hab-gauge {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    'track track'
+    'label value';
+  gap: 5px 8px;
+}
+.hab-gauge__track {
+  grid-area: track;
+  position: relative;
+  height: 8px;
+  background: var(--hair-faint);
+  border: 1px solid var(--hair);
+}
+.hab-gauge__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--fill);
+  background: linear-gradient(90deg, var(--holo-b), var(--holo-a));
+  animation: hab-fill 0.9s var(--ease-out) both 0.2s;
+}
+.hab-gauge__fill.is-pass {
+  background: linear-gradient(90deg, var(--holo-a), var(--hab-high));
+}
+.hab-gauge__gate {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  left: var(--gate);
+  width: 2px;
+  background: var(--chrome-1);
+  box-shadow: 0 0 6px #fff;
+}
+.hab-gauge__label {
+  grid-area: label;
+  font: 400 11px var(--font-ui);
+  color: var(--dim);
+}
+.hab-gauge__value {
+  grid-area: value;
+  font: 600 12px var(--font-mono);
+  color: var(--text);
+}
+
+.hab-exam {
+  animation-delay: 0.16s;
+}
+.hab-exam__top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 8px;
+}
+.hab-exam__big {
+  font: 600 36px/1 var(--font-mono);
+  color: #fff;
+  text-shadow: var(--holo-glow);
+  white-space: nowrap;
+}
+.hab-exam__what {
+  font: 400 12px/1.4 var(--font-ui);
+  color: var(--muted);
+}
+.hab-spark {
+  margin-left: auto;
+  width: 160px;
+  height: 38px;
+  flex: none;
+}
+.hab-spark__gate {
+  stroke: var(--hair2);
+  stroke-dasharray: 3 3;
+}
+.hab-spark__line {
+  fill: none;
+  stroke: var(--holo-w);
+  stroke-width: 1.4;
+}
+.hab-spark__dot {
+  fill: #fff;
+}
+.hab-exam__progress {
+  position: relative;
+  height: 18px;
+  margin-bottom: 8px;
+  border: 1px solid var(--hair2);
+}
+.hab-exam__progress span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--fill);
+  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--holo-a) 60%, transparent) 0 6px, color-mix(in srgb, var(--holo-b) 42%, transparent) 6px 12px);
+  transition: width 0.4s var(--ease-out);
+}
+.hab-exam__progress em {
+  position: relative;
+  padding-left: 8px;
+  font: normal 400 10.5px/16px var(--font-mono);
+  color: #fff;
+}
+.hab-exam__set {
+  margin: 0 0 8px;
+  font: 400 11.5px/1.4 var(--font-ui);
+  color: var(--dim);
+}
+.hab-exam__gate {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+}
+.hab-check {
+  display: flex;
+  gap: 6px;
+  font: 400 11.5px/1.35 var(--font-ui);
+  color: var(--muted);
+}
+.hab-check.is-ok span {
+  color: var(--hab-high);
+}
+.hab-check.is-no span {
+  color: var(--dim);
+}
+.hab-exam__verdict {
+  margin: 0;
+  padding: 8px 10px;
+  font: 500 12px/1.4 var(--font-ui);
+  border-left: 2px solid var(--glitch);
+  background: var(--warn-soft);
+  color: var(--text);
+}
+.hab-exam__verdict.is-on {
+  border-left-color: var(--hab-high);
+  background: color-mix(in srgb, var(--hab-high) 12%, transparent);
+}
+
+/* ---------- the codex and the stream ---------- */
+.hab__lower {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+.hab-codex__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  animation: hab-fade 0.35s var(--ease-out) both;
+}
+.hab-rule {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--hair);
+}
+.hab-rule:last-child {
+  border-bottom: 0;
+}
+.hab-rule__top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.hab-rule__status {
+  padding: 2px 7px;
+  font: 500 10px var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid var(--hair2);
+}
+.hab-rule.is-trial .hab-rule__status {
+  color: #fff;
+  border-color: var(--holo-a);
+  background: color-mix(in srgb, var(--holo-a) 22%, transparent);
+}
+.hab-rule.is-proven .hab-rule__status,
+.hab-rule.is-lesson-approved .hab-rule__status {
+  color: var(--hab-high);
+  border-color: color-mix(in srgb, var(--hab-high) 60%, transparent);
+}
+.hab-rule.is-rolled .hab-rule__status,
+.hab-rule.is-vetoed .hab-rule__status {
+  color: #e08a90;
+  border-color: color-mix(in srgb, var(--hab-low) 60%, transparent);
+}
+.hab-rule.is-lesson-waiting .hab-rule__status {
+  color: var(--glitch-text);
+  border-color: color-mix(in srgb, var(--glitch) 60%, transparent);
+}
+.hab-rule__agent {
+  font: 500 12px var(--font-ui);
+  color: var(--text);
+}
+.hab-rule__by {
+  margin-left: auto;
+  font: 400 11px var(--font-ui);
+  color: var(--dim);
+}
+.hab-rule__text {
+  margin: 6px 0 4px;
+  font: 400 13px/1.45 var(--font-ui);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.hab-rule__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font: 400 11.5px/1.4 var(--font-ui);
+  color: var(--dim);
+}
+.hab-rule__note {
+  color: var(--muted);
+}
+.hab-rule__acts {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+}
+.hab-words {
+  display: inline-flex;
+  gap: 4px;
+}
+.hab-words--none {
+  font: 400 11px var(--font-ui);
+  color: var(--dim);
+}
+.hab-word {
+  padding: 1px 6px;
+  font: 500 10.5px var(--font-mono);
+  border: 1px solid var(--hair2);
+  cursor: help;
+}
+.hab-word.is-yes {
+  color: var(--hab-high);
+  border-color: color-mix(in srgb, var(--hab-high) 50%, transparent);
+}
+.hab-word.is-no {
+  color: #e08a90;
+  border-color: color-mix(in srgb, var(--hab-low) 50%, transparent);
+}
+.hab-trialdots {
+  display: inline-flex;
+  gap: 5px;
+  padding: 0 2px;
+}
+.hab-trialdots i {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--holo-a);
+  transform: rotate(45deg);
+}
+.hab-trialdots i.is-on {
+  background: var(--holo-a);
+  box-shadow: 0 0 6px var(--holo-a);
+}
+
+.hab-sleep {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--holo-b) 8%, transparent);
+  border: 1px solid var(--hair);
+}
+.hab-sleep__k {
+  flex: none;
+  font: 500 10.5px var(--font-mono);
+  letter-spacing: 0.18em;
+  color: var(--glitch-text);
+}
+.hab-sleep__v {
+  font: 400 12px/1.4 var(--font-ui);
+  color: var(--muted);
+}
+.hab-stream__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 540px;
+  overflow-y: auto;
+}
+.hab-ev {
+  display: grid;
+  grid-template-columns: 42px 16px minmax(0, 1fr);
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--hair-faint);
+  animation: hab-ev-in 0.45s var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 30ms);
+}
+.hab-ev__time {
+  display: flex;
+  flex-direction: column;
+  font: 400 11px/1.4 var(--font-mono);
+  color: var(--dim);
+}
+.hab-ev__time small {
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: color-mix(in srgb, var(--dim) 80%, transparent);
+}
+.hab-ev__glyph {
+  text-align: center;
+  color: var(--chrome-2);
+}
+.hab-ev__text {
+  font: 400 12.5px/1.4 var(--font-ui);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.hab-ev.is-proven .hab-ev__glyph,
+.hab-ev.is-pin .hab-ev__glyph {
+  color: var(--hab-high);
+}
+.hab-ev.is-rolled .hab-ev__glyph,
+.hab-ev.is-veto .hab-ev__glyph {
+  color: #e08a90;
+}
+.hab-ev.is-split .hab-ev__glyph,
+.hab-ev.is-sleep .hab-ev__glyph {
+  color: var(--glitch-text);
+}
+.hab-ev.is-exam .hab-ev__glyph,
+.hab-ev.is-keys .hab-ev__glyph,
+.hab-ev.is-trial .hab-ev__glyph {
+  color: color-mix(in srgb, var(--holo-a) 80%, #fff);
+}
+
+/* ---------- narrower windows: by the width the screen really has (the side menu takes its share) ---------- */
+@container hab (max-width: 1120px) {
+  .hab__stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hab-world {
+    max-height: 70vh;
+    justify-self: center;
+    width: min(100%, calc(70vh * 1000 / 640));
+  }
+  .hab__keys {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hab-exam {
+    grid-column: 1 / -1;
+  }
+}
+@container hab (max-width: 1000px) {
+  .hab__lower {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container hab (max-width: 900px) {
+  .hab-loop__line {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .hab-wire {
+    display: none;
+  }
+  .hab-node {
+    flex: 1 1 calc(33.3% - 8px);
+  }
+}
+@container hab (max-width: 640px) {
+  .hab__keys {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hab-exam__gate {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .unitwin__body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'id'
+      'rows'
+      'foot';
+  }
+}
+
+/* ---------- motion ---------- */
+@keyframes hab-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes hab-breathe {
+  50% {
+    transform: scale(1.035);
+  }
+}
+@keyframes hab-pulse {
+  from {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+@keyframes hab-blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+@keyframes hab-brackets {
+  to {
+    transform: scale(1.12);
+  }
+}
+@keyframes hab-unit-in {
+  from {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+}
+@keyframes hab-radar-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9) rotate(-8deg);
+  }
+}
+@keyframes hab-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes hab-materialize {
+  from {
+    clip-path: inset(0 50% 0 50%);
+    filter: brightness(2.2);
+  }
+  60% {
+    filter: brightness(1.25);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    filter: none;
+  }
+}
+@keyframes hab-tile-in {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+    filter: brightness(2.4);
+  }
+}
+@keyframes hab-type {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes hab-glint {
+  0%,
+  72% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+@keyframes hab-fill {
+  from {
+    width: 0;
+  }
+}
+@keyframes hab-trace {
+  from {
+    stroke-dashoffset: 342;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes hab-wire {
+  to {
+    background-position: 20px 0;
+  }
+}
+@keyframes hab-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes hab-ev-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+:root[data-motion='reduced'] .habitat *,
+.hab-world.is-still * {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .habitat * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

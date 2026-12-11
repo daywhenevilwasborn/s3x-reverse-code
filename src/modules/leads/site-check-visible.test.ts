@@ -30,6 +30,17 @@ describe('visible faults, quoted', () => {
     expect(pageLinks(html, 'https://cafe.com/')).toEqual([{ url: 'https://cafe.com/menu', label: 'Menu' }]);
   });
 
+  it('skips images in commented-out code and reads the picture a lazy loader swaps in, not its placeholder (11.12)', () => {
+    // sheldonworks.com: the old logo is commented out; wickhamlane.com: Slider Revolution shows data-lazyload over dummy.png
+    const html = `<!--<img src="/images/logo.svg" width="674">--><img decoding="async" src="//www.brows.example/wp-content/plugins/revslider/sr6/assets/assets/dummy.png" class="rev-slidebg rs-lazyload" data-lazyload="//www.brows.example/wp-content/uploads/2018/03/slide.jpg">
+      <img alt="" data-src="https://images.squarespace-cdn.com/content/v1/1/image-asset.jpeg"><img src="/img/hero.jpg">`;
+    expect(pageImages(html, 'https://www.brows.example/')).toEqual([
+      'https://www.brows.example/wp-content/uploads/2018/03/slide.jpg',
+      'https://images.squarespace-cdn.com/content/v1/1/image-asset.jpeg',
+      'https://www.brows.example/img/hero.jpg',
+    ]);
+  });
+
   it('reads a mail address hidden as character codes as mail, not as a dead page «/&» (rushtonplace.com, 26.11)', () => {
     const html = '<a href="&#x6d;&#x61;&#x69;&#x6c;&#x74;&#x6f;&#x3a;&#x73;&#x40;&#x63;&#x2e;&#x63;">&#x73;&#x65;&#x72;&#x76;&#x69;</a><a href="&#x2f;about">About</a>';
     expect(pageLinks(html, 'https://rushtonplace.com/')).toEqual([{ url: 'https://rushtonplace.com/about', label: 'About' }]);

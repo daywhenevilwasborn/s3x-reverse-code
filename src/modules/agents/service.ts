@@ -2,12 +2,14 @@ import { awaySections, awayText, type AwaySection, type BrokenJob } from './away
 import { FixPricesSchema } from '@shared/settings';
 import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
+import { hasTable } from '@main/db/util';
 import { toDayKey } from '@shared/dates';
 import type { AppContext } from '@main/core/context';
 import type { Galaxy, AgentDecision, AgentProposal, AgentDetail, AgentEngine, AgentEvent, AgentFeedback, AgentInfo, AgentTask, AgentTaskStatus, Department } from './contract';
 import { pickPlaybooks } from './playbooks';
 import { FOLLOW_UP_TASKS, INITIAL_TASKS, PIPELINES, ROSTER } from './roster';
-import { asMailbox, mailboxOfWriter } from './outbox-types';
+import { asMailbox, isWriter, mailboxOfWriter } from './outbox-types';
+import { seriesKey } from './stall';
 import { passwordReadable } from './mail-reach';
 import { backfillEngines, kindOf, ledger as ledgerOf, type LedgerRow, type WorkKind } from './dispatch';
 import { Archive } from './archive';
@@ -268,20 +270,66 @@ export class AgentsService {
    * a mailbox that is switched on, was checked and whose password this computer can read: only then is a writer's daily
    * letters task worth starting (a password saved on another computer reads back empty, nothing could go out: 09.12)
    */
-  private mailboxReady(id: string): boolean {
+  mailboxReady(id: string): boolean {
     const r = this.db.prepare("SELECT enabled, verified_at FROM agent_mailboxes WHERE id = ?").get(id) as { enabled: number; verified_at: string | null } | undefined;
     const box = asMailbox(id);
     return Boolean(r?.enabled && r.verified_at) && box !== null && passwordReadable(this.deps, box);
+  }
+
+  /**
+   * The open result of the same recurring job that still waits for the owner (11.12, plan 04: «выход закрыт — вход
+   * закрыт»). The script writer's weekly ideas waited unseen five Sundays in a row and a sixth was being written; a job
+   * whose last result nobody looked at makes no new one until it is looked at. Letter writers are not held here: their
+   * waiting tasks wait for letters, and the mailbox balance governs them.
+   */
+  waitingOfSeries(agentId: number, slug: string, title: string): number | null {
+    if (isWriter(slug)) return null;
+    const key = seriesKey({ agent: slug, title });
+    const rows = this.db.prepare("SELECT id, title FROM agent_tasks WHERE agent_id = ? AND status = 'waiting' ORDER BY id DESC").all(agentId) as { id: number; title: string }[];
+    return rows.find((r) => seriesKey({ agent: slug, title: r.title }) === key)?.id ?? null;
+  }
+
+  /**
+   * Results that wait for the owner and will not be looked at any more (11.12, plan 04 «рецепты застоя»): of one recurring
+   * job only the newest waits, the older ones are closed as replaced by it; a one-off result that waited two weeks is
+   * closed for age. Each says so in its log; the result itself stays in the task. Letter writers are left to the outbox
+   * (their tasks close themselves when their letters are decided). Returns how many were closed.
+   */
+  settleUnseen(now: Date): number {
+    const rows = this.db
+      .prepare("SELECT t.id, t.agent_id AS agentId, a.slug, t.title, t.updated_at AS at FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE t.status = 'waiting' ORDER BY t.id DESC")
+      .all() as { id: number; agentId: number; slug: string; title: string; at: string }[];
+    const newest = new Map<string, number>();
+    const old = new Date(now.getTime() - 14 * 86_400_000).toISOString();
+    let closed = 0;
+    for (const r of rows) {
+      if (isWriter(r.slug)) continue;
+      const key = seriesKey({ agent: r.slug, title: r.title });
+      const fresher = newest.get(key);
+      if (fresher === undefined) newest.set(key, r.id);
+      const why = fresher !== undefined ? `закрыта без просмотра: ту же работу сделала более свежая #${fresher}, она и ждёт тебя` : r.at < old ? 'закрыта за давностью: ждала тебя больше двух недель; результат остался в задаче' : '';
+      if (!why) continue;
+      try {
+        this.appendLog(r.id, why, 'result');
+        this.setTask(r.id, 'done');
+        closed += 1;
+      } catch {
+        // gone meanwhile
+      }
+    }
+    return closed;
   }
 
   dailyRoutines(): number {
     const now = this.deps.clock.now();
     const day = toDayKey(now);
     if (this.meta('autorun') !== '1' || now.getHours() < 8 || this.meta('routine_day') === day) return 0;
+    const unseen = this.settleUnseen(now);
+    if (unseen) this.decide('routine', 'skip', null, null, `закрыла неувиденные результаты: ${unseen} (от каждой работы ждёт одна, самая свежая; разовые старше двух недель — за давностью)`);
     const jobs: [string, string, string, WorkKind?][] = [
       ['dispatcher', 'Отчёт по движкам (ежедневно)', 'Состояние движков и бюджет на сегодня.'],
       ['qa', 'Прогнать typecheck и тесты (ежедневно)', 'run_check typecheck и test.'],
-      ['llivel', 'Утренняя сводка по офису (ежедневно)', 'Что в очереди, что ждёт «да», сбои.'],
+      ['llivel', 'Утренняя сводка по офису (ежедневно)', 'Что я заметила за сутки, где перекос, что сделала сама, что предлагаю; ниже счётчики офиса.'],
       ['ledger', 'Учёт отправок (ежедневно)', 'Сколько отправлено, лимиты, follow-up к сроку.'],
       ['hunter', 'Свежие заказы (ежедневно)', 'Новые заказы за сутки по оценке модуля «Заказы».'],
       ['market', 'Рынок: куда входить и что наблюдать дальше (ежедневно)', 'market_board: прочитай замеры. Итог: 3–5 ниш «входить» с цифрами, что изменилось (trend), и добавь market_add 10–15 новых узких фраз рядом с сильными нишами. Ничего не публиковать.'],
@@ -310,9 +358,15 @@ export class AgentsService {
       if (now.getDay() === 0) jobs.push(['llivel', 'Квесты саморазвития (еженедельно)', QUEST_BRIEF, 'plan']);
     }
     let made = 0;
+    const held: string[] = [];
     for (const [slug, title, brief, kind] of jobs) {
-      const row = this.db.prepare('SELECT id FROM agents WHERE slug = ?').get(slug) as { id: number } | undefined;
+      const row = this.db.prepare('SELECT id, name FROM agents WHERE slug = ?').get(slug) as { id: number; name: string } | undefined;
       if (!row) continue;
+      const waiting = this.waitingOfSeries(row.id, slug, title);
+      if (waiting !== null) {
+        held.push(`${row.name} (#${waiting})`);
+        continue;
+      }
       this.createTask(row.id, title, brief, kind ? { kind } : {});
       made += 1;
     }
@@ -324,9 +378,15 @@ export class AgentsService {
       // a letter writer whose mailbox cannot send writes nothing: its own routine would only say so twice a day (09.12)
       const box = mailboxOfWriter(r.slug);
       if (box && !this.mailboxReady(box)) continue;
+      const waiting = this.waitingOfSeries(r.agentId, r.slug, `${r.title} (ежедневно)`);
+      if (waiting !== null) {
+        held.push(`«${r.title}» (#${waiting})`);
+        continue;
+      }
       this.createTask(r.agentId, `${r.title} (ежедневно)`, r.brief);
       made += 1;
     }
+    if (held.length) this.decide('routine', 'skip', null, null, `не ставлю, прошлый результат ещё ждёт тебя: ${held.join(', ')}`);
     // the front office every day (18.11): new companies for the caller in Orlando and around, then the call briefs
     // the US letters conveyor writes for the first mailbox: while it is off, its run only reported «nothing to do» every day (18.11)
     const daily = healthDay ? ['health'] : [];
@@ -586,7 +646,7 @@ export class AgentsService {
     // the system's own learning (scout, sieve, quests) comes back by itself: no «again» or «make it a routine» for it
     const failed = this.db
       .prepare(
-        "SELECT agent_id AS agentId, title, brief, id FROM agent_tasks WHERE status = 'failed' AND updated_at >= ? AND agent_id NOT IN (SELECT id FROM agents WHERE slug IN ('sys-scout', 'sys-sieve')) AND title NOT LIKE 'Квесты саморазвития%' ORDER BY updated_at DESC LIMIT 6",
+        "SELECT agent_id AS agentId, title, brief, id FROM agent_tasks WHERE status = 'failed' AND updated_at >= ? AND origin NOT LIKE 'rhythm:%' AND agent_id NOT IN (SELECT id FROM agents WHERE slug IN ('sys-scout', 'sys-sieve')) AND title NOT LIKE 'Квесты саморазвития%' ORDER BY updated_at DESC LIMIT 6",
       )
       .all(since(3)) as { agentId: number; title: string; brief: string; id: number }[];
     for (const f of failed) {
@@ -594,6 +654,7 @@ export class AgentsService {
       if (stage(f.agentId, `Ещё раз: ${f.title}`, f.brief, `задача #${f.id} упала за последние три дня и не повторялась`)) made += 1;
     }
     // skill ladder (the video's «done by hand 3 times → automate»): the same job done again and again, no complaints, nothing outbound
+    // — and not a job a schedule already runs (origin «rhythm:…», 11.12: four such ideas for the Pulse waited on the Altar)
     const repeated = this.db
       .prepare(
         `SELECT t.agent_id AS agentId, t.title, t.brief, COUNT(*) AS n FROM agent_tasks t JOIN agents a ON a.id = t.agent_id
@@ -601,6 +662,7 @@ export class AgentsService {
            AND t.title NOT LIKE 'Сделать рутиной:%' AND t.title NOT LIKE 'Ещё раз:%' AND t.title NOT LIKE 'Развить:%'
            AND a.slug NOT IN ('sys-scout', 'sys-sieve') AND t.title NOT LIKE 'Квесты саморазвития%'
            AND NOT EXISTS (SELECT 1 FROM agent_feedback f WHERE f.task_id = t.id AND f.verdict = 'bad')
+           AND NOT EXISTS (SELECT 1 FROM agent_tasks r WHERE r.agent_id = t.agent_id AND lower(r.title) = lower(t.title) AND r.origin LIKE 'rhythm:%')
          GROUP BY t.agent_id, lower(t.title) HAVING COUNT(*) >= 3 ORDER BY n DESC LIMIT 4`,
       )
       .all(since(30)) as { agentId: number; title: string; brief: string; n: number }[];
@@ -778,6 +840,19 @@ ${outcome}`;
     return list;
   }
 
+  /**
+   * The habitat's two review keys decided a lesson by themselves (habitat module, 11.12): no correction is written into
+   * agent_feedback here — the habitat keeps the rule on trial in its own table and the brief reads it from there, so
+   * the owner can take it back out. False when the lesson was decided already (the owner was quicker on the Altar).
+   */
+  decideByKeys(id: number, approve: boolean): boolean {
+    const r = this.db.prepare("UPDATE agent_proposals SET status = ? WHERE id = ? AND kind = 'lesson' AND status = 'proposed'").run(approve ? 'approved' : 'dismissed', id);
+    if (!r.changes) return false;
+    new Archive(this.db, () => this.deps.clock.now()).decided(id, approve);
+    this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
+    return true;
+  }
+
   proposalAct(id: number, approve: boolean): AgentTask | null {
     const task = this.actOnProposal(id, approve);
     // the archive of S3X://SYSTEM: the cards a quest or lesson stood on become rules on «да», checked facts on «нет»
@@ -946,6 +1021,11 @@ ${outcome}`;
 
   removeEngine(slot: number): void {
     this.db.prepare('DELETE FROM agent_engines WHERE slot = ?').run(slot);
+  }
+
+  /** Switched off until the owner turns it back on (an engine that wants payment or a new key, 11.12). */
+  switchOffEngine(slot: number, why: string): void {
+    this.db.prepare('UPDATE agent_engines SET enabled = 0, last_error = ? WHERE slot = ?').run(why.slice(0, 300), slot);
   }
 
   engineResult(slot: number, ok: boolean, error: string, cooldownUntil: string | null): void {
@@ -1186,6 +1266,16 @@ ${outcome}`;
     const lesson = (note: string) => supersededLesson(agent.slug, note);
     if (bad.length) parts.push(`Ошибки, которые тебе уже указывали (не повторять):\n${bad.map((f) => `- ${lesson(f.note)}`).join('\n')}`);
     if (good.length) parts.push(`Что получилось хорошо (держать планку):\n${good.map((f) => `- ${lesson(f.note)}`).join('\n')}`);
+    // the rules the system learned by itself (habitat): proven ones, and the ones on trial that the guard is watching
+    if (hasTable(this.db, 'habitat_rules')) {
+      const learned = this.db
+        .prepare("SELECT text, status FROM habitat_rules WHERE agent_id = ? AND status IN ('proven', 'trial') ORDER BY (status = 'proven') DESC, id DESC LIMIT 10")
+        .all(agentId) as { text: string; status: string }[];
+      const proven = learned.filter((r) => r.status === 'proven');
+      const trial = learned.filter((r) => r.status === 'trial');
+      if (proven.length) parts.push(`Правила, которые система выучила на твоих прошлых задачах (их приняли два ключа проверки, проба подтвердила):\n${proven.map((r) => `- ${r.text}`).join('\n')}`);
+      if (trial.length) parts.push(`Новые правила на пробе (держись их; система смотрит, помогают ли они):\n${trial.map((r) => `- ${r.text}`).join('\n')}`);
+    }
     // the work itself the owner rated good (22.11): the level, the tone and the length to keep; its facts belong to its own task
     const samples = good
       .filter((f) => f.task_id !== null)

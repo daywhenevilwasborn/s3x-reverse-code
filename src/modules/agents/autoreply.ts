@@ -132,8 +132,8 @@ export function offerLine(subject: string, body: string): string {
     .map((x) => x.replace(/\s+/g, ' ').replace(/^(?:hi|hello|hey|dear|dzie[nń] dobry|witam)\b[^,.!]{0,30}[,.!]\s*/i, '').trim())
     .filter((x) => x.length > 20 && !/https?:\/\//.test(x));
   const pick =
-    sentences.find((x) => /\b(?:I can|I could|I'd|I would|mog[eę]|m[oó]g[lł]?by[mś]?)\b/i.test(x)) ??
-    sentences.find((x) => /[$€]|\bz[lł]\b|\bPLN\b/i.test(x));
+    sentences.find((x) => /\b(?:I can|I could|I'd|I would|mog[eę]|m[oó]g[lł]?by[mś]?)(?![\wÀ-ɏ])/i.test(x)) ??
+    sentences.find((x) => /[$€]|\bz[lł](?![\wÀ-ɏ])|\bPLN\b/i.test(x));
   if (pick) return pick.length > 220 ? `${pick.slice(0, 217).trimEnd()}…` : pick;
   return subject.replace(/^re:\s*/i, '').trim();
 }

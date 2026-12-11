@@ -445,10 +445,10 @@ export class FrontOfficeService {
         next = { ...old, mobile: true, https: r.website.startsWith('https:') }; // unreachable now: keep what we knew, do not retry forever
       }
       upd.run(JSON.stringify(next), this.now(), r.id);
-      markets.add(`${r.niche} ${r.city}`);
+      markets.add(`${r.niche}\u0000${r.city}`);
     }
     for (const m of markets) {
-      const [niche, city] = m.split(' ') as [string, string];
+      const [niche, city] = m.split('\u0000') as [string, string];
       this.reaudit(niche, city);
     }
     return rows.length;

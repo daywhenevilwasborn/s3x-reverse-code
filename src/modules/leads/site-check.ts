@@ -358,11 +358,19 @@ export function analyzeHtml(html: string, nowYear: number, site?: string): { pro
   return { problems, builder, year, evidence: found ? `запись/заказ: ${found}` : '', seen };
 }
 
-/** Images on the page a browser would try to show (no data: URIs, no tracking pixels), absolute, up to `max`. */
+/**
+ * Images on the page a browser would try to show (no data: URIs, no tracking pixels), absolute, up to `max`. 11.12: not
+ * the ones in commented-out code (sheldonworks.com's old «logo.svg» was never on screen), and for a lazy loader the picture
+ * it swaps in, not its placeholder (Slider Revolution's «dummy.png» answers 404 while every slide shows) — two letters
+ * promised to fix an image no visitor could see.
+ */
 export function pageImages(html: string, base: string, max = 12): string[] {
   const out = new Set<string>();
-  for (const m of html.matchAll(/<img\b[^>]*?\ssrc=["']([^"']+)["']/gi)) {
-    const src = m[1]!.trim();
+  const live = html.replace(/<!--[\s\S]*?-->/g, ' ');
+  for (const m of live.matchAll(/<img\b[^>]*>/gi)) {
+    const tag = m[0];
+    const attr = (name: string): string => (new RegExp(`\\s${name}=["']([^"']+)["']`, 'i').exec(tag)?.[1] ?? '').trim();
+    const src = attr('data-lazyload') || attr('data-lazy-src') || attr('data-src') || attr('data-original') || attr('src');
     if (!src || /^data:|^blob:|\{\{|\$\{/i.test(src) || /facebook\.com\/tr|google-analytics|doubleclick|pixel|spacer|blank\.gif|1x1/i.test(src)) continue;
     try {
       out.add(new URL(src, base).toString());

@@ -59,6 +59,9 @@ describe('auto-replies', () => {
       'I can add an order form with your cakes and prices to your current site for $129.',
     );
     expect(offerLine('Re: Ordering cakes', 'Hi')).toBe('Ordering cakes');
+    // Polish offers: «mogę» and «zł» were never found until 11.12 (a JS word boundary does not hold after «ę» or «ł»)
+    expect(offerLine('Strona', 'Dzień dobry,\n\nWidziałam, że strona nie działa na telefonie. Mogę ją poprawić w 2 dni.\n\nLulu')).toBe('Mogę ją poprawić w 2 dni.');
+    expect(offerLine('Strona', 'Dzień dobry,\n\nNowa strona z cennikiem kosztuje 900 zł i jest gotowa w tydzień.\n\nLulu')).toBe('Nowa strona z cennikiem kosztuje 900 zł i jest gotowa w tydzień.');
     const letter =
       "Hi, I'm Lulu, a web designer. shop.example has a clear price list, but there's no way to order a cake on it. I can set up online ordering on your current site for $129, usually done in 1–2 days. Want me to do it?\n\nLulu, studio.example\nhttps://studio.example\nul. Example 1, Wrocław\n\nIf you'd rather not hear from me, reply \"no\".";
     expect(offerLine('Ordering cakes', letter)).toBe('I can set up online ordering on your current site for $129, usually done in 1–2 days.');

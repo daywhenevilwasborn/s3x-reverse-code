@@ -7,7 +7,7 @@ import type { AppContext } from '@main/core/context';
 import { demoForNiche, fixOffers, isOrderingNiche, lintDraft, momentFor, splitDrafts, voiceFor } from './letter-style';
 import { leadsService } from '../leads/main';
 import { countryOfCity } from '../finder/catalog';
-import { OutboxService, PRACTICE_MARK } from './outbox';
+import { notWorthWhy, OutboxService, PRACTICE_MARK } from './outbox';
 import { mailboxOfWriter, regionOf, type MailboxId } from './outbox-types';
 import { vaultService } from '../notes/main';
 import type { AgentsService } from './service';
@@ -17,6 +17,8 @@ import { AltarService } from '../altar/service';
 import { hasTable } from '@main/db/util';
 import { newsRecipe, reviewerRecipe, scoutRecipe, traderRecipe } from '../pulse/office';
 import { QUEST_TASK, questRecipe, SCOUT_SLUG, SIEVE_SLUG, systemScoutRecipe, systemSieveRecipe } from './system-learning';
+import { dayReflection, reflectionText } from './reflection';
+import { decidedLetters, pickPrecedents, precedentsText } from './precedents';
 
 /**
  * Recipes: for work a program can do, a program does it. The model is asked once, at the end, to judge
@@ -272,18 +274,18 @@ function enginesReport(c: Ctx): Recipe {
   return { ask: null, evidence: lines.join('\n'), final: `**Движки**\n\n${lines.join('\n') || '- движков нет'}\n\nСо своим ключом и включено: ${ready}. Когда дневной лимит выбран, движок сам пропускается, работа идёт дальше на следующем.` };
 }
 
-/** The morning summary of the office: counts and what waits for a human. */
+/**
+ * The morning summary (11.12): the day told in Llivel's voice from the records (reflection.ts) — what I noticed, where
+ * the balance is off, what I did by myself, what I propose — then the office's counters in one line.
+ */
 function morningSummary(c: Ctx): Recipe {
   const tasks = c.svc.tasks();
-  const by = (st: string) => tasks.filter((t) => t.status === st);
-  const waiting = by('waiting');
-  const engines = enginesReport(c).final ?? '';
-  const lines = [
-    `в очереди ${by('queued').length}, в работе ${by('running').length}, ждут «да» ${waiting.length}, готово ${by('done').length}, сбоев ${by('failed').length}`,
-    ...waiting.slice(0, 8).map((t) => `- ждёт «да»: ${t.agentName} — ${t.title}`),
-    ...by('failed').slice(0, 5).map((t) => `- сбой: ${t.agentName} — ${t.title}`),
-  ];
-  return { ask: null, evidence: lines.join('\n'), final: `**Сводка офиса**\n\n${lines.join('\n')}\n\n${engines}` };
+  const by = (st: string) => tasks.filter((t) => t.status === st).length;
+  const now = c.ctx.clock.now();
+  const text = reflectionText(dayReflection(c.ctx, c.svc, now), now.toISOString());
+  const ready = c.svc.engines((slot) => c.hasKey(slot)).filter((e) => e.enabled && e.hasKey).map((e) => e.name);
+  const counts = `Офис: в очереди ${by('queued')}, в работе ${by('running')}, ждут «да» ${by('waiting')}, готово ${by('done')}, сбоев ${by('failed')}. Движки, готовые здесь: ${ready.join(', ') || 'нет'}.`;
+  return { ask: null, evidence: text, final: `${text}\n\n${counts}` };
 }
 
 /** Where the lead's address leads over plain http, when that is another domain (the business may have moved or renamed itself). */
@@ -363,7 +365,7 @@ function contactedNear(c: Ctx, city: string, exceptId: number): SiblingLead[] {
   if (!town) return [];
   return c.ctx.db
     .prepare(
-      `SELECT id, name, url, city FROM leads
+      `SELECT id, name, url, city, niche FROM leads
         WHERE id != ? AND city LIKE ? AND (status IN ('sent', 'replied', 'call', 'won')
           OR id IN (SELECT lead_id FROM agent_outbox WHERE status IN ('ready', 'held', 'sent')))`,
     )
@@ -444,6 +446,8 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
   const blocks: string[] = [];
   // the voices given in this batch: the next lead of the same batch gets different words
   const voices: string[] = [];
+  // reviewed letters of this mailbox's country, read once per batch: the cases each lead's letter is shown (precedents.ts)
+  const reviewed = practice || dm ? [] : decidedLetters(c.ctx.db, lang === 'pl' ? 'pl' : 'us');
   const parts: { leadId: number; name: string; evidence: string }[] = [];
   const skipped: string[] = [];
   let state = 'ok';
@@ -512,6 +516,17 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
           skipped.push(`${l.name}: ${r.problems.includes('closed') ? 'на сайте написано, что бизнес закрыт' : 'сайт отвечает ошибкой (403/5xx), проверить нечего'}`);
           continue;
         }
+        // the queue's own rule of 01.12 (not their site, a chain's location page, only «no booking» on a site nobody uses),
+        // read after this fresh look: until 11.12 the writer spent a model call on each such lead only to answer «пропущен»
+        if (lang === 'en') {
+          const detail = (c.ctx.db.prepare('SELECT screen_detail FROM leads WHERE id = ?').get(l.id) as { screen_detail: string } | undefined)?.screen_detail ?? '';
+          const notWorth = notWorthWhy(l.url, detail);
+          if (notWorth) {
+            skipped.push(`${l.name}: ${notWorth}; убран из очереди`);
+            if (l.status === 'queued') leads.update(l.id, { status: 'new' });
+            continue;
+          }
+        }
         // nothing provable to write about: the free writers then invent «no booking» anyway (04.11: 5 of 15 drafts), so no letter;
         // the lead leaves the queue (the check has just re-screened it as weak)
         if (r.problems.length === 0) {
@@ -520,10 +535,14 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
           continue;
         }
         // 16.11: on a builder (Square/Weebly, Wix, Squarespace, GoDaddy) the weight is the platform's: we cannot make it
-        // fast, so speed is never sold there (9 such letters of 14.11 were held). Nothing else to fix → no letter.
-        const fixable = r.builder ? r.problems.filter((p) => p !== 'slow') : r.problems;
-        if (r.builder && r.problems.includes('slow') && fixable.every((p) => ['dated', 'no_tel'].includes(p))) {
-          skipped.push(`${l.name}: сайт на конструкторе ${r.builder}, медленный, но скорость там не чинится, другой проблемы нет; убран из очереди`);
+        // fast, so speed is never sold there (9 such letters of 14.11 were held). 11.12: nor the old jQuery of its template —
+        // the platform ships it (letter #189 was taken off for that, and the writers declined five more). Nothing else → no letter.
+        const platform = (p: string): boolean => !!r.builder && (p === 'slow' || p === 'outdated_cms');
+        const platforms = r.problems.filter(platform);
+        const fixable = r.problems.filter((p) => !platform(p));
+        if (platforms.length && fixable.every((p) => ['dated', 'no_tel'].includes(p))) {
+          const what = platforms.map((p) => (p === 'slow' ? 'скорость' : 'старое ПО шаблона')).join(' и ');
+          skipped.push(`${l.name}: сайт на конструкторе ${r.builder}, ${what} там в руках платформы, другой проблемы нет; убран из очереди`);
           if (l.status === 'queued') leads.update(l.id, { status: 'new' });
           continue;
         }
@@ -541,6 +560,12 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
         if (quote) site += `\nЧТО ВИДНО (цитируй в факте дословно, в кавычках): ${quote}`;
         const moment = lang === 'en' && offer ? momentFor(offer.problem, isOrderingNiche(l.niche), l.id) : null;
         if (moment) site += `\nМОМЕНТ (идея для второго предложения, перескажи своими словами): ${moment}`;
+        // 11.12: decided letters about the same problem, the same trade first — what was taken off and why, what went out
+        const cases = pickPrecedents(reviewed, offer?.problem ?? fixable[0] ?? '', l.niche);
+        if (cases.length) {
+          site += precedentsText(cases);
+          c.emit('tool', `похожие решения для ${l.name}: ${cases.map((x) => `${x.verdict === 'sent' ? 'ушло' : 'снято'} #${x.id}`).join(', ')}`);
+        }
         if (v) {
           voices.push(`${v.open} ${v.refresh} ${v.ask} ${what ?? ''}`);
           site += `\nГОЛОС (бери дословно): представление после факта «${v.open}»${offer ? `; строка про новый сайт «${v.refresh}»` : ''}; вопрос в конце «${v.ask}»`;
@@ -986,16 +1011,62 @@ function weeklyStats(c: Ctx): Recipe {
  * each, for the owner's yes or no. A yes means the Eye writes the offer by the price list and shows it before sending.
  */
 export const GIG_ALTAR_SCORE = 6;
-function gigsToAltar(c: Ctx): number {
+/** cards one hunter's run puts on the Altar at most */
+const GIG_ALTAR_MAX = 5;
+
+/** The number Useme gives a job (…/jobs/<slug>,148587/): one job under a changed slug, a lost slash or a query. */
+export function usemeJobKey(url: string): string {
+  const u = url.trim();
+  return u.match(/,(\d{4,})\/?(?:[?#].*)?$/)?.[1] ?? u.replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase();
+}
+
+/**
+ * The hunter's Useme cards the owner already answered elsewhere (11.12: twenty cards waited 10–20 days, three of them
+ * for jobs already bid on in «Заказы», and one job stood twice because its «оферт уже: N» had changed the card's
+ * fingerprint): a job with a bid is published with its address, a job skipped in «Заказы» is let go. Returns every
+ * job that has a card in any state or a bid, so no job is put up again.
+ */
+export function settleUsemeCards(c: { ctx: AppContext }, altar: AltarService): Set<string> {
+  const db = c.ctx.db;
+  const bid = new Set<string>();
+  if (hasTable(db, 'bids')) {
+    const join = hasTable(db, 'gigs') ? "SELECT b.url, COALESCE(g.url, '') AS gig FROM bids b LEFT JOIN gigs g ON g.id = b.gig_id" : "SELECT url, '' AS gig FROM bids";
+    for (const r of db.prepare(join).all() as { url: string; gig: string }[]) for (const u of [r.url, r.gig]) if (u) bid.add(usemeJobKey(u));
+  }
+  const skipped = hasTable(db, 'gigs') ? new Set((db.prepare("SELECT url FROM gigs WHERE source = 'useme' AND status = 'skip'").all() as { url: string }[]).map((r) => usemeJobKey(r.url))) : new Set<string>();
+  const taken = new Set(bid);
+  for (const item of db.prepare("SELECT id, status, body FROM altar_items WHERE pipeline = 'useme' ORDER BY id").all() as { id: number; status: string; body: string }[]) {
+    const url = /^Заказ: (\S+)/m.exec(item.body)?.[1];
+    if (!url) continue;
+    const job = usemeJobKey(url);
+    taken.add(job);
+    if (bid.has(job) && (item.status === 'waiting' || item.status === 'approved')) {
+      if (item.status === 'waiting') altar.decide(item.id, 'approve', 'оферта на этот заказ уже отправлена (видно в «Заказах»)');
+      try {
+        altar.published(item.id, url);
+      } catch {
+        // a card changed after its yes keeps waiting for a new yes: nothing to settle
+      }
+    } else if (skipped.has(job) && item.status === 'waiting') altar.decide(item.id, 'reject', 'заказ пропущен в «Заказах»');
+  }
+  return taken;
+}
+
+export function gigsToAltar(c: Pick<Ctx, 'ctx'>): number {
   if (!hasTable(c.ctx.db, 'altar_items')) return 0;
   const since = new Date(c.ctx.clock.now().getTime() - 36 * 3_600_000).toISOString();
   const rows = c.ctx.db
-    .prepare("SELECT title, company, budget, url, score, offers, category, summary FROM gigs WHERE source = 'useme' AND status = 'new' AND score >= ? AND fetched_at > ? AND (offers IS NULL OR offers <= 40) ORDER BY score DESC LIMIT 5")
+    .prepare("SELECT title, company, budget, url, score, offers, category, summary FROM gigs WHERE source = 'useme' AND status = 'new' AND score >= ? AND fetched_at > ? AND (offers IS NULL OR offers <= 40) ORDER BY score DESC LIMIT 30")
     .all(GIG_ALTAR_SCORE, since) as { title: string; company: string; budget: string; url: string; score: number; offers: number | null; category: string; summary: string }[];
   const hunter = c.ctx.db.prepare("SELECT id FROM agents WHERE slug = 'hunter'").get() as { id: number } | undefined;
   const altar = new AltarService(c.ctx);
+  const taken = settleUsemeCards(c, altar);
   let put = 0;
   for (const g of rows) {
+    if (put >= GIG_ALTAR_MAX) break;
+    const job = usemeJobKey(g.url);
+    if (taken.has(job)) continue;
+    taken.add(job);
     const body = [
       `Заказ: ${g.url}`,
       `Заказчик: ${g.company || '—'} · бюджет: ${g.budget || 'do negocjacji'} · оферт уже: ${g.offers ?? '?'} · оценка ${g.score}/10`,

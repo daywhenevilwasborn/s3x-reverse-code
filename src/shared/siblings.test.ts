@@ -23,4 +23,25 @@ describe('siblings: one business, one letter', () => {
     // only generic words in common
     expect(siblingOf(lead(2, 'The Tattoo Studio', 'https://thetattoostudio.com'), [lead(3, 'Tattoo Studio South', 'https://tattoostudiosouth.com')])).toBeNull();
   });
+
+  it('does not take a place name for a brand: another trade on the same street is another business (11.12)', () => {
+    const sf = (id: number, name: string, url: string, niche: string) => ({ id, name, url, city: 'San Francisco, CA', niche });
+    const contacted = [sf(2108, 'Brindle tattoo', 'https://www.brindletattoo.org/', 'tattoo studio')];
+    expect(siblingOf(sf(2206, 'Brindle Dental Group', 'https://brindledentalgroup.com/', 'dentist'), contacted)).toBeNull();
+    expect(siblingOf(sf(2216, 'The Optician', 'https://brindleoptician.com', 'optician'), contacted)).toBeNull();
+    expect(siblingOf(sf(2445, 'Brindle Lab Guest House', 'https://www.brindlelabguesthouse.org/', 'guest house / B&B'), contacted)).toBeNull();
+    const sd = (id: number, name: string, url: string, niche: string) => ({ id, name, url, city: 'San Diego, CA', niche });
+    expect(siblingOf(sd(2044, 'Ashby Avenue Family Dental', 'https://www.ashbyavenuefamilydental.com/', 'dentist'), [sd(1991, 'Ashby Avenue Tattoo', 'https://www.ashbyavetattoo.com/', 'tattoo studio')])).toBeNull();
+    // the same trade keeps the old rule (Inkwell), and an unknown trade is not compared
+    expect(siblingOf({ ...lead(127, 'Inkwell Tattoo', 'https://www.inkwelltattoo.com/'), niche: 'tattoo studio' }, [{ ...lead(124, 'Inkwell Tattoo South', 'https://www.inkwellsouth.com/'), niche: 'tattoo' }])?.id).toBe(124);
+    expect(siblingOf(lead(127, 'Inkwell Tattoo', 'https://www.inkwelltattoo.com/'), [{ ...lead(124, 'Inkwell Tattoo South', 'https://www.inkwellsouth.com/'), niche: 'tattoo' }])?.id).toBe(124);
+  });
+
+  it('two leads on one website are one business, whatever their names or trades (a chain\'s location pages)', () => {
+    const sa = (id: number, name: string, url: string, niche: string) => ({ id, name, url, city: 'San Antonio, TX', niche });
+    const contacted = [sa(1849, 'Coburn Dental & Braces', 'https://www.coburndental.com/locations/texas/commerce-san-antonio/', 'dentist')];
+    expect(siblingOf(sa(1852, 'Coburn Dental & Braces - San Antonio San Pellam2', 'https://www.coburndental.com/locations/texas/san-pellam2-san-antonio/', 'orthodontist'), contacted)?.id).toBe(1849);
+    // a page on a platform is nobody's own website
+    expect(siblingOf(sa(5, 'Studio One', 'https://instagram.com/studio.one', 'yoga'), [sa(6, 'Other Place', 'https://instagram.com/other.place', 'yoga')])).toBeNull();
+  });
 });

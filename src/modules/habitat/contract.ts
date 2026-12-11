@@ -1,0 +1,212 @@
+import { z } from 'zod';
+import { defineContract, mutation, NoInput, query } from '@shared/ipc';
+import { zId } from '@shared/schemas';
+
+/**
+ * The habitat of S3X://SYSTEM: the screen where the system's learning loop lives and can be watched (11.12). Types
+ * only and the little the screen and the main process share: the keys' prompts and the loop itself are main-process
+ * code (keys.ts, service.ts).
+ */
+export const KEYS = ['llivel', 'eye'] as const;
+export type KeyId = (typeof KEYS)[number];
+export const KEY_TITLE: Record<KeyId, string> = { llivel: 'Ключ Лливель', eye: 'Ключ Глаза' };
+export const KEY_ABOUT: Record<KeyId, string> = {
+  llivel: 'по твоим стандартам: конкретно ли, полезно ли, не повтор ли, не спорит ли с твоими правилами',
+  eye: 'по фактам: следует ли из того, что было в задаче, нет ли выдумки, не сбой ли движка',
+};
+
+export const HABITAT_MODES = ['auto', 'sort', 'off'] as const;
+export type HabitatMode = (typeof HABITAT_MODES)[number];
+export const MODE_TITLE: Record<HabitatMode, string> = { auto: 'ключи решают', sort: 'ключи сортируют', off: 'выключено' };
+
+export const RULE_STATUSES = ['trial', 'proven', 'rolled', 'vetoed', 'merged', 'idle'] as const;
+export type RuleStatus = (typeof RULE_STATUSES)[number];
+export const RULE_STATUS_TITLE: Record<RuleStatus, string> = {
+  trial: 'на пробе',
+  proven: 'закреплено',
+  rolled: 'откат стражем',
+  vetoed: 'снято тобой',
+  merged: 'склеено',
+  idle: 'не на чем проверить',
+};
+
+export type KeyVerdict = 'accept' | 'reject';
+
+export interface KeyWordView {
+  key: KeyId;
+  verdict: 'accept' | 'reject';
+  p: number;
+  reason: string;
+  model: string;
+  at: string;
+}
+
+export interface HabitatRule {
+  id: number;
+  agentId: number;
+  agent: string;
+  proposalId: number | null;
+  text: string;
+  why: string;
+  status: RuleStatus;
+  source: 'keys' | 'owner';
+  trialFrom: string;
+  /** the agent's runs in the 14 days before the rule, and how many came to something */
+  base: { runs: number; useful: number };
+  runs: number;
+  useful: number;
+  bad: number;
+  decidedAt: string | null;
+  decidedBy: string;
+  note: string;
+  createdAt: string;
+  words: KeyWordView[];
+}
+
+export interface HabitatLesson {
+  proposalId: number;
+  agentId: number;
+  agent: string;
+  text: string;
+  why: string;
+  status: 'waiting' | 'approved' | 'dismissed';
+  pair: '' | 'accept' | 'reject' | 'split';
+  decidedBy: '' | 'keys' | 'owner';
+  /** the owner decided after the keys: did he say what the pair said */
+  agreed: boolean | null;
+  words: KeyWordView[];
+  createdAt: string;
+}
+
+export interface ExamScore {
+  n: number;
+  agree: number | null;
+  brier: number | null;
+}
+
+export interface ExamSummary {
+  pair: ExamScore;
+  keys: Record<KeyId, ExamScore>;
+  domains: Record<'letter' | 'task', ExamScore>;
+  models: Record<KeyId, string>;
+}
+
+export interface ExamRun {
+  id: number;
+  startedAt: string;
+  finishedAt: string | null;
+  status: 'running' | 'done' | 'failed';
+  total: number;
+  done: number;
+  summary: ExamSummary | null;
+}
+
+export type Outcome = 'u' | 'e' | 'f';
+
+/** One agent as a unit of the habitat. */
+export interface HabitatUnit {
+  id: number;
+  slug: string;
+  name: string;
+  department: string;
+  role: string;
+  running: boolean;
+  /** the title of the task it works on now */
+  current: string | null;
+  runs7: number;
+  runs14: number;
+  useful14: number;
+  empty14: number;
+  failed14: number;
+  bad14: number;
+  /** share of its runs in 14 days that came to something; null with fewer than 3 runs */
+  stability: number | null;
+  /** its last runs, oldest first */
+  strip: Outcome[];
+  rules: { proven: number; trial: number; owner: number };
+  lastLesson: { text: string; at: string; state: string } | null;
+  lastAt: string | null;
+  model: string | null;
+}
+
+export interface HabitatEvent {
+  id: number;
+  at: string;
+  kind: string;
+  text: string;
+  agentId: number | null;
+}
+
+export interface HabitatLoop {
+  tasks: number;
+  useful: number;
+  empty: number;
+  failed: number;
+  lessons: number;
+  reviewed: number;
+  accepted: number;
+  rejected: number;
+  split: number;
+  trials: number;
+  proven: number;
+  rolled: number;
+  vetoed: number;
+  owner: number;
+}
+
+export interface HabitatKey {
+  id: KeyId;
+  title: string;
+  about: string;
+  /** the model that answered last for this key */
+  model: string | null;
+  reviewed: number;
+  accepts: number;
+  rejects: number;
+  /** lessons the owner decided after this key: same word / other word */
+  withOwner: number;
+  againstOwner: number;
+  exam: ExamScore | null;
+  /** its last words on lessons, newest first */
+  recent: { verdict: KeyVerdict; p: number | null; reason: string; title: string; at: string }[];
+}
+
+export interface HabitatState {
+  now: string;
+  mode: HabitatMode;
+  autonomy: { on: boolean; why: string };
+  /** night = 0–6 local: the world dims, the sleep runs after 3:00 */
+  phase: 'day' | 'night';
+  sleep: { lastAt: string | null; lines: string[] };
+  keys: HabitatKey[];
+  overrides14: number;
+  exam: {
+    latest: ExamRun | null;
+    history: { at: string; n: number; pair: number | null; brier: number | null }[];
+    items: { letter: number; task: number };
+    gate: { items: number; pair: number; each: number; overrides: number };
+  };
+  loop: HabitatLoop;
+  units: HabitatUnit[];
+  departments: { id: string; title: string }[];
+  rules: HabitatRule[];
+  lessons: HabitatLesson[];
+  events: HabitatEvent[];
+  archive: { raw: number; checked: number; knowledge: number; rule: number; dropped: number };
+  selfdev: boolean;
+  /** the office is paused or the app is in «Тишина»: the loop waits */
+  resting: string | null;
+}
+
+export const habitatContract = defineContract('habitat', {
+  state: query(NoInput).returns<HabitatState>(),
+  modeSet: mutation(z.object({ mode: z.enum(HABITAT_MODES) })).returns<HabitatMode>(),
+  /** veto = out of the agent's brief; pin = proven now; retry = a rule taken out goes on trial again */
+  ruleAct: mutation(z.object({ id: zId, act: z.enum(['veto', 'pin', 'retry']) })).returns<HabitatRule>(),
+  /** a lesson the keys turned down goes on trial after all (the owner overrules the keys) */
+  lessonRestore: mutation(z.object({ proposalId: zId })).returns<HabitatRule>(),
+  /** the keys' exam now (weekly by itself); null when there is nothing to examine on */
+  examRun: mutation(NoInput).returns<ExamRun | null>(),
+  /** the night's consolidation now: what it did */
+  sleepNow: mutation(NoInput).returns<string[]>(),
+});

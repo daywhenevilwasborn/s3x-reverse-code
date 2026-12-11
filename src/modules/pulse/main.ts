@@ -9,6 +9,7 @@ import { PulseService } from './service';
 import { isSilent } from '@main/core/silence';
 import { agentsService } from '../agents/main';
 import { PULSE_AGENTS } from './office';
+import { labAdmitted } from './lab';
 import { edgeReport } from './analysis';
 import { aisSelfCheck, worldLive, worldTile } from './worldLive';
 import { walletAdd, walletsBoard } from './wallets';
@@ -37,9 +38,16 @@ export const pulseService = perContext((ctx: AppContext) => new PulseService(ctx
 /**
  * The Pulse department's rhythm, when the office runs by itself (its autorun on, «Тишина» off): the news three times a
  * day, the scout in the morning, the trader every three hours (the market never sleeps), the reviewer in the evening.
- * A role whose previous task still waits is not given another.
+ * A role whose previous task still waits is not given another. A role whose answer the code already knows is not called
+ * at all (`hold`, 11.12): the reason is written down once a day for the morning summary instead.
  */
-const RHYTHM: { slug: (typeof PULSE_AGENTS)[number]; title: string; brief: string; due: (now: Date, last: Date | null, ctx?: AppContext) => boolean }[] = [
+const RHYTHM: {
+  slug: (typeof PULSE_AGENTS)[number];
+  title: string;
+  brief: string;
+  due: (now: Date, last: Date | null, ctx?: AppContext) => boolean;
+  hold?: (ctx: AppContext) => string | null;
+}[] = [
   {
     slug: 'pulse-news',
     title: 'Пульс: что двигает рынок',
@@ -47,7 +55,17 @@ const RHYTHM: { slug: (typeof PULSE_AGENTS)[number]; title: string; brief: strin
     due: (now, last) => [8, 14, 20].some((h) => now.getHours() >= h && (!last || last < at(now, h))),
   },
   { slug: 'pulse-scout', title: 'Пульс: чистые монеты суток', brief: 'Лучшие по чек-листу за сутки и что стало со вчерашними выборами.', due: (now, last) => now.getHours() >= 9 && (!last || last < at(now, 9)) },
-  { slug: 'pulse-trader', title: 'Пульс: демо-входы', brief: 'Кандидаты, уроки и счёт — решить демо-входы (виртуальные SOL).', due: (now, last) => !last || now.getTime() - last.getTime() >= 3_600_000 },
+  {
+    slug: 'pulse-trader',
+    title: 'Пульс: демо-входы',
+    brief: 'Кандидаты, уроки и счёт — решить демо-входы (виртуальные SOL).',
+    due: (now, last) => !last || now.getTime() - last.getTime() >= 3_600_000,
+    // 11.12 (plan 04 §3.5.5): with no strategy admitted the trader may not enter, and its recipe tells it so; every hour of
+    // that was a call to Claude answering «не вхожу» — half of all Claude calls of REVERSE in a week. The code looks every
+    // hour and calls the trader as soon as the lab admits a strategy.
+    hold: (ctx) =>
+      labAdmitted(ctx.db).length ? null : 'Трейдера Пульса не зову: ни одна стратегия не допущена к демо-счёту, входить не под чем (код смотрит каждый час и позовёт после допуска; раньше это был вызов Claude каждый час)',
+  },
   {
     slug: 'pulse-reviewer',
     title: 'Пульс: разбор сделок и уроки',
@@ -82,7 +100,16 @@ export function scheduleOffice(ctx: AppContext, now: Date): number {
     const pending = ctx.db.prepare("SELECT 1 FROM agent_tasks WHERE agent_id = ? AND status IN ('queued', 'running', 'waiting')").get(agent.id);
     ctx.state.set(key, now.toISOString());
     if (pending) continue;
-    office.createTask(agent.id, r.title, r.brief);
+    const held = r.hold?.(ctx);
+    if (held) {
+      // once a day is enough for the summary to know; every hour would push the other decisions out of the journal
+      const since = new Date(now.getTime() - 20 * 3_600_000).toISOString();
+      if (!ctx.db.prepare("SELECT 1 FROM agent_decisions WHERE source = 'routine' AND kind = 'skip' AND agent_id = ? AND reason = ? AND at >= ?").get(agent.id, held, since))
+        office.decide('routine', 'skip', agent.id, null, held);
+      continue;
+    }
+    // marked as the rhythm's: the office does not offer to «make a routine» of what a schedule already runs (11.12)
+    office.createTask(agent.id, r.title, r.brief, { origin: 'rhythm:pulse' });
     made++;
   }
   return made;

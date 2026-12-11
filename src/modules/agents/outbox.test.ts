@@ -361,9 +361,25 @@ describe('pre-review flags', () => {
     // the speed offer itself says «what slows your site down»: that is not «the site is down» (06.11)
     expect(factFlags('{"problems":["slow"],"reachable":true}', 'I can find what slows your site down on phones')).toEqual([]);
     expect(factFlags(open, 'it looks like your website is down').join()).toMatch(/не открывается/);
+    // 11.12: a broken image is not a site that is down (six such letters were taken off as «ЛОЖЬ», the check had found broken_media)
+    const media = '{"problems":["broken_media"],"reachable":true}';
+    expect(factFlags(media, 'Hi,\n\nAn image on the paxtonshop2.com homepage doesn\'t load: "image-2023-12-09T094745.015-1.png".')).toEqual([]);
+    expect(factFlags(media, 'When I open nettlestudio.com, some images on the homepage do not load, so visitors see empty boxes.')).toEqual([]);
+    expect(factFlags(media, 'On the homepage of sheldonworks.com, an image file called "logo.svg" does not load.')).toEqual([]);
+    expect(factFlags(media, 'On the underhillco.com homepage, the image "blue-model.png" does not load.')).toEqual([]);
+    // the site itself, in the same letter as a photo, is still caught
+    expect(factFlags(media, 'Your website does not load, so nobody sees the photos of your work.').join()).toMatch(/не открывается/);
     expect(factFlags('{"problems":[],"reachable":true}', "I couldn't find a way to book or order online").join()).toMatch(/записи\/заказа/);
     expect(factFlags(open, "I couldn't find a way to book or order online")).toEqual([]);
-    expect(factFlags(open, 'Your site shows a security warning').join()).toMatch(/безопасности/);
+    expect(factFlags(open, 'Your site shows a security warning').join()).toMatch(/сертификат/);
+    // 11.12: every remark quotes the sentence it stands on, so a misreading is seen at once
+    expect(factFlags(open, 'Hi,\n\nYour site shows a security warning when it opens.').join()).toContain('— «Your site shows a security warning when it opens.»');
+    // one reader for every fact: a fact the check did not find is caught whatever it is, not only three of them
+    expect(factFlags(open, 'Hi,\n\nThe x.example homepage still shows "Lorem ipsum dolor".').join()).toMatch(/текст-заглушка шаблона/);
+    // an offer is not a fact: «your online booking button» says nothing about their booking (letter #172)
+    expect(factFlags('{"problems":["slow"],"reachable":true}', 'Hi,\n\nI can put together a fast site with your online booking button.')).toEqual([]);
+    // a template variable in quotes is code, not template text (letter #203)
+    expect(factFlags('{"problems":["raw_code"],"reachable":true}', 'Hi,\n\nThe homepage shows "{{placeholder_dpni}}" as plain text, which is leftover website code.')).toEqual([]);
     expect(factFlags('{"problems":["cert"],"reachable":true}', 'Your site shows a security warning')).toEqual([]);
     expect(factFlags('{"problems":["cert"],"reachable":true}', 'text\n\n**Итог:**\n- Сделано: 3 черновика').join()).toMatch(/отчёт агента/);
   });
@@ -486,6 +502,22 @@ describe('the balance of the office (2026-12-09)', () => {
     await api.mailboxVerify({ region: 'us' });
     expect(svc.draftRoom('us').room).toBe(5);
     expect(svc.nudge()).toBe(1);
+  });
+
+  it('leaves released letters in the queue on a computer that cannot read the mailbox password: no attempt every minute', async () => {
+    const { api, sent, svc, lead, task } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    await api.mailboxAuto({ region: 'us', on: true });
+    svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false);
+    await api.outboxRelease({ id: (await api.outbox())[0]!.id });
+    // 11.12, the travel computer: the password was saved at home, the letters are released here and go out from home
+    app.ctx.secrets.clear('mail.pass.us');
+    app.clock.set('2026-10-15T14:11:00Z');
+    const warn = vi.spyOn(app.ctx.log, 'warn');
+    expect(await svc.tick()).toBe(0);
+    expect(sent).toHaveLength(0);
+    expect((await api.outbox())[0]!.status).toBe('ready');
+    expect(warn.mock.calls.filter(([m]) => String(m).includes('autosend'))).toHaveLength(0);
   });
 
   it('decrypts a password this computer cannot read once per ten minutes, not on every list or reply round', async () => {

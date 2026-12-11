@@ -24,6 +24,9 @@ describe('fact check of a research report', () => {
     expect(issues[0]!.kind).toBe('period');
     expect(issues[0]!.detail).toMatch(/в месяц.*в год/);
     expect(checkFacts('Хостинг 240 zł в год [1], поддержка 99 zł в месяц [1].', pages)).toEqual([]);
+    // «в год» / «за год» / «/ч» were never read as a period until 11.12 (a JS word boundary after a Cyrillic letter never holds)
+    expect(checkFacts('Поддержка стоит 99 zł за год [1].', pages)[0]).toMatchObject({ kind: 'period' });
+    expect(checkFacts('Поддержка стоит 99 zł/ч [1].', pages)[0]).toMatchObject({ kind: 'period' });
   });
 
   it('flags a citation of a page that was never read, and ignores list numbers, headings and the sources list', () => {

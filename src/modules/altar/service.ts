@@ -5,6 +5,8 @@ import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
+import { KEYS } from '@modules/habitat/contract';
+import { letterFp, LETTER_TAKEN_APART } from '@modules/habitat/keys';
 import type { AltarBoard, AltarEntry, AltarItem, AltarKind, AltarNicheStat, AltarRevise, AltarStatus, AltarSubmit } from './contract';
 
 interface Row {
@@ -40,6 +42,32 @@ const parseFiles = (raw: string): string[] => {
 };
 
 /** What the owner sees, hashed: the same work is not put up twice, and work changed after a yes needs a new yes. */
+/**
+ * What the habitat's two review keys said about a lesson (habitat module, 11.12): shown under the lesson as the checks'
+ * remarks, so a split or an only-sorting pair still saves the owner reading the whole run.
+ */
+function keyWords(db: Db, proposalId: number): string[] {
+  if (!hasTable(db, 'habitat_reviews')) return [];
+  const title: Record<string, string> = { llivel: 'Ключ Лливель', eye: 'Ключ Глаза' };
+  return (db.prepare("SELECT key, verdict, p, reason FROM habitat_reviews WHERE item = 'lesson' AND item_id = ? ORDER BY key DESC").all(proposalId) as { key: string; verdict: string; p: number; reason: string }[]).map(
+    (w) => `${title[w.key] ?? w.key}: ${w.verdict === 'accept' ? 'да' : 'нет'} (${Math.round(w.p * 100)}\u202f%)${w.reason ? ` — ${truncate(w.reason, 200)}` : ''}`,
+  );
+}
+
+/**
+ * What the two keys said about the held letters (habitat, 11.12 evening): each key's chance that the reviewer releases
+ * the letter as it is. Only a word on the text shown now counts: a letter edited after its score waits for a new one.
+ */
+function letterWords(db: Db): Map<number, { key: string; p: number; reason: string; fp: string }[]> {
+  const out = new Map<number, { key: string; p: number; reason: string; fp: string }[]>();
+  if (!hasTable(db, 'habitat_letter_scores')) return out;
+  const rows = db
+    .prepare("SELECT s.outbox_id, s.key, s.p, s.reason, s.fp FROM habitat_letter_scores s JOIN agent_outbox o ON o.id = s.outbox_id WHERE o.status = 'held' ORDER BY s.key DESC")
+    .all() as { outbox_id: number; key: string; p: number; reason: string; fp: string }[];
+  for (const r of rows) out.set(r.outbox_id, [...(out.get(r.outbox_id) ?? []), r]);
+  return out;
+}
+
 export function altarFingerprint(w: { kind: string; title: string; body: string; files: string[]; price: number | null }): string {
   const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
   return createHash('sha256')
@@ -194,7 +222,10 @@ export class AltarService {
     return [...map.values()].sort((a, b) => b.published - a.published || b.approved - a.approved || a.niche.localeCompare(b.niche));
   }
 
-  /** Everything that waits for the owner, oldest first inside each source; read-only for the other modules' tables. */
+  /**
+   * Everything that waits for the owner, oldest first inside each source (held letters in the keys' order, see below);
+   * read-only for the other modules' tables.
+   */
   board(): AltarBoard {
     const db = this.db;
     const entries: AltarEntry[] = [];
@@ -205,11 +236,24 @@ export class AltarService {
     if (hasTable(db, 'agent_outbox') && hasTable(db, 'leads')) {
       const rows = db
         .prepare(
-          "SELECT o.id, o.region, o.mailbox, o.subject, o.body, o.issues, o.created_at, l.name FROM agent_outbox o JOIN leads l ON l.id = o.lead_id WHERE o.status = 'held' ORDER BY o.id LIMIT 100",
+          "SELECT o.id, o.region, o.mailbox, o.subject, o.body, o.issues, o.created_at, l.name FROM agent_outbox o JOIN leads l ON l.id = o.lead_id WHERE o.status = 'held' ORDER BY o.id LIMIT 300",
         )
         .all() as { id: number; region: string; mailbox: string | null; subject: string; body: string; issues: string; created_at: string; name: string }[];
       letters = rows.length;
-      for (const r of rows) {
+      // the order the keys give (11.12 evening): letters both keys expect to go out first, then the ones not scored yet,
+      // then the doubtful ones, and last the letters the code checks already took apart (their remark says why)
+      const said = letterWords(db);
+      const ranked = rows
+        .map((r) => {
+          const fp = letterFp(r.subject, r.body);
+          const words = (said.get(r.id) ?? []).filter((w) => w.fp === fp);
+          const pair = words.length === KEYS.length ? words.reduce((sum, w) => sum + w.p, 0) / words.length : null;
+          const band = LETTER_TAKEN_APART.test(r.issues) ? 3 : pair === null ? 1 : pair >= 0.5 ? 0 : 2;
+          return { r, words, pair, band };
+        })
+        .sort((a, b) => a.band - b.band || (b.pair ?? 0) - (a.pair ?? 0) || a.r.id - b.r.id);
+      const title: Record<string, string> = { llivel: 'Ключ Лливель', eye: 'Ключ Глаза' };
+      for (const { r, words } of ranked.slice(0, 100)) {
         entries.push({
           source: 'letter',
           id: r.id,
@@ -219,7 +263,10 @@ export class AltarService {
           niche: '',
           pipeline: `письма ${r.mailbox ?? r.region}`,
           agent: null,
-          issues: r.issues.split('\n').filter(Boolean),
+          issues: [
+            ...words.map((w) => `${title[w.key] ?? w.key}: отпустить как есть — ${Math.round(w.p * 100)}\u202f%${w.reason ? ` — ${truncate(w.reason, 200)}` : ''}`),
+            ...r.issues.split('\n').filter(Boolean),
+          ],
           status: 'waiting',
           createdAt: r.created_at,
         });
@@ -255,7 +302,7 @@ export class AltarService {
           niche: '',
           pipeline: kind === 'question' ? 'вопрос агента' : kind === 'lesson' ? 'уроки агентов' : 'идеи агентов',
           agent: r.name,
-          issues: [],
+          issues: kind === 'lesson' ? keyWords(db, r.id) : [],
           status: 'waiting',
           createdAt: r.created_at,
         });

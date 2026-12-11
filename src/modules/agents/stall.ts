@@ -21,6 +21,8 @@ export interface SeriesRun {
 export interface Stall {
   /** stable id for the pulse of background jobs */
   job: string;
+  /** the agent's slug */
+  agent: string;
   label: string;
   runs: number;
   excerpt: string;
@@ -88,7 +90,7 @@ export function judgeSeries(runs: readonly SeriesRun[], now: Date): { stalls: St
     if (Date.parse(newest.updatedAt) < freshFrom) continue;
     const streak = last.findIndex((r) => !stalled(r));
     const run = streak === -1 ? last.length : streak;
-    if (run >= STREAK) stalls.push({ job, label: `${newest.agentName}: ${newest.title.replace(/\s*\((ежедневно|еженедельно)\)$/, '')}`, runs: run, excerpt: excerptOf(newest) });
+    if (run >= STREAK) stalls.push({ job, agent: newest.agent, label: `${newest.agentName}: ${newest.title.replace(/\s*\((ежедневно|еженедельно)\)$/, '')}`, runs: run, excerpt: excerptOf(newest) });
     else if (run === 0) fine.push(job);
   }
   return { stalls, fine };

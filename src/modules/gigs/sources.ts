@@ -259,7 +259,7 @@ export function parseBaza(body: string): RawGig[] {
 }
 
 const BAZA_WORK =
-  /(stron(?:a|y|ę|ie|ą)\s+(?:internetow|www|sprzeda)|serwis(?:u)?\s+(?:internetow|www)|portal(?:u)?\s+internetow|sklep(?:u|em)?\s+internetow|platform\w*\s+e-?commerce|e-?commerce|landing\s*page|witryn|identyfikacj\w*\s+wizualn|logotyp|logo|księg\w*\s+znaku|brand\s*book)/i;
+  /(stron(?:a|y|ę|ie|ą)\s+(?:internetow|www|sprzeda)|serwis(?:u)?\s+(?:internetow|www)|portal(?:u)?\s+internetow|sklep(?:u|em)?\s+internetow|platform\w*\s+e-?commerce|e-?commerce|landing\s*page|witryn|identyfikacj\w*\s+wizualn|logotyp|\blogo\b|księg\w*\s+znaku|brand\s*book)/i;
 const BAZA = (q: string) => `https://bazakonkurencyjnosci.funduszeeuropejskie.gov.pl/api/announcements/search?page=1&limit=50&sort=default&query=${encodeURIComponent(q)}&status%5B0%5D=PUBLISHED`;
 
 const ALL_SOURCES: readonly GigSource[] = [

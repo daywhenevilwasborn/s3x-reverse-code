@@ -21,11 +21,11 @@ export interface FactIssue {
 type Period = 'hour' | 'day' | 'week' | 'month' | 'year';
 
 const PERIODS: [Period, RegExp][] = [
-  ['hour', /(?:в|за)\s+час|почасов|\/\s*ч(?:ас)?\b|per\s+hour|an\s+hour|hourly|\/\s*h(?:r|our)?\b|za\s+godzin|na\s+godzin|\/\s*godz|godzinow/i],
+  ['hour', /(?:в|за)\s+час|почасов|\/\s*ч(?:ас)?(?![а-яё])|per\s+hour|an\s+hour|hourly|\/\s*h(?:r|our)?\b|za\s+godzin|na\s+godzin|\/\s*godz|godzinow/i],
   ['day', /(?:в|за)\s+день|ежедневн|в\s+сутки|per\s+day|a\s+day|daily|\/\s*day\b|dziennie|na\s+dzień|za\s+dzień/i],
   ['week', /(?:в|за)\s+недел|еженедельн|per\s+week|a\s+week|weekly|\/\s*w(?:ee)?k\b|tygodniowo|na\s+tydzień|w\s+tygodniu/i],
   ['month', /(?:в|за)\s+месяц|ежемесячн|\/\s*мес|per\s+month|a\s+month|monthly|\/\s*mo(?:nth)?\b|miesięczn|na\s+miesiąc|w\s+miesiącu|\/\s*mies|mies\./i],
-  ['year', /(?:в|за)\s+год\b|ежегодн|годов[а-я]*|\/\s*год|per\s+(?:year|annum)|a\s+year|annual|yearly|\/\s*y(?:ea)?r\b|rocznie|roczn[a-ząęółśżźćń]*|na\s+rok|w\s+roku|\/\s*rok/i],
+  ['year', /(?:в|за)\s+год(?![а-яё])|ежегодн|годов[а-я]*|\/\s*год|per\s+(?:year|annum)|a\s+year|annual|yearly|\/\s*y(?:ea)?r\b|rocznie|roczn[a-ząęółśżźćń]*|na\s+rok|w\s+roku|\/\s*rok/i],
 ];
 
 /** «1 500», «2,400», «1.200.000», «2,4», «68»: thousand groups with one separator, then an optional decimal part. «2025, 68» stays two numbers. */

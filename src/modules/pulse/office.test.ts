@@ -139,10 +139,40 @@ describe('pulse office rhythm', () => {
     const now = app.ctx.clock.now();
     expect(scheduleOffice(app.ctx, now)).toBe(0);
     agentsService(app.ctx).setMeta('autorun', '1');
+    // the lab admitted a strategy: the trader has something to enter under
+    const ck = VARIANTS.find((v) => v.id === 'ck-tp50-sl20')!;
+    app.ctx.db
+      .prepare("INSERT INTO pulse_lab (id, family, name, about, strategy, born_at, status, fwd_n, fwd_z) VALUES (?, 'seed', ?, ?, ?, '2026-11-28T12:00:00Z', 'admitted', 40, 3)")
+      .run(ck.id, ck.name, ck.about, JSON.stringify(ck));
     expect(scheduleOffice(app.ctx, now)).toBe(4);
     const titles = (app.ctx.db.prepare("SELECT t.title FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE a.slug LIKE 'pulse-%' ORDER BY t.id").all() as { title: string }[]).map((r) => r.title);
     expect(titles).toEqual(['Пульс: что двигает рынок', 'Пульс: чистые монеты суток', 'Пульс: демо-входы', 'Пульс: разбор сделок и уроки']);
     // three hours later the trader is due again, but its task still waits: no second one
     expect(scheduleOffice(app.ctx, new Date(now.getTime() + 3.5 * 3_600_000))).toBe(0);
+  });
+
+  it('does not call the trader while no strategy is admitted: the code knows the answer (11.12)', async () => {
+    app = createTestApp({ now: '2026-11-28T21:30:00', modules: ['pulse', 'agents'] });
+    const { scheduleOffice } = await import('./main');
+    const { agentsService } = await import('../agents/main');
+    const office = agentsService(app.ctx);
+    office.setMeta('autorun', '1');
+    const now = app.ctx.clock.now();
+    expect(scheduleOffice(app.ctx, now)).toBe(3);
+    const trader = () => app.ctx.db.prepare("SELECT COUNT(*) AS n FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE a.slug = 'pulse-trader'").get() as { n: number };
+    expect(trader().n).toBe(0);
+    // written down once for the morning summary, not every hour
+    for (let h = 1; h <= 5; h++) scheduleOffice(app.ctx, new Date(now.getTime() + h * 3_600_000 + 60_000));
+    const skips = app.ctx.db.prepare("SELECT reason FROM agent_decisions WHERE source = 'routine' AND kind = 'skip'").all() as { reason: string }[];
+    expect(skips).toHaveLength(1);
+    expect(skips[0]!.reason).toMatch(/^Трейдера Пульса не зову: ни одна стратегия не допущена/);
+    expect(trader().n).toBe(0);
+    // the lab admits one: the next hour the trader is called
+    const ck = VARIANTS.find((v) => v.id === 'ck-tp50-sl20')!;
+    app.ctx.db
+      .prepare("INSERT INTO pulse_lab (id, family, name, about, strategy, born_at, status, fwd_n, fwd_z) VALUES (?, 'seed', ?, ?, ?, '2026-11-28T12:00:00Z', 'admitted', 40, 3)")
+      .run(ck.id, ck.name, ck.about, JSON.stringify(ck));
+    scheduleOffice(app.ctx, new Date(now.getTime() + 6.5 * 3_600_000));
+    expect(trader().n).toBe(1);
   });
 });

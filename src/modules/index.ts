@@ -34,6 +34,7 @@ export const MODULES = [
   'quality',
   'journal',
   'agents',
+  'habitat',
   'telegram',
   'system',
   'settings',

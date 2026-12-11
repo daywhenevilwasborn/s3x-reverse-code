@@ -76,6 +76,7 @@ export const ru = {
     quality: 'Контроль качества',
     journal: 'Журнал',
     agents: 'Офис агентов',
+    habitat: 'Среда',
     system: 'Система',
     settings: 'Настройки',
   },
@@ -297,6 +298,7 @@ export const ru = {
   activity: {
     'job.failed': (p: P) => `не работает: ${s(p['label'])} (${s(p['error'])})`,
     'job.recovered': (p: P) => `снова работает: ${s(p['label'])}`,
+    'engine.off': (p: P) => `движок выключен до твоего решения: ${s(p['name'])} — нужна оплата или ключ`,
     'action.proposed': (p: P) => `предложено: ${s(p['title'])}`,
     'action.done': (p: P) => `выполнено: ${s(p['title'])}`,
     'action.failed': (p: P) => `ошибка выполнения: ${s(p['title'])}`,

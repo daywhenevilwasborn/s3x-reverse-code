@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { leadsContract } from '@modules/leads/contract';
 import { agentsContract } from './contract';
-import { clientOnlyEngine, cooldownMinutes, flattenToolHistory, pinLead, retryAfterSeconds, stripThinking, unsupportedLinks } from './runner';
+import { clientOnlyEngine, cooldownMinutes, flattenToolHistory, needsPayOrKey, pinLead, retryAfterSeconds, stripThinking, unsupportedLinks } from './runner';
 import { setMailerFactory } from './outbox';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -244,7 +244,8 @@ describe('agents module', () => {
     const t2 = await api.taskCreate({ agentId: llivel.id, title: 'Утренняя сводка', brief: '' });
     const done2 = await api.run({ id: t2.id });
     expect(done2.status).toBe('done');
-    expect(done2.result).toContain('Сводка офиса');
+    expect(done2.result).toContain('Сводка Лливель'); // since 11.12 the day told from the records, the counters below it
+    expect(done2.result).toContain('Офис: в очереди');
     expect(app.http.calls).toHaveLength(0);
   });
 
@@ -410,6 +411,9 @@ describe('agents module', () => {
       await api.taskSet({ id: t.id, status: 'done', result: 'ок' });
       const l = await api.taskCreate({ agentId: letters.id, title: 'Письмо лиду', brief: 'б' });
       await api.taskSet({ id: l.id, status: 'waiting', result: 'ок' });
+      // a job a schedule already runs (the Pulse's rhythm, 11.12): the copies made before the mark go with it
+      const s = svc.createTask(memory.id, 'Сводка новостей рынка', 'б', i === 0 ? { origin: 'rhythm:pulse' } : {});
+      await api.taskSet({ id: s.id, status: 'done', result: 'ок' });
     }
     svc.scout();
     const offers = (await api.proposals()).filter((p) => p.title.startsWith('Сделать рутиной'));
@@ -506,6 +510,48 @@ describe('agents module', () => {
     expect(done.some((t) => t.includes('Отчёт по движкам'))).toBe(true);
     expect(done.some((t) => t.includes('Утренняя сводка по офису (ежедневно)'))).toBe(true);
     expect((await api.tasks({ status: 'queued' })).some((t) => t.title.includes('письма трём'))).toBe(true);
+  });
+
+  it('switches off an engine that wants payment or a new key, and leaves it to the owner (11.12, plan 04 §3.6)', async () => {
+    expect(needsPayOrKey('HTTP 402: {"message":"You need a subscription to access this API"}')).toBe(true);
+    expect(needsPayOrKey('HTTP 400: [{ "error": { "code": 400, "message": "Please pass a valid API key" } }]')).toBe(true);
+    expect(needsPayOrKey('HTTP 401: invalid key')).toBe(true);
+    // a limit is a rest, not a decision, even when it mentions billing; a moderation refusal is about one request
+    expect(needsPayOrKey('HTTP 429: You exceeded your current quota, please check your plan and billing details')).toBe(false);
+    expect(needsPayOrKey('HTTP 403: {"error":{"message":"Your input was flagged by moderation"}}')).toBe(false);
+    expect(needsPayOrKey('HTTP 503: This model is currently experiencing high demand')).toBe(false);
+
+    app = createTestApp({ modules: ['agents'] });
+    const api = app.client(agentsContract);
+    const hunter = (await api.overview()).find((a) => a.slug === 'hunter')!;
+    await api.engineSave({ slot: 1, name: 'Paid', baseUrl: 'https://paid.test/v1', model: 'm', priority: 10, enabled: true, apiKey: 'key-paid-1' });
+    await api.engineSave({ slot: 2, name: 'Twin', baseUrl: 'https://twin.test/v1', model: 'm', priority: 15, enabled: true, apiKey: 'key-twin-1,key-twin-2' });
+    await api.engineSave({ slot: 3, name: 'Free', baseUrl: 'https://free.test/v1', model: 'm', priority: 20, enabled: true, apiKey: 'key-free-3' });
+    app.http.handler = (url, init) => {
+      if (url.startsWith('https://paid.test')) return new Response('{"message":"You need a subscription to access this API"}', { status: 402 });
+      // one key of two refused: the other may still work tomorrow, the engine stays on
+      if (url.startsWith('https://twin.test')) return new Response('{"error":"invalid key"}', { status: (init?.headers as Record<string, string> | undefined)?.['Authorization'] === 'Bearer key-twin-1' ? 401 : 429 });
+      return Response.json({ model: 'm', choices: [{ message: { content: 'готово' } }] });
+    };
+    const task = await api.taskCreate({ agentId: hunter.id, title: 'Заказы', brief: '' });
+    expect((await api.run({ id: task.id })).status).toBe('done');
+    const engines = await api.engines();
+    const paid = engines.find((e) => e.slot === 1)!;
+    expect(paid.enabled).toBe(false);
+    expect(paid.lastError).toMatch(/^нужна оплата или ключ — выключен \d\d\.\d\d, ждёт твоего решения: HTTP 402/);
+    expect(engines.find((e) => e.slot === 2)!.enabled).toBe(true);
+    // no 12-hour reminders about an engine that waits for a decision; the morning summary names it once
+    expect(app.ctx.health.broken().map((h) => h.job)).not.toContain('engine.1');
+    const said = app.ctx.db.prepare("SELECT params FROM activity WHERE kind = 'engine.off'").all() as { params: string }[];
+    expect(said.map((r) => JSON.parse(r.params).name)).toEqual(['Paid']);
+    // the next task does not knock on it again
+    const calls: string[] = [];
+    app.http.handler = (url) => {
+      calls.push(url);
+      return Response.json({ model: 'm', choices: [{ message: { content: 'готово' } }] });
+    };
+    await api.run({ id: (await api.taskCreate({ agentId: hunter.id, title: 'Ещё', brief: '' })).id });
+    expect(calls.some((u) => u.startsWith('https://paid.test'))).toBe(false);
   });
 
   it('lets the Eye chat run on the office engines with the same switching and budgets', async () => {
