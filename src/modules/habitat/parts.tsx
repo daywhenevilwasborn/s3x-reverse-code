@@ -286,10 +286,10 @@ function RuleRow({ r, onAct, busy }: { r: HabitatRule; onAct: (id: number, act: 
   return (
     <li className={cx('hab-rule', `is-${r.status}`)}>
       <div className="hab-rule__top">
-        <span className="hab-rule__status">{RULE_STATUS_TITLE[r.status]}</span>
+        <span className="hab-rule__status">{r.status === 'trial' && r.decidedBy === 'guard' ? 'под вопросом' : RULE_STATUS_TITLE[r.status]}</span>
         <span className="hab-rule__agent">{r.agent}</span>
         <Words words={r.words} />
-        <span className="hab-rule__by">{r.source === 'owner' ? 'вернул ты' : 'от ключей'}</span>
+        <span className="hab-rule__by">{r.source === 'owner' ? 'твоё' : 'от ключей'}</span>
       </div>
       <p className="hab-rule__text">{r.text}</p>
       <div className="hab-rule__meta">
@@ -298,6 +298,7 @@ function RuleRow({ r, onAct, busy }: { r: HabitatRule; onAct: (id: number, act: 
           {r.runs ? `после правила ${r.useful}/${r.runs} с толком (${pct(rate)})` : 'задач после правила ещё не было'}
           {base !== null ? ` · до него ${pct(base)}` : ''}
           {r.bad ? ` · твоё «плохо» ${r.bad}` : ''}
+          {r.repeats ? ` · ошибка повторилась при нём ${r.repeats} из 2` : ''}
         </span>
         {r.note && <span className="hab-rule__note">{r.note}</span>}
         <span className="hab-rule__acts">
@@ -311,7 +312,7 @@ function RuleRow({ r, onAct, busy }: { r: HabitatRule; onAct: (id: number, act: 
               закрепить
             </Button>
           )}
-          {(r.status === 'rolled' || r.status === 'vetoed' || r.status === 'idle' || r.status === 'merged') && (
+          {(r.status === 'rolled' || r.status === 'vetoed' || r.status === 'idle' || r.status === 'merged' || (r.status === 'trial' && r.decidedBy === 'guard')) && (
             <Button small variant="ghost" disabled={busy} onClick={() => onAct(r.id, 'retry')} title="снова на пробу">
               на пробу
             </Button>

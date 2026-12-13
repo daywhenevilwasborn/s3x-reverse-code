@@ -21,6 +21,8 @@ import type { AgentsService } from './service';
 import { fixOffers } from './letter-style';
 import { studySite } from './site-study';
 import { assertPublicUrl, PAGE_CHARS, readableText, webRead, webSearch } from './web-research';
+import { injectionIn, injectionNote } from './injection';
+import { PER_TASK, Questions, queueQuestionScout } from './questions';
 
 /** Vault notes that belong to the S.3.X. world: agents of client work never read them (the boundary is enforced here, not only asked for). */
 const BRAND_PATH = /(projects\/s3x-|br3nd|s3x-lore|тенеллия|sigil|collection1|brand-direction|clothing-refs|office-props|hero-video|\/memory\/)/i;
@@ -94,6 +96,7 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
   let tainted = opts.tainted === true;
   let asked = false;
   let handoffs = 0;
+  let asks = 0;
   let offerings = 0;
   let watched = 0;
   // every page read in this task gets a number for good: the report cites [n], the list of sources is built from here
@@ -173,7 +176,40 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
           src = { n: sources.size + 1, title: page.title || page.url, text: page.text };
           sources.set(page.url, src);
         }
-        return { source: src.n, cite_as: `[${src.n}]`, url: page.url, title: page.title, text: page.text, cut: page.cut, note: DATA_NOTE, all_sources: [...sources].map(([u, s]) => `[${s.n}] ${s.title} — ${u}`) };
+        // code, not the model, looks for text that talks to an AI (injection.ts): it is quoted beside the page and in the log
+        const talks = injectionIn(page.text);
+        if (talks.length) svc.appendLog(taskId, `${injectionNote(talks)} — ${truncate(page.url, 120)}`, 'error');
+        return {
+          source: src.n,
+          cite_as: `[${src.n}]`,
+          url: page.url,
+          title: page.title,
+          text: page.text,
+          cut: page.cut,
+          note: DATA_NOTE,
+          ...(talks.length ? { warning: injectionNote(talks) } : {}),
+          all_sources: [...sources].map(([u, s]) => `[${s.n}] ${s.title} — ${u}`),
+        };
+      },
+    }),
+    tool({
+      name: 'ask_system',
+      description:
+        'You lack a FACT that can be checked on the web (a price, a limit, a rule, how a service works, what changed)? Do not invent it and do not stop at «I don\'t know»: ask the system. Its scout looks for the answer, its sieve checks it (an official source or two different sites), and the checked answer with its source comes into your next tasks. Write in this task what you could not know yet. Write the question in the language the answer is found in (English for tech and the US market, Polish for Poland). Not for questions only the owner can answer (use ask_owner), not for the data of REVERSE (use your tools). At most 2 per task.',
+      args: z.object({ question: z.string().trim().min(12).max(300), why: z.string().trim().max(300).optional() }),
+      run: (a: { question: string; why?: string | undefined }) => {
+        if (asks >= PER_TASK) throw new Error('at most 2 questions to the system per task');
+        asks += 1;
+        const qs = new Questions(ctx.db, () => ctx.clock.now());
+        const r = qs.ask(a.question, a.why ?? '', { agentId: agent.id, taskId });
+        const scout = r.fresh ? queueQuestionScout(ctx.db, () => ctx.clock.now(), svc) : null;
+        svc.appendLog(taskId, `вопрос системе #${r.id}${r.fresh ? '' : ' (уже был)'}: ${truncate(a.question, 140)}${scout ? ` → разведчик, задача #${scout}` : ''}`, 'step');
+        return {
+          question_id: r.id,
+          status: r.status,
+          queued_scout_task: scout,
+          next: r.status === 'answered' ? 'already answered: the answer is in your context of the next task' : 'the system will research it; in this task say what is still unknown and go on with what you have',
+        };
       },
     }),
     tool({

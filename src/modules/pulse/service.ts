@@ -1,5 +1,8 @@
+import { profiler } from '@main/core/profile';
+import { FATE, fateOf, reservesOf } from './fate';
+import { clustersStep } from './cluster';
 import { collectAttention, collectBets, collectShips, collectSky, worldBoard, type WorldBoard } from './world';
-import { collectCandles, collectFunding, cryptoBoard, cryptoForward, cryptoLabStep, type CryptoBoard } from './crypto';
+import { collectCandles, collectFunding, cryptoBoard, cryptoForward, cryptoLabStep, warmSeries, type CryptoBoard } from './crypto';
 import { walletsFind, walletsStep } from './wallets';
 import { DeskError } from '@shared/ipc';
 import type { AppContext } from '@main/core/context';
@@ -7,7 +10,8 @@ import { nowIso } from '@main/core/clock';
 import type { Db } from '@main/db/connection';
 import { checklist, redFlags, scoreOf, type DevHistory, type RuleResult } from './checklist';
 import { PaperDesk } from './paper';
-import { cleanCandles, packCandles, runBacktests, type BacktestReport, type Friction } from './backtest';
+import { runBacktestsSoft } from './history-cache';
+import { cleanCandles, packCandles, type BacktestReport, type Friction } from './backtest';
 import { labBoard, labRejudge, labStep, type Family, type LabBoard, type LabStatus } from './lab';
 import { shadowStep } from './shadow';
 import { autoTrade } from './live';
@@ -61,6 +65,8 @@ export const SOURCES: SourceDef[] = [
   { id: 'news', label: 'Новости · RSS', everyMin: 10 },
   { id: 'paper', label: 'Демо-счёт · оценка позиций и входы допущенных стратегий', everyMin: 1 },
   { id: 'history', label: 'GeckoTerminal · история цены (свечи)', everyMin: 1 },
+  { id: 'clusters', label: 'Helius · кто пополнил крупных держателей новой монеты (связанные и свежие кошельки)', everyMin: 3 },
+  { id: 'fate', label: 'GeckoTerminal · судьба монет истории: жив пул или слит (через сутки после запуска)', everyMin: 1 },
   { id: 'backtest', label: 'Проверка стратегий на истории', everyMin: 60 },
   { id: 'lab', label: 'Лаборатория · поиск новых стратегий на истории', everyMin: 1 },
   { id: 'shadow', label: 'Учебные сделки · каждая стратегия-кандидат торгует вперёд', everyMin: 1 },
@@ -232,7 +238,7 @@ export class PulseService {
     this.busy.add(id);
     const at = this.now();
     try {
-      const items = await this.collect(id);
+      const items = await profiler.time('jobs', `pulse.${id}`, () => this.collect(id));
       this.db
         .prepare('INSERT INTO pulse_sources (id, last_at, last_ok_at, last_error, items) VALUES (?, ?, ?, NULL, ?) ON CONFLICT(id) DO UPDATE SET last_at = excluded.last_at, last_ok_at = excluded.last_ok_at, last_error = NULL, items = pulse_sources.items + excluded.items')
         .run(id, at, at, items);
@@ -274,15 +280,19 @@ export class PulseService {
       }
       case 'history':
         return this.collectHistory();
+      case 'fate':
+        return this.collectFates();
+      case 'clusters':
+        return clustersStep(this.ctx);
       case 'backtest': {
-        const n = this.runBacktest().tokens;
+        const n = (await this.runBacktest()).tokens;
         const { fr, solUsd } = this.costs();
-        labRejudge(this.ctx, fr, solUsd);
+        await labRejudge(this.ctx, fr, solUsd);
         return n;
       }
       case 'lab': {
         const { fr, solUsd } = this.costs();
-        const r = labStep(this.ctx, fr, solUsd);
+        const r = await labStep(this.ctx, fr, solUsd);
         if (r.shadow) this.event('lab', 'check', `Лаборатория: ${r.shadow} ${r.shadow === 1 ? 'стратегия прошла' : 'стратегий прошли'} историю и начинают учебные сделки вперёд`);
         return r.tried;
       }
@@ -312,11 +322,12 @@ export class PulseService {
         return n;
       }
       case 'crypto-lab': {
-        const r = cryptoLabStep(this.ctx);
+        const r = await cryptoLabStep(this.ctx);
         if (r.shadow) this.event('lab', 'check', `Крипта: ${r.shadow} ${r.shadow === 1 ? 'стратегия прошла' : 'стратегий прошли'} историю и начинают учебные сделки вперёд`);
         return r.tried;
       }
       case 'crypto-shadow': {
+        await warmSeries(this.ctx.db);
         const lines = cryptoForward(this.ctx);
         for (const line of lines) this.event('lab', 'check', line);
         return lines.length;
@@ -663,6 +674,46 @@ export class PulseService {
     return n;
   }
 
+  /**
+   * The fate of the history's coins (13.12): a day after the launch, is the pool still there? Candles end silently when
+   * the liquidity is pulled, so without this the backtest sold drained coins at their last price. 30 coins a minute,
+   * oldest first: the backlog of the history is asked in about half a day, then each new coin a day after its launch.
+   */
+  private async collectFates(): Promise<number> {
+    const ripe = new Date(this.nowMs() - FATE.afterMs).toISOString();
+    const due = this.db
+      .prepare(
+        `SELECT c.token_id AS id, t.pool, (SELECT MAX(liquidity_usd) FROM pulse_snapshots s WHERE s.token_id = c.token_id) AS peak, t.liquidity_usd AS last
+         FROM pulse_candles c JOIN pulse_tokens t ON t.id = c.token_id
+         WHERE c.fate_at IS NULL AND c.candles >= 3 AND t.pool <> '' AND c.born_at <= ? ORDER BY c.born_at LIMIT ?`,
+      )
+      .all(ripe, FATE.perTick) as { id: number; pool: string; peak: number | null; last: number | null }[];
+    const save = this.db.prepare('UPDATE pulse_candles SET fate = ?, fate_liq = ?, fate_at = ? WHERE token_id = ?');
+    let n = 0;
+    for (let i = 0; i < due.length; i += 30) {
+      const batch = due.slice(i, i + 30);
+      const url = `${GT}/pools/multi/${batch.map((d) => d.pool).join(',')}`;
+      let res = await this.get(url);
+      // too many requests (the candles share the limit): once more a little later, then the next tick
+      if (res.status === 429) {
+        await new Promise((r) => setTimeout(r, FATE.retryMs));
+        res = await this.get(url);
+      }
+      if (res.status === 429) break;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const reserves = reservesOf(await res.json());
+      const at = this.now();
+      for (const d of batch) {
+        // the most it had before this answer: the snapshots' peak, or the last price list's value
+        const peak = Math.max(d.peak ?? 0, d.last ?? 0) || null;
+        const f = fateOf(reserves.get(d.pool), peak);
+        save.run(f.fate, f.liq, at, d.id);
+        n++;
+      }
+    }
+    return n;
+  }
+
   private saveCandles(id: number, born: number, end: number, candles: Candle[], supply: number | null): void {
     const { p0, data } = packCandles(candles, born);
     let max: number | null = null,
@@ -716,10 +767,10 @@ export class PulseService {
   }
 
   /** Every strategy over the whole history now; the report is kept (the last ones show how verdicts move). */
-  runBacktest(): BacktestReport {
+  async runBacktest(): Promise<BacktestReport> {
     const a = this.paper.account();
     const sol = this.db.prepare('SELECT sol_usd FROM pulse_macro WHERE sol_usd IS NOT NULL ORDER BY at DESC LIMIT 1').get() as { sol_usd: number } | undefined;
-    const report = runBacktests(this.db, { now: this.ctx.clock.now(), solUsd: sol?.sol_usd ?? null, fr: { feePct: a.feePct, haircutPct: a.haircutPct, prioritySol: a.prioritySol } });
+    const report = await runBacktestsSoft(this.db, { now: this.ctx.clock.now(), solUsd: sol?.sol_usd ?? null, fr: { feePct: a.feePct, haircutPct: a.haircutPct, prioritySol: a.prioritySol } });
     this.db.prepare('INSERT INTO pulse_backtests (at, tokens, report) VALUES (?, ?, ?)').run(report.at, report.tokens, JSON.stringify(report));
     this.db.prepare('DELETE FROM pulse_backtests WHERE id <= (SELECT id FROM pulse_backtests ORDER BY id DESC LIMIT 1 OFFSET 60)').run();
     if (report.tokens) {

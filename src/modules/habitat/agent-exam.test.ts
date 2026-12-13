@@ -1,0 +1,100 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { ChatMessage } from '@main/system/provider';
+import { createTestApp, type TestApp } from '@main/testing/harness';
+import { agentsService } from '@modules/agents/main';
+import { agentExamsOf } from '@modules/agents/quality';
+import { AgentExam, type Grade, type Write } from './agent-exam';
+
+let app: TestApp | null = null;
+afterEach(() => {
+  app?.close();
+  app = null;
+});
+
+const PROBLEMS = ['no_booking', 'no_https', 'broken_links', 'no_mobile', 'raw_code', 'placeholder'];
+
+const seed = (a: TestApp): void => {
+  const db = a.ctx.db;
+  const lead = db.prepare(
+    "INSERT INTO leads (name, channel, url, contact, niche, city, language, status, notes, screen_detail, search_text, created_at, updated_at) VALUES (?, 'email', ?, ?, 'barber', 'Austin, TX', 'en', 'sent', ?, ?, '', '2026-12-01T10:00:00Z', '2026-12-01T10:00:00Z')",
+  );
+  const letter = db.prepare(
+    "INSERT INTO agent_outbox (region, mailbox, lead_id, to_addr, subject, body, status, issues, error, created_at) VALUES ('us', 'us', ?, ?, 'booking on x', 'Body', ?, '', ?, '2026-12-02T10:00:00Z')",
+  );
+  PROBLEMS.forEach((p, i) => {
+    const notes = `site-check [2026-12-01]: ${p}\nfinding: could not find a way to book or order online on your website.\nписьмо отправлено 2026-12-02`;
+    const id = Number(lead.run(`Shop ${i}`, `https://shop${i}.example`, `s${i}@shop${i}.example`, notes, JSON.stringify({ problems: [p], builder: null, year: 2020, reachable: true })).lastInsertRowid);
+    letter.run(id, `s${i}@shop${i}.example`, i % 2 ? 'skipped' : 'sent', i % 2 ? 'факт не подтвердился' : '');
+  });
+};
+
+const draft = (text: string): string => `## Лид #1: Shop\n**Канал:** email\n**Причина (из проверки):** нет записи\n**Тема:** booking on shop\n**Текст:**\n${text}`;
+
+describe('the agents’ exam: the same leads with the system’s memory and without (13.12)', () => {
+  it('the bare card keeps the role and leaves out everything learned', () => {
+    app = createTestApp({ now: '2026-12-13T07:30:00Z', modules: ['agents', 'leads', 'habitat'] });
+    const svc = agentsService(app.ctx);
+    const writer = svc.overview().find((x) => x.slug === 'letters')!;
+    app.ctx.db.prepare("INSERT INTO agent_feedback (agent_id, verdict, note, created_at) VALUES (?, 'bad', 'Не пиши «no booking», если запись есть на /contact', '2026-12-10T10:00:00Z')").run(writer.id);
+    expect(svc.brief(writer.id)).toContain('Не пиши «no booking»');
+    const bare = svc.brief(writer.id, undefined, undefined, { bare: true });
+    expect(bare).toContain(`Роль: ${writer.role}`);
+    expect(bare).not.toContain('Не пиши «no booking»');
+    expect(bare).not.toContain('Ошибки, которые тебе уже указывали');
+  });
+
+  it('freezes a set, writes each lead twice, grades blind, and keeps nothing in the outbox', async () => {
+    app = createTestApp({ now: '2026-12-13T02:30:00Z', modules: ['agents', 'leads', 'habitat'] });
+    seed(app);
+    const svc = agentsService(app.ctx);
+    const writer = svc.overview().find((x) => x.slug === 'letters')!;
+    app.ctx.db.prepare("INSERT INTO agent_feedback (agent_id, verdict, note, created_at) VALUES (?, 'bad', 'Первое предложение — факт про их сайт с доменом', '2026-12-10T10:00:00Z')").run(writer.id);
+    const outboxBefore = (app.ctx.db.prepare('SELECT COUNT(*) AS n FROM agent_outbox').get() as { n: number }).n;
+    const seen: ChatMessage[][] = [];
+    // the writer with memory writes the better letter; the bare one writes a generic opener
+    const write: Write = async (messages) => {
+      const learned = messages[0]!.content.includes('Первое предложение — факт про их сайт');
+      return { text: draft(learned ? "I couldn't find a way to book online on shop.example." : 'Hope you are well! I am a web designer.'), model: 'test-model' };
+    };
+    const grade: Grade = async (_key, messages) => {
+      seen.push(messages);
+      const good = messages[1]!.content.includes("I couldn't find a way to book online");
+      return { text: JSON.stringify({ p: good ? 0.8 : 0.3, reason: 'x' }), model: 'k' };
+    };
+    const exam = new AgentExam(app.ctx, svc, write, grade);
+    expect(exam.due()).toBe(true);
+    const summary = await exam.run();
+    expect(summary).not.toBeNull();
+    expect(summary!.items).toBe(6);
+    expect(summary!.memory).toMatchObject({ n: 6, p: 0.8, pass: 1, declined: 0 });
+    expect(summary!.bare).toMatchObject({ n: 6, p: 0.3, pass: 0, declined: 0 });
+    // the keys never learn how a draft was written, and the lead's later lines (the letter went out) stay hidden
+    for (const m of seen) expect(m.map((x) => x.content).join('\n')).not.toMatch(/памят|голый|bare|memory/i);
+    const items = app.ctx.db.prepare('SELECT evidence FROM habitat_agent_exam_items').all() as { evidence: string }[];
+    expect(items.every((i) => !i.evidence.includes('письмо отправлено'))).toBe(true);
+    expect((app.ctx.db.prepare('SELECT COUNT(*) AS n FROM agent_outbox').get() as { n: number }).n).toBe(outboxBefore);
+    expect((app.ctx.db.prepare('SELECT COUNT(*) AS n FROM habitat_agent_exam_answers').get() as { n: number }).n).toBe(12);
+    // weekly: not due again the same week; the Quality screen reads the run
+    expect(exam.due()).toBe(false);
+    app.clock.advanceDays(7);
+    expect(exam.due()).toBe(true);
+    const shown = agentExamsOf(app.ctx.db);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]!.memory.p! - shown[0]!.bare.p!).toBeCloseTo(0.5);
+  });
+
+  it('a writer that declines a lead is counted apart, not as a zero', async () => {
+    app = createTestApp({ now: '2026-12-13T02:30:00Z', modules: ['agents', 'leads', 'habitat'] });
+    seed(app);
+    const svc = agentsService(app.ctx);
+    let n = 0;
+    const write: Write = async () => {
+      n += 1;
+      return { text: n % 2 ? draft("I couldn't find a way to book online on shop.example.") : '## Лид #1: Shop\nПропущен: сайт не живой', model: 'm' };
+    };
+    const grade: Grade = async () => ({ text: '{"p":0.6,"reason":"x"}', model: 'k' });
+    const summary = await new AgentExam(app.ctx, svc, write, grade).run();
+    expect(summary!.memory.declined + summary!.bare.declined).toBe(6);
+    expect(summary!.memory.n + summary!.bare.n).toBe(6);
+  });
+});

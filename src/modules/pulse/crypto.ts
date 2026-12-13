@@ -1,3 +1,4 @@
+import { Breather } from '@main/core/breathe';
 import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
 import type { Db } from '@main/db/connection';
@@ -174,17 +175,50 @@ export function toSeries(pair: string, cs: Candle[]): Series {
   };
 }
 
+function seriesOfPair(db: Db, pair: string): Series | null {
+  const cs = db.prepare('SELECT t, o, h, l, c, v FROM pulse_bars WHERE pair = ? ORDER BY t').all(pair) as Candle[];
+  if (cs.length <= 300) return null;
+  const s = toSeries(pair, cs);
+  const f = db.prepare('SELECT t, rate FROM pulse_funding WHERE pair = ? ORDER BY t').all(pair) as { t: number; rate: number }[];
+  if (f.length) s.fund = alignFunding(s.t, f);
+  return s;
+}
+
 function loadSeries(db: Db): Series[] {
   if (series.size) return [...series.values()];
   for (const pair of PAIRS) {
-    const cs = db.prepare('SELECT t, o, h, l, c, v FROM pulse_bars WHERE pair = ? ORDER BY t').all(pair) as Candle[];
-    if (cs.length <= 300) continue;
-    const s = toSeries(pair, cs);
-    const f = db.prepare('SELECT t, rate FROM pulse_funding WHERE pair = ? ORDER BY t').all(pair) as { t: number; rate: number }[];
-    if (f.length) s.fund = alignFunding(s.t, f);
-    series.set(pair, s);
+    const s = seriesOfPair(db, pair);
+    if (s) series.set(pair, s);
   }
   return [...series.values()];
+}
+
+let warming: Promise<Series[]> | null = null;
+/**
+ * The two years of 24 pairs, loaded pair by pair with a turn for the rest of REVERSE between them (13.12, the
+ * speedometer: after each new hourly candle the whole load held REVERSE for 0.5–2.2 s in one piece). The jobs await this
+ * first; the screen's synchronous loadSeries then finds the cache warm.
+ */
+export async function warmSeries(db: Db): Promise<Series[]> {
+  if (series.size) return [...series.values()];
+  if (warming) return warming;
+  warming = (async () => {
+    const air = new Breather();
+    const got = new Map<string, Series>();
+    for (const pair of PAIRS) {
+      await air.breathe();
+      const s = seriesOfPair(db, pair);
+      if (s) got.set(pair, s);
+    }
+    // a new candle may have cleared the cache meanwhile: what was read is still whole, the next step reloads
+    if (!series.size) for (const [k, v] of got) series.set(k, v);
+    return [...got.values()];
+  })();
+  try {
+    return await warming;
+  } finally {
+    warming = null;
+  }
 }
 
 /** The funding in force at each hour: the latest settled rate at or before it (NaN before the first). */
@@ -736,9 +770,9 @@ const TRIED_KEY = 'pulse.crypto.tried';
 const count = (db: Db, st: string) => (db.prepare('SELECT COUNT(*) AS n FROM pulse_crypto_lab WHERE status = ?').get(st) as { n: number }).n;
 
 /** One step of the search: new strategies (random, or a change of a good one) judged on the history. */
-export function cryptoLabStep(ctx: AppContext, rnd: () => number = Math.random): { tried: number; shadow: number } {
+export async function cryptoLabStep(ctx: AppContext, rnd: () => number = Math.random): Promise<{ tried: number; shadow: number }> {
   const db = ctx.db;
-  const all = loadSeries(db);
+  const all = await warmSeries(db);
   const nowMs = ctx.clock.now().getTime();
   // judged only on the whole history: while the first fill still runs (about an hour), the search waits
   if (all.length < PAIRS.length - 2 || all.some((x) => x.t[x.t.length - 1]! < nowMs - 4 * CRYPTO.hour)) return { tried: 0, shadow: 0 };
@@ -751,8 +785,11 @@ export function cryptoLabStep(ctx: AppContext, rnd: () => number = Math.random):
   let tried = 0,
     shadow = 0;
   let free = CRYPTO.shadow.max - count(db, 'shadow') - count(db, 'admitted');
-  const t0 = performance.now();
-  while (performance.now() - t0 < CRYPTO.budgetMs && tried < 60) {
+  // the budget counts the search's own time only: between strategies the rest of REVERSE gets a turn every ~30 ms
+  // (13.12: the search held REVERSE for 0.8–1.4 s every two minutes — the window and the jobs stood)
+  const air = new Breather();
+  while (air.own() < CRYPTO.budgetMs && tried < 60) {
+    await air.breathe();
     const parent = () => JSON.parse(best[Math.floor(rnd() * best.length)]!.genome) as CGenome;
     const roll = rnd();
     const g = best.length >= 2 && roll < 0.15 ? crossC(parent(), parent()) : best.length && roll < 0.55 ? mutateC(parent(), rnd) : randomCGenome(rnd);

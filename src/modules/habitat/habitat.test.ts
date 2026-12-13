@@ -276,10 +276,13 @@ describe('habitat: the loop (2026-12-11)', () => {
     expect(svc.evaluateTrials()).toEqual({ proven: 1, rolled: 0 });
 
     const rules = new Map(svc.state(null).rules.map((r) => [r.id, r]));
-    expect(rules.get(ruleWorse.id)).toMatchObject({ status: 'rolled', decidedBy: 'guard' });
-    expect(rules.get(ruleWorse.id)!.note).toContain('до него было 100');
+    // the owner restored this lesson himself: the guard puts it to him, it does not take it out (13.12)
+    expect(rules.get(ruleWorse.id)).toMatchObject({ status: 'trial', decidedBy: 'guard' });
+    expect(rules.get(ruleWorse.id)!.note).toMatch(/^под вопросом: после правила.*до него было 100/);
+    expect(svc.evaluateTrials()).toEqual({ proven: 0, rolled: 0 });
+    expect(svc.state(null).events.filter((e) => e.kind === 'doubt')).toHaveLength(1);
     expect(rules.get(ruleFine.id)).toMatchObject({ status: 'proven', runs: TRIAL_RUNS });
-    expect(agentsService(app.ctx).brief(worse)).not.toContain('Читать каждую страницу дважды');
+    expect(agentsService(app.ctx).brief(worse)).toContain('Читать каждую страницу дважды');
     expect(agentsService(app.ctx).brief(fine)).toContain('Правила, которые система выучила');
 
     // the owner can put a rolled rule on trial again, and take any rule out
@@ -503,5 +506,116 @@ describe('habitat: the loop (2026-12-11)', () => {
     // no engine in the test app: the exam is refused with a reason, not started
     await expect(api.examRun()).rejects.toThrow(/движок/);
     expect(await api.sleepNow()).toEqual(expect.arrayContaining([expect.stringContaining('спокойная ночь')]));
+  });
+});
+
+describe('habitat: the owner’s rules and repeats (2026-12-13)', () => {
+  it('puts a lesson the owner approved on trial from his «да», tells it to the agent once, and never lets the guard take it out', async () => {
+    app = createTestApp({ now: '2026-12-11T10:00:00', modules: ['agents', 'habitat'] });
+    const agents = agentsService(app.ctx);
+    const svc = new HabitatService(app.ctx, agents, keys().ask);
+    const agent = idOf('hunter');
+    for (let i = 0; i < 4; i += 1) run(agent, 'done', `Нашла заказ ${i}: бюджет и ссылка`);
+    app.clock.advanceMinutes(60);
+    const p = lesson(agent, 'Указывай у каждой находки путь к файлу и номер строки', 'сорвалось');
+    agents.proposalAct(p, true);
+    const approvedAt = app.clock.now().toISOString();
+    app.clock.advanceDays(2);
+    svc.track();
+    const rule = svc.state(null).rules.find((r) => r.proposalId === p)!;
+    expect(rule).toMatchObject({ status: 'trial', source: 'owner', trialFrom: approvedAt, base: { runs: 4, useful: 4 } });
+    // the brief carries it once: as his correction, not again as a rule on trial
+    const brief = agents.brief(agent);
+    expect(brief.split('путь к файлу и номер строки').length - 1).toBe(1);
+    // the sleep does not take the rule for a copy of its own correction
+    svc.sleep();
+    expect(svc.state(null).rules.find((r) => r.id === rule.id)!.status).toBe('trial');
+    // worse after it: put to the owner, kept in the brief
+    for (let i = 0; i < TRIAL_RUNS; i += 1) run(agent, 'failed', 'сорвалось');
+    svc.evaluateTrials();
+    expect(svc.state(null).rules.find((r) => r.id === rule.id)).toMatchObject({ status: 'trial', decidedBy: 'guard' });
+    expect(agents.brief(agent)).toContain('путь к файлу и номер строки');
+    // his veto takes it out of the brief, correction and all
+    svc.ruleAct(rule.id, 'veto');
+    expect(agents.brief(agent)).not.toContain('путь к файлу и номер строки');
+  });
+
+  it('a repeated mistake counts against the rule; at the second the new lesson goes to the keys and replaces it', async () => {
+    app = createTestApp({ now: '2026-12-11T10:00:00', modules: ['agents', 'habitat'] });
+    const agent = idOf('hunter');
+    const { ask, calls } = keys();
+    const svc = new HabitatService(app.ctx, agentsService(app.ctx), ask);
+    seedDecisions(agent);
+    await svc.runExam();
+    expect(svc.autonomy().on).toBe(true);
+    const first = lesson(agent, 'Бери в отчёт только цифры, дословно найденные на странице с ценой', 'урок-да');
+    await svc.reviewPending();
+    const rule = svc.state(null).rules.find((r) => r.proposalId === first)!;
+    expect(rule.status).toBe('trial');
+
+    // the same mistake again, told in other words: closed as a repeat, no key asked
+    app.clock.advanceDays(1);
+    const before = calls.length;
+    const again = lesson(agent, 'Включай в отчёт только цифры, дословно найденные на открытой странице с ценой, с адресом', 'урок-да');
+    await svc.reviewPending();
+    expect(calls.length).toBe(before);
+    expect(statusOf(again)).toBe('dismissed');
+    expect(svc.state(null).rules.find((r) => r.id === rule.id)).toMatchObject({ status: 'trial', repeats: 1 });
+    expect(svc.state(null).events.find((e) => e.kind === 'repeat')!.text).toContain('правилу минус (1 из 2)');
+
+    // the second repeat: the rule did not work — the keys judge the new wording, told why
+    app.clock.advanceDays(1);
+    const third = lesson(agent, 'Перед отчётом сверяй каждую цифру со страницей с ценой: только дословно найденные цифры', 'урок-да');
+    await svc.reviewPending();
+    expect(calls.at(-1)!.text).toContain('не сработало: агент повторил ошибку 2 раза');
+    expect(statusOf(third)).toBe('approved');
+    const rules = new Map(svc.state(null).rules.map((r) => [r.proposalId, r]));
+    expect(rules.get(third)).toMatchObject({ status: 'trial', source: 'keys' });
+    expect(rules.get(first)).toMatchObject({ status: 'merged', decidedBy: 'repeat' });
+    expect(rules.get(first)!.note).toContain(`заменено правилом #${rules.get(third)!.id}`);
+  });
+
+  it('the owner’s rule that did not work is replaced only by his word', async () => {
+    app = createTestApp({ now: '2026-12-11T10:00:00', modules: ['agents', 'habitat'] });
+    const agent = idOf('hunter');
+    const agents = agentsService(app.ctx);
+    const svc = new HabitatService(app.ctx, agents, keys().ask);
+    seedDecisions(agent);
+    await svc.runExam();
+    const mine = lesson(agent, 'Пиши в отчёте адрес страницы рядом с каждой ценой', 'урок');
+    agents.proposalAct(mine, true);
+    svc.track();
+    app.clock.advanceDays(1);
+    await svc.reviewPending();
+    lesson(agent, 'Указывай адрес страницы рядом с каждой ценой в отчёте', 'урок-да');
+    await svc.reviewPending();
+    app.clock.advanceDays(1);
+    const third = lesson(agent, 'Рядом с каждой ценой в отчёте ставь адрес страницы, где она найдена', 'урок-да');
+    await svc.reviewPending();
+    // the keys said yes, but the rule is his: the lesson waits on the Altar
+    expect(statusOf(third)).toBe('proposed');
+    agents.proposalAct(third, true);
+    svc.track();
+    const rules = new Map(svc.state(null).rules.map((r) => [r.proposalId, r]));
+    expect(rules.get(mine)).toMatchObject({ status: 'merged', decidedBy: 'repeat' });
+    expect(rules.get(third)).toMatchObject({ status: 'trial', source: 'owner' });
+    const brief = agents.brief(agent);
+    expect(brief).not.toContain('Пиши в отчёте адрес страницы рядом с каждой ценой');
+    expect(brief).toContain('ставь адрес страницы, где она найдена');
+  });
+
+  it('the sleep finds rules that pull apart and writes what the week taught, once a week', async () => {
+    app = createTestApp({ now: '2026-12-11T10:00:00', modules: ['agents', 'habitat'] });
+    const svc = new HabitatService(app.ctx, agentsService(app.ctx), keys().ask);
+    const agent = idOf('hunter');
+    svc.lessonRestore(lesson(agent, 'Прикладывай ссылку на портфолио к каждому письму', 'урок'));
+    svc.lessonRestore(lesson(agent, 'Не прикладывай ссылку на портфолио к письму', 'урок 2'));
+    const lines = svc.sleep();
+    expect(lines.join('\n')).toContain('правила тянут в разные стороны');
+    expect(lines.join('\n')).toMatch(/за неделю: уроков 2, принято 2; новых правил на пробе 2/);
+    app.clock.advanceDays(1);
+    expect(svc.sleep().join('\n')).not.toContain('за неделю');
+    app.clock.advanceDays(6);
+    expect(svc.sleep().join('\n')).toContain('за неделю');
   });
 });

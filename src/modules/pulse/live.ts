@@ -1,4 +1,4 @@
-import { guardHolds } from './backtest';
+import { crowdHolds, guardHolds } from './backtest';
 import { inSession, loadSolSeries, solFits, solTrendAt, type SolPoint } from './regime';
 import type { AppContext } from '@main/core/context';
 import { HARD_FLAGS, type RuleResult } from './checklist';
@@ -78,6 +78,7 @@ export function liveSignal(s: Strategy, c: LiveCoin): string | null {
   }
   if (e.liq && !((c.liqUsd ?? 0) >= e.liq.from && (c.liqUsd ?? 0) <= e.liq.to)) return 'ликвидность вне окна';
   if (e.guard && !guardHolds(e.guard, c.checked ? c.rules : null)) return 'антираг: топ-10 / инсайдеры / связанные выше порога';
+  if (e.crowd && !crowdHolds(e.crowd, c.checked ? { score: c.score, rules: c.rules } : null)) return 'держатели размазаны или оценка слишком «чистая»';
   if (e.session && !inSession(c.nowMs ?? Date.now(), e.session)) return `не та сессия (${e.session.fromH}–${e.session.toH} UTC)`;
   if (e.sol && !solFits(e.sol, c.solTrend?.() ?? null)) return e.sol === 'up' ? 'SOL не растёт' : 'SOL не падает';
   return null;

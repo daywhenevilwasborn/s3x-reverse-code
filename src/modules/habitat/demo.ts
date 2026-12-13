@@ -47,6 +47,29 @@ export function seedHabitatDemo(ctx: AppContext): void {
     ctx.demo.track('agent_tasks', id);
   }
 
+  // one finished run with its steps, for the task journal (13.12): what the agent chose, called and got back
+  const scout = idOf('hunter');
+  if (scout !== null) {
+    const steps: [string, string, Record<string, unknown> | null][] = [
+      ['start', 'старт: Заказы Useme: разбор утренней ленты', null],
+      ['engine', 'распределитель: поиск и разбор заказов → сначала быстрый движок', null],
+      ['engine', 'Nemotron (nemotron-550b): ответ, 1840 ток.', { engine: 'Nemotron', model: 'nemotron-550b', tokens: 1840, ms: 3200, step: 1 }],
+      ['tool', 'useme_feed({"category":"strony-www","limit":20}) → {"jobs":[…]}', { tool: 'useme_feed', args: '{"category":"strony-www","limit":20}', result: '{"jobs":[{"id":1,"title":"Landing dla gabinetu","budget":"1500 zł"},{"id":2,"title":"Sklep WooCommerce","budget":"4000 zł"}],"total":2}', ok: true, ms: 840, step: 1 }],
+      ['say', 'Два заказа подходят по бюджету, открываю оба, чтобы проверить, что они ещё открыты.', null],
+      ['engine', 'Nemotron (nemotron-550b): ответ, 2210 ток.', { engine: 'Nemotron', model: 'nemotron-550b', tokens: 2210, ms: 2700, step: 2 }],
+      ['tool', 'web_open({"url":"https://useme.example/job/1"}) → {"status":"open"…}', { tool: 'web_open', args: '{"url":"https://useme.example/job/1"}', result: '{"status":"open","offers":4,"deadline":"20.12"}', ok: true, ms: 1260, step: 2 }],
+      ['tool', 'web_open({"url":"https://useme.example/job/2"}) → {"error":"timeout"}', { tool: 'web_open', args: '{"url":"https://useme.example/job/2"}', result: '{"error":"timeout after 15 s"}', ok: false, ms: 15000, step: 2 }],
+      ['wait', 'Nemotron: сбой связи, повтор через 2,0 с', null],
+      ['engine', 'Nemotron (nemotron-550b): ответ, 960 ток.', { engine: 'Nemotron', model: 'nemotron-550b', tokens: 960, ms: 1900, step: 3 }],
+      ['result', 'в отчёт: 1 живой заказ, второй не открылся — помечен «проверить руками»', null],
+    ];
+    const t0 = now - 26 * 60_000;
+    const id = Number(db.prepare("INSERT INTO agent_tasks (agent_id, title, brief, status, result, log, created_at, updated_at) VALUES (?, ?, '', 'done', ?, ?, ?, ?)").run(scout, 'Заказы Useme: разбор утренней ленты', 'Живой заказ: «Landing dla gabinetu», 1500 zł, до 20.12. Второй не открылся, проверить руками.', `${steps.map((x) => x[1]).join('\n')}\n`, new Date(t0).toISOString(), new Date(t0 + 40_000).toISOString()).lastInsertRowid);
+    ctx.demo.track('agent_tasks', id);
+    const ev = db.prepare('INSERT INTO agent_events (task_id, agent_id, peer_id, kind, text, created_at, meta) VALUES (?, ?, NULL, ?, ?, ?, ?)');
+    steps.forEach(([kind, text, meta], i) => ev.run(id, scout, kind, text, new Date(t0 + i * 3500).toISOString(), meta ? JSON.stringify(meta) : null));
+  }
+
   const hunter = idOf('hunter');
   const writer = idOf('letters');
   const trader = idOf('pulse-trader');

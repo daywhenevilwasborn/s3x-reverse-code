@@ -48,6 +48,8 @@ import {
   parseKeyWord,
   parseP,
   ruleLikeness,
+  rulesContradict,
+  lessonLikeness,
   taskExamMessages,
   type KeyWord,
   type LessonCase,
@@ -99,6 +101,13 @@ export const LETTERS_PER_DAY = 12;
 export const SLEEP_FROM_HOUR = 3;
 /** near copies of a rule (shared words over all words) are merged at night */
 export const MERGE_LIKENESS = 0.8;
+/**
+ * A new lesson this alike to an active rule of the same agent repeats it (13.12: lessons #34–36 said what #26/#29/#30
+ * said in other words and endings: 0.53–0.86 by stems, while two different rules of one agent stay at 0.4 and below).
+ */
+export const REPEAT_LIKENESS = 0.5;
+/** repeats of the mistake under a rule after which the rule is taken for one that did not work */
+export const REWRITE_AFTER = 2;
 const LOG_KEEP = 3000;
 const DAY = 86_400_000;
 
@@ -133,6 +142,7 @@ interface RuleRow {
   decided_by: string;
   note: string;
   created_at: string;
+  repeats: number;
 }
 
 interface ReviewRow {
@@ -154,6 +164,8 @@ interface LessonRow {
   owner_verdict: string;
   agreed: number | null;
   owner_at: string | null;
+  repeat_of: number | null;
+  replaces: number | null;
 }
 
 interface RunRow {
@@ -344,6 +356,16 @@ export class HabitatService {
   }
 
   private async reviewOne(r: { id: number; agent_id: number; brief: string; why: string; task_id: number | null }): Promise<void> {
+    const seen = this.db.prepare('SELECT replaces FROM habitat_lessons WHERE proposal_id = ?').get(r.id) as { replaces: number | null } | undefined;
+    if (!seen && this.repeated(r)) {
+      this.changed();
+      return;
+    }
+    const replaces = (this.db.prepare('SELECT replaces FROM habitat_lessons WHERE proposal_id = ?').get(r.id) as { replaces: number | null } | undefined)?.replaces ?? null;
+    if (replaces !== null) {
+      const old = this.db.prepare('SELECT text, repeats FROM habitat_rules WHERE id = ?').get(replaces) as { text: string; repeats: number } | undefined;
+      if (old) r = { ...r, why: `${r.why}\nПрежнее правило «${truncate(old.text, 160)}» не сработало: агент повторил ошибку ${old.repeats} ${pluralRu(old.repeats, 'раз', 'раза', 'раз')} при нём. Этот урок заменит его — суди, сказано ли иначе и лучше.` };
+    }
     const c = this.lessonCase(r);
     const got: Partial<Record<KeyId, KeyWord>> = {};
     for (const w of this.words(r.id)) got[w.key] = { verdict: w.verdict, p: w.p, reason: w.reason };
@@ -397,10 +419,14 @@ export class HabitatService {
     const p = this.db.prepare("SELECT agent_id, brief, why FROM agent_proposals WHERE id = ? AND status = 'proposed'").get(proposalId) as { agent_id: number; brief: string; why: string } | undefined;
     if (!p) return false;
     const yes = l.pair === 'accept';
+    const replaced = l.replaces !== null ? (this.db.prepare('SELECT source FROM habitat_rules WHERE id = ?').get(l.replaces) as { source: string } | undefined) : undefined;
+    // the owner's own rule is replaced only by his word: the lesson waits for him on the Altar
+    if (yes && replaced?.source === 'owner') return false;
     if (!this.agents.decideByKeys(proposalId, yes)) return false;
     this.db.prepare("UPDATE habitat_lessons SET decided_by = 'keys', updated_at = ? WHERE proposal_id = ?").run(this.now(), proposalId);
     if (yes) {
       const rule = this.createRule(p.agent_id, proposalId, p.brief, p.why, 'keys');
+      if (l.replaces !== null) this.retire(l.replaces, rule);
       this.log('trial', `урок «${truncate(p.brief, 120)}» на пробе: ${TRIAL_RUNS} задач агента покажут, помогает ли`, p.agent_id, `rule:${rule}`);
     } else this.log('dismiss', `урок «${truncate(p.brief, 120)}» отпущен ключами (вернуть можно в «Среде»)`, p.agent_id, `lesson:${proposalId}`);
     this.changed();
@@ -421,22 +447,106 @@ export class HabitatService {
       const tail = agreed === 1 ? ' — как и ключи' : agreed === 0 ? ' — ключи думали иначе (это запомнится им)' : '';
       this.log('owner', `ты ${r.status === 'approved' ? 'принял' : 'отклонил'} урок «${truncate(r.brief, 110)}»${tail}`, r.agent_id, `lesson:${r.id}`);
     }
-    if (rows.length) this.changed();
+    const added = this.ownerRules();
+    if (rows.length || added) this.changed();
     return rows.length;
+  }
+
+  /**
+   * The lessons the owner approved go on trial too (13.12): until now only the keys' rules were measured, and the three
+   * rules he approved on 11.12 sat in the briefs with nobody knowing whether they help. The trial counts from his «да»
+   * (the correction's own time), against the 14 days before it. His rule is never taken out by the guard: it is marked
+   * «под вопросом» for him to decide (ruleAct). A lesson that replaces a rule (two repeats) retires the old one.
+   */
+  ownerRules(): number {
+    const rows = this.db
+      .prepare(
+        `SELECT p.id, p.agent_id, p.brief, p.why, (SELECT MIN(f.created_at) FROM agent_feedback f WHERE f.agent_id = p.agent_id AND f.note = p.brief) AS at,
+           (SELECT replaces FROM habitat_lessons l WHERE l.proposal_id = p.id) AS replaces
+         FROM agent_proposals p WHERE p.kind = 'lesson' AND p.status = 'approved' AND NOT EXISTS (SELECT 1 FROM habitat_rules r WHERE r.proposal_id = p.id)`,
+      )
+      .all() as { id: number; agent_id: number; brief: string; why: string; at: string | null; replaces: number | null }[];
+    for (const p of rows) {
+      const rule = this.createRule(p.agent_id, p.id, p.brief, p.why, 'owner', p.at ?? undefined);
+      if (p.replaces !== null) this.retire(p.replaces, rule);
+      this.log('trial', `урок, который ты принял, на пробе: «${truncate(p.brief, 110)}» — ${TRIAL_RUNS} задач агента покажут, помогает ли (снять его может только твоё слово)`, p.agent_id, `rule:${rule}`);
+    }
+    return rows.length;
+  }
+
+  /** The rule a new one replaced: out of the briefs, with the reason. */
+  private retire(oldId: number, newId: number): void {
+    const old = this.db.prepare('SELECT agent_id, text, repeats, source, proposal_id FROM habitat_rules WHERE id = ?').get(oldId) as { agent_id: number; text: string; repeats: number; source: string; proposal_id: number | null } | undefined;
+    if (!old) return;
+    const now = this.now();
+    const note = `заменено правилом #${newId}: прежнее не сработало (ошибка повторилась ${old.repeats} ${pluralRu(old.repeats, 'раз', 'раза', 'раз')} при нём)`;
+    this.db.prepare("UPDATE habitat_rules SET status = 'merged', decided_at = ?, decided_by = 'repeat', note = ?, updated_at = ? WHERE id = ? AND status IN ('trial', 'proven')").run(now, note, now, oldId);
+    this.dropCorrection(old.agent_id, old.proposal_id);
+    this.log('merge', `правило «${truncate(old.text, 110)}» ${note}`, old.agent_id, `rule:${oldId}`);
+  }
+
+  /** The owner's correction behind a rule leaves the agent's brief with it (a veto, a replacement). */
+  private dropCorrection(agentId: number, proposalId: number | null): void {
+    if (proposalId === null) return;
+    this.db.prepare("DELETE FROM agent_feedback WHERE agent_id = ? AND verdict = 'bad' AND note = (SELECT brief FROM agent_proposals WHERE id = ?)").run(agentId, proposalId);
+  }
+
+  /**
+   * A new lesson that repeats an active rule of its agent (13.12): the mistake came again under the rule. The first
+   * repeat closes the lesson and counts against the rule (no key is asked: they would only say «already a rule»);
+   * at REWRITE_AFTER the rule did not work and the new lesson goes to the keys as its replacement.
+   * Returns true when the lesson was closed as a repeat.
+   */
+  private repeated(r: { id: number; agent_id: number; brief: string }): boolean {
+    const rules = this.db.prepare("SELECT id, text, repeats, source FROM habitat_rules WHERE agent_id = ? AND status IN ('trial', 'proven')").all(r.agent_id) as { id: number; text: string; repeats: number; source: string }[];
+    let best: { id: number; text: string; repeats: number; source: string } | null = null;
+    let score = 0;
+    for (const rule of rules) {
+      // a lesson that forbids what the rule asks is not its repeat: it is the opposite, for the keys to judge
+      if (rulesContradict(rule.text, r.brief)) continue;
+      const like = lessonLikeness(rule.text, r.brief);
+      if (like >= REPEAT_LIKENESS && like > score) {
+        best = rule;
+        score = like;
+      }
+    }
+    if (!best) return false;
+    const n = best.repeats + 1;
+    const now = this.now();
+    this.db.prepare('UPDATE habitat_rules SET repeats = ?, repeat_at = ?, updated_at = ? WHERE id = ?').run(n, now, now, best.id);
+    if (n < REWRITE_AFTER) {
+      this.agents.decideByKeys(r.id, false);
+      this.db
+        .prepare(
+          `INSERT INTO habitat_lessons (proposal_id, agent_id, pair, tries, decided_by, repeat_of, created_at, updated_at) VALUES (?, ?, '', 0, 'keys', ?, ?, ?)
+           ON CONFLICT(proposal_id) DO UPDATE SET decided_by = 'keys', repeat_of = excluded.repeat_of, updated_at = excluded.updated_at`,
+        )
+        .run(r.id, r.agent_id, best.id, now, now);
+      this.log('repeat', `агент повторил ошибку, хотя правило «${truncate(best.text, 100)}» действует: урок закрыт как повтор, правилу минус (${n} из ${REWRITE_AFTER})`, r.agent_id, `rule:${best.id}`);
+      return true;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO habitat_lessons (proposal_id, agent_id, pair, tries, replaces, created_at, updated_at) VALUES (?, ?, '', 0, ?, ?, ?)
+         ON CONFLICT(proposal_id) DO UPDATE SET replaces = excluded.replaces, updated_at = excluded.updated_at`,
+      )
+      .run(r.id, r.agent_id, best.id, now, now);
+    this.log('repeat', `правило «${truncate(best.text, 100)}» не сработало: ошибка повторилась ${n} ${pluralRu(n, 'раз', 'раза', 'раз')} при нём — новый урок идёт ключам как замена${best.source === 'owner' ? ' (правило твоё: заменить решаешь ты)' : ''}`, r.agent_id, `rule:${best.id}`);
+    return false;
   }
 
   // ---- rules on trial ----
 
-  private createRule(agentId: number, proposalId: number | null, text: string, why: string, source: 'keys' | 'owner'): number {
-    const now = this.now();
-    const base = this.runsOf(agentId, this.ago(14), now);
+  private createRule(agentId: number, proposalId: number | null, text: string, why: string, source: 'keys' | 'owner', from?: string): number {
+    const now = from ?? this.now();
+    const base = this.runsOf(agentId, new Date(Date.parse(now) - 14 * 86_400_000).toISOString(), now);
     return Number(
       this.db
         .prepare(
           `INSERT INTO habitat_rules (agent_id, proposal_id, text, why, status, source, trial_from, base_runs, base_useful, created_at, updated_at)
            VALUES (?, ?, ?, ?, 'trial', ?, ?, ?, ?, ?, ?)`,
         )
-        .run(agentId, proposalId, truncate(text.replace(/\s+/g, ' ').trim(), 240), truncate(why, 400), source, now, base.runs, base.useful, now, now).lastInsertRowid,
+        .run(agentId, proposalId, truncate(text.replace(/\s+/g, ' ').trim(), 240), truncate(why, 400), source, now, base.runs, base.useful, this.now(), this.now()).lastInsertRowid,
     );
   }
 
@@ -448,12 +558,19 @@ export class HabitatService {
     for (const r of rules) {
       const s = this.runsOf(r.agent_id, r.trial_from);
       if (s.runs !== r.runs || s.useful !== r.useful || s.bad !== r.bad) this.db.prepare('UPDATE habitat_rules SET runs = ?, useful = ?, bad = ?, updated_at = ? WHERE id = ?').run(s.runs, s.useful, s.bad, this.now(), r.id);
-      if (r.status !== 'trial' || s.runs < TRIAL_RUNS) continue;
+      // a rule the guard already put to the owner waits for him (his own rules are never taken out by the guard)
+      if (r.status !== 'trial' || s.runs < TRIAL_RUNS || r.decided_by === 'guard') continue;
       const rate = s.useful / s.runs;
       const base = r.base_runs >= 3 ? r.base_useful / r.base_runs : null;
       const worse = base !== null && rate < base - GUARD_DROP;
       if (worse || s.bad >= GUARD_BAD) {
         const note = worse ? `после правила с толком ${pct(rate)} задач, до него было ${pct(base)}` : `ты отметил «плохо» ${s.bad} из ${s.runs} задач на пробе`;
+        if (r.source === 'owner') {
+          this.db.prepare("UPDATE habitat_rules SET decided_by = 'guard', note = ?, updated_at = ? WHERE id = ?").run(`под вопросом: ${note} — снять или закрепить решаешь ты`, this.now(), r.id);
+          this.log('doubt', `твоё правило «${truncate(r.text, 110)}» под вопросом: ${note}. Снять или закрепить — в «Среде»`, r.agent_id, `rule:${r.id}`);
+          rolled += 1;
+          continue;
+        }
         this.db.prepare("UPDATE habitat_rules SET status = 'rolled', decided_at = ?, decided_by = 'guard', note = ?, updated_at = ? WHERE id = ?").run(this.now(), note, this.now(), r.id);
         this.log('rolled', `страж снял правило «${truncate(r.text, 110)}»: ${note}`, r.agent_id, `rule:${r.id}`);
         rolled += 1;
@@ -493,6 +610,7 @@ export class HabitatService {
       decidedBy: r.decided_by,
       note: r.note,
       createdAt: r.created_at,
+      repeats: r.repeats ?? 0,
       words: r.proposal_id !== null ? this.words(r.proposal_id) : [],
     };
   }
@@ -504,6 +622,7 @@ export class HabitatService {
     if (act === 'veto') {
       if (r.status === 'vetoed') return r;
       this.db.prepare("UPDATE habitat_rules SET status = 'vetoed', decided_at = ?, decided_by = 'owner', note = 'снято тобой', updated_at = ? WHERE id = ?").run(now, now, id);
+      if (r.source === 'owner') this.dropCorrection(r.agentId, r.proposalId);
       // a rule the keys let in and the owner took out: the keys were wrong
       if (r.source === 'keys' && r.proposalId !== null) this.db.prepare("UPDATE habitat_lessons SET owner_verdict = 'dismissed', agreed = 0, owner_at = ?, updated_at = ? WHERE proposal_id = ?").run(now, now, r.proposalId);
       this.log('veto', `ты снял правило «${truncate(r.text, 110)}»${r.source === 'keys' ? ' — ключам это урок' : ''}`, r.agentId, `rule:${id}`);
@@ -513,7 +632,8 @@ export class HabitatService {
       if (r.source === 'keys' && r.proposalId !== null) this.db.prepare("UPDATE habitat_lessons SET owner_verdict = 'approved', agreed = 1, owner_at = ?, updated_at = ? WHERE proposal_id = ? AND agreed IS NULL").run(now, now, r.proposalId);
       this.log('pin', `ты закрепил правило «${truncate(r.text, 110)}»`, r.agentId, `rule:${id}`);
     } else {
-      if (r.status === 'trial' || r.status === 'proven') return r;
+      // a rule under question (the guard put it to the owner) can be tried again from zero
+      if ((r.status === 'trial' && r.decidedBy !== 'guard') || r.status === 'proven') return r;
       const base = this.runsOf(r.agentId, this.ago(14), now);
       this.db
         .prepare("UPDATE habitat_rules SET status = 'trial', trial_from = ?, base_runs = ?, base_useful = ?, runs = 0, useful = 0, bad = 0, decided_at = NULL, decided_by = '', note = 'снова на пробе', updated_at = ? WHERE id = ?")
@@ -849,13 +969,19 @@ export class HabitatService {
     if (t.proven) lines.push(`закреплено правил: ${t.proven}`);
     if (t.rolled) lines.push(`страж снял правил: ${t.rolled}`);
     const now = this.now();
-    const active = this.db.prepare("SELECT id, agent_id, text FROM habitat_rules WHERE status IN ('trial', 'proven') ORDER BY id").all() as { id: number; agent_id: number; text: string }[];
+    const active = this.db
+      .prepare("SELECT r.id, r.agent_id, r.text, coalesce((SELECT brief FROM agent_proposals p WHERE p.id = r.proposal_id), '') AS own FROM habitat_rules r WHERE r.status IN ('trial', 'proven') ORDER BY r.id")
+      .all() as { id: number; agent_id: number; text: string; own: string }[];
     const kept = new Map<number, { id: number; text: string }[]>();
     let merged = 0;
     for (const r of active) {
       const mine = kept.get(r.agent_id) ?? [];
-      const owner = (this.db.prepare("SELECT note FROM agent_feedback WHERE agent_id = ? AND verdict = 'bad' ORDER BY id DESC LIMIT 30").all(r.agent_id) as { note: string }[]).map((f) => f.note);
-      const twin = mine.find((k) => ruleLikeness(k.text, r.text) >= MERGE_LIKENESS);
+      // the owner's corrections, but not the rule's own one (an approved lesson is on trial as itself, 13.12)
+      const owner = (this.db.prepare("SELECT note FROM agent_feedback WHERE agent_id = ? AND verdict = 'bad' ORDER BY id DESC LIMIT 30").all(r.agent_id) as { note: string }[])
+        .map((f) => f.note)
+        .filter((n) => n !== r.own);
+      // «do X» and «do not X» share their words: they are not copies (13.12)
+      const twin = mine.find((k) => ruleLikeness(k.text, r.text) >= MERGE_LIKENESS && !rulesContradict(k.text, r.text));
       const taught = owner.find((n) => ruleLikeness(n, r.text) >= MERGE_LIKENESS);
       if (twin || taught) {
         const note = twin ? `склеено с правилом #${twin.id}` : 'это уже есть в твоих правилах агента';
@@ -867,6 +993,18 @@ export class HabitatService {
       kept.set(r.agent_id, mine);
     }
     if (merged) lines.push(`склеено повторов: ${merged}`);
+    // rules of one agent that pull apart: found by words, put to the owner, nothing is changed
+    const pulls: string[] = [];
+    for (const list of kept.values())
+      for (let i = 0; i < list.length; i += 1)
+        for (let j = i + 1; j < list.length; j += 1) if (rulesContradict(list[i]!.text, list[j]!.text)) pulls.push(`#${list[i]!.id} «${truncate(list[i]!.text, 70)}» и #${list[j]!.id} «${truncate(list[j]!.text, 70)}»`);
+    if (pulls.length) {
+      lines.push(`правила тянут в разные стороны (решаешь ты): ${pulls.slice(0, 3).join('; ')}`);
+      this.log('doubt', `сон нашёл правила, которые противоречат друг другу: ${pulls.slice(0, 3).join('; ')}`);
+    }
+    // a rule the agent keeps breaking: one repeat this week is a warning before the second one rewrites it
+    const broken = this.db.prepare("SELECT id, text, repeats FROM habitat_rules WHERE status IN ('trial', 'proven') AND repeats > 0 AND repeat_at >= ?").all(this.ago(7)) as { id: number; text: string; repeats: number }[];
+    if (broken.length) lines.push(`ошибка повторилась при действующем правиле: ${broken.slice(0, 3).map((b) => `#${b.id} «${truncate(b.text, 70)}» (${b.repeats})`).join('; ')}`);
     const idle = this.db
       .prepare("UPDATE habitat_rules SET status = 'idle', decided_at = ?, decided_by = 'sleep', note = ?, updated_at = ? WHERE status = 'trial' AND trial_from < ? AND runs < ?")
       .run(now, `за ${IDLE_DAYS} дней меньше ${TRIAL_RUNS} задач: не на чем проверить`, now, this.ago(IDLE_DAYS), TRIAL_RUNS).changes;
@@ -874,6 +1012,12 @@ export class HabitatService {
     const cut = this.db.prepare('SELECT id FROM habitat_log ORDER BY id DESC LIMIT 1 OFFSET ?').get(LOG_KEEP) as { id: number } | undefined;
     if (cut) this.db.prepare('DELETE FROM habitat_log WHERE id <= ?').run(cut.id);
     if (lines.length === 0) lines.push('спокойная ночь: закреплять, склеивать и снимать нечего');
+    const week = this.weekDue() ? this.weekLearned() : null;
+    if (week) {
+      lines.push(`за неделю: ${week}`);
+      this.setMeta('week_at', now);
+      this.log('week', `что система выучила за неделю: ${week}`);
+    }
     // the living exam the Altar gives for free: how the keys' order of the letters matched what the reviewer did
     const letters = this.letterRecord();
     if (letters.decided) lines.push(`письма на Алтаре: ключи угадали ${pct(letters.agree)} из ${letters.decided} ${pluralRu(letters.decided, 'решённого письма', 'решённых писем', 'решённых писем')}`);
@@ -884,6 +1028,54 @@ export class HabitatService {
     this.changed();
     this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
     return lines;
+  }
+
+  /** The weekly «что выучено» is due a week after the last one (the first one at once). */
+  private weekDue(): boolean {
+    const at = this.meta('week_at');
+    return !at || Date.parse(this.now()) - Date.parse(at) >= 7 * 86_400_000 - 3_600_000;
+  }
+
+  /**
+   * What S3X://SYSTEM learned in the last seven days, from the records (13.12): the lessons and what became of them, the
+   * rules on trial and their verdicts, the repeats, the archive's finds, the questions the agents asked, the exam.
+   * One line of numbers; an empty week says so.
+   */
+  weekLearned(): string {
+    const since = this.ago(7);
+    const n = (sql: string, ...args: unknown[]): number => (this.db.prepare(sql).get(...args) as { n: number } | undefined)?.n ?? 0;
+    const parts: string[] = [];
+    const lessons = n("SELECT COUNT(*) AS n FROM agent_proposals WHERE kind = 'lesson' AND created_at >= ?", since);
+    if (lessons) {
+      const approved = n("SELECT COUNT(*) AS n FROM agent_proposals WHERE kind = 'lesson' AND created_at >= ? AND status = 'approved'", since);
+      const repeats = n('SELECT COUNT(*) AS n FROM habitat_lessons WHERE repeat_of IS NOT NULL AND updated_at >= ?', since);
+      parts.push(`уроков ${lessons}, принято ${approved}${repeats ? `, повторов уже действующих правил ${repeats}` : ''}`);
+    }
+    const trials = n('SELECT COUNT(*) AS n FROM habitat_rules WHERE created_at >= ?', since);
+    const verdicts = this.db.prepare("SELECT status, decided_by AS by, COUNT(*) AS n FROM habitat_rules WHERE decided_at >= ? GROUP BY status, decided_by").all(since) as { status: string; by: string; n: number }[];
+    const v = (status: string, by?: string): number => verdicts.filter((x) => x.status === status && (by === undefined || x.by === by)).reduce((a, x) => a + x.n, 0);
+    const doubt = n("SELECT COUNT(*) AS n FROM habitat_rules WHERE status = 'trial' AND decided_by = 'guard' AND updated_at >= ?", since);
+    if (trials || verdicts.length || doubt)
+      parts.push(
+        [`новых правил на пробе ${trials}`, v('proven') ? `закреплено ${v('proven')}` : '', v('rolled') ? `снято стражем ${v('rolled')}` : '', v('merged', 'repeat') ? `переписано после повторов ${v('merged', 'repeat')}` : '', doubt ? `под вопросом ${doubt}` : '']
+          .filter(Boolean)
+          .join(', '),
+      );
+    if (hasTable(this.db, 'archive_items')) {
+      const finds = this.db.prepare('SELECT layer, COUNT(*) AS n FROM archive_items WHERE created_at >= ? GROUP BY layer').all(since) as { layer: string; n: number }[];
+      const all = finds.reduce((a, f) => a + f.n, 0);
+      const known = finds.filter((f) => f.layer === 'knowledge' || f.layer === 'rule').reduce((a, f) => a + f.n, 0);
+      parts.push(all ? `архив: находок ${all}, из них проверено в знание ${known}` : 'архив: новых находок нет');
+    }
+    if (hasTable(this.db, 'system_questions')) {
+      const asked = n('SELECT COUNT(*) AS n FROM system_questions WHERE created_at >= ?', since);
+      const answered = n("SELECT COUNT(*) AS n FROM system_questions WHERE status = 'answered' AND updated_at >= ?", since);
+      if (asked || answered) parts.push(`вопросов агентов системе ${asked}, отвечено с источником ${answered}`);
+    }
+    const exam = this.db.prepare("SELECT * FROM habitat_exam_runs WHERE status = 'done' AND finished_at >= ? ORDER BY id DESC LIMIT 1").get(since) as RunRow | undefined;
+    const pair = exam ? this.toRun(exam).summary?.pair : null;
+    if (pair && pair.agree !== null) parts.push(`экзамен ключей: ${pct(pair.agree)} на ${pair.n} вопросах (порог ${pct(GATE.pair)})`);
+    return parts.length ? parts.join('; ') : 'неделя без уроков, правил и находок: учиться было не на чем';
   }
 
   // ---- the screen ----

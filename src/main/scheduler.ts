@@ -1,3 +1,5 @@
+import { performance } from 'node:perf_hooks';
+import { profiler } from './core/profile';
 import type { AppContext } from './core/context';
 import type { Reminder } from './module-types';
 
@@ -64,7 +66,9 @@ export class Scheduler {
 
   tick(): void {
     try {
+      const t = performance.now();
       runSchedulerTick(this.ctx);
+      profiler.add('jobs', 'планировщик (минутный шаг)', performance.now() - t);
     } catch (error) {
       this.ctx.log.error('scheduler tick failed', error);
     }

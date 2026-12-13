@@ -127,3 +127,40 @@ describe('the quality screen’s report (2026-12-10)', () => {
     expect(r).toMatchObject({ trackedFrom: null, beforeTracked: false });
   });
 });
+
+describe('letters outcome (13.12)', () => {
+  it('names the topic of a letter from its subject', async () => {
+    const { letterTopic } = await import('./quality');
+    expect(letterTopic('gallowaylane2.com on a phone')).toBe('сайт на телефоне');
+    expect(letterTopic('Certificate on blythelane.com')).toBe('предупреждение безопасности');
+    expect(letterTopic('Placeholder text on kirkbyshop.com')).toBe('текст шаблона');
+    expect(letterTopic('Booking on marlowshop.com')).toBe('запись онлайн');
+    expect(letterTopic('Homepage photo on maddoxlane.com')).toBe('картинки не грузятся');
+    expect(letterTopic('UA page on harrowshop.com')).toBe('битая страница или ссылка');
+  });
+
+  it('reads what became of each sent letter from its lead', async () => {
+    const { lettersOf } = await import('./quality');
+    const local = createTestApp({ now: '2026-12-10T12:00:00', modules: ['leads', 'agents'] });
+    try {
+      const db = local.ctx.db;
+      const lead = (name: string, status: string, notes = '', auto: string | null = null) =>
+        Number(db.prepare("INSERT INTO leads (name, channel, contact, status, notes, auto_reply_at, created_at, updated_at) VALUES (?, 'email', ?, ?, ?, ?, '2026-12-01', '2026-12-01')").run(name, `${name}@x.com`, status, notes, auto).lastInsertRowid);
+      const sent = (leadId: number, subject: string, status = 'sent') =>
+        db.prepare("INSERT INTO agent_outbox (region, lead_id, task_id, to_addr, subject, body, status, issues, created_at, sent_at, mailbox) VALUES ('us', ?, NULL, 'a@x.com', ?, 'b', ?, '', '2026-12-01', '2026-12-01T15:00:00Z', 'us.2')").run(leadId, subject, status);
+      sent(lead('a', 'replied'), 'a.com on a phone');
+      sent(lead('b', 'lost', 'ответил «no»: больше не писать'), 'Booking on b.com');
+      sent(lead('c', 'paused', 'письмо вернулось: такого ящика нет, адрес больше не используем'), 'c.com on a phone');
+      sent(lead('d', 'sent', '', '2026-12-02'), 'Security warning on d.com');
+      sent(lead('e', 'sent'), 'Homepage text on e.com');
+      sent(lead('f', 'queued'), 'f.com on a phone', 'ready');
+      const r = lettersOf(db);
+      expect(r.sent).toBe(5);
+      expect(r.queued).toBe(1);
+      expect(r.outcomes).toEqual({ reply: 1, optout: 1, autoreply: 1, bounce: 1, silent: 1 });
+      expect(r.topics.find((t) => t.topic === 'сайт на телефоне')).toEqual({ topic: 'сайт на телефоне', sent: 2, answered: 1 });
+    } finally {
+      local.close();
+    }
+  });
+});

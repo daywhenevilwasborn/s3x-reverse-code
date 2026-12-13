@@ -106,6 +106,7 @@ function ReverseSection() {
         <Input mono value={v.direction} maxLength={120} onChange={(e) => s.set('direction', e.target.value)} />
       </Field>
       <Toggle checked={v.listView} onChange={(x) => s.set('listView', x)} label={ru.settings.reverse.listView} />
+      <Toggle checked={v.codeReview} onChange={(x) => s.set('codeReview', x)} label={ru.settings.reverse.codeReview} />
       {(['projects', 'content'] as const).map((id) => (
         <Toggle
           key={id}

@@ -6,6 +6,7 @@ import type { LeadCreate } from '../leads/contract';
 import { cityBox, cityKey, countryOf, countryOfCity, findCity, languageOf, NICHES, nicheWord, STATES, type Country, type FinderNiche } from './catalog';
 import { activityOf, signalsOf } from '../leads/signals';
 import type { FinderJob, FinderStart } from './contract';
+import { engineResting, politeTurn, restEngine } from '../agents/web-research';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'events'>;
 
@@ -115,10 +116,19 @@ function looksLikeOwnSite(url: string, name: string): boolean {
 export async function searchSite(http: Deps['http'], name: string, city: string, country: Country = 'US'): Promise<string> {
   const q = new URLSearchParams(country === 'PL' ? { q: `${name} ${city}`, kl: 'pl-pl' } : country === 'GB' ? { q: `${name} ${city}`, kl: 'uk-en' } : country === 'CIS' ? { q: `${name} ${city}`, kl: 'ru-ru' } : { q: `${name} ${city}` }).toString();
   const lang = country === 'PL' ? 'pl-PL,pl;q=0.9,en;q=0.5' : country === 'GB' ? 'en-GB,en;q=0.9' : country === 'CIS' ? 'ru-RU,ru;q=0.9,en;q=0.5' : 'en-US,en;q=0.9';
+  // the same polite pace as the agents' search (web-research.ts): one request at a time with a pause, and a rest after a refusal
+  if (engineResting('ddg')) throw new Error('search is resting after a refusal');
+  await politeTurn('ddg');
   const response = await http(`https://html.duckduckgo.com/html/?${q}`, { headers: { 'user-agent': UA_BROWSER, 'accept-language': lang }, signal: AbortSignal.timeout(8_000) });
-  if (!response.ok) throw new Error(`search HTTP ${response.status}`);
+  if (!response.ok || response.status === 202) {
+    if ([202, 403, 429].includes(response.status)) restEngine('ddg');
+    throw new Error(`search HTTP ${response.status}`);
+  }
   const html = await response.text();
-  if (!html.includes('result__a')) throw new Error('search gave no results page');
+  if (!html.includes('result__a')) {
+    if (/anomaly|captcha/i.test(html)) restEngine('ddg');
+    throw new Error('search gave no results page');
+  }
   for (const m of html.matchAll(/class="result__a"[^>]*href="([^"]+)"/g)) {
     const raw = decode(m[1]!);
     let target = raw;

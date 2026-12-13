@@ -12,6 +12,7 @@ import { agentsContract } from './contract';
 // types only: quality.ts is main-process code (the archive reads node:crypto)
 import type { WorkKind } from './dispatch';
 import type { CheckSource, QualityCell, QualityReport, QualityTotals } from './quality';
+import { ChecksPanel, ExamPanel, MissesPanel } from './EvalsPanels';
 import { DEPARTMENT_INFO } from './roster';
 import './quality.css';
 
@@ -661,6 +662,177 @@ function Learning({ r, onChanged }: { r: QualityReport; onChanged: () => void })
           )}
         </div>
       </div>
+      <div>
+        <div className="q-sub mono">экзамен агентов · те же лиды с памятью системы и без неё, оценка вслепую двумя ключами</div>
+        {l.exams.length === 0 ? (
+          <div className="q-list">
+            <div className="q-item">
+              <span className="q-item__text">Первый экзамен пройдёт ночью: автор писем пишет 6 прошлых лидов дважды — со всем, что система выучила, и «голым».</span>
+            </div>
+          </div>
+        ) : (
+          <div className="q-list">
+            {l.exams.map((e) => {
+              const delta = e.memory.p !== null && e.bare.p !== null ? Math.round((e.memory.p - e.bare.p) * 100) : null;
+              return (
+                <div key={e.at} className="q-item" title={`движок: ${e.models.join(', ') || '—'}`}>
+                  <span className="q-item__head mono">
+                    {e.at.slice(0, 10)} · {e.writer} · {e.items} лидов
+                    <span className={cx('q-decision', delta === null ? 'is-waiting' : delta > 0 ? 'is-approved' : 'is-dismissed')}>
+                      {delta === null ? 'нет оценки' : `память ${delta > 0 ? '+' : ''}${delta} п.п.`}
+                    </span>
+                  </span>
+                  <span className="q-item__text">
+                    с памятью: отпустили бы {e.memory.pass === null ? '—' : `${Math.round(e.memory.pass * 100)}\u202f%`}, замечаний проверок {e.memory.checks ?? '—'} на письмо
+                    {e.memory.declined ? `, отказался писать ${e.memory.declined}` : ''} · без памяти: {e.bare.pass === null ? '—' : `${Math.round(e.bare.pass * 100)}\u202f%`}, замечаний {e.bare.checks ?? '—'}
+                    {e.bare.declined ? `, отказался ${e.bare.declined}` : ''}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      <div>
+        <div className="q-sub mono">модель ценности лидов · какие лиды отвечают на письма (считается на ядре Rust)</div>
+        <div className="q-list">
+          <div className="q-item">
+            <span className="q-item__head mono">
+              писем с исходом {l.leadValue.rows} · ответов {l.leadValue.positives}
+              <span className={cx('q-decision', l.leadValue.state === 'useful' ? 'is-approved' : l.leadValue.state === 'weak' ? 'is-dismissed' : 'is-waiting')}>
+                {l.leadValue.state === 'waiting' ? `ждёт ответов: нужно ещё ${l.leadValue.need}` : l.leadValue.state === 'weak' ? 'пока не лучше случая' : 'лучше случая'}
+              </span>
+            </span>
+            <span className="q-item__text">
+              {l.leadValue.state === 'waiting'
+                ? 'Учиться не на чем: модель обучится сама, когда ответят хотя бы 8 лидов. Письмо считается «без ответа» через 14 дней после отправки.'
+                : `качество на отложенных лидах ${l.leadValue.auc === null ? '—' : l.leadValue.auc.toFixed(2)} (0.5 = случай) · сильнее всего: ${l.leadValue.top.map((t) => `${t.feature} ${t.weight > 0 ? '+' : ''}${t.weight}`).join(', ')}`}
+            </span>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div className="q-sub mono">лестница доверия · твой потолок в настройках: {l.trust.owner}</div>
+        <div className="q-list">
+          {l.trust.rows.length === 0 ? (
+            <div className="q-item">
+              <span className="q-item__text">За 30 дней агенты не работали: доверие не из чего считать.</span>
+            </div>
+          ) : (
+            l.trust.rows.map((r) => (
+              <div key={r.agent} className="q-item" title={r.broke ? `прошлую серию прервало: ${r.broke}` : 'серия без сбоев'}>
+                <span className="q-item__head mono">
+                  {r.agent} · подряд {r.streak}
+                  <span className={cx('q-decision', r.effective >= 2 ? 'is-approved' : r.effective === 1 ? 'is-waiting' : 'is-dismissed')}>
+                    ступень {r.effective}
+                    {r.level > r.effective ? ` (заработал ${r.level})` : ''}
+                  </span>
+                </span>
+                <span className="q-item__text">
+                  {r.title}
+                  {r.next !== null ? ` · до следующей ступени ${r.next} чистых задач` : ''}
+                  {r.broke ? ` · прервало: ${r.broke}` : ''}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+      <div>
+        <div className="q-sub mono">летопись · что система прожила за неделю, у каждой строки — запись журнала</div>
+        {l.chronicle.length === 0 ? (
+          <div className="q-list">
+            <div className="q-item">
+              <span className="q-item__text">За четыре недели в журнале нет событий обучения.</span>
+            </div>
+          </div>
+        ) : (
+          l.chronicle.map((w) => (
+            <div key={w.week} className="q-list">
+              <div className="q-item">
+                <span className="q-item__head mono">
+                  неделя с {formatDay(w.week)}
+                  {w.more ? <span className="q-decision is-waiting">ещё {w.more}</span> : null}
+                </span>
+              </div>
+              {w.lines.map((line) => (
+                <div key={line.ref} className="q-item" title={`${formatDateTime(line.at)} · ${line.ref}`}>
+                  <span className="q-item__text">
+                    {line.text} <span className="mono">· {line.ref}</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          ))
+        )}
+      </div>
+      <div>
+        <div className="q-sub mono">состояние системы · дефициты от уставок, на самые большие нацелены квесты</div>
+        <div className="q-list">
+          {l.drives.map((d) => (
+            <div key={d.id} className="q-item" title={`что закрывает: ${d.quest}`}>
+              <span className="q-item__head mono">
+                {d.title} · {d.value} · уставка {d.target}
+                <span className={cx('q-decision', d.deficit === null ? 'is-waiting' : d.deficit < 0.25 ? 'is-approved' : d.deficit < 0.6 ? 'is-waiting' : 'is-dismissed')}>
+                  {d.deficit === null ? 'мало данных' : d.deficit < 0.25 ? 'в норме' : `дефицит ${Math.round(d.deficit * 100)}\u202f%`}
+                  {d.before !== null && d.deficit !== null && Math.abs(d.before - d.deficit) >= 0.05 ? (d.deficit < d.before ? ' ↓' : ' ↑') : ''}
+                </span>
+              </span>
+              <span className="q-item__text">{d.note}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div>
+        <div className="q-sub mono">
+          отдача писем · отправлено {l.letters.sent}
+          {l.letters.queued ? ` · ждут часов ящика ${l.letters.queued}` : ''}
+          {l.letters.lastSentAt ? ` · последнее ${l.letters.lastSentAt.slice(0, 10)}` : ''}
+        </div>
+        {l.letters.sent === 0 ? (
+          <Empty>когда письма уйдут, здесь будет видно, что с каждым стало: ответ, отказ, автоответ, возврат или тишина</Empty>
+        ) : (
+          <div className="q-list">
+            <div className="q-item">
+              <span className="q-item__head mono">что стало с письмами</span>
+              <span className="q-item__text">
+                ответ {l.letters.outcomes.reply} · «нет» {l.letters.outcomes.optout} · автоответ {l.letters.outcomes.autoreply} · вернулось {l.letters.outcomes.bounce} · тишина {l.letters.outcomes.silent}
+              </span>
+            </div>
+            {l.letters.topics.map((t) => (
+              <div key={t.topic} className="q-item">
+                <span className="q-item__head mono">
+                  {t.topic}
+                  <span className={cx('q-decision', t.answered ? 'is-approved' : 'is-waiting')}>{t.answered ? `ответили ${t.answered}` : 'без ответа'}</span>
+                </span>
+                <span className="q-item__text">отправлено {t.sent}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      <div>
+        <div className="q-sub mono">
+          вопросы агентов системе · открыто {l.questions.open} · есть ответ {l.questions.answered} · не нашлось {l.questions.unanswered}
+        </div>
+        {l.questions.last.length === 0 ? (
+          <Empty>агент, которому не хватает факта, спрашивает систему: разведчик ищет ответ, сито проверяет, ответ с источником возвращается агенту</Empty>
+        ) : (
+          <div className="q-list">
+            {l.questions.last.map((q) => (
+              <div key={q.id} className="q-item">
+                <span className="q-item__head mono">
+                  #{q.id} · {q.agent}
+                  <span className={cx('q-decision', q.status === 'answered' ? 'is-approved' : q.status === 'unanswered' ? 'is-dismissed' : 'is-waiting')}>
+                    {q.status === 'answered' ? 'ответ проверен' : q.status === 'unanswered' ? 'не нашлось' : q.tries ? `ищем · ${q.tries} из 3` : 'ждёт разведчика'}
+                  </span>
+                </span>
+                <span className="q-item__text">{q.question}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -721,6 +893,21 @@ export function QualityTab({ onOpenAgent }: { onOpenAgent: (id: number) => void 
             <div className="q-card q-card--wide">
               <Panel title="агенты · сначала те, у кого больше проблем">
                 <AgentsTable r={r} onOpenAgent={onOpenAgent} />
+              </Panel>
+            </div>
+            <div className="q-card q-card--wide">
+              <Panel title="оценка судей · экзамен ключей на одних и тех же вопросах">
+                <ExamPanel e={r.evals} />
+              </Panel>
+            </div>
+            <div className="q-card">
+              <Panel title="где ключи ошиблись · последний экзамен">
+                <MissesPanel e={r.evals} />
+              </Panel>
+            </div>
+            <div className="q-card">
+              <Panel title="точность проверок писем">
+                <ChecksPanel e={r.evals} />
               </Panel>
             </div>
             <div className="q-card">

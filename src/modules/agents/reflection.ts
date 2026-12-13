@@ -12,6 +12,11 @@ import { asMailbox, isWriter } from './outbox-types';
 import type { AgentsService } from './service';
 import { checkAudit, doubtfulChecks } from './check-audit';
 import { precedentsEffect } from './precedents';
+import { reviewStats } from './code-review';
+import { lettersOf } from './quality';
+import { questDeficits, snapshotDrives, systemDrives } from './drives';
+import { trainLeadValue } from './lead-value';
+import { SCOUT_SLUG } from './system-learning';
 
 export interface Reflection {
   noticed: string[];
@@ -54,6 +59,29 @@ export function dayReflection(ctx: AppContext, svc: AgentsService, now: Date): R
     });
     for (const b of stuck) r.skew.push(`${b.n} ${plural(b.n, 'письмо готово', 'письма готовы', 'писем готовы')} к отправке из ящика ${b.mailbox}, но с этого компьютера не уйдут: пароль ящика сохранён на другом`);
     if (stuck.length) r.propose.push('на главном компьютере свести базу: готовые письма уйдут сами, каждое после перепроверки сайта');
+    // 13.12: 50 letters stood ready from 01.12 and the summary said nothing — letters that wait days are the news
+    const readyAll = ready.reduce((a, b) => a + b.n, 0);
+    const lastSent = (ctx.db.prepare("SELECT MAX(sent_at) AS at FROM agent_outbox WHERE status = 'sent'").get() as { at: string | null }).at;
+    const idleDays = lastSent ? Math.floor((now.getTime() - Date.parse(lastSent)) / DAY) : null;
+    if (readyAll && !stuck.length && idleDays !== null && idleDays >= 3)
+      r.skew.push(`${readyAll} ${plural(readyAll, 'письмо готово', 'письма готовы', 'писем готовы')}, а последнее ушло ${ddmm(lastSent!)} (${idleDays} ${plural(idleDays, 'день', 'дня', 'дней')} назад); ящик шлёт пн–пт с 15:00 по Варшаве, когда компьютер включён`);
+    // what the letters bring back (quality.ts lettersOf): many sent and not one answer is the biggest skew of all
+    const out = lettersOf(ctx.db);
+    const answered = out.outcomes.reply + out.outcomes.optout;
+    if (out.sent >= 30 && answered === 0)
+      r.skew.push(`из ${out.sent} отправленных писем ни одного ответа (автоответов ${out.outcomes.autoreply}, вернулось ${out.outcomes.bounce}); разбивка по темам — «Качество» → «отдача писем»`);
+    else if (answered) r.noticed.push(`письма: ответили ${out.outcomes.reply}, отказались ${out.outcomes.optout} из ${out.sent} отправленных`);
+  }
+
+  // S3X://SYSTEM learns only while its scout brings finds (system-learning.ts): an empty round or a silent archive is said
+  const scout = ctx.db
+    .prepare("SELECT t.id, t.result FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE a.slug = ? AND t.status = 'done' AND t.updated_at >= ? AND t.title NOT LIKE 'Вопрос системы%' ORDER BY t.id DESC LIMIT 1")
+    .get(SCOUT_SLUG, since) as { id: number; result: string } | undefined;
+  if (scout && /Находок нет|Поиск сейчас недоступен|Ничего нового/.test(scout.result)) r.skew.push(`разведчик системы вернулся без находок (задача #${scout.id}): ${scout.result.split('\n')[0]!.replace(/[*_`]/g, '').slice(0, 140)}`);
+  if (hasTable(ctx.db, 'archive_items')) {
+    const lastFind = (ctx.db.prepare('SELECT MAX(created_at) AS at FROM archive_items').get() as { at: string | null }).at;
+    const quiet = lastFind ? Math.floor((now.getTime() - Date.parse(lastFind)) / DAY) : null;
+    if (quiet !== null && quiet >= 3) r.skew.push(`архив S3X://SYSTEM молчит: последняя находка ${ddmm(lastFind!)} (${quiet} ${plural(quiet, 'день', 'дня', 'дней')})`);
   }
 
   if (hasTable(ctx.db, 'leads')) {
@@ -109,11 +137,39 @@ export function dayReflection(ctx: AppContext, svc: AgentsService, now: Date): R
     r.skew.push(`проверка писем «${c.kind}» ошибается чаще, чем права: за 30 дней поверх её пометки отпустили ${c.overruled} ${plural(c.overruled, 'письмо', 'письма', 'писем')}, с ней сняли ${c.upheld}${c.example ? ` (последнее — письмо #${c.example})` : ''}`);
   if (doubtful.length) r.propose.push(`перепроверить ${doubtful.length === 1 ? 'эту проверку' : 'эти проверки'} на настоящих письмах (как 11.12: «ЛОЖЬ: сайт не открывается» стояла на письмах про битую картинку)`);
 
+  // the Eye's second look at REVERSE's commits (code-review.ts, plan 04 §3.1): how often it found something
+  const rev = reviewStats(ctx.db, since);
+  if (rev.reviewed) {
+    const pct = Math.round((rev.issues / rev.reviewed) * 100);
+    r.noticed.push(
+      `Глаз проверил ${rev.reviewed} ${plural(rev.reviewed, 'коммит', 'коммита', 'коммитов')} REVERSE: с замечаниями ${rev.issues} (${pct}%)${rev.bugs ? `, точно сломано в ${rev.bugs}` : ''}${rev.unclear ? `, неясно ${rev.unclear}` : ''}${rev.waiting ? `; ждут проверки ещё ${rev.waiting}` : ''}`,
+    );
+    if (rev.issues) r.propose.push(`замечания Глаза ждут терминала: ${rev.latest.map((l) => `${l.sha} «${l.subject}» (${l.n})`).join('; ')} — Лливель читает их через MCP code_reviews и чинит`);
+  }
+
   for (const b of ctx.health.broken().slice(0, 4)) {
     r.skew.push(`${b.label}: ${b.lastError}${b.failingSince ? ` (с ${ddmm(b.failingSince)})` : ''}`);
     // what the job itself says to do, when it is something for a person (a stall's hint only points at its task)
     if (b.hint && !b.label.startsWith('застой:')) r.propose.push(`${b.label}: ${b.hint}`);
   }
+
+  // the lead value model (lead-value.ts): trains by itself once enough leads answered; said when it changes state
+  const value = trainLeadValue(ctx.db, now);
+  if (value.trainedAt && value.trainedAt >= new Date(now.getTime() - 86_400_000).toISOString())
+    r.noticed.push(
+      `модель ценности лидов обучилась на ${value.rows} письмах (ответов ${value.positives}): качество на отложенных ${value.auc === null ? '—' : value.auc.toFixed(2)}${value.state === 'useful' ? ' — уже лучше случая, может расставлять очередь (включаешь ты)' : ' — пока не лучше случая'}`,
+    );
+
+  // the system's deficits (drives.ts): the two biggest are said, and the day's snapshot is kept for the trend
+  const drives = systemDrives(ctx.db, now);
+  snapshotDrives(ctx.db, now, drives);
+  // said on the quests' day (Sunday) or when a deficit grew by a fifth in a week, not every morning the same
+  const grew = drives.filter((d) => d.id !== 'energy' && d.deficit !== null && d.before !== null && d.deficit - d.before >= 0.2);
+  const aims = now.getDay() === 0 ? questDeficits(drives, 2) : grew;
+  if (aims.length)
+    r.noticed.push(
+      `${now.getDay() === 0 ? 'самые большие дефициты системы' : 'дефицит вырос за неделю'}: ${aims.map((d) => `${d.title} ${d.value} при уставке ${d.target}`).join('; ')} — на них нацелены квесты (Офис → Качество)`,
+    );
 
   const altar = (hasTable(ctx.db, 'altar_items') ? count(ctx, "SELECT COUNT(*) AS n FROM altar_items WHERE status = 'waiting'") : 0) + count(ctx, "SELECT COUNT(*) AS n FROM agent_proposals WHERE status = 'proposed'");
   if (altar) r.noticed.push(`на Алтаре ждут тебя: ${altar}`);

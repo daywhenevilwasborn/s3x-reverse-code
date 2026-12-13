@@ -31,6 +31,8 @@ import { KIND_TITLE, ledger, WORK_KINDS, type WorkKind } from './dispatch';
 import { DEPARTMENT_INFO, ROSTER } from './roster';
 import { LAYER_TITLE, LAYERS, type Layer } from './archive';
 import { archiveOf, queueSieve, selfdevOn } from './system-learning';
+import { codeReviewTick } from './code-review';
+import { agentTrust } from './trust';
 import { qualityReport } from './quality';
 import { zHttpUrl } from '@shared/schemas';
 import { toDayKey } from '@shared/dates';
@@ -75,6 +77,8 @@ export default defineModule({
 
   init: (ctx) => {
     agentsService(ctx).seed();
+    // the trust ladder (trust.ts): each office agent's proposals get the autonomy it earned, under the owner's level
+    ctx.actions.setTrust(agentTrust(ctx.db, ctx.clock));
     registerProvider('office', {
       make: (c) => new OfficeProvider(agentRunner(c), () => c.settings.get().assistant.engineSlot),
       problem: () => null,
@@ -92,9 +96,10 @@ export default defineModule({
         bridgeStop: ({ id }) => bridgeOf(ctx).stop(id),
         bridgeTurn: ({ id, prompt, since }) => readTurn(id, prompt, since),
         feed: ({ agentId, limit }) => svc.feed(limit, agentId),
+        trace: ({ taskId }) => svc.trace(taskId),
         overview: () => svc.overview(),
         galaxy: () => svc.galaxy(),
-        quality: ({ days }) => qualityReport(ctx.db, ctx.clock.now(), days, selfdevOn(svc)),
+        quality: ({ days }) => qualityReport(ctx.db, ctx.clock.now(), days, selfdevOn(svc), ctx.settings.get().reverse.autonomy),
         selfdevSet: ({ on }) => {
           svc.setMeta('selfdev', on ? '1' : '0');
           return { on };
@@ -514,6 +519,33 @@ export default defineModule({
       },
     }),
     defineTool({
+      name: 'code_reviews',
+      recordType: 'office',
+      description:
+        "The journal of code reviews (plan 04 §3.1): every new commit on main of REVERSE gets the Eye's second look by itself. Per commit: who wrote it, the verdict (ок / замечания / неясно / ждёт / только заметки / до журнала), the findings (file, line, «bug» = surely broken or «risk» = breaks in a named case, the problem) and the office task. Newest first; status «issues» lists only commits with findings. Off by default (Настройки → REVERSE): then every commit is «до журнала». When on, read it at the start of a terminal session and fix or answer what the reviewer found.",
+      args: z.object({ status: z.enum(['issues', 'ok', 'unclear', 'new', 'skipped', 'baseline']).optional(), limit: z.number().int().min(1).max(50).default(15) }),
+      run: (args, t) => {
+        const title: Record<string, string> = { ok: 'ок', issues: 'замечания', unclear: 'неясно', new: 'ждёт', skipped: 'только заметки', baseline: 'до журнала' };
+        const rows = t.db.all<{ sha: string; subject: string; author: string; committed_at: string; status: string; findings: string; summary: string; reviewer: string; task_id: number | null; reviewed_at: string | null }>(
+          `SELECT sha, subject, author, committed_at, status, findings, summary, reviewer, task_id, reviewed_at FROM code_reviews ${args.status ? 'WHERE status = ?' : "WHERE status <> 'baseline'"} ORDER BY committed_at DESC LIMIT ?`,
+          args.status ? [args.status, args.limit] : [args.limit],
+        );
+        const counts = Object.fromEntries(t.db.all<{ status: string; n: number }>('SELECT status, COUNT(*) AS n FROM code_reviews GROUP BY status').map((r) => [title[r.status] ?? r.status, r.n]));
+        return {
+          counts,
+          commits: rows.map((r) => {
+            let findings: unknown = [];
+            try {
+              findings = JSON.parse(r.findings);
+            } catch {
+              findings = r.findings;
+            }
+            return { sha: r.sha.slice(0, 7), subject: r.subject, author: r.author, at: r.committed_at, verdict: title[r.status] ?? r.status, summary: r.summary, findings, reviewer: r.reviewer, task: r.task_id, reviewed_at: r.reviewed_at };
+          }),
+        };
+      },
+    }),
+    defineTool({
       name: 'archive_quests',
       recordType: 'office',
       description:
@@ -724,6 +756,11 @@ export default defineModule({
         ctx.log.warn('agents: stall check failed', error);
       }
     }
+    // the Eye's look at new commits of REVERSE (code-review.ts): git is read every 15 minutes, one review task at a time
+    if (!silent && now.getTime() - (lastCodeReview.get(ctx) ?? 0) >= 15 * 60_000) {
+      lastCodeReview.set(ctx, now.getTime());
+      void codeReviewTick(ctx, svc).catch((error: unknown) => ctx.log.warn('agents: code review step failed', error));
+    }
     // in the shared team only the main computer makes the daily tasks, sends mail and reads the replies:
     // two computers doing it would write every letter twice
     if (sendsOutside(ctx.team)) {
@@ -757,6 +794,7 @@ export default defineModule({
 
 const lastStallCheck = new WeakMap<AppContext, number>();
 const lastArchiveBurn = new WeakMap<AppContext, string>();
+const lastCodeReview = new WeakMap<AppContext, number>();
 
 /**
  * The stall guard across runs (stall.ts): a recurring job of the office whose last three runs did nothing becomes a broken

@@ -162,6 +162,11 @@ export function letterExamMessages(key: KeyId, c: LetterCase): ChatMessage[] {
   return [system(key, 'Сейчас экзамен: ты угадываешь решение, которое уже было принято.'), { role: 'user', content: letterUser(c) }];
 }
 
+/** A draft written for the agents' exam (agent-exam.ts): graded as the reviewer would, without knowing how it was written. */
+export function letterGradeMessages(key: KeyId, c: LetterCase): ChatMessage[] {
+  return [system(key, 'Сейчас оценка черновика: суди его так же строго, как проверяющий перед отправкой.'), { role: 'user', content: letterUser(c) }];
+}
+
 /** The same question on a letter that waits for its reviewer now: the pair's answer only orders the Altar. */
 export function letterSortMessages(key: KeyId, c: LetterCase): ChatMessage[] {
   return [system(key, 'Сейчас сортировка: письмо ждёт проверяющего, твоя оценка только ставит его выше или ниже в очереди.'), { role: 'user', content: letterUser(c) }];
@@ -268,6 +273,41 @@ export function ruleWords(text: string): Set<string> {
       .split(/[^\p{L}\p{N}]+/u)
       .filter((w) => w.length > 2),
   );
+}
+
+const NEGATION = /(^|[^\p{L}])(не|нельзя|никогда|ни|без|запрещено|избегай|don't|never|no|not)(?=[^\p{L}]|$)/iu;
+const NEGATION_WORDS = new Set(['нельзя', 'никогда', 'без', 'запрещено', 'избегай', 'never', 'not']);
+
+/**
+ * Two rules of one agent that pull apart (13.12, the sleep): nearly the same words, one of them forbids what the other
+ * asks. Words only, no model: it finds candidates for the owner, it decides nothing.
+ */
+export function rulesContradict(a: string, b: string): boolean {
+  const na = NEGATION.test(a);
+  const nb = NEGATION.test(b);
+  if (na === nb) return false;
+  const strip = (t: string): string => [...ruleWords(t)].filter((w) => !NEGATION_WORDS.has(w)).join(' ');
+  return ruleLikeness(strip(a), strip(b)) >= 0.5;
+}
+
+/** words cut to their first five letters: «находки» and «находку», «строки» and «строка» are one word here */
+const STEM = 5;
+const LESSON_STOP = new Set(['каждо', 'кажды', 'тольк', 'перед', 'всегд', 'котор', 'чтобы', 'нужно', 'когда', 'every', 'only', 'with', 'from', 'that', 'the', 'and']);
+function lessonStems(text: string): Set<string> {
+  return new Set([...ruleWords(text)].filter((w) => !NEGATION_WORDS.has(w)).map((w) => w.slice(0, STEM)).filter((w) => !LESSON_STOP.has(w)));
+}
+
+/**
+ * How alike a new lesson is to a rule, by stems (13.12): the same mistake comes back in other words and other endings —
+ * lesson #34 said what rule #30 said with a likeness of 0.32 by whole words. Used for repeats, not for merging.
+ */
+export function lessonLikeness(a: string, b: string): number {
+  const x = lessonStems(a);
+  const y = lessonStems(b);
+  if (x.size === 0 || y.size === 0) return 0;
+  let common = 0;
+  for (const w of x) if (y.has(w)) common += 1;
+  return common / Math.min(x.size, y.size) / 2 + common / (x.size + y.size - common) / 2;
 }
 
 /** How alike two rules are: shared words over all words (0..1). */

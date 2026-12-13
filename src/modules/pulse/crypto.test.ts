@@ -51,7 +51,7 @@ describe('the big coins', () => {
     expect(again.ret).toBeCloseTo(-3 - 0.3, 5);
   });
 
-  it('finds, fixes and trades forward: the same candles give the same learning trades after a restart', () => {
+  it('finds, fixes and trades forward: the same candles give the same learning trades after a restart', async () => {
     app = createTestApp({ now: '2026-11-30T12:00:00Z', modules: ['pulse'] });
     const db = app.ctx.db;
     const now = app.ctx.clock.now().getTime();
@@ -75,7 +75,7 @@ describe('the big coins', () => {
     expect(early.n).toBe(0);
 
     // the search judges new strategies on the whole history and records them
-    const step = cryptoLabStep(app.ctx, (() => {
+    const step = await cryptoLabStep(app.ctx, (() => {
       let x = 7;
       return () => ((x = (x * 16807) % 2147483647) / 2147483647);
     })());

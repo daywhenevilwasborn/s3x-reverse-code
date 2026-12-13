@@ -138,8 +138,103 @@ export function parseBing(html: string, limit = 10): SearchHit[] {
   return hits;
 }
 
-/** after a captcha the first engine rests for a while instead of being asked again and again */
-let ddgRestUntil = 0;
+/** The results of DuckDuckGo's light page (lite.duckduckgo.com): same addresses, a plainer table. */
+export function parseDdgLite(html: string, limit = 10): SearchHit[] {
+  const hits: SearchHit[] = [];
+  const seen = new Set<string>();
+  const links = [...html.matchAll(/<a[^>]*href="([^"]+)"[^>]*class=['"]result-link['"][^>]*>([\s\S]*?)<\/a>/g)];
+  links.forEach((m, i) => {
+    if (hits.length >= limit) return;
+    let url = decode(m[1]!);
+    try {
+      const u = new URL(url, 'https://duckduckgo.com');
+      url = u.searchParams.get('uddg') ?? u.toString();
+    } catch {
+      return;
+    }
+    if (!/^https?:\/\//.test(url) || /duckduckgo\.com\/y\.js|ad_provider|ad_domain/.test(url) || seen.has(url)) return;
+    seen.add(url);
+    // the snippet row lies between this link and the next one
+    const tail = html.slice(m.index! + m[0].length, links[i + 1]?.index ?? html.length);
+    const sn = /class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/.exec(tail);
+    hits.push({ title: strip(m[2]!), url, snippet: sn ? strip(sn[1]!).slice(0, 300) : '' });
+  });
+  return hits;
+}
+
+/**
+ * The web results of Brave Search's public page. Its links go through its own redirect (/go/v1/…), so the real addresses
+ * are read from the page's data (`title:"…",url:"https://…"`, then the description), in the order of the results.
+ */
+export function parseBrave(html: string, limit = 10): SearchHit[] {
+  const hits: SearchHit[] = [];
+  const seen = new Set<string>();
+  const unq = (v: string): string => decode(v.replace(/\\u002F/g, '/').replace(/\\"/g, '"').replace(/<[^>]+>/g, ''));
+  for (const m of html.matchAll(/title:"((?:[^"\\]|\\.){3,300})",url:"(https?:\/\/[^"]+)"/g)) {
+    const url = unq(m[2]!);
+    if (seen.has(url) || /^https?:\/\/([^/]*\.)?brave\.com\//.test(url)) continue;
+    seen.add(url);
+    const d = /description:"((?:[^"\\]|\\.){0,600})"/.exec(html.slice(m.index! + m[0].length, m.index! + m[0].length + 1500));
+    hits.push({ title: strip(unq(m[1]!)), url, snippet: d ? strip(unq(d[1]!)).slice(0, 300) : '' });
+    if (hits.length >= limit) break;
+  }
+  return hits;
+}
+
+const STOP = new Set(['what', 'with', 'from', 'that', 'this', 'your', 'have', 'best', 'most', 'when', 'into', 'about', 'which', 'their', 'there', 'jest', 'oraz', 'dla', 'jak', 'что', 'как', 'для', 'это']);
+/** The words of a query a related page must share: four letters or more, the common ones dropped. */
+export function queryWords(query: string): string[] {
+  return [...new Set(query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 4 && !STOP.has(w)))];
+}
+
+/**
+ * Keeps the hits that are about the query: each shares at least one of its words (title, address or snippet).
+ * 13.12: on a captcha the search fell back to Bing, which answers programs with pages about anything (Cambly lessons for
+ * «cold email deliverability», lawyers in Lake Mary for the system's scout) — the scout came back empty, the researcher
+ * could build on noise. When less than a third of an answer is related, the engine did not answer: the next one is asked.
+ */
+export function related(hits: SearchHit[], query: string): SearchHit[] {
+  const words = queryWords(query);
+  if (words.length === 0) return hits;
+  return hits.filter((h) => {
+    const text = `${h.title} ${h.url} ${h.snippet}`.toLowerCase();
+    return words.some((w) => text.includes(w));
+  });
+}
+
+type Engine = 'ddg' | 'ddg-lite' | 'brave' | 'bing';
+/** after a captcha or a refusal an engine rests instead of being asked again and again */
+const restUntil: Record<Engine, number> = { ddg: 0, 'ddg-lite': 0, brave: 0, bing: 0 };
+/**
+ * A polite pace: one request to an engine at a time and a pause between them, across the whole app (the lead finder,
+ * the agents' research, the system's scout and the front office all search). Asking in bursts is what brings the
+ * captcha; the captcha itself is never solved or worked around — the engine rests and another one is asked.
+ */
+const GAP_MS: Record<Engine, number> = { ddg: 4000, 'ddg-lite': 4000, brave: 6000, bing: 4000 };
+const lastAt: Record<Engine, number> = { ddg: 0, 'ddg-lite': 0, brave: 0, bing: 0 };
+const queue: Record<Engine, Promise<void>> = { ddg: Promise.resolve(), 'ddg-lite': Promise.resolve(), brave: Promise.resolve(), bing: Promise.resolve() };
+/** the tests run the search against fake pages: no pause there */
+const defaultGap = (engine: Engine): number => (process.env['VITEST'] ? 0 : GAP_MS[engine]);
+export async function politeTurn(
+  engine: Engine,
+  now: () => number = Date.now,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  gap = defaultGap(engine),
+): Promise<void> {
+  const turn = queue[engine].then(async () => {
+    const left = lastAt[engine] + gap - now();
+    if (left > 0) await wait(Math.min(left, gap));
+    lastAt[engine] = now();
+  });
+  queue[engine] = turn.catch(() => undefined);
+  return turn;
+}
+/** an engine said captcha / too many requests: it rests for half an hour */
+export const restEngine = (engine: Engine, ms = 30 * 60_000): void => {
+  restUntil[engine] = Date.now() + ms;
+};
+export const engineResting = (engine: Engine): boolean => Date.now() < restUntil[engine];
+const REFUSED = /captcha|HTTP 202|HTTP 429|HTTP 403|anomaly/i;
 
 async function searchBing(http: Http, query: string, lang: 'en' | 'pl' | 'ru', limit: number): Promise<SearchHit[]> {
   const mkt = lang === 'pl' ? 'pl-PL' : lang === 'ru' ? 'ru-RU' : 'en-US';
@@ -149,17 +244,59 @@ async function searchBing(http: Http, query: string, lang: 'en' | 'pl' | 'ru', l
   return parseBing(await res.text(), limit);
 }
 
-/** DuckDuckGo first; on a captcha, an error or an empty page, Bing. Each hit says nothing about which engine found it. */
+async function searchDdgLite(http: Http, query: string, lang: 'en' | 'pl' | 'ru', limit: number): Promise<SearchHit[]> {
+  const kl = lang === 'pl' ? 'pl-pl' : lang === 'ru' ? 'ru-ru' : 'us-en';
+  const res = await http(`https://lite.duckduckgo.com/lite/?${new URLSearchParams({ q: query, kl }).toString()}`, {
+    headers: { 'user-agent': UA, 'accept-language': lang === 'pl' ? 'pl-PL,pl;q=0.9,en;q=0.5' : lang === 'ru' ? 'ru-RU,ru;q=0.9,en;q=0.5' : 'en-US,en;q=0.9' },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok || res.status === 202) throw new Error(`search HTTP ${res.status}`);
+  const html = await res.text();
+  if (/anomaly|captcha/i.test(html) && !/result-link/.test(html)) throw new Error('the search engine asked for a captcha');
+  return parseDdgLite(html, limit);
+}
+
+async function searchBrave(http: Http, query: string, lang: 'en' | 'pl' | 'ru', limit: number): Promise<SearchHit[]> {
+  const res = await http(`https://search.brave.com/search?${new URLSearchParams({ q: query, source: 'web' }).toString()}`, {
+    headers: { 'user-agent': UA, 'accept-language': lang === 'pl' ? 'pl-PL,pl;q=0.9,en;q=0.5' : lang === 'ru' ? 'ru-RU,ru;q=0.9,en;q=0.5' : 'en-US,en;q=0.9' },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) throw new Error(`search HTTP ${res.status}`);
+  const html = await res.text();
+  if (/captcha/i.test(html) && !/,url:"https?:/.test(html)) throw new Error('the search engine asked for a captcha');
+  return parseBrave(html, limit);
+}
+
+/**
+ * DuckDuckGo first, then its light page, then Brave, then Bing; each answer must be about the query (related), or the
+ * next engine is asked. Each hit says nothing about which engine found it.
+ */
 export async function webSearch(http: Http, query: string, lang: 'en' | 'pl' | 'ru' = 'en', limit = 8): Promise<SearchHit[]> {
-  if (Date.now() >= ddgRestUntil) {
+  const engines: [Engine, typeof searchDdg][] = [
+    ['ddg', searchDdg],
+    ['ddg-lite', searchDdgLite],
+    ['brave', searchBrave],
+    ['bing', searchBing],
+  ];
+  let last: unknown = null;
+  let best: SearchHit[] = [];
+  for (const [name, run] of engines) {
+    if (engineResting(name)) continue;
     try {
-      const hits = await searchDdg(http, query, lang, limit);
-      if (hits.length) return hits;
+      await politeTurn(name);
+      const raw = await run(http, query, lang, limit + 4);
+      const hits = related(raw, query).slice(0, limit);
+      // an answer about the question: at least a third of what came is about it (Bing's noise gives none)
+      if (hits.length && hits.length * 3 >= Math.min(raw.length, limit)) return hits;
+      if (hits.length > best.length) best = hits;
     } catch (e) {
-      if (/captcha|HTTP 202|HTTP 429|HTTP 403/.test(e instanceof Error ? e.message : String(e))) ddgRestUntil = Date.now() + 30 * 60_000;
+      last = e;
+      if (REFUSED.test(e instanceof Error ? e.message : String(e))) restEngine(name);
     }
   }
-  return searchBing(http, query, lang, limit);
+  if (best.length) return best;
+  if (last) throw last instanceof Error ? last : new Error(String(last));
+  return [];
 }
 
 async function searchDdg(http: Http, query: string, lang: 'en' | 'pl' | 'ru', limit: number): Promise<SearchHit[]> {

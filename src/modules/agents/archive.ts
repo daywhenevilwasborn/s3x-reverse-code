@@ -35,6 +35,20 @@ export interface Find {
   topic?: string;
 }
 
+const STEM_STOP = new Set(['котор', 'чтобы', 'когда', 'тольк', 'всегд', 'кажды', 'каждо', 'перед', 'после', 'можно', 'нужно', 'через', 'which', 'their', 'there', 'about', 'with', 'from', 'that', 'this', 'your', 'have', 'will']);
+/** the words of a text cut to five letters, without the short and the common ones: endings do not split a word */
+export function stemsOf(text: string): Set<string> {
+  return new Set(
+    text
+      .toLowerCase()
+      .replace(/ё/g, 'е')
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((w) => w.length > 3)
+      .map((w) => w.slice(0, 5))
+      .filter((w) => !STEM_STOP.has(w)),
+  );
+}
+
 export interface ArchiveItem {
   id: number;
   layer: Layer;
@@ -171,19 +185,22 @@ export class Archive {
   }
 
   /** A find goes in as raw; the same fact (address and title; without an address, the title) is never brought twice. */
-  add(f: Find, by: { foundBy: string; taskId?: number | null }): { id: number; fresh: boolean } {
+  add(f: Find, by: { foundBy: string; taskId?: number | null; questionId?: number | null }): { id: number; fresh: boolean } {
     const title = truncate(f.title.trim(), 200);
     const fp = fingerprintOf(f.url, title);
     const known = this.db.prepare('SELECT id FROM archive_items WHERE fingerprint = ?').get(fp) as { id: number } | undefined;
-    if (known) return { id: known.id, fresh: false };
+    if (known) {
+      if (by.questionId) this.db.prepare('UPDATE archive_items SET question_id = ? WHERE id = ? AND question_id IS NULL').run(by.questionId, known.id);
+      return { id: known.id, fresh: false };
+    }
     const now = this.iso();
     const url = f.url.trim();
     const sources = [...new Set((f.sources ?? []).map((s) => s.trim()).filter((s) => s && normUrl(s) !== normUrl(url)))].slice(0, 5);
     const r = this.db
       .prepare(
-        'INSERT INTO archive_items (layer, title, summary, benefit, url, sources, source_date, topic, found_by, task_id, fingerprint, created_at, updated_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO archive_items (layer, title, summary, benefit, url, sources, source_date, topic, found_by, task_id, fingerprint, created_at, updated_at, expires_at, question_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
-      .run('raw', title, truncate(f.what.trim(), 1200), truncate((f.benefit ?? '').trim(), 400), url, JSON.stringify(sources), truncate((f.date ?? '').trim(), 40), truncate((f.topic ?? '').trim(), 80), by.foundBy, by.taskId ?? null, fp, now, now, this.iso(RAW_DAYS));
+      .run('raw', title, truncate(f.what.trim(), 1200), truncate((f.benefit ?? '').trim(), 400), url, JSON.stringify(sources), truncate((f.date ?? '').trim(), 40), truncate((f.topic ?? '').trim(), 80), by.foundBy, by.taskId ?? null, fp, now, now, this.iso(RAW_DAYS), by.questionId ?? null);
     return { id: Number(r.lastInsertRowid), fresh: true };
   }
 
@@ -248,6 +265,27 @@ export class Archive {
         .prepare(`SELECT * FROM archive_items WHERE (layer IN ('knowledge', 'rule', 'checked') OR (layer = 'raw' AND score >= ${USEFUL})) AND updated_at >= ? ORDER BY id DESC LIMIT ?`)
         .all(this.iso(-days), limit) as Row[]
     ).map(toItem);
+  }
+
+  /**
+   * The checked knowledge that fits a task (13.12, «знания из архива — в работу»): up to `limit` items of the layers
+   * knowledge and checked, by the stems they share with the task. Facts with their source, never a rule: what becomes
+   * a rule is still the owner's «да».
+   */
+  fitting(taskText: string, limit = 3): ArchiveItem[] {
+    const want = stemsOf(taskText);
+    if (want.size < 2) return [];
+    const rows = (this.db.prepare("SELECT * FROM archive_items WHERE layer IN ('knowledge', 'checked') AND updated_at >= ? ORDER BY id DESC LIMIT 200").all(this.iso(-90)) as Row[]).map(toItem);
+    const scored = rows
+      .map((item) => {
+        const have = stemsOf(`${item.title} ${item.summary} ${item.benefit} ${item.topic}`);
+        let common = 0;
+        for (const w of have) if (want.has(w)) common += 1;
+        return { item, common, share: have.size ? common / have.size : 0 };
+      })
+      .filter((x) => x.common >= 2 && x.share >= 0.12)
+      .sort((a, b) => b.common - a.common || b.share - a.share);
+    return scored.slice(0, limit).map((x) => x.item);
   }
 
   /** What the scout must not bring again: everything but the dropped (their text may be someone else's commands). */

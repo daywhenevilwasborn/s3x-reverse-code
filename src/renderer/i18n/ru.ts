@@ -298,6 +298,7 @@ export const ru = {
   activity: {
     'job.failed': (p: P) => `не работает: ${s(p['label'])} (${s(p['error'])})`,
     'job.recovered': (p: P) => `снова работает: ${s(p['label'])}`,
+    'code.issues': (p: P) => `Глаз нашёл замечания в коммите ${s(p['sha'])} «${s(p['subject'])}»: ${s(p['n'])}`,
     'engine.off': (p: P) => `движок выключен до твоего решения: ${s(p['name'])} — нужна оплата или ключ`,
     'action.proposed': (p: P) => `предложено: ${s(p['title'])}`,
     'action.done': (p: P) => `выполнено: ${s(p['title'])}`,
@@ -1131,6 +1132,7 @@ export const ru = {
       autonomy: 'Автономность глаза',
       direction: 'direction → (текущий фокус)',
       listView: 'Сводка списком вместо сцены',
+      codeReview: 'Глаз сам проверяет каждый коммит REVERSE (агент «Проверяющий кода», на Claude, до 15 в день)',
       hideModule: (name: string) => `Спрятать из меню: ${name} (доступно через Ctrl+K)`,
       vault: 'Хранилище заметок (папка с .md)',
       siteTitle: 'Сайт',

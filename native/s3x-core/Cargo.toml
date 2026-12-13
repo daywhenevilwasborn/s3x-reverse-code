@@ -1,0 +1,18 @@
+[package]
+name = "s3x-core"
+version = "0.1.0"
+edition = "2021"
+description = "S3X://REVERSE computing core: heavy number work in Rust, loaded as WebAssembly by the main process"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

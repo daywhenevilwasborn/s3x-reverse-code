@@ -47,6 +47,13 @@ export interface Strategy {
      * first safety check's top-10 share at most this, and if asked the insiders' share and the linked wallets too
      */
     guard?: { top10Max: number; insidersMax?: number; linkedMax?: number };
+    /**
+     * the holders are not smeared (13.12): in 855 coins of the learning trades the ones that looked safest were drained
+     * most often — 85+ points of the check 18 %, 70–84 points 31 %, under 50 points 8 %; top 10 under 15 % 21–37 %, from 30 %
+     * 10 %. A scam spreads its supply to pass the checkers. The top-10 share at least `top10Min`, the check's score at
+     * most `scoreMax` (an unknown value does not pass). A gene, not a rule: the history, which now sees the drains, decides
+     */
+    crowd?: { top10Min?: number; scoreMax?: number };
     /** the price is this far below the highest price of the coin so far, % (buying the dip after the first pump) */
     dip?: { fromPct: number; toPct: number };
     /**
@@ -226,6 +233,11 @@ export interface Story {
   liqAt: (t: number) => number;
   /** SOL's change over the hours before a moment, % (regime.ts); absent = unknown */
   solTrend?: (t: number) => number | null;
+  /**
+   * the pool was drained (fate.ts, 13.12): a position still open when the trading stopped sells for nothing — no route,
+   * as the demo account found on 27 of its 63 trades. Absent = the fate is not known yet (or the pool lives)
+   */
+  pulled?: boolean;
 }
 
 export interface StrategyResult {
@@ -346,6 +358,17 @@ export function guardHolds(g: NonNullable<Strategy['entry']['guard']>, rules: { 
   return true;
 }
 
+/** Whether the holders are not smeared (Strategy.entry.crowd); an unknown value does not pass. */
+export function crowdHolds(c: NonNullable<Strategy['entry']['crowd']>, check: { score: number | null; rules: { id: string; value: number | null }[] } | null): boolean {
+  if (!check) return false;
+  if (c.top10Min !== undefined) {
+    const top10 = check.rules.find((r) => r.id === 'top10')?.value ?? null;
+    if (top10 === null || top10 < c.top10Min) return false;
+  }
+  if (c.scoreMax !== undefined && (check.score === null || check.score > c.scoreMax)) return false;
+  return true;
+}
+
 /**
  * «The second wave» on the candles up to `k`: far enough below the peak, and the last `min` minutes quiet — at least
  * three candles in the window (a coin nobody trades has no base, only silence), their highs and lows within `rangePct`%.
@@ -376,6 +399,7 @@ export function signalOf(s: Strategy, st: Story, rnd: () => number = Math.random
   }
   if (e.mcap && !st.supply) return null;
   if (e.guard && !guardHolds(e.guard, first?.rules ?? null)) return null;
+  if (e.crowd && !crowdHolds(e.crowd, first ? { score: first.score, rules: first.rules } : null)) return null;
   if (e.devClean && (!first || first.rules.some((r) => r.id === 'devHistory' && r.state === 'bad'))) return null;
   const ok: number[] = [];
   let peak = 0;
@@ -452,6 +476,8 @@ export function exitOf(s: Strategy, st: Story, f: number): { t: number; mult: nu
     best = Math.max(best, c.h);
   }
   const last = cs[cs.length - 1]!;
+  // the trading stopped with the position open, and the pool is drained: nothing to sell into
+  if (st.pulled) return done(Math.min(until, last.t + STEP_MS), 0, 'слив пула');
   if (until <= st.coversTo) {
     // the time ran out after the last trade: if nobody traded for the last hour, the coin is barely sellable
     if (last.t + STEP_MS < until - 60 * 60_000) return done(until, (last.c / entry) * 0.5, 'торги затихли');
@@ -608,6 +634,7 @@ interface CandleRow {
   supply: number | null;
   data: string;
   liquidity_usd: number | null;
+  fate: string | null;
 }
 
 /** Candles as stored: [minutes after born, open, high, low, close, volume USD], prices relative to p0. */
@@ -644,31 +671,88 @@ export function cleanCandles(cs: Candle[]): Candle[] {
   return out;
 }
 
-export function loadStories(db: Db): Story[] {
-  const rows = db
-    .prepare('SELECT c.token_id, t.symbol, c.born_at, c.covers_h, c.p0, c.supply, c.data, t.liquidity_usd FROM pulse_candles c JOIN pulse_tokens t ON t.id = c.token_id WHERE c.candles >= 3')
-    .all() as CandleRow[];
+/** rows per query while the history loads: each piece is a short block, with a turn for the event loop between them */
+const CHUNK = 2_000;
+
+/** the nearest liquidity point in time (points sorted by time; on a tie the earlier one) */
+export function nearestLiq(points: { t: number; v: number }[], t: number, fallback: number): number {
+  if (!points.length) return fallback;
+  let lo = 0;
+  let hi = points.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid]!.t < t) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo === 0) return points[0]!.v;
+  if (lo === points.length) return points[lo - 1]!.v;
+  return t - points[lo - 1]!.t <= points[lo]!.t - t ? points[lo - 1]!.v : points[lo]!.v;
+}
+
+/**
+ * The history, in steps (13.12, the speedometer: loading it in one go held REVERSE for ~0.4 s every hour, and then the
+ * lab loaded it again). Each `yield` is a place where a caller may give the event loop a turn.
+ */
+function* storySteps(db: Db): Generator<void, Story[]> {
+  const rows: CandleRow[] = [];
+  for (let last = -1; ; ) {
+    const part = db
+      .prepare(
+        'SELECT c.token_id, t.symbol, c.born_at, c.covers_h, c.p0, c.supply, c.data, t.liquidity_usd, c.fate FROM pulse_candles c JOIN pulse_tokens t ON t.id = c.token_id WHERE c.candles >= 3 AND c.token_id > ? ORDER BY c.token_id LIMIT ?',
+      )
+      .all(last, CHUNK) as CandleRow[];
+    rows.push(...part);
+    if (part.length < CHUNK) break;
+    last = part[part.length - 1]!.token_id;
+    yield;
+  }
   const checks = new Map<number, Story['checks']>();
-  for (const r of db.prepare('SELECT token_id, at, score, checklist, rugged FROM pulse_checks ORDER BY at').all() as { token_id: number; at: string; score: number | null; checklist: string; rugged: number }[]) {
-    let rules: RuleResult[] = [];
-    try {
-      rules = JSON.parse(r.checklist) as RuleResult[];
-    } catch {
-      continue;
+  for (let last = -1; ; ) {
+    const part = db.prepare('SELECT id, token_id, at, score, checklist, rugged FROM pulse_checks WHERE id > ? ORDER BY id LIMIT ?').all(last, CHUNK * 2) as {
+      id: number;
+      token_id: number;
+      at: string;
+      score: number | null;
+      checklist: string;
+      rugged: number;
+    }[];
+    for (const r of part) {
+      let rules: RuleResult[] = [];
+      try {
+        rules = JSON.parse(r.checklist) as RuleResult[];
+      } catch {
+        continue;
+      }
+      const list = checks.get(r.token_id) ?? [];
+      list.push({ at: new Date(r.at).getTime(), score: r.score, rules, rugged: r.rugged === 1 });
+      checks.set(r.token_id, list);
     }
-    const list = checks.get(r.token_id) ?? [];
-    list.push({ at: new Date(r.at).getTime(), score: r.score, rules, rugged: r.rugged === 1 });
-    checks.set(r.token_id, list);
+    if (part.length < CHUNK * 2) break;
+    last = part[part.length - 1]!.id;
+    yield;
   }
+  for (const list of checks.values()) list.sort((x, y) => x.at - y.at);
+  yield;
   const liq = new Map<number, { t: number; v: number }[]>();
-  for (const r of db.prepare('SELECT token_id, at, liquidity_usd FROM pulse_snapshots WHERE liquidity_usd IS NOT NULL AND liquidity_usd > 0').all() as { token_id: number; at: string; liquidity_usd: number }[]) {
-    const list = liq.get(r.token_id) ?? [];
-    list.push({ t: new Date(r.at).getTime(), v: r.liquidity_usd });
-    liq.set(r.token_id, list);
+  for (let last = -1; ; ) {
+    const part = db
+      .prepare('SELECT rowid AS rid, token_id, at, liquidity_usd FROM pulse_snapshots WHERE rowid > ? AND liquidity_usd IS NOT NULL AND liquidity_usd > 0 ORDER BY rowid LIMIT ?')
+      .all(last, CHUNK * 5) as { rid: number; token_id: number; at: string; liquidity_usd: number }[];
+    for (const r of part) {
+      const list = liq.get(r.token_id) ?? [];
+      list.push({ t: new Date(r.at).getTime(), v: r.liquidity_usd });
+      liq.set(r.token_id, list);
+    }
+    if (part.length < CHUNK * 5) break;
+    last = part[part.length - 1]!.rid;
+    yield;
   }
+  for (const list of liq.values()) list.sort((x, y) => x.t - y.t);
   const sol = loadSolSeries(db);
   const solTrend = (t: number): number | null => solTrendAt(sol, t);
-  return rows.map((r) => {
+  yield;
+  const out: Story[] = [];
+  for (const r of rows) {
     const born = new Date(r.born_at).getTime();
     const points = liq.get(r.token_id) ?? [];
     const fallback = r.liquidity_usd && r.liquidity_usd > 0 ? r.liquidity_usd : 20_000;
@@ -676,25 +760,36 @@ export function loadStories(db: Db): Story[] {
     const candles = cleanCandles(raw);
     // a story cut at a bogus print covers only up to it
     const coversTo = candles.length < raw.length && candles.length ? candles[candles.length - 1]!.t + STEP_MS : born + r.covers_h * 3_600_000;
-    return {
+    out.push({
       id: r.token_id,
       symbol: r.symbol,
       born,
       coversTo,
       candles,
       supply: r.supply,
+      // 'gone' (the pool not in the answer) is unknown, not drained: dead pairs and coins on the curve still hold money
+      pulled: r.fate === 'pulled',
       checks: checks.get(r.token_id) ?? [],
       solTrend,
-      liqAt: (t: number) => {
-        let best: { d: number; v: number } | null = null;
-        for (const p of points) {
-          const d = Math.abs(p.t - t);
-          if (!best || d < best.d) best = { d, v: p.v };
-        }
-        return best ? best.v : fallback;
-      },
-    };
-  });
+      liqAt: (t: number) => nearestLiq(points, t, fallback),
+    });
+    if (out.length % 1_000 === 0) yield;
+  }
+  return out;
+}
+
+export function loadStories(db: Db): Story[] {
+  const g = storySteps(db);
+  for (let r = g.next(); ; r = g.next()) if (r.done) return r.value;
+}
+
+/** the same history, with a turn for the event loop between the pieces */
+export async function loadStoriesSoft(db: Db, air: { breathe(): Promise<void> }): Promise<Story[]> {
+  const g = storySteps(db);
+  for (let r = g.next(); ; r = g.next()) {
+    if (r.done) return r.value;
+    await air.breathe();
+  }
 }
 
 // ── what happens to new coins at all ────────────────────────────────────────
@@ -747,36 +842,62 @@ export function globalReport(db: Db): GlobalReport {
   };
 }
 
-/** All strategies over all the history, and the global picture. */
-export function runBacktests(db: Db, o: { now: Date; solUsd: number | null; fr: Friction; startSol?: number }): BacktestReport {
-  const stories = loadStories(db);
+/**
+ * All strategies over the history (sorted by launch), and the global picture, in steps: each `yield` is a place for a
+ * turn of the event loop. `flatRange` gives the idea's % per trade on the stories [from, to) — the Rust core when there.
+ */
+export function* reportSteps(
+  db: Db,
+  stories: Story[],
+  o: { now: Date; solUsd: number | null; fr: Friction; startSol?: number },
+  flatRange: (s: Strategy, from: number, to: number, solUsd: number) => number[] = (s, from, to, solUsd) => flatPcts(s, stories.slice(from, to), solUsd, o.fr),
+): Generator<void, BacktestReport> {
   const solUsd = o.solUsd && o.solUsd > 0 ? o.solUsd : 150;
   const startSol = o.startSol ?? 10;
-  const borns = stories.map((s) => s.born);
+  let from: number | null = null;
+  let to: number | null = null;
+  for (const st of stories) {
+    from = from === null ? st.born : Math.min(from, st.born);
+    to = to === null ? st.born : Math.max(to, st.born);
+  }
   // the newest coins are kept aside: a strategy chosen on the older ones must hold on them too
-  const byBorn = [...stories].sort((a, b) => a.born - b.born);
-  const cut = Math.floor(byBorn.length * (1 - ADMIT.testShare));
-  const train = byBorn.slice(0, cut);
-  const test = byBorn.slice(cut);
+  const cut = Math.floor(stories.length * (1 - ADMIT.testShare));
   const random = STRATEGIES.find((s) => s.id === 'random')!;
-  const randomTrain = r2(mean(flatPcts(random, train, solUsd, o.fr)), 1);
+  const randomTrain = r2(mean(flatRange(random, 0, cut, solUsd)), 1);
   const judge = (s: Strategy): StrategyResult => {
     const res = playStrategy(s, stories, { startSol, solUsd, fr: o.fr });
-    return { ...res, verdict: verdictOf(res, flatPcts(s, train, solUsd, o.fr), flatPcts(s, test, solUsd, o.fr), randomTrain) };
+    return { ...res, verdict: verdictOf(res, flatRange(s, 0, cut, solUsd), flatRange(s, cut, stories.length, solUsd), randomTrain) };
   };
-  const variants = VARIANTS.map(judge).sort((a, b) => (b.verdict!.testMeanPct ?? -1e9) - (a.verdict!.testMeanPct ?? -1e9));
+  const strategies: StrategyResult[] = [];
+  for (const s of STRATEGIES) {
+    yield;
+    strategies.push(judge(s));
+  }
+  const variants: StrategyResult[] = [];
+  for (const s of VARIANTS) {
+    yield;
+    variants.push(judge(s));
+  }
+  variants.sort((a, b) => (b.verdict!.testMeanPct ?? -1e9) - (a.verdict!.testMeanPct ?? -1e9));
+  yield;
   return {
     at: o.now.toISOString(),
     tokens: stories.length,
-    from: borns.length ? new Date(Math.min(...borns)).toISOString() : null,
-    to: borns.length ? new Date(Math.max(...borns)).toISOString() : null,
+    from: from === null ? null : new Date(from).toISOString(),
+    to: to === null ? null : new Date(to).toISOString(),
     solUsd,
     startSol,
     risk: RISK,
-    strategies: STRATEGIES.map(judge),
+    strategies,
     variants,
     global: globalReport(db),
   };
+}
+
+/** All strategies over all the history, and the global picture (at once: tests and the demo). */
+export function runBacktests(db: Db, o: { now: Date; solUsd: number | null; fr: Friction; startSol?: number }): BacktestReport {
+  const g = reportSteps(db, loadStories(db).sort((a, b) => a.born - b.born), o);
+  for (let r = g.next(); ; r = g.next()) if (r.done) return r.value;
 }
 
 /** The verdicts as plain lines, for the trader's and the reviewer's evidence. */

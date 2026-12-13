@@ -44,7 +44,7 @@ async function deskRound(ctx: AppContext, now: Date): Promise<DeskState> {
   try {
     const r = await syncDesk(
       {
-        prospects: () => svc.board().prospects,
+        prospects: () => svc.prospects(),
         has: (id) => svc.has(id),
         setStatus: (id, status, note, by) => {
           const before = svc.get(id);
@@ -112,14 +112,20 @@ export default defineModule({
         ctx.health.ok('frontoffice.ai', 'ревизор ИИ (фронт-офис)');
       })
       .catch((error: unknown) => {
-        const text = String(error instanceof Error ? error.message : error).slice(0, 160);
+        const text = String(error instanceof Error ? error.message : error).slice(0, 240);
         // the limit: 15 min, 30, 1 h … up to 6 h before the next try; another failure (network) waits the old 4 minutes
-        if (text === BUSY_TEXT) {
+        if (text.startsWith(BUSY_TEXT)) {
           ai.fails += 1;
           const wait = nextAskIn(ai.fails);
           ai.until = now.getTime() + wait;
           const at = new Date(ai.until).toTimeString().slice(0, 5);
-          ctx.health.fail('frontoffice.ai', 'ревизор ИИ (фронт-офис)', { error: text, hint: `лимит ассистента: следующая попытка в ${at}, ничего не теряется`, after: Math.round(wait / 60_000) });
+          // «limit 0»: the key has no such quota at all (a free key and a search-grounded model) — waiting will not help
+          const none = /limit 0\b/.test(text);
+          ctx.health.fail('frontoffice.ai', 'ревизор ИИ (фронт-офис)', {
+            error: text,
+            hint: none ? 'у ключа Gemini нет квоты на ответы с поиском Google (limit 0): нужен ключ с этой квотой или другая модель — ожидание не поможет' : `лимит ассистента: следующая попытка в ${at}, ничего не теряется`,
+            after: Math.round(wait / 60_000),
+          });
         } else {
           ctx.health.fail('frontoffice.ai', 'ревизор ИИ (фронт-офис)', { error: text, hint: 'повторю сам через несколько минут', after: 5 });
         }

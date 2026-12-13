@@ -22,6 +22,7 @@ import { foreignCountry, likeness, LIKENESS_LIMIT, lintDraft, splitDrafts, withU
 import { levelOf, mayGoUnseen, TRUST_WINDOW, XP_EVENTS } from './levels';
 import { asMailbox, MAILBOX_IDS, regionOf, WRITER_SLUGS, writerSlug, type MailboxId, type Region } from './outbox-types';
 import { forgetPassword, mailPassKey, NO_PASSWORD_HERE, passwordReadable } from './mail-reach';
+import { letterTopic } from './quality';
 
 export type { MailboxId, Region };
 export { MAILBOX_IDS, regionOf, writerSlug };
@@ -1093,13 +1094,18 @@ export class OutboxService {
   /** Real results of the world, a day or a week after the letter: an answer, a call and a deal add experience to the writer; a dead address takes some. Each event once. */
   awardOutcomes(): number {
     let n = 0;
-    const rows = this.db.prepare("SELECT o.id, o.region, o.mailbox, o.lead_id, l.name, l.status, l.email_state AS emailState FROM agent_outbox o JOIN leads l ON l.id = o.lead_id WHERE o.status = 'sent'").all() as { id: number; region: Region; mailbox: string | null; lead_id: number; name: string; status: string; emailState: string }[];
+    const rows = this.db
+      .prepare("SELECT o.id, o.region, o.mailbox, o.lead_id, o.subject, o.body, l.name, l.status, l.email_state AS emailState FROM agent_outbox o JOIN leads l ON l.id = o.lead_id WHERE o.status = 'sent'")
+      .all() as { id: number; region: Region; mailbox: string | null; lead_id: number; subject: string; body: string; name: string; status: string; emailState: string }[];
     for (const r of rows) {
       // the writer of the mailbox the letter went from gets the world's answer
       const writer = this.writerId(asMailbox(r.mailbox) ?? r.region);
       if (writer === null) continue;
       const before = (this.db.prepare('SELECT COUNT(*) AS n FROM agent_xp WHERE agent_id = ?').get(writer) as { n: number }).n;
-      if (['replied', 'call', 'won'].includes(r.status)) this.svc.addXp(writer, XP_EVENTS.replied, `ответил: ${r.name}`, `replied:${r.lead_id}`);
+      if (['replied', 'call', 'won'].includes(r.status)) {
+        this.svc.addXp(writer, XP_EVENTS.replied, `ответил: ${r.name}`, `replied:${r.lead_id}`);
+        this.learnFromReply(writer, r);
+      }
       if (['call', 'won'].includes(r.status)) this.svc.addXp(writer, XP_EVENTS.call, `созвон: ${r.name}`, `call:${r.lead_id}`);
       if (r.status === 'won') this.svc.addXp(writer, XP_EVENTS.won, `сделка: ${r.name}`, `won:${r.lead_id}`);
       if (r.emailState === 'bad') this.svc.addXp(writer, XP_EVENTS.bounce, `адрес не существует: ${r.name}`, `bounce:${r.lead_id}`);
@@ -1107,6 +1113,19 @@ export class OutboxService {
       n += after - before;
     }
     return n;
+  }
+
+  /**
+   * The system learns from what worked too, not only from mistakes (13.12): a letter a lead answered becomes one of the
+   * writer's «Что получилось хорошо» — its subject, its topic and how it opened — once per lead. Only a real answer
+   * counts (a reply, a call, a deal); an auto-reply or a «no» does not. The owner can take it out like any mark.
+   */
+  private learnFromReply(writer: number, r: { lead_id: number; subject: string; body: string }): void {
+    const tag = `[ответ лида #${r.lead_id}]`;
+    if (this.db.prepare("SELECT 1 FROM agent_feedback WHERE agent_id = ? AND verdict = 'good' AND note LIKE ?").get(writer, `${tag}%`)) return;
+    const opening = r.body.replace(/\s+/g, ' ').trim().slice(0, 220);
+    const note = `${tag} лид ответил на письмо «${r.subject}» (тема: ${letterTopic(r.subject)}). Начало: «${opening}${r.body.length > 220 ? '…' : ''}» — этот заход сработал: держи тот же уровень, тон и длину, факты бери у своего лида.`;
+    this.db.prepare("INSERT INTO agent_feedback (agent_id, task_id, verdict, note, created_at) VALUES (?, NULL, 'good', ?, ?)").run(writer, note, this.now());
   }
 
   /**

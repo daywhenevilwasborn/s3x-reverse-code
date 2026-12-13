@@ -24,9 +24,25 @@ interface Assistant {
 
 /** The assistant said «too many requests» even after the short retries: the free tier is spent for now. */
 export class AssistantBusyError extends Error {
-  constructor() {
-    super('assistant is over its limit (429)');
+  /** what the service said about its limit (Gemini names the quota: «…free_tier_requests, limit: 0, model: …») */
+  constructor(readonly detail = '') {
+    super(`assistant is over its limit (429)${detail ? `: ${detail}` : ''}`);
   }
+}
+
+/** The limit a 429 names, short: «limit 0» means the key has no such quota at all, waiting will not help. */
+export function quotaOf(body: string): string {
+  let msg = '';
+  try {
+    msg = String((JSON.parse(body) as { error?: { message?: unknown } }).error?.message ?? '');
+  } catch {
+    msg = body;
+  }
+  const metric = /metric:\s*([\w./-]+)/i.exec(msg)?.[1] ?? '';
+  const limit = /limit:\s*(\d+)/i.exec(msg)?.[1];
+  const model = /model:\s*([\w.-]+)/i.exec(msg)?.[1] ?? '';
+  if (metric || limit !== undefined) return [metric.split('/').pop(), limit !== undefined ? `limit ${limit}` : '', model].filter(Boolean).join(', ');
+  return msg.replace(/\s+/g, ' ').trim().slice(0, 160);
 }
 /** what the background and the button say when the whole round hit the limit (main.ts reads it to wait longer) */
 export const BUSY_TEXT = 'ассистент упёрся в лимит — подожду и спрошу позже';
@@ -67,6 +83,15 @@ interface ProspectRow {
 
 /** How many of the coach's latest reviewed briefs decide its trust, and how many must pass. */
 const TRUST_WINDOW = 10;
+
+/**
+ * A company with no lead found is looked for again only after a while (13.12, the speedometer): the flagged ones never
+ * get a lead of their own, and each was looked for with two LIKE '%…%' scans of every lead on every round of the caller's
+ * desk (every 3 minutes) and every open of the screen — ~0.4 s each time. Keyed by the database, the company and its
+ * site and phone, so an edited company is looked for at once.
+ */
+const LOOKED: WeakMap<Db, Map<number, { key: string; at: number }>> = new WeakMap();
+const LOOK_AGAIN_MS = 6 * 3_600_000;
 
 /** A front-office status in the general leads list (null: leave the lead as it is). */
 const LEAD_STATUS: Partial<Record<FoStatus, 'won' | 'lost' | 'call'>> = { won: 'won', no: 'lost', interested: 'call', demo: 'call', callback: 'call' };
@@ -167,7 +192,8 @@ export class FrontOfficeService {
         await this.wait(backoff[attempt]!);
         continue;
       }
-      if (!res.ok) throw res.status === 429 ? new AssistantBusyError() : new Error(`assistant HTTP ${res.status}`);
+      if (res.status === 429) throw new AssistantBusyError(quotaOf(await res.text().catch(() => '')));
+      if (!res.ok) throw new Error(`assistant HTTP ${res.status}`);
       const j = (await res.json()) as {
         candidates?: { content?: { parts?: { text?: string }[] }; groundingMetadata?: { groundingChunks?: { web?: { uri?: string; title?: string } }[] } }[];
       };
@@ -218,17 +244,17 @@ export class FrontOfficeService {
 
   /** The first assistant that answers; a refused key (402, 403) passes the question on, «too many requests» from all of them is busy. */
   private async askAny(list: Assistant[], prompt: string): Promise<{ answer: string; sources: { title: string; url: string }[]; label: string }> {
-    let busy = false;
+    let busy: AssistantBusyError | null = null;
     let last: unknown = null;
     for (const a of list) {
       try {
         return { ...(await a.ask(a.key, prompt)), label: a.label };
       } catch (e) {
-        if (e instanceof AssistantBusyError) busy = true;
+        if (e instanceof AssistantBusyError) busy = new AssistantBusyError(e.detail ? `${a.label}: ${e.detail}` : '');
         else last = e;
       }
     }
-    throw busy && !last ? new AssistantBusyError() : (last ?? new AssistantBusyError());
+    throw busy && !last ? busy : (last ?? new AssistantBusyError());
   }
 
   /** Ask the assistant the market's questions; the answers are kept and every known company of the market is compared again. */
@@ -240,7 +266,7 @@ export class FrontOfficeService {
     const at = this.now();
     const put = this.db.prepare('INSERT INTO fo_answers (niche, city, prompt, engine, answer, names, sources, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     let asked = 0;
-    let busy = false;
+    let busy: AssistantBusyError | null = null;
     const all: string[] = [];
     for (const prompt of promptsFor(niche, city)) {
       if (asked) await this.wait(this.pause * 2);
@@ -254,14 +280,15 @@ export class FrontOfficeService {
         // over the limit: the other questions of the round would only be refused too (and the key is the office's),
         // so the round stops here. 19.11 the rest kept going: 958 refusals in a day for the same three questions
         if (e instanceof AssistantBusyError) {
-          busy = true;
+          busy = e;
           this.ctx.log.warn(`frontoffice: the assistant is over its limit, the round for ${nicheId} / ${city} stops (${asked} answered)`);
           break;
         }
         this.ctx.log.warn(`frontoffice: the assistant did not answer «${prompt.slice(0, 60)}»`, e);
       }
     }
-    if (!asked) throw new DeskError('UNAVAILABLE', busy ? BUSY_TEXT : 'ассистент не ответил ни на один вопрос (сеть или сбой ассистента) — попробуй через минуту');
+    // the quota the service named is told (13.12: «упёрся в лимит» three rounds running said nothing about which one)
+    if (!asked) throw new DeskError('UNAVAILABLE', busy ? `${BUSY_TEXT}${busy.detail ? ` (${busy.detail})` : ''}` : 'ассистент не ответил ни на один вопрос (сеть или сбой ассистента) — попробуй через минуту');
     this.reaudit(nicheId, city);
     return { asked, recommended: all };
   }
@@ -492,9 +519,14 @@ export class FrontOfficeService {
     };
   }
 
-  board(): FoBoard {
+  /** the companies alone, for the caller's desk (the board's markets and coach are the screen's, not his) */
+  prospects(): FoProspect[] {
     this.mirrorLeads();
-    const prospects = (this.db.prepare('SELECT * FROM fo_prospects ORDER BY need DESC, id DESC').all() as ProspectRow[]).map((r) => this.toProspect(r));
+    return (this.db.prepare('SELECT * FROM fo_prospects ORDER BY need DESC, id DESC').all() as ProspectRow[]).map((r) => this.toProspect(r));
+  }
+
+  board(): FoBoard {
+    const prospects = this.prospects();
     const counts = Object.fromEntries(FO_STATUSES.map((s) => [s, 0])) as Record<FoStatus, number>;
     for (const p of prospects) counts[p.status] += 1;
     const pairs = this.db.prepare('SELECT niche, city, MAX(at) AS at FROM fo_answers GROUP BY niche, city ORDER BY at DESC LIMIT 30').all() as { niche: string; city: string; at: string }[];
@@ -538,9 +570,18 @@ export class FrontOfficeService {
     if (!this.hasLeads()) return;
     const unlinked = this.db.prepare('SELECT * FROM fo_prospects WHERE lead_id IS NULL').all() as ProspectRow[];
     const link = this.db.prepare('UPDATE fo_prospects SET lead_id = ? WHERE id = ?');
+    const looked = LOOKED.get(this.db) ?? new Map<number, { key: string; at: number }>();
+    LOOKED.set(this.db, looked);
+    const now = Date.now();
     for (const p of unlinked) {
+      const key = `${p.website}|${p.phone}|${p.flag ?? ''}`;
+      const was = looked.get(p.id);
+      if (was && was.key === key && now - was.at < LOOK_AGAIN_MS) continue;
       const lead = this.findLead(p.website, p.phone) ?? (p.flag ? null : this.addLead(p));
-      if (lead) link.run(lead, p.id);
+      if (lead) {
+        link.run(lead, p.id);
+        looked.delete(p.id);
+      } else looked.set(p.id, { key, at: now });
     }
     const rows = this.db
       .prepare(

@@ -131,6 +131,22 @@ export interface AgentEvent {
   kind: string;
   text: string;
   at: string;
+  /** the step's data (13.12): tool, arguments, result, time; for an engine's answer, model and tokens */
+  meta?: TraceMeta | null;
+}
+
+/** What one step of an agent did, as the journal shows it. Every field is optional: old steps have only some. */
+export interface TraceMeta {
+  /** model step number in the run, from 1 */
+  step?: number;
+  tool?: string;
+  args?: string;
+  result?: string;
+  ok?: boolean;
+  ms?: number;
+  engine?: string;
+  model?: string;
+  tokens?: number;
 }
 
 /** One line of the ledger of the office's own decisions: what it started, skipped or put off, and why. */
@@ -241,6 +257,8 @@ export interface BridgeInfo {
 export const agentsContract = defineContract('agents', {
   /** The live feed, newest first; one agent's own events when agentId is given. */
   feed: query(z.object({ agentId: zId.optional(), limit: z.number().int().min(1).max(300).prefault(80) }).prefault({})).returns<AgentEvent[]>(),
+  /** One task's steps, oldest first: what the agent chose, called and got back. */
+  trace: query(z.object({ taskId: zId })).returns<AgentEvent[]>(),
   overview: query(NoInput).returns<AgentInfo[]>(),
   galaxy: query(NoInput).returns<Galaxy>(),
   detail: query(z.object({ id: zId })).returns<AgentDetail>(),

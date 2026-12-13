@@ -60,6 +60,8 @@ export interface HabitatRule {
   decidedBy: string;
   note: string;
   createdAt: string;
+  /** new lessons that repeated this rule's mistake while it was active (13.12): two mean it did not work */
+  repeats: number;
   words: KeyWordView[];
 }
 
@@ -198,7 +200,49 @@ export interface HabitatState {
   resting: string | null;
 }
 
+// ---- the chronicle (13.12): the system's weeks told from the records ----
+
+export const CHRONICLE_KINDS = ['week', 'exam', 'rule', 'owner', 'knowledge', 'quest', 'question', 'trust', 'letter'] as const;
+export type ChronicleKind = (typeof CHRONICLE_KINDS)[number];
+
+export interface ChronicleEvent {
+  at: string;
+  kind: ChronicleKind;
+  text: string;
+  /** the record it stands on, «habitat_log#27» */
+  ref: string;
+}
+
+export interface ChronicleChapter {
+  /** the Monday of the week, YYYY-MM-DD */
+  week: string;
+  /** the week's main event in one line */
+  headline: string;
+  /** the record the headline stands on (that event is not repeated in the list); null for a count headline */
+  headlineRef: string | null;
+  events: ChronicleEvent[];
+  /** the agents' exam of the week: memory minus bare, in points; null when there was none */
+  memory: number | null;
+  /** the biggest deficit at the end of the week (0..1) and its name; null before the snapshots */
+  deficit: { title: string; value: number } | null;
+}
+
+export interface ChronicleView {
+  chapters: ChronicleChapter[];
+}
+
+export interface ChronicleRecord {
+  ref: string;
+  title: string;
+  lines: { label: string; text: string }[];
+  url: string | null;
+}
+
 export const habitatContract = defineContract('habitat', {
+  /** the chronicle by week, newest first (read only) */
+  chronicle: query(NoInput).returns<ChronicleView>(),
+  /** one record a chronicle line stands on, read whole (read only) */
+  chronicleRecord: query(z.object({ ref: z.string().min(3).max(80) })).returns<ChronicleRecord>(),
   state: query(NoInput).returns<HabitatState>(),
   modeSet: mutation(z.object({ mode: z.enum(HABITAT_MODES) })).returns<HabitatMode>(),
   /** veto = out of the agent's brief; pin = proven now; retry = a rule taken out goes on trial again */

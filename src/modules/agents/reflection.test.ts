@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { agentsContract } from './contract';
 import { agentsService } from './main';
@@ -64,5 +64,30 @@ describe('the day told in Llivel’s voice (11.12, plan 04 §3.8)', () => {
     app = createTestApp({ now: NOW, modules: ['agents'] });
     const text = reflectionText(dayReflection(app.ctx, agentsService(app.ctx), new Date(NOW)), NOW);
     expect(text).toContain('Ничего заметного: всё идёт своим ходом.');
+  });
+});
+
+describe('the summary sees what stands still (13.12)', () => {
+  it('letters ready for days, sent letters with no answer, an empty scout and a silent archive', async () => {
+    app = createTestApp({ now: '2026-12-13T07:30:00Z', modules: ['agents', 'leads'] });
+    const db = app.ctx.db;
+    const svc = agentsService(app.ctx);
+    const lead = db.prepare("INSERT INTO leads (name, channel, contact, language, status, notes, search_text, created_at, updated_at) VALUES (?, 'email', ?, 'en', 'sent', '', '', ?, ?)");
+    const letter = db.prepare("INSERT INTO agent_outbox (region, mailbox, lead_id, to_addr, subject, body, status, issues, created_at, sent_at) VALUES ('us', 'us', ?, ?, 'x.com on a phone', 'b', ?, '', '2026-11-20T10:00:00Z', ?)");
+    for (let i = 0; i < 32; i += 1) {
+      const id = Number(lead.run(`Shop ${i}`, `s${i}@x.example`, '2026-11-20T10:00:00Z', '2026-11-20T10:00:00Z').lastInsertRowid);
+      letter.run(id, `s${i}@x.example`, i < 30 ? 'sent' : 'ready', i < 30 ? '2026-12-01T14:46:40Z' : null);
+    }
+    const scout = svc.overview().find((a) => a.slug === 'sys-scout')!;
+    const t = svc.createTask(scout.id, 'Разведка для S3X://SYSTEM (ежедневно)', '');
+    db.prepare("UPDATE agent_tasks SET status = 'done', result = 'Находок нет: по теме «доставляемость» в ДАННЫХ ничего.', updated_at = '2026-12-13T05:02:53Z' WHERE id = ?").run(t.id);
+    db.prepare("INSERT INTO archive_items (layer, title, summary, benefit, url, sources, source_date, topic, found_by, fingerprint, created_at, updated_at, expires_at) VALUES ('knowledge', 'x', '', '', 'https://a.example', '[]', '', 't', 'scout', 'fp', '2026-12-10T01:00:00Z', '2026-12-10T01:00:00Z', NULL)").run();
+    // the mailbox can send from here (its password reads): the letters wait for its hours, not for another computer
+    vi.spyOn(svc, 'mailboxReady').mockReturnValue(true);
+    const text = reflectionText(dayReflection(app.ctx, svc, new Date('2026-12-13T07:30:00Z')), '2026-12-13T07:30:00Z');
+    expect(text).toContain('2 письма готовы, а последнее ушло 01.12 (11 дней назад)');
+    expect(text).toContain('из 30 отправленных писем ни одного ответа');
+    expect(text).toContain(`разведчик системы вернулся без находок (задача #${t.id})`);
+    expect(text).toContain('архив S3X://SYSTEM молчит: последняя находка 10.12 (3 дня)');
   });
 });

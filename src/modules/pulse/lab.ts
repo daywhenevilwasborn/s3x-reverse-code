@@ -1,9 +1,12 @@
+import { Breather } from '@main/core/breathe';
+import { forgetHistory, sharedHistory } from './history-cache';
 import { SESSIONS, SOL_EDGE, SOL_HOURS, SOL_WAYS } from './regime';
 import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
-import { flatPcts, hash, loadStories, STRATEGIES, VARIANTS, type Friction, type Story, type Strategy } from './backtest';
+import type { CoreHistory } from './core-backtest';
+import { flatPcts, hash, STRATEGIES, VARIANTS, type Friction, type Story, type Strategy } from './backtest';
 
 /**
  * The strategy lab (29.11, Lelouch: «чтобы бесконечно у нас обучался агент торговать … поиск по стратегиям … понимать
@@ -112,6 +115,8 @@ export const P = {
   cum: [10_000, 25_000, 50_000, 100_000, 250_000],
   /** «половина на ×2» (werksiz): sell half at +X%, the rest's stop is the entry */
   half: [50, 100, 200],
+  /** 13.12: the holders are not smeared — the coins that looked safest were drained most often (backtest.ts crowd) */
+  crowd: [{ top10Min: 15 }, { top10Min: 20 }, { top10Min: 30 }, { scoreMax: 84 }, { top10Min: 15, scoreMax: 84 }] as { top10Min?: number; scoreMax?: number }[],
 };
 
 /** A strategy as indices into P: what the search changes, crosses and remembers. */
@@ -140,6 +145,8 @@ export interface Genome {
   half?: number;
   /** optional too (05.12): 1 = only coins whose developer has no bad past (no rug, not a serial launcher) */
   dev?: number;
+  /** optional too (13.12): index into P.crowd */
+  crowd?: number;
 }
 
 export const FAMILIES = ['momentum', 'dip', 'mcap', 'checked', 'early', 'wave', 'seed'] as const;
@@ -200,6 +207,8 @@ export function randomGenome(rnd: () => number): Genome {
     const h = pick(rnd, P.half.length);
     if (P.tp[g.tp]! > P.half[h]!) g.half = h;
   }
+  // 13.12: some ask that the holders are not smeared (the safest-looking coins were drained most often)
+  if (rnd() < 0.2) g.crowd = pick(rnd, P.crowd.length);
   return g;
 }
 
@@ -209,7 +218,7 @@ export function mutate(g0: Genome, rnd: () => number): Genome {
   const step = () => (rnd() < 0.5 ? -1 : 1);
   const times = rnd() < 0.3 ? 2 : 1;
   for (let i = 0; i < times; i++) {
-    switch (pick(rnd, 19)) {
+    switch (pick(rnd, 20)) {
       case 0:
         g.age = clampI(g.age + step(), P.age.length);
         break;
@@ -293,6 +302,11 @@ export function mutate(g0: Genome, rnd: () => number): Genome {
         if (g.dev === undefined) g.dev = 1;
         else delete g.dev;
         break;
+      case 19:
+        if (g.crowd === undefined) g.crowd = pick(rnd, P.crowd.length);
+        else if (rnd() < 0.3) delete g.crowd;
+        else g.crowd = clampI(g.crowd + step(), P.crowd.length);
+        break;
       default:
         g.arm = clampI(g.arm + step(), P.arm.length);
     }
@@ -325,6 +339,7 @@ export function cross(a: Genome, b: Genome): Genome {
     ...(a.base !== undefined ? { base: a.base } : {}),
     ...(a.cum !== undefined ? { cum: a.cum } : {}),
     ...(a.dev !== undefined ? { dev: a.dev } : {}),
+    ...(a.crowd !== undefined ? { crowd: a.crowd } : {}),
     // the half is part of the exit: the other's, if its take leaves room for it
     ...(b.half !== undefined && P.tp[b.tp]! > P.half[b.half]! ? { half: b.half } : {}),
   };
@@ -406,6 +421,11 @@ export function toStrategy(g: Genome): Strategy {
     entry.devClean = true;
     parts.push('дев без плохого прошлого (не рагал, не запускает пачками)');
   }
+  const cr = g.crowd !== undefined ? P.crowd[g.crowd] : undefined;
+  if (cr) {
+    entry.crowd = { ...cr };
+    parts.push(`держатели не размазаны:${cr.top10Min !== undefined ? ` топ-10 ≥ ${cr.top10Min}%` : ''}${cr.scoreMax !== undefined ? ` оценка проверки ≤ ${cr.scoreMax}` : ''}`);
+  }
   const tp = P.tp[g.tp]!;
   const sl = P.sl[g.sl]!;
   const holdMin = P.hold[g.hold]!;
@@ -431,7 +451,7 @@ export function toStrategy(g: Genome): Strategy {
   const exitKey = `${half ? `½+${half} · ` : ''}${tp >= 100_000 ? 'без тейка' : `+${tp}`}/${sl >= 100 ? 'без стопа' : `−${sl}`}${trail ? ` · трейл ${trail}` : ''} · ${hours(holdMin)}`;
   return {
     id: genomeId(g),
-    name: `${FAMILY_NAME[fam]} ${key}${lq ? ` · ликв ${lq[1] >= 1e12 ? `≥${money(lq[0])}` : `${money(lq[0])}–${money(lq[1])}`}` : ''}${cum ? ` · объём≥${money(cum)}` : ''}${g.dev ? ' · дев чист' : ''}${gd ? ` · топ10≤${gd.top10Max}%` : ''}${ses ? ` · ${ses.name}` : ''}${way ? ` · SOL${way === 'up' ? '↑' : '↓'}` : ''} · ${exitKey}`,
+    name: `${FAMILY_NAME[fam]} ${key}${lq ? ` · ликв ${lq[1] >= 1e12 ? `≥${money(lq[0])}` : `${money(lq[0])}–${money(lq[1])}`}` : ''}${cum ? ` · объём≥${money(cum)}` : ''}${g.dev ? ' · дев чист' : ''}${cr ? ` · держатели${cr.top10Min !== undefined ? ` топ10≥${cr.top10Min}%` : ''}${cr.scoreMax !== undefined ? ` оценка≤${cr.scoreMax}` : ''}` : ''}${gd ? ` · топ10≤${gd.top10Max}%` : ''}${ses ? ` · ${ses.name}` : ''}${way ? ` · SOL${way === 'up' ? '↑' : '↓'}` : ''} · ${exitKey}`,
     about: `${FAMILY_NAME[fam]}: ${parts.join(', ')}. Выход: ${exits.join(', ')}.`,
     entry,
     tp,
@@ -484,23 +504,40 @@ interface Split {
   train: Story[];
   valid: Story[];
   randomTrain: number | null;
+  /** the same stories on the Rust core (train first, then valid): 8× faster judging; null = the TypeScript path */
+  core: CoreHistory | null;
+}
+
+/** flatPcts on the train or the valid part of a split, on the core when it is there (same numbers, core-backtest.test.ts) */
+function pcts(s: Strategy, sp: Pick<Split, 'train' | 'valid' | 'core'>, part: 'train' | 'valid', solUsd: number, fr: Friction): number[] {
+  if (!sp.core) return flatPcts(s, sp[part], solUsd, fr);
+  const cut = sp.train.length;
+  return part === 'train' ? sp.core.flat(s, 0, cut, solUsd, fr) : sp.core.flat(s, cut, cut + sp.valid.length, solUsd, fr);
 }
 const splits = new WeakMap<Db, Split>();
 
-function splitOf(db: Db, now: number, fr: Friction, solUsd: number, force = false): Split {
+/** the lab's split of the shared history (history-cache.ts: the replay and the lab hold one copy, on one core) */
+async function splitOf(db: Db, now: number, fr: Friction, solUsd: number, air: Breather, fresh = false): Promise<Split> {
+  // the look back runs right after the hourly replay, which has just loaded the history: a couple of minutes is fresh
+  const h = await sharedHistory(db, now, fresh ? 2 * 60_000 : LAB.reloadMs, air);
   const had = splits.get(db);
-  if (had && !force && now - had.at < LAB.reloadMs) return had;
-  const stories = loadStories(db).sort((a, b) => a.born - b.born);
+  if (had && had.at === h.at && !fresh) return had;
+  const stories = h.stories;
   const cut = Math.floor(stories.length * LAB.trainShare);
   const train = stories.slice(0, cut);
+  const valid = stories.slice(cut);
+  const core = h.core;
   const random = STRATEGIES.find((s) => s.id === 'random')!;
-  const r = pctStats(flatPcts(random, train, solUsd, fr));
-  const s: Split = { at: now, coins: stories.length, train, valid: stories.slice(cut), randomTrain: r.mean };
+  const r = pctStats(pcts(random, { train, valid, core }, 'train', solUsd, fr));
+  const s: Split = { at: h.at, coins: stories.length, train, valid, randomTrain: r.mean, core };
   splits.set(db, s);
   return s;
 }
 /** forget the cached history (tests, or after the history changed a lot) */
-export const forgetLabCache = (db: Db): void => void splits.delete(db);
+export const forgetLabCache = (db: Db): void => {
+  forgetHistory(db);
+  splits.delete(db);
+};
 
 /** train score: the robust mean in standard errors — what the search climbs */
 const scoreOf = (st: PctStats): number => (st.n < LAB.shadow.minTrain || st.robust === null || !st.sd ? -99 : r2(st.robust / (st.sd / Math.sqrt(st.n))) ?? -99);
@@ -514,7 +551,7 @@ interface Judged {
 }
 
 function judge(s: Strategy, sp: Split, solUsd: number, fr: Friction): Judged {
-  const train = pctStats(flatPcts(s, sp.train, solUsd, fr));
+  const train = pctStats(pcts(s, sp, 'train', solUsd, fr));
   const score = scoreOf(train);
   const g = LAB.shadow;
   const no = (why: string, valid: PctStats | null = null): Judged => ({ train, valid, score, why });
@@ -522,7 +559,7 @@ function judge(s: Strategy, sp: Split, solUsd: number, fr: Friction): Judged {
   if ((train.robust ?? -1) <= 0) return no('на старых монетах в минус без 2% лучших сделок (живёт на паре джекпотов)');
   if ((train.z ?? 0) < g.minTrainZ) return no(`плюс на старых слабый: ${train.z} < ${g.minTrainZ} ст. ошибки`);
   if (sp.randomTrain !== null && (train.mean ?? 0) < sp.randomTrain + g.overRandomPct) return no('не лучше случайного входа');
-  const valid = pctStats(flatPcts(s, sp.valid, solUsd, fr));
+  const valid = pctStats(pcts(s, sp, 'valid', solUsd, fr));
   if (valid.n < g.minValid) return no(`мало сигналов на новых монетах: ${valid.n} из ${g.minValid}`, valid);
   if ((valid.mean ?? -1) <= 0 || (valid.robust ?? -1) <= 0) return no('на новых монетах, которых не видела, в минус', valid);
   return { train, valid, score, why: null };
@@ -695,14 +732,14 @@ export interface LabStepResult {
 }
 
 /** One minute of search: new strategies, judged on the history; the good ones go to the shadow. */
-export function labStep(ctx: AppContext, fr: Friction, solUsd: number, rnd: () => number = Math.random): LabStepResult {
+export async function labStep(ctx: AppContext, fr: Friction, solUsd: number, rnd: () => number = Math.random): Promise<LabStepResult> {
+  const air = new Breather();
   const db = ctx.db;
   const at = nowIso(ctx.clock);
   const now = ctx.clock.now().getTime();
   seed(db, at);
-  const sp = splitOf(db, now, fr, solUsd);
+  const sp = await splitOf(db, now, fr, solUsd, air);
   if (sp.coins < 50) return { tried: 0, shadow: 0, coins: sp.coins };
-  const started = Date.now();
   let tried = 0;
   const before = countOf(db, 'shadow');
   // first, whatever was inserted but never judged (the seeds)
@@ -727,7 +764,9 @@ export function labStep(ctx: AppContext, fr: Friction, solUsd: number, rnd: () =
     .filter((p) => p.g);
   const families = [...new Set(parents.map((p) => p.family))];
   const exists = db.prepare('SELECT 1 FROM pulse_lab WHERE id = ?');
-  while (tried < LAB.maxPerTick && Date.now() - started < LAB.budgetMs) {
+  // the budget counts the lab's own time; between strategies the rest of REVERSE gets a turn (13.12)
+  while (tried < LAB.maxPerTick && air.own() < LAB.budgetMs) {
+    await air.breathe();
     let g: Genome | null = null;
     let parent: (typeof parents)[number] | null = null;
     for (let attempt = 0; attempt < 12 && !g; attempt++) {
@@ -763,15 +802,17 @@ export function labStep(ctx: AppContext, fr: Friction, solUsd: number, rnd: () =
  * The hourly look back: the history grew, so the shadow and the best tried strategies are judged again on the new split;
  * a shadow that turned to minus on the newer coins before it traded forward is dropped. The weakest tried are forgotten.
  */
-export function labRejudge(ctx: AppContext, fr: Friction, solUsd: number): number {
+export async function labRejudge(ctx: AppContext, fr: Friction, solUsd: number): Promise<number> {
+  const air = new Breather();
   const db = ctx.db;
   const at = nowIso(ctx.clock);
-  const sp = splitOf(db, ctx.clock.now().getTime(), fr, solUsd, true);
+  const sp = await splitOf(db, ctx.clock.now().getTime(), fr, solUsd, air, true);
   if (sp.coins < 50) return 0;
   const rows = db
     .prepare("SELECT id, status, strategy, fwd_n FROM pulse_lab WHERE status IN ('shadow', 'admitted') UNION ALL SELECT * FROM (SELECT id, status, strategy, fwd_n FROM pulse_lab WHERE status = 'tried' ORDER BY score DESC LIMIT 200)")
     .all() as { id: string; status: LabStatus; strategy: string; fwd_n: number }[];
   for (const r of rows) {
+    await air.breathe();
     const s = parse<Strategy>(r.strategy);
     if (!s) continue;
     const j = judge(s, sp, solUsd, fr);

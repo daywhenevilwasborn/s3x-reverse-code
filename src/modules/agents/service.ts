@@ -5,7 +5,8 @@ import { nowIso } from '@main/core/clock';
 import { hasTable } from '@main/db/util';
 import { toDayKey } from '@shared/dates';
 import type { AppContext } from '@main/core/context';
-import type { Galaxy, AgentDecision, AgentProposal, AgentDetail, AgentEngine, AgentEvent, AgentFeedback, AgentInfo, AgentTask, AgentTaskStatus, Department } from './contract';
+import type { Galaxy, AgentDecision, AgentProposal, AgentDetail, AgentEngine, AgentEvent, AgentFeedback, AgentInfo, AgentTask, AgentTaskStatus, Department, TraceMeta } from './contract';
+import { eventOf, packMeta, type EventRow } from './trace';
 import { pickPlaybooks } from './playbooks';
 import { FOLLOW_UP_TASKS, INITIAL_TASKS, PIPELINES, ROSTER } from './roster';
 import { asMailbox, isWriter, mailboxOfWriter } from './outbox-types';
@@ -14,6 +15,9 @@ import { passwordReadable } from './mail-reach';
 import { backfillEngines, kindOf, ledger as ledgerOf, type LedgerRow, type WorkKind } from './dispatch';
 import { Archive } from './archive';
 import { QUEST_BRIEF, SCOUT_SLUG, TERMINAL_QUEST } from './system-learning';
+import { queueQuestionScout } from './questions';
+import { OWNER_BAD } from './owner-bad';
+import { agentNow } from './agent-now';
 
 interface AgentRow {
   id: number;
@@ -387,6 +391,8 @@ export class AgentsService {
       made += 1;
     }
     if (held.length) this.decide('routine', 'skip', null, null, `не ставлю, прошлый результат ещё ждёт тебя: ${held.join(', ')}`);
+    // questions of the system left waiting (yesterday's cap, a broken chain) get the scout again (questions.ts)
+    if (this.meta('selfdev') !== '0' && hasTable(this.db, 'system_questions') && queueQuestionScout(this.db, () => this.deps.clock.now(), this) !== null) made += 1;
     // the front office every day (18.11): new companies for the caller in Orlando and around, then the call briefs
     // the US letters conveyor writes for the first mailbox: while it is off, its run only reported «nothing to do» every day (18.11)
     const daily = healthDay ? ['health'] : [];
@@ -646,7 +652,7 @@ export class AgentsService {
     // the system's own learning (scout, sieve, quests) comes back by itself: no «again» or «make it a routine» for it
     const failed = this.db
       .prepare(
-        "SELECT agent_id AS agentId, title, brief, id FROM agent_tasks WHERE status = 'failed' AND updated_at >= ? AND origin NOT LIKE 'rhythm:%' AND agent_id NOT IN (SELECT id FROM agents WHERE slug IN ('sys-scout', 'sys-sieve')) AND title NOT LIKE 'Квесты саморазвития%' ORDER BY updated_at DESC LIMIT 6",
+        "SELECT agent_id AS agentId, title, brief, id FROM agent_tasks WHERE status = 'failed' AND updated_at >= ? AND origin NOT LIKE 'rhythm:%' AND agent_id NOT IN (SELECT id FROM agents WHERE slug IN ('sys-scout', 'sys-sieve', 'sys-reviewer')) AND title NOT LIKE 'Квесты саморазвития%' ORDER BY updated_at DESC LIMIT 6",
       )
       .all(since(3)) as { agentId: number; title: string; brief: string; id: number }[];
     for (const f of failed) {
@@ -660,7 +666,7 @@ export class AgentsService {
         `SELECT t.agent_id AS agentId, t.title, t.brief, COUNT(*) AS n FROM agent_tasks t JOIN agents a ON a.id = t.agent_id
          WHERE t.status = 'done' AND a.outbound = 0 AND t.run_id IS NULL AND t.updated_at >= ? AND t.title NOT LIKE '%(ежедневно)%' AND t.title NOT LIKE '%(еженедельно)%'
            AND t.title NOT LIKE 'Сделать рутиной:%' AND t.title NOT LIKE 'Ещё раз:%' AND t.title NOT LIKE 'Развить:%'
-           AND a.slug NOT IN ('sys-scout', 'sys-sieve') AND t.title NOT LIKE 'Квесты саморазвития%'
+           AND a.slug NOT IN ('sys-scout', 'sys-sieve', 'sys-reviewer') AND t.title NOT LIKE 'Квесты саморазвития%'
            AND NOT EXISTS (SELECT 1 FROM agent_feedback f WHERE f.task_id = t.id AND f.verdict = 'bad')
            AND NOT EXISTS (SELECT 1 FROM agent_tasks r WHERE r.agent_id = t.agent_id AND lower(r.title) = lower(t.title) AND r.origin LIKE 'rhythm:%')
          GROUP BY t.agent_id, lower(t.title) HAVING COUNT(*) >= 3 ORDER BY n DESC LIMIT 4`,
@@ -1050,17 +1056,17 @@ ${outcome}`;
   }
 
   /** One line into the task log and the live feed; the UI refreshes at once. */
-  appendLog(id: number, line: string, kind = 'step', peerId: number | null = null): void {
+  appendLog(id: number, line: string, kind = 'step', peerId: number | null = null, meta: TraceMeta | null = null): void {
     this.db.prepare('UPDATE agent_tasks SET log = log || ? WHERE id = ?').run(`${line}
 `, id);
     const row = this.db.prepare('SELECT agent_id FROM agent_tasks WHERE id = ?').get(id) as { agent_id: number } | undefined;
-    if (row) this.event(row.agent_id, id, kind, line, peerId);
+    if (row) this.event(row.agent_id, id, kind, line, peerId, meta);
   }
 
-  event(agentId: number, taskId: number | null, kind: string, text: string, peerId: number | null = null): void {
+  event(agentId: number, taskId: number | null, kind: string, text: string, peerId: number | null = null, meta: TraceMeta | null = null): void {
     this.db
-      .prepare('INSERT INTO agent_events (task_id, agent_id, peer_id, kind, text, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(taskId, agentId, peerId, kind, text.slice(0, 1200), nowIso(this.deps.clock));
+      .prepare('INSERT INTO agent_events (task_id, agent_id, peer_id, kind, text, created_at, meta) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(taskId, agentId, peerId, kind, text.slice(0, 1200), nowIso(this.deps.clock), meta ? packMeta(meta) : null);
     this.db.prepare('DELETE FROM agent_events WHERE id < (SELECT MAX(id) FROM agent_events) - 2000').run();
     this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
   }
@@ -1068,9 +1074,17 @@ ${outcome}`;
   feed(limit: number, agentId?: number): AgentEvent[] {
     const sql = `SELECT e.*, a.name AS agent_name, p.name AS peer_name FROM agent_events e JOIN agents a ON a.id = e.agent_id LEFT JOIN agents p ON p.id = e.peer_id`;
     const rows = (agentId ? this.db.prepare(`${sql} WHERE e.agent_id = ? OR e.peer_id = ? ORDER BY e.id DESC LIMIT ?`).all(agentId, agentId, limit) : this.db.prepare(`${sql} ORDER BY e.id DESC LIMIT ?`).all(limit)) as {
-      id: number; task_id: number | null; agent_id: number; peer_id: number | null; kind: string; text: string; created_at: string; agent_name: string; peer_name: string | null;
+      id: number; task_id: number | null; agent_id: number; peer_id: number | null; kind: string; text: string; created_at: string; agent_name: string; peer_name: string | null; meta: string | null;
     }[];
-    return rows.map((r) => ({ id: r.id, taskId: r.task_id, agentId: r.agent_id, agentName: r.agent_name, peerId: r.peer_id, peerName: r.peer_name, kind: r.kind, text: r.text, at: r.created_at }));
+    return rows.map(eventOf);
+  }
+
+  /** One task's steps, oldest first: the journal under the task card. */
+  trace(taskId: number): AgentEvent[] {
+    const rows = this.db
+      .prepare('SELECT e.*, a.name AS agent_name, p.name AS peer_name FROM agent_events e JOIN agents a ON a.id = e.agent_id LEFT JOIN agents p ON p.id = e.peer_id WHERE e.task_id = ? ORDER BY e.id LIMIT 400')
+      .all(taskId) as EventRow[];
+    return rows.map(eventOf);
   }
 
   setTaskState(id: number, status: AgentTaskStatus, result: string): void {
@@ -1187,7 +1201,7 @@ ${outcome}`;
     const norm = (t: string): string => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     const since = new Date(Date.parse(nowIso(this.deps.clock)) - 14 * 86_400_000).toISOString();
     const rows = this.db
-      .prepare(`${TASK_SQL} WHERE t.agent_id = ? AND t.id IN (SELECT task_id FROM agent_feedback WHERE agent_id = ? AND verdict = 'bad' AND task_id IS NOT NULL AND created_at >= ?)`)
+      .prepare(`${TASK_SQL} WHERE t.agent_id = ? AND t.id IN (SELECT fb.task_id FROM agent_feedback fb WHERE fb.agent_id = ? AND ${OWNER_BAD('fb')} AND fb.task_id IS NOT NULL AND fb.created_at >= ?)`)
       .all(agentId, agentId, since) as TaskRow[];
     const want = norm(title);
     const hit = rows.find((r) => norm(r.title) === want);
@@ -1248,10 +1262,16 @@ ${outcome}`;
   }
 
   /** The prompt for Claude Code: role + rules + what the human already corrected + the task itself. */
-  brief(agentId: number, taskId?: number, readFile?: (rel: string) => string | null): string {
+  /**
+   * The agent's system card. `bare` (13.12, the habitat's agent exam) leaves out everything the agent LEARNED — the
+   * owner's corrections and praise, the habitat's rules, its «сейчас», the approved samples and its recent work — and
+   * keeps what it was GIVEN: role, goal, rules, tools, playbooks and materials. The exam compares the two.
+   */
+  brief(agentId: number, taskId?: number, readFile?: (rel: string) => string | null, opts: { bare?: boolean } = {}): string {
     const agent = this.agent(agentId);
-    const bad = this.db.prepare("SELECT * FROM agent_feedback WHERE agent_id = ? AND verdict = 'bad' ORDER BY id DESC LIMIT 12").all(agentId) as FeedbackRow[];
-    const good = this.db.prepare("SELECT * FROM agent_feedback WHERE agent_id = ? AND verdict = 'good' ORDER BY id DESC LIMIT 4").all(agentId) as FeedbackRow[];
+    const bare = opts.bare === true;
+    const bad = bare ? [] : (this.db.prepare("SELECT * FROM agent_feedback WHERE agent_id = ? AND verdict = 'bad' ORDER BY id DESC LIMIT 12").all(agentId) as FeedbackRow[]);
+    const good = bare ? [] : (this.db.prepare("SELECT * FROM agent_feedback WHERE agent_id = ? AND verdict = 'good' ORDER BY id DESC LIMIT 4").all(agentId) as FeedbackRow[]);
     const parts: string[] = [
       `Ты — «${agent.name}», отдел «${agent.department}» в системе S3X REVERSE.`,
       `Роль: ${agent.role}`,
@@ -1267,15 +1287,23 @@ ${outcome}`;
     if (bad.length) parts.push(`Ошибки, которые тебе уже указывали (не повторять):\n${bad.map((f) => `- ${lesson(f.note)}`).join('\n')}`);
     if (good.length) parts.push(`Что получилось хорошо (держать планку):\n${good.map((f) => `- ${lesson(f.note)}`).join('\n')}`);
     // the rules the system learned by itself (habitat): proven ones, and the ones on trial that the guard is watching
-    if (hasTable(this.db, 'habitat_rules')) {
+    if (!bare && hasTable(this.db, 'habitat_rules')) {
       const learned = this.db
-        .prepare("SELECT text, status FROM habitat_rules WHERE agent_id = ? AND status IN ('proven', 'trial') ORDER BY (status = 'proven') DESC, id DESC LIMIT 10")
+        // the owner's approved lesson is already among the corrections above (agent_feedback): not told twice (13.12)
+        .prepare(
+          `SELECT r.text, r.status FROM habitat_rules r WHERE r.agent_id = ? AND r.status IN ('proven', 'trial')
+             AND NOT EXISTS (SELECT 1 FROM agent_proposals p JOIN agent_feedback f ON f.agent_id = r.agent_id AND f.note = p.brief WHERE p.id = r.proposal_id)
+           ORDER BY (r.status = 'proven') DESC, r.id DESC LIMIT 10`,
+        )
         .all(agentId) as { text: string; status: string }[];
       const proven = learned.filter((r) => r.status === 'proven');
       const trial = learned.filter((r) => r.status === 'trial');
       if (proven.length) parts.push(`Правила, которые система выучила на твоих прошлых задачах (их приняли два ключа проверки, проба подтвердила):\n${proven.map((r) => `- ${r.text}`).join('\n')}`);
       if (trial.length) parts.push(`Новые правила на пробе (держись их; система смотрит, помогают ли они):\n${trial.map((r) => `- ${r.text}`).join('\n')}`);
     }
+    // the agent's «сейчас» from the records (13.12, agent-now.ts): its numbers, what was caught, its rules and open questions
+    const nowCard = bare ? '' : agentNow(this.db, agentId, this.deps.clock.now());
+    if (nowCard) parts.push(nowCard);
     // the work itself the owner rated good (22.11): the level, the tone and the length to keep; its facts belong to its own task
     const samples = good
       .filter((f) => f.task_id !== null)
@@ -1289,7 +1317,7 @@ ${outcome}`;
     const stock = ROSTER.find((r) => r.slug === agent.slug);
     const taskText = taskId !== undefined ? (() => { const t = this.task(taskId); return `${t.title} ${t.brief}`; })() : '';
     for (const p of pickPlaybooks(stock?.playbooks ?? [], taskText)) parts.push(`Плейбук «${p.name}» (рабочий метод):\n${p.text}`);
-    const recent = this.recent(agentId);
+    const recent = bare ? [] : this.recent(agentId);
     if (recent.length) parts.push('Недавно сделано (продолжай с того же места, не повторяй):\n' + recent.map((r) => `- ${r.title}: ${r.result.slice(0, 250)}`).join('\n'));
     if (readFile) {
       for (const rel of agent.files) {

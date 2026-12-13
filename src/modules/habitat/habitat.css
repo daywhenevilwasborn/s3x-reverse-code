@@ -43,7 +43,8 @@
 .hab-key,
 .hab-exam,
 .hab-codex,
-.hab-stream {
+.hab-stream,
+.hab-chron {
   position: relative;
   min-width: 0;
   padding: 12px 16px 14px;
@@ -56,7 +57,8 @@
 .hab-key::before,
 .hab-exam::before,
 .hab-codex::before,
-.hab-stream::before {
+.hab-stream::before,
+.hab-chron::before {
   content: '';
   position: absolute;
   top: 0;
@@ -71,7 +73,8 @@
 .hab-key::after,
 .hab-exam::after,
 .hab-codex::after,
-.hab-stream::after {
+.hab-stream::after,
+.hab-chron::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -1390,6 +1393,372 @@
       'id'
       'rows'
       'foot';
+  }
+}
+
+/* ---------- the chronicle (13.12): the system's weeks on one silver line ---------- */
+.hab-chron__kinds {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hab-chron__kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid var(--hair2);
+  background: transparent;
+  color: var(--text);
+  font: 400 11.5px var(--font-ui);
+  cursor: pointer;
+  transition:
+    opacity 0.25s var(--ease-out),
+    border-color 0.25s var(--ease-out),
+    background 0.25s var(--ease-out);
+}
+.hab-chron__kind:hover {
+  border-color: var(--chrome-2);
+  background: color-mix(in srgb, var(--chrome-2) 7%, transparent);
+}
+.hab-chron__kind b {
+  font-weight: 400;
+  font-size: 10.5px;
+  color: var(--dim);
+}
+.hab-chron__kind.is-off {
+  opacity: 0.38;
+}
+.hab-chron__kind:focus-visible,
+.hab-chron__evbtn:focus-visible {
+  outline: 1px solid var(--chrome-1);
+  outline-offset: 2px;
+}
+
+.hab-chron__curves {
+  margin: 2px 0 12px;
+  padding: 4px 0 6px;
+  border-bottom: 1px solid var(--hair-faint);
+}
+.hab-chron__curves.is-empty {
+  padding-top: 0;
+}
+.hab-chron__headbtn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 4px;
+  transition: text-decoration-color 0.25s var(--ease-out);
+}
+.hab-chron__headbtn:hover,
+.hab-chron__headbtn[aria-expanded='true'] {
+  text-decoration-color: var(--chrome-2);
+}
+.hab-chron__headbtn:focus-visible {
+  outline: 1px solid var(--chrome-1);
+  outline-offset: 2px;
+}
+.hab-chron__curves svg {
+  display: block;
+  width: 100%;
+  height: 64px;
+  overflow: visible;
+}
+.hab-chron__zero {
+  stroke: var(--hair2);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+  vector-effect: non-scaling-stroke;
+}
+.hab-chron__mem,
+.hab-chron__def {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+  stroke-dasharray: 600;
+  stroke-dashoffset: 600;
+  animation: hab-chron-draw 1.4s var(--ease-out) 0.2s forwards;
+}
+.hab-chron__mem {
+  stroke: var(--chrome-1);
+  stroke-width: 1.6;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--holo-a) 60%, transparent));
+}
+.hab-chron__def {
+  stroke: #e08a90;
+  stroke-width: 1.2;
+  opacity: 0.75;
+}
+.hab-chron__memdot {
+  fill: #fff;
+}
+.hab-chron__defdot {
+  fill: #e08a90;
+}
+.hab-chron__legend {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: var(--dim);
+}
+.hab-chron__legend .is-mem::before,
+.hab-chron__legend .is-def::before {
+  content: '';
+  display: inline-block;
+  width: 14px;
+  height: 1px;
+  margin-right: 7px;
+  vertical-align: middle;
+  background: var(--chrome-1);
+}
+.hab-chron__legend .is-def::before {
+  background: #e08a90;
+}
+
+.hab-chron__line {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0 0 24px;
+  max-height: 760px;
+  overflow-y: auto;
+}
+.hab-chron__chapter {
+  position: relative;
+  padding: 0 0 20px;
+  animation: hab-rise 0.55s var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 70ms);
+}
+/* the silver line: one piece per chapter, so it scrolls with them; it fades out under the oldest week */
+.hab-chron__chapter::before {
+  content: '';
+  position: absolute;
+  left: -16px;
+  top: 12px;
+  bottom: -6px;
+  width: 1px;
+  background: linear-gradient(180deg, #fff, var(--chrome-2) 40%, color-mix(in srgb, var(--chrome-2) 55%, transparent));
+  box-shadow: 0 0 6px color-mix(in srgb, var(--holo-a) 45%, transparent);
+}
+.hab-chron__chapter:last-child::before {
+  background: linear-gradient(180deg, var(--chrome-2), transparent);
+}
+.hab-chron__node {
+  position: absolute;
+  left: -20px;
+  top: 4px;
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  border: 1px solid var(--chrome-1);
+  background: var(--bg);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--holo-a) 50%, transparent);
+}
+.hab-chron__chapter:first-child .hab-chron__node {
+  background: var(--chrome-1);
+  animation: hab-breathe 3.2s ease-in-out infinite;
+}
+.hab-chron__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.hab-chron__week {
+  font-size: 10.5px;
+  letter-spacing: 0.22em;
+  color: var(--chrome-2);
+}
+.hab-chron__chip {
+  padding: 1px 7px;
+  border: 1px solid var(--hair2);
+  font: 400 11px var(--font-mono);
+  color: var(--text);
+}
+.hab-chron__chip.is-up {
+  border-color: color-mix(in srgb, var(--hab-high) 60%, transparent);
+  color: var(--hab-high);
+}
+.hab-chron__chip.is-down,
+.hab-chron__chip.is-deficit {
+  border-color: color-mix(in srgb, var(--hab-low) 60%, transparent);
+  color: #e08a90;
+}
+.hab-chron__headline {
+  margin: 5px 0 6px;
+  font: 500 15px/1.35 var(--font-ui);
+  color: var(--text);
+  text-shadow: 0 0 14px color-mix(in srgb, var(--holo-a) 25%, transparent);
+}
+.hab-chron__events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  animation: hab-fade 0.35s var(--ease-out) both;
+}
+.hab-chron__ev {
+  border-bottom: 1px solid var(--hair-faint);
+}
+.hab-chron__evbtn {
+  display: grid;
+  grid-template-columns: 16px 112px minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.2s var(--ease-out);
+}
+.hab-chron__evbtn:hover {
+  background: color-mix(in srgb, var(--chrome-2) 7%, transparent);
+}
+.hab-chron__ev.is-open .hab-chron__evbtn {
+  background: color-mix(in srgb, var(--holo-a) 9%, transparent);
+}
+.hab-chron__glyph {
+  text-align: center;
+  color: var(--chrome-2);
+}
+.hab-chron__ev.is-exam .hab-chron__glyph,
+.hab-chron__ev.is-week .hab-chron__glyph,
+.hab-chron__ev.is-rule .hab-chron__glyph,
+.hab-chron__kind.is-exam .hab-chron__glyph,
+.hab-chron__kind.is-week .hab-chron__glyph,
+.hab-chron__kind.is-rule .hab-chron__glyph {
+  color: color-mix(in srgb, var(--holo-a) 80%, #fff);
+}
+.hab-chron__ev.is-knowledge .hab-chron__glyph,
+.hab-chron__ev.is-letter .hab-chron__glyph,
+.hab-chron__kind.is-knowledge .hab-chron__glyph,
+.hab-chron__kind.is-letter .hab-chron__glyph {
+  color: var(--hab-high);
+}
+.hab-chron__ev.is-trust .hab-chron__glyph,
+.hab-chron__kind.is-trust .hab-chron__glyph {
+  color: #e08a90;
+}
+.hab-chron__ev.is-quest .hab-chron__glyph,
+.hab-chron__kind.is-quest .hab-chron__glyph {
+  color: var(--glitch-text);
+}
+.hab-chron__ev.is-owner .hab-chron__glyph,
+.hab-chron__kind.is-owner .hab-chron__glyph {
+  color: var(--chrome-1);
+}
+.hab-chron__time {
+  padding-top: 2px;
+  font-size: 10.5px;
+  color: var(--dim);
+}
+.hab-chron__text {
+  font: 400 12.5px/1.4 var(--font-ui);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.hab-chron__quiet {
+  padding: 6px 4px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.hab-chron__rec {
+  margin: 2px 0 10px 24px;
+  padding: 10px 12px;
+  border-left: 1px solid var(--chrome-2);
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+  animation: hab-chron-open 0.35s var(--ease-out) both;
+}
+.hab-chron__rec.is-loading {
+  font-size: 10.5px;
+  letter-spacing: 0.2em;
+  color: var(--dim);
+}
+.hab-chron__rec.is-error {
+  color: #e08a90;
+}
+.hab-chron__rectitle {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+  font: 500 13px var(--font-ui);
+  color: var(--text);
+}
+.hab-chron__rectitle .mono {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--dim);
+}
+.hab-chron__fields {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+}
+.hab-chron__field {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 10px;
+}
+.hab-chron__field dt {
+  font: 400 10.5px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.hab-chron__field dd {
+  margin: 0;
+  font: 400 12.5px/1.45 var(--font-ui);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.hab-chron__src {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--chrome-1);
+  overflow-wrap: anywhere;
+}
+@container hab (max-width: 760px) {
+  .hab-chron__evbtn {
+    grid-template-columns: 16px minmax(0, 1fr);
+  }
+  .hab-chron__time {
+    display: none;
+  }
+  .hab-chron__field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .hab-chron__kinds {
+    margin-left: 0;
+  }
+}
+@keyframes hab-chron-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes hab-chron-open {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
   }
 }
 

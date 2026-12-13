@@ -8,6 +8,12 @@ import type { Db } from '@main/db/connection';
 import { toDayKey } from '@shared/dates';
 import { truncate } from '@shared/text';
 import { Archive, domainOf, type Layer } from './archive';
+import { hasTable } from '@main/db/util';
+import { systemDrives, type Drive } from './drives';
+import { trustLadder, type TrustRow } from './trust';
+import { chronicle, type ChronicleWeek } from './chronicle';
+import { leadValueState, type LeadValueState } from './lead-value';
+import { qualityEvals, type QualityEvals } from './evals';
 import { isWorkKind, KIND_TITLE, outcomeOf, QUALITY_BAR, QUALITY_RUNS, WORK_KINDS, type WorkKind } from './dispatch';
 
 export const QUALITY_PERIODS = [7, 14, 30] as const;
@@ -97,6 +103,64 @@ export interface QualityLearning {
   counts: Record<Layer, number>;
   cards: { id: number; title: string; domain: string; layer: Layer; score: number | null; at: string }[];
   quests: { id: number; title: string; kind: 'office' | 'terminal' | 'lesson'; decision: 'waiting' | 'approved' | 'dismissed'; done: boolean }[];
+  /** the agents' questions to the system (questions.ts): what they did not know and whether the web answered */
+  questions: { open: number; answered: number; unanswered: number; last: { id: number; question: string; agent: string; status: 'open' | 'answered' | 'unanswered'; tries: number }[] };
+  /** what became of the letters already sent: the market's own answer to the writers (13.12) */
+  letters: QualityLetters;
+  /** the system's deficits against its set points (drives.ts): what the quests aim at */
+  drives: Drive[];
+  /** the agents' exam (habitat/agent-exam.ts): the same leads written with the system's memory and without, by week */
+  exams: QualityAgentExam[];
+  /** the trust ladder (trust.ts): what each agent earned, under the owner's level */
+  trust: { owner: number; rows: TrustRow[] };
+  /** the system's chronicle by week (chronicle.ts): every line with the record it stands on */
+  chronicle: ChronicleWeek[];
+  /** the lead value model (lead-value.ts): waiting for answers, weak, or useful */
+  leadValue: LeadValueState;
+}
+
+export interface QualityAgentExamSide {
+  n: number;
+  p: number | null;
+  pass: number | null;
+  checks: number | null;
+  declined: number;
+}
+
+export interface QualityAgentExam {
+  at: string;
+  writer: string;
+  models: string[];
+  items: number;
+  memory: QualityAgentExamSide;
+  bare: QualityAgentExamSide;
+}
+
+/** The agents' exam runs, newest first: read from the habitat's tables by SQL (the agents module does not import it). */
+export function agentExamsOf(db: Db): QualityAgentExam[] {
+  if (!hasTable(db, 'habitat_agent_exam_runs')) return [];
+  const rows = db.prepare("SELECT finished_at AS at, summary FROM habitat_agent_exam_runs WHERE status = 'done' ORDER BY id DESC LIMIT 8").all() as { at: string; summary: string }[];
+  const out: QualityAgentExam[] = [];
+  for (const r of rows) {
+    try {
+      const s = JSON.parse(r.summary) as Omit<QualityAgentExam, 'at'>;
+      if (s.memory && s.bare) out.push({ at: r.at, writer: s.writer ?? '', models: s.models ?? [], items: s.items ?? 0, memory: s.memory, bare: s.bare });
+    } catch {
+      // a broken summary is skipped, the run stays in its table
+    }
+  }
+  return out;
+}
+
+export type LetterOutcome = 'reply' | 'optout' | 'autoreply' | 'bounce' | 'silent';
+export interface QualityLetters {
+  sent: number;
+  /** letters released and waiting for the mailbox's hours */
+  queued: number;
+  lastSentAt: string | null;
+  outcomes: Record<LetterOutcome, number>;
+  /** by what the letter was about (its subject): which kind of problem gets answers */
+  topics: { topic: string; sent: number; answered: number }[];
 }
 
 export interface QualityReport {
@@ -114,6 +178,8 @@ export interface QualityReport {
   caught: QualityCatch[];
   corrections: QualityCorrection[];
   learning: QualityLearning;
+  /** how the office measures its judges: the keys' exam, calibration, each check's precision, commit reviews */
+  evals: QualityEvals;
   /** the dispatcher's bar, for the screen's words */
   bar: { runs: number; score: number };
   /** the first local day a task was recorded with the engine that answered it (the record began late in November) */
@@ -162,7 +228,7 @@ function periodStart(now: Date, days: number): Date {
   return start;
 }
 
-export function qualityReport(db: Db, now: Date, days: QualityPeriod, selfdev: boolean): QualityReport {
+export function qualityReport(db: Db, now: Date, days: QualityPeriod, selfdev: boolean, ownerLevel = 0): QualityReport {
   const start = periodStart(now, days);
   const since = start.toISOString();
   const before = new Date(start);
@@ -389,9 +455,82 @@ export function qualityReport(db: Db, now: Date, days: QualityPeriod, selfdev: b
     checks: [...checks.values()].sort((a, b) => b.count - a.count || a.title.localeCompare(b.title)).slice(0, 8),
     caught: caught.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8),
     corrections: corrections.slice(0, 8),
-    learning: { selfdev, counts: archive.counts(), cards, quests },
+    learning: { selfdev, counts: archive.counts(), cards, quests, questions: questionsOf(db), letters: lettersOf(db), drives: systemDrives(db, now), exams: agentExamsOf(db), trust: { owner: ownerLevel, rows: trustLadder(db, now, ownerLevel) }, chronicle: chronicle(db, now), leadValue: leadValueState(db, now) },
+    evals: qualityEvals(db, since),
     bar: { runs: QUALITY_RUNS, score: QUALITY_BAR },
     trackedFrom: first ? toDayKey(new Date(first)) : null,
     beforeTracked: first !== null && first < before.toISOString(),
   };
+}
+
+/** What a letter was about, from its subject (the writers name the problem there: «… on a phone», «Security warning on …»). */
+export function letterTopic(subject: string): string {
+  const s = subject.toLowerCase();
+  if (/on a phone|mobile/.test(s)) return 'сайт на телефоне';
+  if (/security|certificate|ssl/.test(s)) return 'предупреждение безопасности';
+  if (/placeholder|homepage text|template|lorem/.test(s)) return 'текст шаблона';
+  if (/booking|book|appointment|trial|class/.test(s)) return 'запись онлайн';
+  if (/photo|image|picture/.test(s)) return 'картинки не грузятся';
+  if (/page|link/.test(s)) return 'битая страница или ссылка';
+  return 'другое';
+}
+
+/**
+ * The fate of every letter sent, from what the reply reader marked on its lead (inbox.ts): an answer, a «no», an
+ * auto-reply, a bounce, or nothing yet. Read from the leads, so a lead written to twice counts once per letter.
+ */
+export function lettersOf(db: Db): QualityLetters {
+  const outcomes: Record<LetterOutcome, number> = { reply: 0, optout: 0, autoreply: 0, bounce: 0, silent: 0 };
+  const none: QualityLetters = { sent: 0, queued: 0, lastSentAt: null, outcomes, topics: [] };
+  if (!hasTable(db, 'agent_outbox') || !hasTable(db, 'leads')) return none;
+  const rows = db
+    .prepare(
+      `SELECT o.subject, o.sent_at AS sentAt, l.status, l.do_not_contact AS dnc, l.auto_reply_at AS auto, l.notes
+       FROM agent_outbox o LEFT JOIN leads l ON l.id = o.lead_id WHERE o.status = 'sent' ORDER BY o.sent_at`,
+    )
+    .all() as { subject: string; sentAt: string | null; status: string | null; dnc: number | null; auto: string | null; notes: string | null }[];
+  const topics = new Map<string, { sent: number; answered: number }>();
+  for (const r of rows) {
+    const notes = r.notes ?? '';
+    const out: LetterOutcome =
+      r.status === 'replied' || r.status === 'call' || r.status === 'won'
+        ? 'reply'
+        : /ответил «no»/.test(notes)
+          ? 'optout'
+          : /письмо вернулось/.test(notes)
+            ? 'bounce'
+            : r.auto
+              ? 'autoreply'
+              : 'silent';
+    outcomes[out]++;
+    const t = letterTopic(r.subject);
+    const x = topics.get(t) ?? { sent: 0, answered: 0 };
+    x.sent++;
+    if (out === 'reply' || out === 'optout') x.answered++;
+    topics.set(t, x);
+  }
+  const queued = (db.prepare("SELECT COUNT(*) AS n FROM agent_outbox WHERE status = 'ready'").get() as { n: number }).n;
+  return {
+    sent: rows.length,
+    queued,
+    lastSentAt: rows.length ? rows[rows.length - 1]!.sentAt : null,
+    outcomes,
+    topics: [...topics.entries()].map(([topic, v]) => ({ topic, ...v })).sort((a, b) => b.sent - a.sent),
+  };
+}
+
+/** the questions block of «S3X://SYSTEM учится» (empty before the migration) */
+function questionsOf(db: Db): QualityLearning['questions'] {
+  const none = { open: 0, answered: 0, unanswered: 0, last: [] };
+  if (!hasTable(db, 'system_questions')) return none;
+  const out = { ...none, last: [] as QualityLearning['questions']['last'] };
+  for (const r of db.prepare('SELECT status, COUNT(*) AS n FROM system_questions GROUP BY status').all() as { status: string; n: number }[]) {
+    if (r.status === 'open' || r.status === 'answered' || r.status === 'unanswered') out[r.status] = r.n;
+  }
+  out.last = (
+    db
+      .prepare('SELECT q.id, q.question, q.status, q.tries, COALESCE(a.name, \'терминал\') AS agent FROM system_questions q LEFT JOIN agents a ON a.id = q.agent_id ORDER BY q.updated_at DESC LIMIT 6')
+      .all() as { id: number; question: string; status: string; tries: number; agent: string }[]
+  ).map((r) => ({ id: r.id, question: truncate(r.question, 160), agent: r.agent, tries: r.tries, status: r.status === 'answered' || r.status === 'unanswered' ? r.status : 'open' }));
+  return out;
 }

@@ -60,9 +60,9 @@ describe('the search', () => {
     expect(luckBar(1e9)).toBe(LAB.admit.zMax);
   });
 
-  it('starts from the hand-made strategies and waits for the history', () => {
+  it('starts from the hand-made strategies and waits for the history', async () => {
     app = createTestApp({ now: '2026-11-29T10:00:00', modules: ['pulse'] });
-    const r = labStep(app.ctx, FR, 150, mulberry32(2));
+    const r = await labStep(app.ctx, FR, 150, mulberry32(2));
     expect(r).toEqual({ tried: 0, shadow: 0, coins: 0 });
     const seeds = (app.ctx.db.prepare("SELECT COUNT(*) AS n FROM pulse_lab WHERE family = 'seed'").get() as { n: number }).n;
     expect(seeds).toBeGreaterThan(20);

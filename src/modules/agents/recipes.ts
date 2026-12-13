@@ -16,6 +16,7 @@ import { CODE_ROOTS } from './tools';
 import { AltarService } from '../altar/service';
 import { hasTable } from '@main/db/util';
 import { newsRecipe, reviewerRecipe, scoutRecipe, traderRecipe } from '../pulse/office';
+import { gitOf, REVIEW_SLUG, REVIEW_TASK, reviewRecipe } from './code-review';
 import { QUEST_TASK, questRecipe, SCOUT_SLUG, SIEVE_SLUG, systemScoutRecipe, systemSieveRecipe } from './system-learning';
 import { dayReflection, reflectionText } from './reflection';
 import { decidedLetters, pickPrecedents, precedentsText } from './precedents';
@@ -30,6 +31,8 @@ export interface Recipe {
   evidence: string;
   /** the final text when no model is needed; with `parts`, a note that goes under the written pieces */
   final?: string;
+  /** nothing came out for Lelouch to approve (a full queue, no drafts): the task is done, not «ждёт «да»» (13.12: 31 such hung there) */
+  nothing?: boolean;
   /**
    * Separate pieces, each written by its own model call that sees only this piece (one lead per letter): a writer that
    * sees three leads at once carries facts from one to another.
@@ -425,6 +428,10 @@ function replyDraft(c: Ctx, leadId: number): Recipe {
   return { ask, evidence };
 }
 
+/** The US writer's task for one lead: the batch and the habitat's agent exam (13.12) ask exactly this. */
+export const US_LETTER_ASK =
+  'Ниже ОДИН лид США с проверкой его сайта и строкой ПРЕДЛОЖЕНИЕ. Напиши для него ОДИН готовый черновик на английском СТРОГО по стилю США из своих правил (16.11): тема 2–6 слов строчными; первое предложение — проверяемый факт про ИХ сайт с доменом (не с себя); второе — что это значит для их клиента в их нише; потом представление из ГОЛОСА; путь А = починка на их текущем сайте за цену из строки ПРЕДЛОЖЕНИЕ (ровно эта цена), «ЕЩЁ ЗАМЕТИЛА» одной фразой и строка про новый сайт из ГОЛОСА — владелец выбирает сам; путь Б = одна фраза, что могу сделать, и короткий вопрос, без цены и без превью. Вопрос из ГОЛОСА последней строкой. Без ссылок на демо, без комплиментов. Подвал НЕ пиши: система добавит его сама. Причина письма только из «проверки сайта» ЭТОГО лида: не переноси фразы и проблемы с одного лида на другой (если сайт открывается, нельзя писать «does not load»; если заказ/запись найдены, нельзя писать, что их нет). После последнего письма ничего не пиши: ни итогов, ни отчёта. Шаблон REVERSE ниже только справочный: его цены и демо НЕ переноси. Если у лида нет e-mail для письма, так и напиши. Если проверка показала, что сайт перекидывает на другой домен или в заметках есть признак смены названия, добавь «⚠ проверить: возможно, бизнес сменил название/домен» и письмо не пиши. Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».';
+
 async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false): Promise<Recipe> {
   const lang = regionOf(box) === 'us' ? 'en' : 'pl';
   const region = lang === 'en' ? 'США' : 'Польши';
@@ -434,7 +441,7 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
   const room = outbox.draftRoom(box);
   if (room.room === 0 && !practice && !dm) {
     c.emit('tool', `черновики не нужны: ${room.reason}`);
-    return { ask: null, evidence: room.reason, final: `**Письма ${region}**\n\nСегодня писем не готовлю: ${room.reason}.` };
+    return { ask: null, evidence: room.reason, final: `**Письма ${region}**\n\nСегодня писем не готовлю: ${room.reason}.`, nothing: true };
   }
   const want = practice || dm ? 3 : Math.min(3, room.room);
   const leads = leadsService(c.ctx);
@@ -605,7 +612,7 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
   if (blocks.length === 0) {
     const why = state === 'limit' ? 'дневной лимит отправок исчерпан' : state === 'empty' ? 'в очереди нет подходящих лидов' : 'в очереди не осталось лидов, которым ещё можно написать (поиск новых запускается сам, когда их меньше 30)';
     const extra = skipped.length ? `\n\nПропущено:\n${skipped.map((x) => `- ${x}`).join('\n')}` : '';
-    return { ask: null, evidence: why, final: `**Письма ${region}**\n\nСегодня писем не готовлю: ${why}.${extra}` };
+    return { ask: null, evidence: why, final: `**Письма ${region}**\n\nСегодня писем не готовлю: ${why}.${extra}`, nothing: true };
   }
   const tail = skipped.length ? `\n\nПропущено без письма:\n${skipped.map((x) => `- ${x}`).join('\n')}` : '';
   const plCold = c.ctx.settings.get().outreach.plCold;
@@ -618,13 +625,13 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
   }
   const ask =
     lang === 'en'
-      ? 'Ниже ОДИН лид США с проверкой его сайта и строкой ПРЕДЛОЖЕНИЕ. Напиши для него ОДИН готовый черновик на английском СТРОГО по стилю США из своих правил (16.11): тема 2–6 слов строчными; первое предложение — проверяемый факт про ИХ сайт с доменом (не с себя); второе — что это значит для их клиента в их нише; потом представление из ГОЛОСА; путь А = починка на их текущем сайте за цену из строки ПРЕДЛОЖЕНИЕ (ровно эта цена), «ЕЩЁ ЗАМЕТИЛА» одной фразой и строка про новый сайт из ГОЛОСА — владелец выбирает сам; путь Б = одна фраза, что могу сделать, и короткий вопрос, без цены и без превью. Вопрос из ГОЛОСА последней строкой. Без ссылок на демо, без комплиментов. Подвал НЕ пиши: система добавит его сама. Причина письма только из «проверки сайта» ЭТОГО лида: не переноси фразы и проблемы с одного лида на другой (если сайт открывается, нельзя писать «does not load»; если заказ/запись найдены, нельзя писать, что их нет). После последнего письма ничего не пиши: ни итогов, ни отчёта. Шаблон REVERSE ниже только справочный: его цены и демо НЕ переноси. Если у лида нет e-mail для письма, так и напиши. Если проверка показала, что сайт перекидывает на другой домен или в заметках есть признак смены названия, добавь «⚠ проверить: возможно, бизнес сменил название/домен» и письмо не пиши. Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».'
+      ? US_LETTER_ASK
       : `Ниже ОДИН лид Польши${plCold ? ' (холодное письмо: лид предложений не приглашал; одно короткое письмо без давления, не ссылайся на «zaproszenie do współpracy»)' : ', который сам приглашает предложения,'} с проверкой его сайта, строкой ПРЕДЛОЖЕНИЕ и «демо для ниши». Напиши для него ОДИН черновик по-польски СТРОГО по стилю Польши из своих правил: если есть путь А, предлагай починку за цену из ПРЕДЛОЖЕНИЯ и одной строкой новые strony (без демо); иначе одна причина, одно демо, цена стron одной строкой. Dzień dobry!, подпись, без американского подвала, глаголы без рода. Оценку в Google называй только если она есть в заметках. Последняя строка текста: «Jeśli nie chcą Państwo otrzymywać ode mnie wiadomości, wystarczy odpisać „nie”.» Ничего не отправляй. Формат: «## Лид #id: имя», затем «**Канал:**», «**Причина (из проверки):**», «**Тема:**», «**Текст:**».`;
   return { ask, evidence: blocks.join('\n\n') + tail, parts, ...(tail ? { final: tail.trim() } : {}) };
 }
 
 /** Agents the headquarters never plans for: itself, the eye, and the ones that only look after the office. */
-export const NOT_PLANNED = new Set(['llivel', 'eye', 'dispatcher', 'auditor', 'dogfood', 'janitor', 'ledger', 'sys-scout', 'sys-sieve']);
+export const NOT_PLANNED = new Set(['llivel', 'eye', 'dispatcher', 'auditor', 'dogfood', 'janitor', 'ledger', 'sys-scout', 'sys-sieve', 'sys-reviewer']);
 
 export interface PlanStep {
   agent: string;
@@ -1181,8 +1188,10 @@ export async function pickRecipe(slug: string, c: Ctx): Promise<Recipe | null> {
   if (slug === 'fo-hunter') return foHunt(c);
   if (slug === 'fo-auditor') return foAudit(c);
   // S3X://SYSTEM learns by itself (system-learning.ts): the scout's day, the sieve, the headquarters' quests
-  if (slug === SCOUT_SLUG) return systemScoutRecipe(c.ctx, c.emit);
+  if (slug === SCOUT_SLUG) return systemScoutRecipe(c.ctx, c.emit, undefined, c.taskTitle);
   if (slug === SIEVE_SLUG) return systemSieveRecipe(c.ctx, c.emit);
+  // every commit of REVERSE gets the Eye's second look (code-review.ts, plan 04 §3.1)
+  if (slug === REVIEW_SLUG && REVIEW_TASK.test(c.taskTitle.trim())) return reviewRecipe(c.ctx, c.taskTitle, gitOf(), c.emit);
   if (slug === 'llivel' && QUEST_TASK.test(c.taskTitle.trim())) return questRecipe(c.ctx, c.svc, NOT_PLANNED, c.emit);
   // the Pulse department: code gathers the facts, the model judges them once (pulse/office.ts)
   if (slug.startsWith('pulse-') && hasTable(c.ctx.db, 'pulse_tokens')) {

@@ -4,7 +4,7 @@ import { leadsContract } from '../leads/contract';
 import { frontofficeContract } from './contract';
 import { callSheet, domainRoot, isDirectory, mentioned, namesIn, needScore, pitchOf, readHomepage, offerOf, gapsOf } from './logic';
 import frontofficeModule, { askBackoff } from './main';
-import { BUSY_TEXT, FrontOfficeService, nextAskIn } from './service';
+import { BUSY_TEXT, FrontOfficeService, nextAskIn, quotaOf } from './service';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -343,5 +343,13 @@ describe('the page for the caller (2026-11-14)', () => {
     expect(html).toContain('noindex');
     expect(html).toContain('Never record a call');
     expect(html).toContain('sms:+17275550142');
+  });
+});
+
+describe('the limit the assistant names (13.12)', () => {
+  it('reads Gemini’s quota out of a 429, and keeps other bodies short', () => {
+    const body = JSON.stringify({ error: { code: 429, message: 'You exceeded your current quota. * Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: gemini-3-flash', status: 'RESOURCE_EXHAUSTED' } });
+    expect(quotaOf(body)).toBe('generate_content_free_tier_requests, limit 0, gemini-3-flash');
+    expect(quotaOf('Too Many Requests')).toBe('Too Many Requests');
   });
 });

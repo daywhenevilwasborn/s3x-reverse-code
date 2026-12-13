@@ -115,31 +115,41 @@ export class InboxService {
 
   private async read(id: string, region: Region, a: Access): Promise<number> {
     const client = new ImapFlow({ host: a.host, port: a.port, secure: a.secure, auth: { user: a.user, pass: a.pass }, logger: false, tls: { rejectUnauthorized: a.host !== '127.0.0.1' } });
-    // the first mailbox of a region keeps its old key (inbox.us.uid), so nothing already read is read again
-    const key = `inbox.${id}.uid`;
     let handled = 0;
     await client.connect();
     try {
-      const lock = await client.getMailboxLock('INBOX', { readOnly: true });
-      try {
-        const lastUid = Number(this.svc.meta(key) || 0);
-        // the first read looks back 21 days (the letters sent by hand since mid-October), later only at new messages
-        const range = lastUid > 0 ? { uid: `${lastUid + 1}:*` } : { since: new Date(this.ctx.clock.now().getTime() - 21 * 86_400_000) };
-        let maxUid = lastUid;
-        for await (const m of client.fetch(range as never, { uid: true, envelope: true, source: { maxLength: 64_000 } }, { uid: true })) {
-          if (m.uid <= lastUid) continue;
-          maxUid = Math.max(maxUid, m.uid);
-          const from = m.envelope?.from?.[0]?.address ?? '';
-          const subject = m.envelope?.subject ?? '';
-          const raw = m.source ? m.source.toString('utf8') : '';
-          if (await this.handle((asMailbox(id) ?? region), { from, subject, raw })) handled += 1;
-        }
-        if (maxUid > lastUid) this.svc.setMeta(key, String(maxUid));
-      } finally {
-        lock.release();
-      }
+      // the first mailbox of a region keeps its old key (inbox.us.uid), so nothing already read is read again;
+      // the first read looks back 21 days (the letters sent by hand since mid-October), later only at new messages
+      const folders: { path: string; key: string; days: number }[] = [{ path: 'INBOX', key: `inbox.${id}.uid`, days: 21 }];
+      // 13.12: the Spam folder too. 101 letters, 0 answers, and the reader had looked in INBOX only: a lead's answer
+      // or a bounce the mailbox filed as spam was never seen. Its first read looks back to the first letters (45 days).
+      const junk = (await client.list()).find((f) => f.specialUse === '\\Junk');
+      if (junk) folders.push({ path: junk.path, key: `inbox.${id}.junk.uid`, days: 45 });
+      for (const f of folders) handled += await this.readFolder(client, f, id, region);
     } finally {
       await client.logout().catch(() => undefined);
+    }
+    return handled;
+  }
+
+  private async readFolder(client: ImapFlow, f: { path: string; key: string; days: number }, id: string, region: Region): Promise<number> {
+    let handled = 0;
+    const lock = await client.getMailboxLock(f.path, { readOnly: true });
+    try {
+      const lastUid = Number(this.svc.meta(f.key) || 0);
+      const range = lastUid > 0 ? { uid: `${lastUid + 1}:*` } : { since: new Date(this.ctx.clock.now().getTime() - f.days * 86_400_000) };
+      let maxUid = lastUid;
+      for await (const m of client.fetch(range as never, { uid: true, envelope: true, source: { maxLength: 64_000 } }, { uid: true })) {
+        if (m.uid <= lastUid) continue;
+        maxUid = Math.max(maxUid, m.uid);
+        const from = m.envelope?.from?.[0]?.address ?? '';
+        const subject = m.envelope?.subject ?? '';
+        const raw = m.source ? m.source.toString('utf8') : '';
+        if (await this.handle((asMailbox(id) ?? region), { from, subject, raw })) handled += 1;
+      }
+      if (maxUid > lastUid) this.svc.setMeta(f.key, String(maxUid));
+    } finally {
+      lock.release();
     }
     return handled;
   }

@@ -46,7 +46,14 @@ const FRESH_DAYS = 3;
 const QUOTED_STALL = /застой:|без толку|НЕ РАБОТАЕТ с/i;
 export const ownWords = (result: string): string => result.split('\n').filter((l) => !QUOTED_STALL.test(l)).join('\n');
 
-const stalled = (r: SeriesRun): boolean => r.status === 'failed' || (r.status === 'done' && NOTHING_DONE.test(ownWords(r.result)));
+/**
+ * A writer that does not draft because its mailbox's day is already full of letters waiting to go is not stalled: its
+ * work is done and waits for the mailbox's hours (13.12: 43 alarms «без толку» while 50 letters waited for Monday).
+ * Letters that wait too long are the morning summary's to say (recipes.ts), once, not a stall every run.
+ */
+export const WAITS_FOR_MAILBOX = /ящик на сегодня занят|ящик сейчас берёт|уже ждут отправки/i;
+const stalled = (r: SeriesRun): boolean =>
+  r.status === 'failed' || (r.status === 'done' && NOTHING_DONE.test(ownWords(r.result)) && !WAITS_FOR_MAILBOX.test(ownWords(r.result)));
 
 /** the first line of the result that says what went wrong, short */
 function excerptOf(r: SeriesRun): string {

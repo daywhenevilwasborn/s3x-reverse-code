@@ -76,7 +76,7 @@ describe('settings module', () => {
 
     const known = Object.fromEntries(app.ctx.modules.map((m) => [m.id, m.migrations.length]));
     const inspected = inspectBackup(new Uint8Array(readFileSync(zip)), known);
-    expect(inspected.manifest.schema).toMatchObject({ core: 4, leads: 7 });
+    expect(inspected.manifest.schema).toMatchObject({ core: 5, leads: 7 });
     expect(() => inspectBackup(new Uint8Array(readFileSync(zip)), { ...known, leads: 0 })).toThrow(/newer app version/);
     expect(() => inspectBackup(new Uint8Array([1, 2, 3]), known)).toThrow(/zip/);
 

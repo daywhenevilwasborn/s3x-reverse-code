@@ -160,3 +160,15 @@ describe('«Тишина» (22.11)', () => {
     expect(routines()).toBeGreaterThan(0);
   });
 });
+
+describe('a full mailbox day is waiting, not a stall (13.12)', () => {
+  it('does not raise an alarm when the writer waits for its mailbox to send', () => {
+    const t = 'Письма следующим лидам США · день (ежедневно)';
+    const busy = '**Письма США**\n\nСегодня писем не готовлю: ящик на сегодня занят: отправлено 0, ждут 50, день 25.';
+    const { stalls } = judgeSeries([run(t, 'done', busy, 3), run(t, 'done', busy, 2), run(t, 'done', busy, 1)], NOW);
+    expect(stalls).toEqual([]);
+    // no leads at all is still a stall
+    const none = '**Письма США**\nСегодня писем не готовлю: в очереди нет подходящих лидов.';
+    expect(judgeSeries([run(t, 'done', none, 3), run(t, 'done', none, 2), run(t, 'done', none, 1)], NOW).stalls).toHaveLength(1);
+  });
+});

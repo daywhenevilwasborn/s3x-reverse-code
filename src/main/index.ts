@@ -1,3 +1,4 @@
+import { profiler } from './core/profile';
 import { app, BrowserWindow, Menu, net, powerMonitor, safeStorage } from 'electron';
 import { startLocalApi, type LocalApi } from './local-api';
 import { existsSync } from 'node:fs';
@@ -155,7 +156,9 @@ async function start(): Promise<void> {
   const team = readTeam(teamFile(paths));
   const token = team.mode === 'shared' ? new SecretStore(paths.secretsFile, safeStorageCipher, log, new EventBus()).get(TEAM_TOKEN_SECRET) : null;
   const opened = openForTeam(paths, team, token, log);
-  const db = opened.db;
+  const db = profiler.wrapDb(opened.db);
+  profiler.mark('база открыта');
+  profiler.start(join(paths.dataDir, 'perf.json'));
   connections.push(db);
   let required: string | null = null;
   updater = createUpdater(log, () => send({ type: 'data:changed', namespace: 'core' }));
@@ -314,6 +317,7 @@ async function start(): Promise<void> {
   }
   scheduler = new Scheduler(ctx);
   scheduler.start();
+  profiler.mark('модули запущены');
   // the door for Claude Code (local-api.ts): read-only tools and proposals, 127.0.0.1 with a token
   void startLocalApi(ctx)
     .then((door) => {
@@ -349,6 +353,7 @@ async function start(): Promise<void> {
 let localApi: LocalApi | null = null;
 
 async function shutdown(): Promise<void> {
+  profiler.stop(booted ? join(booted.ctx.paths.dataDir, 'perf.json') : undefined);
   log.info('shutting down');
   if (backupTimer) clearInterval(backupTimer);
   stopTeam?.();

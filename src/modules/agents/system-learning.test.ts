@@ -204,8 +204,9 @@ describe('S3X://SYSTEM learns by itself: scout → sieve → quests → the Alta
     expect(hooksPage()).toBe(1);
     await run(); // the same day: the page the finds came from is not read again
     expect(hooksPage()).toBe(1);
-    app.clock.set('2026-12-18T09:00:00');
-    await run(); // a week later it is: a living page brings its new facts
+    // two weeks later it is (the same topic of the day comes round every 7 days: the fake search answers its query)
+    app.clock.set('2026-12-24T09:00:00');
+    await run(); // a living page brings its new facts
     expect(hooksPage()).toBe(2);
   });
 
@@ -269,7 +270,7 @@ describe('S3X://SYSTEM learns by itself: scout → sieve → quests → the Alta
     expect(team.find((a) => a.id === SCOUT_SLUG)?.plannable).toBe(false);
     expect(team.find((a) => a.id === SIEVE_SLUG)?.plannable).toBe(false);
     const { ROSTER } = await import('./roster');
-    expect(ROSTER.filter((r) => r.claude).map((r) => r.slug)).toEqual([SCOUT_SLUG, SIEVE_SLUG]);
+    expect(ROSTER.filter((r) => r.claude).map((r) => r.slug)).toEqual([SCOUT_SLUG, SIEVE_SLUG, 'sys-reviewer']);
   });
 
   it('offers no «again» or «make it a routine» for the system’s own learning: it comes back by itself', async () => {
@@ -288,5 +289,52 @@ describe('S3X://SYSTEM learns by itself: scout → sieve → quests → the Alta
     svc.scout();
     const titles = (app.ctx.db.prepare('SELECT title FROM agent_proposals').all() as { title: string }[]).map((r) => r.title);
     expect(titles.filter((t) => /Сито|Разведка|Квесты/.test(t))).toEqual([]);
+  });
+});
+
+describe('the scout looks for what the system needs first (13.12)', () => {
+  it('a job broken for a day is searched before the round of topics, once a week; then the round goes on', async () => {
+    const { createTestApp } = await import('@main/testing/harness');
+    const { scoutNeed, topicOfDay } = await import('./system-learning');
+    const app = createTestApp({ now: '2026-12-13T05:00:00', modules: ['agents'] });
+    try {
+      app.ctx.health.fail('crux', 'трафик сайтов лидов (Google CrUX)', { error: 'Google не пускает ключ к Chrome UX Report (403): Permission denied on the service.' });
+      // broken less than a day: not yet a need
+      expect(scoutNeed(app.ctx)).toBeNull();
+      app.clock.advanceDays(2);
+      const need = scoutNeed(app.ctx)!;
+      expect(need.topic).toContain('нужда системы: трафик сайтов лидов');
+      expect(need.queries[0]!.q).toContain('Chrome UX Report API 403');
+      app.ctx.db.prepare('INSERT OR REPLACE INTO agent_meta (key, value) VALUES (?, ?)').run(`scout.need:${need.key}`, app.clock.now().toISOString());
+      expect(scoutNeed(app.ctx)).toBeNull();
+      app.clock.advanceDays(7);
+      expect(scoutNeed(app.ctx)?.key).toBe(need.key);
+      expect(topicOfDay(app.clock.now()).queries.length).toBeGreaterThan(0);
+    } finally {
+      app.close();
+    }
+  });
+});
+
+describe('the archive’s knowledge goes to the work it fits (13.12)', () => {
+  it('picks the checked knowledge that shares the task’s words, never a raw or dropped find', async () => {
+    const { createTestApp } = await import('@main/testing/harness');
+    const app = createTestApp({ now: '2026-12-13T05:00:00', modules: ['agents'] });
+    try {
+      const archive = new Archive(app.ctx.db, () => app.clock.now());
+      const put = (title: string, what: string, layer: string, url: string): number => {
+        const { id } = archive.add({ title, what, url, topic: 'доставляемость холодных писем' }, { foundBy: 'scout' });
+        app.ctx.db.prepare('UPDATE archive_items SET layer = ? WHERE id = ?').run(layer, id);
+        return id;
+      };
+      const fit = put('Требования Gmail к отправителям писем', 'Отправителям писем нужны SPF и DKIM, жалобы на спам ниже 0,3 %', 'knowledge', 'https://a.example/gmail');
+      put('Требования Gmail к отправителям писем (сырьё)', 'То же, не проверено', 'raw', 'https://b.example/raw');
+      put('Цены на видеокарты', 'Видеокарты подешевели в декабре', 'knowledge', 'https://c.example/gpu');
+      const got = archive.fitting('Письма следующим лидам США: проверь требования Gmail к отправителям и жалобы на спам');
+      expect(got.map((i) => i.id)).toEqual([fit]);
+      expect(archive.fitting('Нарисуй сигил для бренда')).toEqual([]);
+    } finally {
+      app.close();
+    }
   });
 });

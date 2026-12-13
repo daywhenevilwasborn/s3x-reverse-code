@@ -275,9 +275,15 @@ export async function syncDesk(port: DeskSyncPort, http: HttpFetch, secret: stri
     const ack = await http(`${DESK_URL}/api/admin/marks`, { method: 'POST', headers: auth, body: JSON.stringify({ done }) });
     if (!ack.ok) throw new Error(`кабинет не принял подтверждение: ${ack.status}`);
   }
+  // four pieces with a turn of the event loop between them: built at once they held REVERSE for ~0.5 s every 3 minutes (13.12)
+  const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
   const prospects = port.prospects();
   const linked = prospects.map((p) => p.leadId).filter((x): x is number => !!x);
-  const payload = deskPayload(prospects, now, port.leads?.() ?? [], port.mail?.(linked) ?? {});
+  await turn();
+  const leads = port.leads?.() ?? [];
+  await turn();
+  const payload = deskPayload(prospects, now, leads, port.mail?.(linked) ?? {});
+  await turn();
   const hash = createHash('sha256').update(JSON.stringify({ ...payload, made: '' })).digest('hex');
   let pushed: number | null = null;
   if (hash !== last.hash || now.getTime() - last.at > 3_600_000) {

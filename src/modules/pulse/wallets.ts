@@ -56,7 +56,7 @@ const RENT_ATA = 0.00203928;
 export const isAddress = (s: string): boolean => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
 
 /** One JSON-RPC call. `helius`: through Lelouch's Helius key when there is one (counted per day), else the public node. */
-async function rpc<T>(ctx: AppContext, method: string, params: unknown[], helius: boolean): Promise<T> {
+export async function rpc<T>(ctx: AppContext, method: string, params: unknown[], helius: boolean): Promise<T> {
   const day = ctx.clock.now().toISOString().slice(0, 10);
   const raw = ctx.state.get('pulse.helius.use');
   const use = raw ? (JSON.parse(raw) as { day: string; n: number }) : { day, n: 0 };

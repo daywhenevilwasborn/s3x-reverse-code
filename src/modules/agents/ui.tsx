@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, Empty, Field, Input, Panel, ScreenHeader, Tabs, Textarea, Toggle } from '@renderer/components/ui';
+import { createPortal } from 'react-dom';
+import { Badge, Button, Empty, Field, Input, Modal, Panel, ScreenHeader, Tabs, Textarea, Toggle } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
@@ -19,6 +20,7 @@ import './agents.css';
 import { ARCHETYPE_TEXT, archetypeOf, LAYERS, levelOf, XP_EVENTS } from './levels';
 import { agentsContract, TASK_STATUSES, type MailboxInfo, type OutboxItem, type AgentEngine, type AgentEvent, type AgentInfo, type AgentTask, type AgentTaskStatus, type Department } from './contract';
 import { QualityTab } from './QualityTab';
+import { TaskTrace } from './TaskTrace';
 import { DEPARTMENT_INFO } from './roster';
 
 const agents = api(agentsContract);
@@ -937,6 +939,7 @@ function AgentPanel({ id }: { id: number }) {
 
 function TaskCard({ task, onBrief, compact }: { task: AgentTask; onBrief: () => void; compact?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [steps, setSteps] = useState(false);
   const [note, setNote] = useState('');
   const [returning, setReturning] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -966,6 +969,9 @@ function TaskCard({ task, onBrief, compact }: { task: AgentTask; onBrief: () => 
         <Button small variant="ghost" onClick={onBrief}>бриф</Button>
         {(task.result || task.log) && (
           <Button small variant="ghost" onClick={() => setOpen((v) => !v)}>{open ? 'скрыть' : 'результат'}</Button>
+        )}
+        {(task.log || task.status === 'running') && (
+          <Button small variant="ghost" onClick={() => setSteps(true)} title="журнал шагов: что агент выбрал, вызвал и получил">шаги</Button>
         )}
         <Button small variant="ghost" onClick={() => setMoving((v) => !v)}>{moving ? 'не переносить' : 'перенести ▾'}</Button>
         {(task.status === 'running' || task.status === 'queued') && (
@@ -1041,10 +1047,18 @@ function TaskCard({ task, onBrief, compact }: { task: AgentTask; onBrief: () => 
           </Button>
         </div>
       )}
+      {/* the card sits in a transformed column: a fixed overlay inside it would stay in the card, so it goes to <body> */}
+      {steps &&
+        createPortal(
+          <Modal open wide onClose={() => setSteps(false)} title={<>шаги · {task.title}<span className="trace__who"> · {task.agentName}</span></>}>
+            <TaskTrace taskId={task.id} log={task.log} />
+          </Modal>,
+          document.body,
+        )}
       {open && (
         <>
           {task.result && <pre className="taskcard__result">{task.result}</pre>}
-          {task.log && <pre className="taskcard__log">{task.log}</pre>}
+          {!task.result && task.log && <pre className="taskcard__log">{task.log}</pre>}
         </>
       )}
     </div>

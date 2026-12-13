@@ -10,6 +10,7 @@ import { notify } from '@renderer/store/ui';
 import { habitatContract, MODE_TITLE, type HabitatMode } from './contract';
 import { Codex, ExamCard, KeyCard, LoopStrip, ModeSwitch, Stream } from './parts';
 import { UnitWindow } from './UnitWindow';
+import { Chronicle } from './Chronicle';
 import { World, type Picked } from './World';
 import './habitat.css';
 
@@ -102,6 +103,7 @@ export function HabitatScreen() {
           />
           <Stream state={s} busy={busy} onSleep={() => void act(() => habitat.sleepNow(), '> сон: сводка в потоке')} />
         </div>
+        <Chronicle />
       </div>
     </div>
   );

@@ -123,3 +123,39 @@ describe('search fallback: Bing', () => {
     expect(parseBing(html)).toEqual([{ title: 'Cennik stron', url: 'https://example.pl/cennik', snippet: 'Strona od 1500 zł' }]);
   });
 });
+
+describe('search engines and relevance (13.12)', () => {
+  it('reads the light DuckDuckGo page and Brave', async () => {
+    const { parseDdgLite, parseBrave } = await import('./web-research');
+    const lite = `<tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example%2Fx&amp;rut=1" class='result-link'>Cold email rules</a></td></tr><tr><td class='result-snippet'>SPF and DKIM for <b>Gmail</b></td></tr>
+      <tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fb.example%2Fy&amp;rut=2" class='result-link'>Second</a></td></tr>`;
+    expect(parseDdgLite(lite)).toEqual([
+      { title: 'Cold email rules', url: 'https://a.example/x', snippet: 'SPF and DKIM for Gmail' },
+      { title: 'Second', url: 'https://b.example/y', snippet: '' },
+    ]);
+    const brave = `<a href="/go/v1/AQoc" class="l1">x</a><script>const data=[{title:"Deliverability & rules",url:"https://c.example/z",is_source_local:false,description:"Every sender needs <strong>SPF</strong>"},{title:"Deliverability & rules",url:"https://c.example/z"},{title:"Brave help",url:"https://search.brave.com/help"}]</script>`;
+    expect(parseBrave(brave)).toEqual([{ title: 'Deliverability & rules', url: 'https://c.example/z', snippet: 'Every sender needs SPF' }]);
+  });
+
+  it('drops an answer that is not about the query and asks the next engine', async () => {
+    const { webSearch, related } = await import('./web-research');
+    const junk = [
+      { title: 'English for Kids - Cambly', url: 'https://cambly.com/kids', snippet: 'Tutors online' },
+      { title: 'Personal injury lawyers Lake Mary', url: 'https://law.example', snippet: 'Call now' },
+    ];
+    expect(related(junk, 'cold email deliverability Gmail Yahoo sender requirements')).toEqual([]);
+    const asked: string[] = [];
+    const http = async (url: string): Promise<Response> => {
+      asked.push(new URL(url).hostname);
+      if (url.includes('html.duckduckgo.com')) return new Response('<html>anomaly captcha</html>', { headers: { 'content-type': 'text/html' } });
+      if (url.includes('lite.duckduckgo.com'))
+        return new Response(`<a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fcambly.com%2Fkids" class='result-link'>English for Kids - Cambly</a>`, { headers: { 'content-type': 'text/html' } });
+      if (url.includes('search.brave.com'))
+        return new Response(`<script>[{title:"Cold email deliverability 2026",url:"https://d.example/deliverability"}]</script>`, { headers: { 'content-type': 'text/html' } });
+      return new Response('nope', { status: 404 });
+    };
+    const hits = await webSearch(http, 'cold email deliverability Gmail Yahoo sender requirements', 'en', 8);
+    expect(hits.map((h) => h.url)).toEqual(['https://d.example/deliverability']);
+    expect(asked).toEqual(['html.duckduckgo.com', 'lite.duckduckgo.com', 'search.brave.com']);
+  });
+});

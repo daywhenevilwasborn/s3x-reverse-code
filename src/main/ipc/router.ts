@@ -1,3 +1,4 @@
+import { profiler } from '../core/profile';
 import {
   CHANNEL_PATTERN,
   DeskError,
@@ -83,7 +84,7 @@ export class Router {
       return { ok: false, error: { code: 'VALIDATION', message: 'invalid input', issues: zodIssues(parsed.error) } };
     }
     try {
-      const data = await route.handler(parsed.data, { channel });
+      const data = await profiler.time('ipc', channel, () => route.handler(parsed.data, { channel }));
       if (route.procedure.kind === 'mutation') this.hooks.onMutation?.(route.namespace, channel);
       return { ok: true, data };
     } catch (error) {

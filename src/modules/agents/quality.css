@@ -669,3 +669,165 @@ html[data-motion='reduced'] .q-cell {
     transition: none;
   }
 }
+
+/* ---------- «Оценка»: the keys' exam, calibration, each check's precision (13.12) ---------- */
+.q-eval {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.q-eval__nums {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.q-eval__num {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.q-eval__num span,
+.q-eval__num small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--dim);
+}
+.q-eval__num b {
+  font-size: 22px;
+  font-weight: 500;
+  color: var(--text);
+}
+.q-eval__num b.is-good {
+  color: var(--q-useful);
+}
+.q-eval__num b.is-bad {
+  color: var(--q-failed);
+}
+.q-eval__charts {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.q-eval__line {
+  display: block;
+  overflow: visible;
+}
+.q-eval__bar {
+  stroke: var(--dim);
+  stroke-dasharray: 4 4;
+}
+.q-eval__barlabel {
+  font-size: 10px;
+  fill: var(--dim);
+}
+.q-eval__path {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+.q-eval__dot {
+  stroke: var(--bg, #000);
+  stroke-width: 1.5;
+}
+.q-eval__dot.is-good {
+  fill: var(--q-useful);
+}
+.q-eval__dot.is-bad {
+  fill: var(--q-failed);
+}
+.q-eval__cal {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+.q-eval__cal svg {
+  width: 140px;
+  height: 140px;
+}
+.q-eval__frame {
+  fill: none;
+  stroke: var(--frame);
+}
+.q-eval__diag {
+  stroke: var(--dim);
+  stroke-dasharray: 3 3;
+}
+.q-eval__calrows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.q-eval__calrow {
+  display: grid;
+  grid-template-columns: 7ch 7ch 3ch;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.q-eval__calrow small {
+  text-align: right;
+  color: var(--dim);
+}
+.q-eval__hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--dim);
+}
+.q-rank--prec {
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 5ch 3ch;
+}
+.q-rank--prec small {
+  text-align: right;
+  color: var(--dim);
+}
+.q-eval__split {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+}
+.q-eval__split i,
+.q-eval__key {
+  display: block;
+  min-width: 2px;
+  border-radius: 1px;
+}
+.q-eval__split i.is-good,
+.q-eval__key.is-good {
+  background: var(--q-useful);
+}
+.q-eval__split i.is-bad,
+.q-eval__key.is-bad {
+  background: var(--q-failed);
+}
+.q-eval__key {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 2px;
+  vertical-align: baseline;
+}
+.q-eval__warn {
+  color: var(--q-failed);
+}
+.q-eval__reviews {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--frame);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+@media (max-width: 1250px) {
+  .q-eval__nums {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .q-eval__charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

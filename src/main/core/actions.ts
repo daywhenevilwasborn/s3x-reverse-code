@@ -60,6 +60,17 @@ export interface ProposeInput {
   payload: unknown;
   source: ActionSource;
   note?: string;
+  /** the office agent that proposes it (13.12): its own trust, not the owner's level alone, decides the autopilot */
+  agentId?: number;
+}
+
+/**
+ * The trust ladder (modules/agents/trust.ts): the level an office agent earned for a kind of action, and the break that
+ * takes it away. The owner's autonomy level stays the ceiling; outbound kinds never reach the autopilot at all.
+ */
+export interface AgentTrust {
+  level(agentId: number, kind: string): number;
+  broke(agentId: number, kind: string, why: string): void;
 }
 
 export interface ActionKindInfo {
@@ -125,6 +136,7 @@ function refOf(payload: unknown): string | null {
 
 export class ActionQueue {
   private readonly kinds = new Map<string, ActionKind>();
+  private trust: AgentTrust | null = null;
 
   constructor(
     private readonly db: Db,
@@ -135,6 +147,11 @@ export class ActionQueue {
     /** current autonomy level (settings → Глаз); 0 = the Eye only proposes */
     private readonly autonomy: () => number = () => 0,
   ) {}
+
+  /** Set by the agents module at start: the earned level of each office agent. */
+  setTrust(trust: AgentTrust | null): void {
+    this.trust = trust;
+  }
 
   register(kind: ActionKind): void {
     if (this.kinds.has(kind.kind)) throw new Error(`duplicate action kind ${kind.kind}`);
@@ -164,8 +181,8 @@ export class ActionQueue {
     const { title, preview } = def.describe(parsed.data);
     const info = this.db
       .prepare(
-        `INSERT INTO pending_actions (kind, module, title, preview, payload, outbound, source, status, note, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+        `INSERT INTO pending_actions (kind, module, title, preview, payload, outbound, source, status, note, created_at, agent_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
       )
       .run(
         def.kind,
@@ -177,11 +194,12 @@ export class ActionQueue {
         input.source,
         truncate(input.note ?? '', 500),
         nowIso(this.clock),
+        input.agentId ?? null,
       );
     const id = Number(info.lastInsertRowid);
     this.activity.add('core', 'action.proposed', { kind: def.kind, title: truncate(title, 120), source: input.source }, id);
     this.changed();
-    if (input.source === 'assistant') this.tryAutopilot(id, def, parsed.data);
+    if (input.source === 'assistant') this.tryAutopilot(id, def, parsed.data, input.agentId);
     return this.require(id);
   }
 
@@ -189,9 +207,11 @@ export class ActionQueue {
    * The only place where something happens without a click: a reversible internal change proposed
    * by the Eye, at an autonomy level that allows it. Outbound kinds can never reach here.
    */
-  private tryAutopilot(id: number, def: ActionKind, payload: unknown): void {
+  private tryAutopilot(id: number, def: ActionKind, payload: unknown, agentId?: number): void {
     const auto = def.autonomy;
-    const level = this.autonomy();
+    // an office agent gets the level it earned, never above the owner's (13.12, the trust ladder)
+    const owner = this.autonomy();
+    const level = agentId !== undefined && this.trust ? Math.min(owner, this.trust.level(agentId, def.kind)) : owner;
     if (!auto || def.outbound || level < auto.level || level <= 0) return;
     if (auto.allows && !auto.allows(payload)) return;
     const row = this.require(id);
@@ -200,8 +220,8 @@ export class ActionQueue {
       const now = nowIso(this.clock);
       this.db.prepare("UPDATE pending_actions SET status = 'done', decided_at = ?, executed_at = ?, result = ?, note = ? WHERE id = ?").run(now, now, truncate(message, 2000), truncate(row.note ? `${row.note} · auto` : 'auto', 500), id);
       this.db
-        .prepare('INSERT INTO decision_journal (at, action_id, kind, module, title, message, level, undo) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(now, id, def.kind, def.module, truncate(row.title, 200), truncate(message, 500), level, JSON.stringify(undo ?? null));
+        .prepare('INSERT INTO decision_journal (at, action_id, kind, module, title, message, level, undo, agent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(now, id, def.kind, def.module, truncate(row.title, 200), truncate(message, 500), level, JSON.stringify(undo ?? null), agentId ?? null);
       this.activity.add('core', 'eye.did', { kind: def.kind, title: truncate(row.title, 120) }, id);
       this.changed();
     } catch (error) {
@@ -228,7 +248,7 @@ export class ActionQueue {
 
   /** Reverses something the Eye did on its own. Only the UI's Undo button reaches this. */
   undo(journalId: number): JournalEntryDto {
-    const row = this.db.prepare('SELECT * FROM decision_journal WHERE id = ?').get(journalId) as { id: number; kind: string; undo: string; status: string; title: string } | undefined;
+    const row = this.db.prepare('SELECT * FROM decision_journal WHERE id = ?').get(journalId) as { id: number; kind: string; undo: string; status: string; title: string; agent_id: number | null } | undefined;
     if (!row) throw new DeskError('NOT_FOUND', `journal entry #${journalId} not found`);
     if (row.status !== 'done') throw new DeskError('CONFLICT', `entry #${journalId} is already ${row.status}`);
     const def = this.kinds.get(row.kind);
@@ -243,6 +263,7 @@ export class ActionQueue {
       def.autonomy.undo(data);
       this.db.prepare("UPDATE decision_journal SET status = 'undone', undone_at = ? WHERE id = ?").run(nowIso(this.clock), journalId);
       this.activity.add('core', 'eye.undone', { kind: row.kind, title: truncate(row.title, 120) }, journalId);
+      if (row.agent_id !== null) this.trust?.broke(row.agent_id, row.kind, `владелец отменил «${truncate(row.title, 80)}»`);
     } catch (error) {
       this.db.prepare("UPDATE decision_journal SET status = 'failed' WHERE id = ?").run(journalId);
       throw error instanceof DeskError ? error : new DeskError('CONFLICT', error instanceof Error ? error.message : 'undo failed');
@@ -330,6 +351,8 @@ export class ActionQueue {
     }
     const action = this.require(id);
     this.activity.add('core', 'action.rejected', { kind: action.kind, title: truncate(action.title, 120) }, id);
+    const agentId = (this.db.prepare('SELECT agent_id FROM pending_actions WHERE id = ?').get(id) as { agent_id: number | null } | undefined)?.agent_id ?? null;
+    if (agentId !== null) this.trust?.broke(agentId, action.kind, `владелец отклонил «${truncate(action.title, 80)}»`);
     this.changed();
     return action;
   }

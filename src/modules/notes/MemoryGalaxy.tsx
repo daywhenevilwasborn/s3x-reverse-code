@@ -305,6 +305,7 @@ export function MemoryGalaxyView({ onOpenVault }: { onOpenVault: (path: string) 
     // labels follow their clusters on screen
     const labelEls = new Map<string, HTMLElement>();
     for (const el2 of Array.from(labels.current?.children ?? [])) labelEls.set((el2 as HTMLElement).dataset['cluster']!, el2 as HTMLElement);
+    const hello = el.parentElement?.querySelector<HTMLElement>('.mgx__hello') ?? null;
 
     const ray = new THREE.Raycaster();
     ray.params.Points = { threshold: 1.6 };
@@ -374,11 +375,21 @@ export function MemoryGalaxyView({ onOpenVault }: { onOpenVault: (path: string) 
       }
       const w = el.clientWidth;
       const h = el.clientHeight;
+      // the greeting text in the corner: a label that lands on it steps back (13.12: on a narrow window «Сайт бренда
+      // S3X» lay over the week's links and took their clicks)
+      const sky = el.getBoundingClientRect();
+      const hr = hello?.getBoundingClientRect();
+      const box = hr && hr.width ? { l: hr.left - sky.left - 8, t: hr.top - sky.top - 8, r: hr.right - sky.left + 8, b: hr.bottom - sky.top + 8 } : null;
       for (const [id, lab] of labelEls) {
         v.copy(L.centers.get(id)!).add(new THREE.Vector3(0, 9, 0)).project(camera);
         const behind = v.z > 1;
-        lab.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px) translate(-50%, -100%)`;
-        lab.style.opacity = behind ? '0' : '1';
+        const x = ((v.x + 1) / 2) * w;
+        const y = ((1 - v.y) / 2) * h;
+        const half = lab.offsetWidth / 2;
+        const under = !!box && x + half > box.l && x - half < box.r && y > box.t && y - lab.offsetHeight < box.b;
+        lab.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+        lab.style.opacity = behind ? '0' : under ? '0.12' : '1';
+        lab.style.pointerEvents = behind || under ? 'none' : '';
       }
       renderer.render(scene, camera);
     };

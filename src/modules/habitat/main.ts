@@ -9,6 +9,9 @@ import { agentRunner, agentsService } from '@modules/agents/main';
 import { habitatContract, type KeyId } from './contract';
 import { seedHabitatDemo } from './demo';
 import { HabitatService, type Ask } from './service';
+import { AgentExam } from './agent-exam';
+import { chronicleRecord, chronicleView } from './chronicle-view';
+import type { ChatMessage } from '@main/system/provider';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
@@ -33,6 +36,20 @@ const askKey =
   };
 
 export const habitatService = perContext((ctx: AppContext) => new HabitatService(ctx, agentsService(ctx), askKey(ctx)));
+
+/** The writer of the agents' exam answers on its own favourite engine (or the first that answers), the same for both sides. */
+const writeAsWriter =
+  (ctx: AppContext) =>
+  async (messages: ChatMessage[]): Promise<{ text: string; model: string } | null> => {
+    const runner = agentRunner(ctx);
+    const ready = runner.readyEngines();
+    const pick = ready.find((e) => e.cli) ?? ready.find((e) => !e.local) ?? ready[0];
+    const r = await runner.chat(null, messages, [], false, undefined, pick?.slot ?? 0);
+    return r ? { text: r.message.content, model: r.model ?? '' } : null;
+  };
+
+export const agentExam = perContext((ctx: AppContext) => new AgentExam(ctx, agentsService(ctx), writeAsWriter(ctx), askKey(ctx), agentRunner(ctx).readFile));
+const agentExamDueSince = new WeakMap<AppContext, number>();
 
 /** «Тишина» or the office's pause: the keys and the exam wait (the guard and the sleep are code and go on). */
 const restingOf = (ctx: AppContext): string | null => (isSilent(ctx) ? 'Тишина: ключи и экзамен ждут' : agentsService(ctx).paused() ? 'офис на паузе: ключи и экзамен ждут' : null);
@@ -62,6 +79,8 @@ export default defineModule({
     return [
       implement(habitatContract, {
         state: () => svc.state(restingOf(ctx)),
+        chronicle: () => chronicleView(ctx.db, ctx.clock.now()),
+        chronicleRecord: ({ ref }) => chronicleRecord(ctx.db, ref),
         modeSet: ({ mode }) => svc.setMode(mode),
         ruleAct: ({ id, act }) => svc.ruleAct(id, act),
         lessonRestore: ({ proposalId }) => svc.lessonRestore(proposalId),
@@ -105,8 +124,17 @@ export default defineModule({
       lastLetters.set(ctx, t);
       void svc.sortLetters().catch((error: unknown) => ctx.log.warn('habitat: the letters sort failed', error));
     }
+    // the agents' exam (agent-exam.ts): weekly, at night like the keys' exam, never at the same time as it
+    const exam = agentExam(ctx);
+    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !svc.examRunning() && exam.due()) {
+      if (!agentExamDueSince.has(ctx)) agentExamDueSince.set(ctx, t);
+      if (examWindow(now, agentExamDueSince.get(ctx) ?? t)) {
+        agentExamDueSince.delete(ctx);
+        void exam.run().catch((error: unknown) => ctx.log.warn('habitat: the agents exam failed', error));
+      }
+    } else if (!exam.isRunning()) agentExamDueSince.delete(ctx);
     // the exam: not in the start's rush, then at night (or a day after it fell due), weekly on the same questions
-    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && svc.examDue()) {
+    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !exam.isRunning() && svc.examDue()) {
       if (!dueSince.has(ctx)) {
         dueSince.set(ctx, t);
         // the questions are chosen when the exam falls due, not when it runs: what is decided meanwhile stays out

@@ -147,6 +147,12 @@ export const ReverseSettingsSchema = z.object({
   direction: z.string().trim().max(120).default(''),
   /** Summary as a dense table instead of the scene. */
   listView: z.boolean().default(false),
+  /**
+   * The Eye's second look at every new commit of REVERSE (agents/code-review.ts). Off by default: Lelouch 12.12 «пока
+   * что не играет никакой роли особо» — Llivel and the Eye already check each other. While off, new commits go into the
+   * journal as baseline, so switching it on does not send the backlog to Claude.
+   */
+  codeReview: z.boolean().default(false),
   /** Modules left out of the side menu (still reachable from the command palette, Ctrl+K). */
   hiddenModules: z.array(z.string().max(30)).max(20).default(['projects', 'content']),
   /** Folder of the user's Markdown vault (Memory graph). Empty = not set. Read-only until an explicit Save. */
@@ -223,7 +229,7 @@ export const DEVICE_KEYS: Partial<Record<SettingsSection, '*' | readonly string[
   app: '*',
   notifications: '*',
   assistant: '*',
-  reverse: ['vaultPath', 'vaultShared', 'vaultClosed', 'vaultSystem', 'siteDir', 'siteUrl', 'listView', 'hiddenModules', 'autonomy', 'direction'],
+  reverse: ['vaultPath', 'vaultShared', 'vaultClosed', 'vaultSystem', 'siteDir', 'siteUrl', 'listView', 'codeReview', 'hiddenModules', 'autonomy', 'direction'],
 };
 
 export const SECTION_SCHEMAS = {
