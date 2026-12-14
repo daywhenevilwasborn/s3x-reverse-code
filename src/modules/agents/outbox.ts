@@ -9,7 +9,7 @@ import nodemailer from 'nodemailer';
 import { DeskError } from '@shared/ipc';
 import { canWriteFirst } from '@shared/domain';
 import { truncate } from '@shared/text';
-import { isAcceptAll } from '@shared/email';
+import { extractEmail, isAcceptAll } from '@shared/email';
 import type { AppContext } from '@main/core/context';
 import { leadsService } from '../leads/main';
 import { CLAIM_SAY, claimEvidence, quoteOf, supports } from '../leads/presend';
@@ -140,6 +140,16 @@ export const HELD_KEEPS_PLACE_MS = 24 * 3_600_000;
 
 /** Marks a letter the last look held: once the owner releases it, it is not looked at again. */
 export const PRESEND_MARK = '[перепроверка]';
+/** 14.12: the same letter again to the business's other address, because the first one reached a dead box (held for the owner) */
+export const RESEND_MARK = '[новый адрес]';
+
+/**
+ * The send-time test (14.12, Lelouch: «нужен прогресс»): 101 letters, 0 replies, so the US mailbox splits its day. Until
+ * 18:00 Warsaw (9–12 in the US east) it sends at most half its day, leads with an even id first; from 18:00 the rest, odd
+ * ids first. The lead's id is the coin: the quality screen compares replies by the hour the letter actually went.
+ */
+export const US_LATE_FROM = 18;
+export const sendSlotOf = (sentAt: Date): 'early' | 'late' => (warsaw(sentAt).hour < US_LATE_FROM ? 'early' : 'late');
 
 export function inWindow(region: Region, now: Date): boolean {
   const { weekday, hour } = warsaw(now);
@@ -949,6 +959,26 @@ export class OutboxService {
    * Releases every held draft no check has a remark on (style, facts, the site, practice): the reviewer reads the list
    * and lets them go at once instead of one by one. Drafts with remarks stay held.
    */
+  /**
+   * The letter that went to `leadId` reached a dead box and the lead now has the site's other address: the same letter goes
+   * back to «held» with the new address, so the owner decides (one letter per business still holds: the first reached nobody).
+   */
+  resendToNewAddress(leadId: number, deadAddress: string, why: string): number | null {
+    // one row per lead (the base keeps one letter per business): the sent letter itself goes back to «held» with the new
+    // address; its first sending stays in the outreach log
+    const last = this.db.prepare("SELECT * FROM agent_outbox WHERE lead_id = ? AND status = 'sent'").get(leadId) as (OutboxRow & { overridden?: string }) | undefined;
+    if (!last) return null;
+    // one second try per business: a resend that reached a dead box too is the end of the e-mail road for it
+    if ([last.error, last.issues, last.overridden ?? ''].some((t) => (t ?? '').includes(RESEND_MARK))) return null;
+    const lead = leadsService(this.ctx).get(leadId);
+    const to = extractEmail(lead.contact);
+    if (!to || to === deadAddress.toLowerCase()) return null;
+    const issue = `${RESEND_MARK} первое письмо (${(last.sent_at ?? '').slice(0, 10)}) не дошло: ${deadAddress} — ${why}. То же письмо на ${to} (адрес с сайта). Отпустить, если согласен`;
+    this.db.prepare("UPDATE agent_outbox SET status = 'held', to_addr = ?, issues = ?, error = ?, sent_at = NULL WHERE id = ?").run(to, issue, `${RESEND_MARK} ${deadAddress}`, last.id);
+    this.note(`${lead.name}: ${deadAddress} мёртв (${why}), то же письмо ждёт на ${to}`);
+    return last.id;
+  }
+
   releaseClean(): OutboxItem[] {
     this.db.prepare("UPDATE agent_outbox SET status = 'ready' WHERE status = 'held' AND issues = ''").run();
     return this.items();
@@ -1012,8 +1042,10 @@ export class OutboxService {
     if (!item) throw new DeskError('NOT_FOUND', 'письма нет в очереди');
     if (item.status === 'sent') throw new DeskError('CONFLICT', 'письмо уже отправлено');
     const leads = leadsService(this.ctx);
-    const lead = leads.get(item.lead_id);
-    if (lead.emailState === 'bad' || lead.emailState === 'blocked' || !canWriteFirst(lead)) {
+    let lead = leads.get(item.lead_id);
+    // a resend to the other address after a dead one: the first letter reached nobody, so «already written to» does not hold
+    const resend = (item.error ?? '').startsWith(RESEND_MARK) && !lead.doNotContact && !['replied', 'call', 'won', 'lost'].includes(lead.status);
+    if (lead.emailState === 'bad' || lead.emailState === 'blocked' || !(resend || canWriteFirst(lead))) {
       this.db.prepare("UPDATE agent_outbox SET status = 'skipped', error = ? WHERE id = ?").run(lead.doNotContact ? 'лид просил не писать' : lead.emailState === 'bad' ? 'адрес не существует' : lead.emailState === 'blocked' ? 'адрес уже отбивал письмо' : lead.lastContactOn ? `лиду уже писали ${lead.lastContactOn}` : `лид уже ${lead.status}`, id);
       this.closeTask(id);
       throw new DeskError('CONFLICT', 'этому лиду писать нельзя: письмо снято с очереди');
@@ -1026,6 +1058,20 @@ export class OutboxService {
     }
     const meter = leads.snapshot().meters.find((m) => m.channel === 'email');
     if (meter && meter.sent >= meter.limit) throw new DeskError('LIMIT', 'дневной лимит писем по e-mail исчерпан');
+    // 14.12: the address itself, right before the letter: checked if it never was, moved to the site's next live address
+    // when it is dead or a webmaster's box (Harborlight, Velvetloom: two of nineteen letters went to dead boxes)
+    const addr = await leads.confirmAddress(lead.id);
+    if (!addr.ok) {
+      this.db.prepare("UPDATE agent_outbox SET status = 'skipped', error = ? WHERE id = ?").run(`адрес: ${addr.reason}`, id);
+      this.closeTask(id);
+      throw new DeskError('CONFLICT', `не отправлено: ${addr.reason}`);
+    }
+    if (addr.address && addr.address !== item.to_addr.toLowerCase()) {
+      this.db.prepare('UPDATE agent_outbox SET to_addr = ? WHERE id = ?').run(addr.address, id);
+      item.to_addr = addr.address;
+      lead = leads.get(lead.id);
+      this.note(`адрес ${lead.name} заменён перед отправкой: ${addr.switched ?? 'старый'} → ${addr.address}`);
+    }
     // the last look (14.11): a letter waits days in the queue and a site changes in that time, so the site is read again
     // and every fact the letter states must still hold, or the letter is held with the reason. A letter the owner released
     // after such a hold goes as it is: he has read the reason and decided.
@@ -1150,8 +1196,17 @@ export class OutboxService {
         // a computer that cannot read this mailbox's password (it was saved on another one) does not try every minute
         if (!passwordReadable(this.ctx, box.id)) continue;
         const today = this.sentToday(box.id);
-        if (today >= this.dayOf(box)) continue;
-        const next = this.db.prepare("SELECT id FROM agent_outbox WHERE mailbox = ? AND status = 'ready' ORDER BY id LIMIT 1").get(box.id) as { id: number } | undefined;
+        const cap = this.dayOf(box);
+        if (today >= cap) continue;
+        // the US day is split in two halves for the send-time test: the early half sends at most half the day
+        const split = region === 'us';
+        const early = split && sendSlotOf(now) === 'early';
+        if (early && today >= Math.ceil(cap / 2)) continue;
+        const next = (
+          split
+            ? this.db.prepare("SELECT id FROM agent_outbox WHERE mailbox = ? AND status = 'ready' ORDER BY (lead_id % 2 = ?) DESC, id LIMIT 1").get(box.id, early ? 0 : 1)
+            : this.db.prepare("SELECT id FROM agent_outbox WHERE mailbox = ? AND status = 'ready' ORDER BY id LIMIT 1").get(box.id)
+        ) as { id: number } | undefined;
         if (!next) continue;
         const last = this.db.prepare("SELECT MAX(sent_at) AS t FROM agent_outbox WHERE mailbox = ? AND status = 'sent'").get(box.id) as { t: string | null };
         if (last.t && now.getTime() - new Date(last.t).getTime() < (MIN_GAP_MIN + (today % 2)) * 60_000) continue;

@@ -9,6 +9,8 @@ import { leadsService } from '../leads/main';
 import { contactsIn, isAutoReply, pickSecond } from './autoreply';
 import { asMailbox, regionOf, writerSlug, type MailboxId, type Region } from './outbox-types';
 import type { AgentsService } from './service';
+import { OutboxService } from './outbox';
+import { DEAD_ADDRESS } from '@shared/site-mail';
 
 export type InboxKind = 'bounce' | 'optout' | 'autoreply' | 'reply' | 'ignore';
 
@@ -154,6 +156,21 @@ export class InboxService {
     return handled;
   }
 
+  /** The lead's address is dead: move it to the site's next live one and queue the same letter there, held. */
+  private async recover(leadId: number, dead: string, why: string): Promise<void> {
+    try {
+      const next = await leadsService(this.ctx).recoverAddress(leadId, why);
+      if (!next) {
+        this.note(`другого живого адреса на сайте нет: ${why}`);
+        return;
+      }
+      const queued = new OutboxService(this.ctx, this.svc).resendToNewAddress(leadId, dead, why);
+      if (queued) this.ctx.notifier.show({ title: 'Письмо не дошло: есть другой адрес', body: `${dead} мёртв, то же письмо ждёт отправки на ${next}: Офис → письма`, kind: 'signals', tone: 'new' });
+    } catch (error) {
+      this.ctx.log.warn('inbox: could not move a lead to its other address', error);
+    }
+  }
+
   /** One message: true when it was about one of our leads. */
   /** `box` = the mailbox the message arrived in: its own writer drafts the answer. */
   async handle(box: MailboxId, m: { from: string; subject: string; raw: string }): Promise<boolean> {
@@ -163,13 +180,16 @@ export class InboxService {
     const kind = classify({ from: m.from, subject: m.subject, text, raw: m.raw });
     if (kind === 'ignore') return false;
     if (kind === 'bounce') {
+      let r: ReturnType<typeof leads.bounce>;
       try {
-        const r = leads.bounce({ text: m.raw.slice(0, 20_000) });
-        this.note(`возврат письма: ${r.lead.name} (${r.reason})`);
-        return true;
+        r = leads.bounce({ text: m.raw.slice(0, 20_000) });
       } catch {
         return false;
       }
+      this.note(`возврат письма: ${r.lead.name} (${r.reason})`);
+      // 14.12: a dead box is not a dead business: the site's other live address gets the same letter, held for the owner
+      if (r.reason === 'no_user') await this.recover(r.lead.id, r.address ?? '', 'ящика нет (письмо вернулось)');
+      return true;
     }
     const addr = (EMAIL.exec(m.from)?.[0] ?? '').toLowerCase();
     if (!addr) return false;
@@ -190,6 +210,12 @@ export class InboxService {
       const where = r.second ? `, есть второй канал: ${r.second}` : r.duplicateOf ? `, их ${second?.channel} уже есть лидом #${r.duplicateOf}` : ', другого канала в нём нет';
       if (r.second) this.ctx.notifier.show({ title: `Автоответ: ${lead.name}`, body: `Письмо не прочитали. Можно написать в ${r.second}: текст на экране «Сегодня»`, kind: 'signals', tone: 'new' });
       this.note(`автоответ от лида ${lead.name}${where}`);
+      // 14.12 (Velvetloom): «This email address is no longer valid» — the box is dead, the site may show a live one
+      const dead = DEAD_ADDRESS.exec(text);
+      if (dead) {
+        leads.deadAddress(lead.id, dead[0]);
+        if (r.second !== 'email') await this.recover(lead.id, addr, `автоответ «${dead[0]}»`);
+      }
       return true;
     }
     if (kind === 'optout') {

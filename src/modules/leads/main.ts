@@ -1,3 +1,4 @@
+import { checkEmail } from './email-check';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
@@ -70,7 +71,9 @@ function stagedImport(ctx: AppContext, token: string): StagedImport {
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
-export const leadsService = perContext((ctx: AppContext) => new LeadsService(ctx));
+/** 14.12: tests never talk SMTP to real mail servers (the address is checked before every letter now): «unknown» there. */
+const offlineCheck: typeof checkEmail = async () => ({ state: 'unknown', detail: 'test: not checked' });
+export const leadsService = perContext((ctx: AppContext) => new LeadsService(ctx, process.env['VITEST'] ? offlineCheck : checkEmail));
 
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 const screeningTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -504,10 +507,8 @@ export default defineModule({
         if ((await svc.activityBatch(5)) > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
         const lookup = await svc.searchNoSite(3);
         if (lookup.found > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
-        if (result.checked > 0) {
-          await svc.verifyQueue(6);
-          ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
-        }
+        // 14.12: every pass, not only after new sites were looked at (most sent letters went to never-checked addresses)
+        if (result.checked > 0 || (await svc.verifyQueue(4)).checked > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
         ctx.health.ok('screening', 'проверка сайтов лидов');
       } catch (error) {
         ctx.log.warn('lead screening pass failed', error);

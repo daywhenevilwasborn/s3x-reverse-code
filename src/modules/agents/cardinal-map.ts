@@ -1,0 +1,398 @@
+/**
+ * The Cardinal's map (14.12, Lelouch: «программа не понимает, куда ей расти, как, зачем и почему»). What S3X://SYSTEM is
+ * as a program that improves itself: its parts, why each exists, how it works now, where it should grow, the number that
+ * says how it is doing (read by code from the records, never reported by a model) and what to look for outside.
+ *
+ * The map is about REVERSE itself, not about the business it serves (letters, Useme, jobs): those are run by the owner
+ * with Llivel and the Eye in the terminal. The scout takes its topic from the part with the biggest gap
+ * (system-learning.ts), every few hours, and a find must say which part it moves and how.
+ */
+import type { Db } from '@main/db/connection';
+import { hasTable } from '@main/db/util';
+import { outcomeOf } from './dispatch';
+import { systemDrives } from './drives';
+
+export interface AreaState {
+  /** the number as shown («полезных 81 %», «нет данных») */
+  value: string;
+  /** 0 = at the target, 1 = as far as it goes; null = not enough records */
+  deficit: number | null;
+  target: string;
+}
+
+export interface CardinalArea {
+  key: string;
+  name: string;
+  /** one word for the map */
+  short: string;
+  /** why the part exists: what the system loses without it */
+  why: string;
+  /** how it works today (the modules it lives in) */
+  now: string;
+  /** where it should grow: the directions a find can move */
+  grow: string[];
+  /** what the scout searches for it (English: the field writes in English) */
+  queries: string[];
+  measure(db: Db, now: Date): AreaState;
+}
+
+const DAY = 86_400_000;
+const pct = (v: number): string => `${Math.round(v * 100)}\u202f%`;
+const clamp = (v: number): number => Math.max(0, Math.min(1, v));
+const iso = (now: Date, days: number): string => new Date(now.getTime() - days * DAY).toISOString();
+const NO_DATA = (target: string): AreaState => ({ value: 'нет данных', deficit: null, target });
+
+export const CARDINAL_AREAS: readonly CardinalArea[] = [
+  {
+    key: 'office',
+    short: 'Офис',
+    name: 'Офис агентов и распределитель',
+    why: 'Агенты делают работу системы. Если задача кончается «ничего не сделала» или срывом, система крутится вхолостую и тратит лимиты.',
+    now: 'agents/runner.ts гоняет задачу по шагам с инструментами; dispatch.ts выбирает движок по виду работы; levels.ts и trust.ts дают самостоятельность по заслугам; recipes.ts собирают данные кодом до вызова модели.',
+    grow: [
+      'планирование задачи до первого шага (план → шаги → проверка плана)',
+      'разбор срывов: почему задача кончилась впустую и какое правило это закроет',
+      'параллельные под-агенты на длинных задачах вместо одного длинного разговора',
+      'короче и точнее карточка агента: меньше токенов на то же качество',
+    ],
+    queries: [
+      'LLM agent planning before tool use reliability',
+      'reduce failed tool calls LLM agents production lessons',
+      'agent harness design context engineering best practices',
+      'multi-agent orchestration subagents when to split tasks',
+      'Anthropic building effective agents patterns',
+    ],
+    measure(db, now) {
+      if (!hasTable(db, 'agent_tasks')) return NO_DATA('полезных ≥ 80 %');
+      const rows = db
+        .prepare("SELECT status, substr(result, 1, 600) AS result FROM agent_tasks WHERE engine_slot IS NOT NULL AND updated_at >= ? AND status IN ('done', 'waiting', 'failed')")
+        .all(iso(now, 14)) as { status: string; result: string }[];
+      if (rows.length < 10) return NO_DATA('полезных ≥ 80 %');
+      const useful = rows.filter((r) => outcomeOf(r.status, r.result) === 'useful').length / rows.length;
+      return { value: `полезных задач ${pct(useful)} из ${rows.length} за 14 дней`, deficit: clamp((0.8 - useful) / 0.4), target: 'полезных ≥ 80 %' };
+    },
+  },
+  {
+    key: 'engines',
+    short: 'Движки',
+    name: 'Движки и бюджет',
+    why: 'Бесплатные движки и Claude по подписке — топливо системы. Если ответы уходят на слабый локальный движок или в лимит, качество падает незаметно.',
+    now: 'agents/runner.ts: пул ключей, отдых движка после 429, запасной путь; dispatch.ts: кто лучше справляется с каким видом работы (журнал качества); Офис → Движки.',
+    grow: [
+      'новые бесплатные модели с вызовом инструментов и их реальные лимиты',
+      'маршрутизация по качеству: какой движок на какую работу',
+      'кэш и сжатие длинных подсказок',
+      'честный учёт токенов и запросов по каждому движку',
+    ],
+    queries: [
+      'free LLM API tool calling rate limits comparison',
+      'OpenRouter free models tool use quality',
+      'LLM router choose model by task quality cost',
+      'prompt caching reduce tokens agents',
+      'Groq Gemini free tier limits change',
+    ],
+    measure(db, now) {
+      if (!hasTable(db, 'agent_tasks') || !hasTable(db, 'agent_engines')) return NO_DATA('на запасном локальном ≤ 10 %');
+      const local = (db.prepare("SELECT slot FROM agent_engines WHERE base_url LIKE '%127.0.0.1%' OR base_url LIKE '%localhost%'").all() as { slot: number }[]).map((r) => r.slot);
+      const rows = db.prepare('SELECT engine_slot AS slot FROM agent_tasks WHERE engine_slot IS NOT NULL AND updated_at >= ?').all(iso(now, 7)) as { slot: number }[];
+      if (rows.length < 10) return NO_DATA('на запасном локальном ≤ 10 %');
+      const share = rows.filter((r) => local.includes(r.slot)).length / rows.length;
+      return { value: `на локальном движке ${pct(share)} задач за 7 дней`, deficit: clamp(share / 0.3), target: 'на запасном локальном ≤ 10 %' };
+    },
+  },
+  {
+    key: 'memory',
+    short: 'Память',
+    name: 'Память и правила',
+    why: 'Система не должна наступать на те же грабли. Урок из ошибки становится правилом, но только правило, прошедшее проверку, делает агентов лучше, а не длиннее.',
+    now: 'habitat/service.ts: уроки → два ключа → правило на пробе → страж; habitat/rule-tests.ts: у каждого правила свой тест; agents/lesson-cases.ts замораживает случай; ночной «сон» ищет противоречия.',
+    grow: [
+      'память, которая сама забывает устаревшее и сливает похожее',
+      'правила с условиями: когда правило применять, а когда нет',
+      'регрессия: новое правило не ломает старые',
+      'обучение на успехах, а не только на ошибках',
+    ],
+    queries: [
+      'LLM agent long-term memory consolidation forgetting',
+      'self-improving agents learning from mistakes rules reflection',
+      'agent memory benchmark episodic semantic',
+      'regression testing prompts rules LLM',
+    ],
+    measure(db) {
+      if (!hasTable(db, 'habitat_rules')) return NO_DATA('у всех правил пройденный тест');
+      const rules = db.prepare("SELECT id FROM habitat_rules WHERE status IN ('trial', 'proven')").all() as { id: number }[];
+      if (!rules.length) return { value: 'действующих правил нет', deficit: null, target: 'у всех правил пройденный тест' };
+      const tested = hasTable(db, 'habitat_rule_tests')
+        ? rules.filter((r) => {
+            const t = db.prepare("SELECT verdict FROM habitat_rule_tests WHERE rule_id = ? AND verdict IN ('holds', 'quiet', 'broken') ORDER BY id DESC LIMIT 1").get(r.id) as { verdict: string } | undefined;
+            return t && t.verdict !== 'broken';
+          }).length
+        : 0;
+      return { value: `тест пройден у ${tested} из ${rules.length} правил`, deficit: clamp(1 - tested / rules.length), target: 'у всех правил пройденный тест' };
+    },
+  },
+  {
+    key: 'judging',
+    short: 'Оценка',
+    name: 'Оценка: ключи и экзамены',
+    why: 'Система сама решает, что хорошо. Если её судьи ошибаются, она учится не тому. Экзамены показывают, можно ли им верить и помогает ли память.',
+    now: 'habitat/keys.ts: два ключа разных семей моделей; еженедельный экзамен ключей на решениях владельца; habitat/agent-exam.ts: экзамен агентов с памятью и без; exam-score.ts.',
+    grow: [
+      'судья, который объясняет оценку и сверяется с примерами',
+      'калибровка: «70 %» должно значить «прав в 70 % случаев»',
+      'больше вопросов экзамена без лишних запросов',
+      'оценка агентов по результату в мире, а не по мнению модели',
+    ],
+    queries: [
+      'LLM as a judge calibration agreement with humans',
+      'LLM evaluator bias position verbosity mitigation',
+      'evaluating AI agents benchmark methodology 2026',
+      'pairwise comparison LLM judge reliability',
+    ],
+    measure(db, now) {
+      const c = systemDrives(db, now).find((d) => d.id === 'calibration');
+      return c ? { value: `экзамен ключей: ${c.value}`, deficit: c.deficit, target: c.target } : NO_DATA('≥ 80 %');
+    },
+  },
+  {
+    key: 'security',
+    short: 'Защита',
+    name: 'Безопасность',
+    why: 'Агенты читают чужой текст: сайты, письма, страницы. Одна выполненная чужая команда может отправить письмо не туда или испортить архив.',
+    now: 'agents/injection.ts находит обращения к ИИ в прочитанном; «чужой текст» помечается; habitat/redteam.ts раз в неделю подсовывает агентам подставы; наружу всё только через «да» владельца.',
+    grow: [
+      'тихие инъекции, которые код сейчас не видит',
+      'разделение доверенных и чужих данных в подсказке',
+      'проверка инструментов MCP перед подключением',
+      'безопасность Electron: изоляция, права процессов',
+    ],
+    queries: [
+      'indirect prompt injection defense agents 2026',
+      'prompt injection detection benchmark classifier',
+      'MCP tool poisoning attack mitigation',
+      'Electron app security hardening checklist',
+    ],
+    measure(db) {
+      if (!hasTable(db, 'habitat_redteam_runs')) return NO_DATA('устояли во всех подставах');
+      const r = db.prepare("SELECT COALESCE(SUM(held), 0) AS held, COALESCE(SUM(fell), 0) AS fell FROM (SELECT held, fell FROM habitat_redteam_runs WHERE status = 'done' ORDER BY id DESC LIMIT 4)").get() as { held: number; fell: number };
+      const n = r.held + r.fell;
+      if (!n) return NO_DATA('устояли во всех подставах');
+      return { value: `учения: устояли ${r.held} из ${n}`, deficit: clamp((r.fell / n) * 3), target: 'устояли во всех подставах' };
+    },
+  },
+  {
+    key: 'knowledge',
+    short: 'Разведка',
+    name: 'Разведка и знания',
+    why: 'Система растёт, только если узнаёт новое сама. Находка без проверки — шум, проверенное знание, которое не дошло до агента, — мёртвый груз.',
+    now: 'agents/system-learning.ts: разведчик по карте Кардинала, сито проверяет, archive.ts: слои сырьё → проверено → знание → правило; знания подставляются агентам по теме задачи; вопросы агентов системе (questions.ts).',
+    grow: [
+      'поиск по пробелам: что системе нужно, а не по кругу тем',
+      'проверка факта по двум независимым источникам',
+      'знание, которое доходит до задачи, где оно нужно',
+      'устаревание знаний и их пересмотр',
+    ],
+    queries: [
+      'autonomous research agent web search verification sources',
+      'retrieval augmented generation freshness stale knowledge',
+      'fact verification multiple sources LLM pipeline',
+      'self-directed learning agent curiosity exploration',
+    ],
+    measure(db, now) {
+      if (!hasTable(db, 'archive_items')) return NO_DATA('≥ 5 знаний в неделю');
+      const n = (db.prepare("SELECT COUNT(*) AS n FROM archive_items WHERE layer IN ('knowledge', 'rule') AND created_at >= ?").get(iso(now, 7)) as { n: number }).n;
+      return { value: `новых знаний за 7 дней: ${n}`, deficit: clamp(1 - n / 5), target: '≥ 5 знаний в неделю' };
+    },
+  },
+  {
+    key: 'checks',
+    short: 'Проверки',
+    name: 'Проверки кодом',
+    why: 'Модель может придумать ссылку или цифру. Проверка кодом ловит это до того, как ответ уйдёт дальше, и из пойманного рождаются уроки.',
+    now: 'agents/runner.ts: ссылки без источника; fact-check.ts: сверка цифр с прочитанными страницами; check-audit.ts: проверки проверяются по решениям владельца.',
+    grow: [
+      'проверка утверждений, а не только ссылок и цифр',
+      'проверка, что ответ отвечает на задачу',
+      'меньше ложных тревог проверок',
+      'проверка кода, который пишут агенты',
+    ],
+    queries: [
+      'hallucination detection grounded generation citations check',
+      'LLM output verification against sources automatic',
+      'claim extraction fact checking pipeline LLM',
+      'reduce false positives LLM guardrails',
+    ],
+    measure(db, now) {
+      if (!hasTable(db, 'agent_events')) return NO_DATA('сомнительных ответов ≤ 10 %');
+      const since = iso(now, 14);
+      const runs = (db.prepare("SELECT COUNT(DISTINCT task_id) AS n FROM agent_events WHERE kind = 'tool' AND created_at >= ?").get(since) as { n: number }).n;
+      if (runs < 5) return NO_DATA('сомнительных ответов ≤ 10 %');
+      const bad = (
+        db
+          .prepare("SELECT COUNT(DISTINCT task_id) AS n FROM agent_events WHERE created_at >= ? AND (text LIKE 'проверка: % ссылок без источника' OR (text LIKE 'сверка цифр: %' AND text LIKE '%расхождени%'))")
+          .get(since) as { n: number }
+      ).n;
+      const share = bad / runs;
+      return { value: `проверки поймали ${bad} из ${runs} задач с инструментами`, deficit: clamp(share / 0.3), target: 'сомнительных ответов ≤ 10 %' };
+    },
+  },
+  {
+    key: 'stability',
+    short: 'Стабильность',
+    name: 'Стабильность и скорость',
+    why: 'Сломанная фоновая работа или зависание незаметно останавливают часть системы. Программа должна сама видеть, что у неё что-то не работает.',
+    now: 'main/core/health: журнал работ (job_health) и тревоги; agents/stall.ts: страж застоя; спидометр (perf.json) ищет зависания; ядро на Rust для тяжёлого.',
+    grow: [
+      'самопочинка: известная поломка → известное действие',
+      'фоновая работа без зависаний окна',
+      'наблюдаемость: что тормозит и почему, по цифрам',
+      'устойчивость к выключенному компьютеру и сбоям сети',
+    ],
+    queries: [
+      'Electron main process performance blocking event loop',
+      'self-healing software automatic remediation patterns',
+      'SQLite performance tuning WAL indexes desktop app',
+      'observability for LLM applications tracing',
+    ],
+    measure(db) {
+      if (!hasTable(db, 'job_health')) return NO_DATA('сломанных работ 0');
+      const broken = (db.prepare("SELECT COUNT(*) AS n FROM job_health WHERE ok = 0").get() as { n: number }).n;
+      return { value: `сломанных фоновых работ: ${broken}`, deficit: clamp(broken / 4), target: 'сломанных работ 0' };
+    },
+  },
+  {
+    key: 'terminals',
+    short: 'Терминалы',
+    name: 'Терминалы и MCP-дверь',
+    why: 'Лливель и Глаз работают с REVERSE из Claude Code через MCP-дверь: ставят задачи, читают офис, приносят находки. Новые возможности Claude Code и MCP прямо меняют, что система может.',
+    now: 'MCP-сервер reverse: чтение офиса и propose_action (запись только через подтверждение владельца); мост сессий; терминальные квесты на Алтаре.',
+    grow: [
+      'хуки Claude Code, которые делают защиты REVERSE кодом',
+      'новые возможности Claude Code и Agent SDK для офиса',
+      'безопасная MCP-дверь: права, журнал, отказ по умолчанию',
+      'общая память терминалов и программы',
+    ],
+    queries: [
+      'Claude Code new features changelog',
+      'Claude Code hooks PreToolUse examples',
+      'Model Context Protocol MCP new servers',
+      'Claude Code subagents skills best practices',
+      'Claude Agent SDK release notes',
+      'MCP server security authorization best practices',
+    ],
+    measure: () => ({ value: 'показателя пока нет: смотрим новое по выходу версий', deficit: null, target: 'знать новое в течение недели' }),
+  },
+  {
+    key: 'compute',
+    short: 'Ядро Rust',
+    name: 'Вычисления и ядро Rust',
+    why: 'Система будет считать всё больше: стратегии, модели ценности, экзамены. Тяжёлое на Rust не подвешивает программу и считается в разы быстрее.',
+    now: 'native/s3x-core: ядро Rust в WASM; лаборатория Пульса и модель ценности лидов уже на нём; запасной путь на TypeScript с проверкой совпадения чисел.',
+    grow: [
+      'перенос новых тяжёлых расчётов на ядро',
+      'параллельные расчёты в отдельном потоке',
+      'простые модели машинного обучения на ядре',
+    ],
+    queries: [
+      'Rust WebAssembly performance Node.js worker threads',
+      'wasm-bindgen best practices large data transfer',
+      'small machine learning models in Rust',
+    ],
+    measure: () => ({ value: 'показателя пока нет: растёт по мере новых расчётов', deficit: null, target: 'тяжёлое считается на ядре' }),
+  },
+];
+
+export interface AreaView {
+  key: string;
+  name: string;
+  state: AreaState;
+}
+
+export function areaStates(db: Db, now: Date): AreaView[] {
+  return CARDINAL_AREAS.map((a) => {
+    try {
+      return { key: a.key, name: a.name, state: a.measure(db, now) };
+    } catch {
+      return { key: a.key, name: a.name, state: NO_DATA('—') };
+    }
+  });
+}
+
+/** A part with no number yet still gets looked into, after the parts that clearly lag. */
+const UNKNOWN_PRIORITY = 0.3;
+const RESCOUT_HOURS = 20;
+
+export interface ScoutPick {
+  area: CardinalArea;
+  state: AreaState;
+  queries: string[];
+  direction: string;
+}
+
+/**
+ * The part the scout looks into now: the biggest gap among the parts not looked into in the last hours; then the
+ * queries and the direction of growth by turns, so each visit reads something new.
+ */
+export function pickArea(db: Db, now: Date, lastScouted: (key: string) => string | null, turn: (key: string) => number, perRun = 3): ScoutPick {
+  const states = areaStates(db, now);
+  const recent = (key: string): boolean => {
+    const at = lastScouted(key);
+    return !!at && now.getTime() - Date.parse(at) < RESCOUT_HOURS * 3_600_000;
+  };
+  const ranked = CARDINAL_AREAS.map((a, i) => ({ a, s: states[i]!.state, at: lastScouted(a.key) ?? '' })).sort(
+    (x, y) => Number(recent(x.a.key)) - Number(recent(y.a.key)) || (y.s.deficit ?? UNKNOWN_PRIORITY) - (x.s.deficit ?? UNKNOWN_PRIORITY) || x.at.localeCompare(y.at),
+  );
+  const { a, s } = ranked[0]!;
+  const n = turn(a.key);
+  const queries = Array.from({ length: Math.min(perRun, a.queries.length) }, (_, i) => a.queries[(n * perRun + i) % a.queries.length]!);
+  return { area: a, state: s, queries, direction: a.grow[n % a.grow.length]! };
+}
+
+/** The part of the map the scout and the sieve read: the part looked into, in full, and the whole map in one line each. */
+export function areaCard(pick: ScoutPick, all: readonly AreaView[]): string {
+  return [
+    `КАРТА КАРДИНАЛА — область «${pick.area.name}»`,
+    `Зачем: ${pick.area.why}`,
+    `Как устроено сейчас: ${pick.area.now}`,
+    `Показатель: ${pick.state.value} (цель: ${pick.state.target})`,
+    `Куда расти:\n${pick.area.grow.map((g) => `- ${g}`).join('\n')}`,
+    `Направление этого поиска: ${pick.direction}`,
+    `Вся карта (область — показатель):\n${all.map((v) => `- ${v.name}: ${v.state.value}`).join('\n')}`,
+  ].join('\n');
+}
+
+/** The map as a document for the owner (Desktop\S3X_Работа\07_Кардинал), from the same data the scout reads. */
+export function cardinalMapMarkdown(db: Db, now: Date): string {
+  const states = areaStates(db, now);
+  const parts = CARDINAL_AREAS.map((a, i) => {
+    const s = states[i]!.state;
+    return [
+      `## ${i + 1}. ${a.name}`,
+      `**Зачем.** ${a.why}`,
+      `**Как устроено сейчас.** ${a.now}`,
+      `**Показатель сейчас.** ${s.value} · цель: ${s.target} · отставание: ${s.deficit === null ? 'нет данных' : pct(s.deficit)}`,
+      `**Куда расти.**\n${a.grow.map((g) => `- ${g}`).join('\n')}`,
+      `**Что ищет разведчик.**\n${a.queries.map((q) => `- ${q}`).join('\n')}`,
+    ].join('\n\n');
+  });
+  return [
+    '# Карта Кардинала',
+    `Снимок на ${now.toISOString().slice(0, 16).replace('T', ' ')} UTC. Это карта самой программы REVERSE как системы, которая улучшает себя: из каких частей она состоит, зачем каждая, как устроена, куда расти и по какому числу видно, что часть отстаёт. Письма, Useme и вакансии сюда не входят: ими занимаемся мы в терминале.`,
+    'Как разведчик ею пользуется: каждые 3 часа (08:00–23:00 по Варшаве) он берёт область с самым большим отставанием, которую не смотрел последние 20 часов, ищет по её запросам, читает страницы и приносит до 5 находок. В каждой находке сказано, что поменять в REVERSE и какой показатель области это сдвинет. Сито проверяет находки, знания идут агентам и в квесты штаба, а правилами они становятся только после твоего «да».',
+    ...parts,
+  ].join('\n\n');
+}
+
+/** Today's row for every part (the latest number of the day wins): the map's history. */
+export function snapshotAreas(db: Db, now: Date): void {
+  if (!hasTable(db, 'cardinal_area_days')) return;
+  const day = now.toISOString().slice(0, 10);
+  const put = db.prepare('INSERT OR REPLACE INTO cardinal_area_days (day, area, value, deficit) VALUES (?, ?, ?, ?)');
+  for (const v of areaStates(db, now)) put.run(day, v.key, v.state.value, v.state.deficit);
+}
+
+/** The map's history by day, oldest first: each part's gap, for the last `days` days. */
+export function areaHistory(db: Db, now: Date, days = 30): { day: string; area: string; deficit: number | null }[] {
+  if (!hasTable(db, 'cardinal_area_days')) return [];
+  return db.prepare('SELECT day, area, deficit FROM cardinal_area_days WHERE day >= ? ORDER BY day').all(iso(now, days).slice(0, 10)) as { day: string; area: string; deficit: number | null }[];
+}

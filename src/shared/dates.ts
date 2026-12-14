@@ -102,3 +102,12 @@ export function localDateTime(key: DayKey, time: string | null | undefined): Dat
   const [h, min] = time && isTime(time) ? time.split(':').map(Number) : [0, 0];
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), h ?? 0, min ?? 0, 0, 0);
 }
+
+/**
+ * The hour on the owner's clock (Europe/Warsaw), whatever zone the machine is set to (14.12: the PC was on Moscow time, so
+ * «night» jobs ran at 22:00 in Wrocław). Night windows, the morning circle and the sleep use this.
+ */
+export function ownerHour(now: Date): number {
+  const h = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Warsaw', hour: 'numeric', hour12: false }).formatToParts(now).find((p) => p.type === 'hour')?.value;
+  return Number(h ?? now.getHours()) % 24;
+}

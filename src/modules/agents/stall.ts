@@ -74,9 +74,11 @@ function hash(text: string): string {
 
 /**
  * Every series of recurring work, judged: `stalls` are the ones whose last three runs did nothing, `fine` the job ids of the
- * live series that produced at their last run (so a healed one says «снова работает»). Runs newest first or in any order.
+ * live series that produced at their last run (so a healed one says «снова работает»), `live` every series run in the last
+ * three days (a stall of a series not among them is history: 14.12, the 43 empty letter tasks deleted on 13.12 left their
+ * alarm on the board with no run to heal it). Runs newest first or in any order.
  */
-export function judgeSeries(runs: readonly SeriesRun[], now: Date): { stalls: Stall[]; fine: string[] } {
+export function judgeSeries(runs: readonly SeriesRun[], now: Date): { stalls: Stall[]; fine: string[]; live: string[] } {
   const bySeries = new Map<string, SeriesRun[]>();
   for (const r of runs) {
     if (!['done', 'failed', 'waiting'].includes(r.status)) continue;
@@ -89,16 +91,18 @@ export function judgeSeries(runs: readonly SeriesRun[], now: Date): { stalls: St
   }
   const stalls: Stall[] = [];
   const fine: string[] = [];
+  const live: string[] = [];
   const freshFrom = now.getTime() - FRESH_DAYS * 86_400_000;
   for (const [key, list] of bySeries) {
     const last = [...list].sort((a, b) => b.id - a.id);
     const newest = last[0]!;
     const job = `agents.stall.${hash(key)}`;
     if (Date.parse(newest.updatedAt) < freshFrom) continue;
+    live.push(job);
     const streak = last.findIndex((r) => !stalled(r));
     const run = streak === -1 ? last.length : streak;
     if (run >= STREAK) stalls.push({ job, agent: newest.agent, label: `${newest.agentName}: ${newest.title.replace(/\s*\((ежедневно|еженедельно)\)$/, '')}`, runs: run, excerpt: excerptOf(newest) });
     else if (run === 0) fine.push(job);
   }
-  return { stalls, fine };
+  return { stalls, fine, live };
 }

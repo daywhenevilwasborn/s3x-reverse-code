@@ -3,7 +3,7 @@ import { FixPricesSchema } from '@shared/settings';
 import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
 import { hasTable } from '@main/db/util';
-import { toDayKey } from '@shared/dates';
+import { toDayKey, ownerHour } from '@shared/dates';
 import type { AppContext } from '@main/core/context';
 import type { Galaxy, AgentDecision, AgentProposal, AgentDetail, AgentEngine, AgentEvent, AgentFeedback, AgentInfo, AgentTask, AgentTaskStatus, Department, TraceMeta } from './contract';
 import { eventOf, packMeta, type EventRow } from './trace';
@@ -14,7 +14,7 @@ import { seriesKey } from './stall';
 import { passwordReadable } from './mail-reach';
 import { backfillEngines, kindOf, ledger as ledgerOf, type LedgerRow, type WorkKind } from './dispatch';
 import { Archive } from './archive';
-import { QUEST_BRIEF, SCOUT_SLUG, TERMINAL_QUEST } from './system-learning';
+import { QUEST_BRIEF, TERMINAL_QUEST } from './system-learning';
 import { queueQuestionScout } from './questions';
 import { OWNER_BAD } from './owner-bad';
 import { agentNow } from './agent-now';
@@ -327,7 +327,7 @@ export class AgentsService {
   dailyRoutines(): number {
     const now = this.deps.clock.now();
     const day = toDayKey(now);
-    if (this.meta('autorun') !== '1' || now.getHours() < 8 || this.meta('routine_day') === day) return 0;
+    if (this.meta('autorun') !== '1' || ownerHour(now) < 8 || this.meta('routine_day') === day) return 0;
     const unseen = this.settleUnseen(now);
     if (unseen) this.decide('routine', 'skip', null, null, `закрыла неувиденные результаты: ${unseen} (от каждой работы ждёт одна, самая свежая; разовые старше двух недель — за давностью)`);
     const jobs: [string, string, string, WorkKind?][] = [
@@ -358,7 +358,7 @@ export class AgentsService {
     // S3X://SYSTEM learns by itself (10.12, plan 04): the scout every morning, the quests every Sunday (earlier when
     // knowledge piles up, system-learning.ts); «стоп саморазвитию» (meta selfdev = 0) holds only these, «Тишина» all
     if (this.meta('selfdev') !== '0') {
-      jobs.push([SCOUT_SLUG, 'Разведка для S3X://SYSTEM (ежедневно)', 'Тема дня по кругу; находки со ссылкой и датой — в архив (сырьё), их проверит сито.', 'research']);
+      // the scout runs by the Cardinal's map every few hours (main.ts scoutRhythm, 14.12), not once a morning
       if (now.getDay() === 0) jobs.push(['llivel', 'Квесты саморазвития (еженедельно)', QUEST_BRIEF, 'plan']);
     }
     let made = 0;
@@ -1267,7 +1267,7 @@ ${outcome}`;
    * owner's corrections and praise, the habitat's rules, its «сейчас», the approved samples and its recent work — and
    * keeps what it was GIVEN: role, goal, rules, tools, playbooks and materials. The exam compares the two.
    */
-  brief(agentId: number, taskId?: number, readFile?: (rel: string) => string | null, opts: { bare?: boolean } = {}): string {
+  brief(agentId: number, taskId?: number, readFile?: (rel: string) => string | null, opts: { bare?: boolean; omit?: string[] } = {}): string {
     const agent = this.agent(agentId);
     const bare = opts.bare === true;
     const bad = bare ? [] : (this.db.prepare("SELECT * FROM agent_feedback WHERE agent_id = ? AND verdict = 'bad' ORDER BY id DESC LIMIT 12").all(agentId) as FeedbackRow[]);
@@ -1331,6 +1331,13 @@ ${outcome}`;
       if (task.brief) parts.push(`Подробности: ${task.brief}`);
     }
     parts.push('В конце: что сделано, что осталось, что ждёт решения человека.');
-    return parts.join('\n\n');
+    const text = parts.join('\n\n');
+    // a rule's test (habitat/rule-tests.ts) needs the same card without one rule: every line that carries it goes
+    const omit = (opts.omit ?? []).map((o) => o.replace(/\s+/g, ' ').trim().slice(0, 60)).filter((o) => o.length >= 15);
+    if (!omit.length) return text;
+    return text
+      .split('\n')
+      .filter((l) => !omit.some((o) => l.replace(/\s+/g, ' ').includes(o)))
+      .join('\n');
   }
 }

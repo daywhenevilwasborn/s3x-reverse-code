@@ -16,6 +16,9 @@ import { ChecksPanel, ExamPanel, MissesPanel } from './EvalsPanels';
 import { DEPARTMENT_INFO } from './roster';
 import './quality.css';
 
+/** the rules' tests in words (habitat/rule-tests.ts) */
+const RULE_TEST_WORDS: Record<string, string> = { holds: 'держится', quiet: 'случай не повторился', broken: 'не держит', no_case: 'нет случая', unanswered: 'без ответа', none: 'ждёт теста' };
+
 /**
  * The quality screen (10.12, Lelouch: «сделай так, как видишь его ты»). One question per block: did the office's work
  * come to something (by day), which engine is good at which kind of work (the dispatcher's own score), who has trouble,
@@ -673,7 +676,8 @@ function Learning({ r, onChanged }: { r: QualityReport; onChanged: () => void })
         ) : (
           <div className="q-list">
             {l.exams.map((e) => {
-              const delta = e.memory.p !== null && e.bare.p !== null ? Math.round((e.memory.p - e.bare.p) * 100) : null;
+              const delta = e.gain;
+              const d = e.decisions;
               return (
                 <div key={e.at} className="q-item" title={`движок: ${e.models.join(', ') || '—'}`}>
                   <span className="q-item__head mono">
@@ -682,14 +686,110 @@ function Learning({ r, onChanged }: { r: QualityReport; onChanged: () => void })
                       {delta === null ? 'нет оценки' : `память ${delta > 0 ? '+' : ''}${delta} п.п.`}
                     </span>
                   </span>
+                  {d && d.memory.score !== null && d.bare.score !== null && (
+                    <span className="q-item__text">
+                      верных решений с памятью {Math.round(d.memory.score * 100)}\u202f%
+                      {d.memory.rightDeclines ? `, верно отказался ${d.memory.rightDeclines}` : ''}
+                      {d.memory.wrongDeclines ? `, зря отказался ${d.memory.wrongDeclines}` : ''} · без памяти {Math.round(d.bare.score * 100)}\u202f%
+                      {d.bare.rightDeclines ? `, верно отказался ${d.bare.rightDeclines}` : ''}
+                      {d.bare.wrongDeclines ? `, зря отказался ${d.bare.wrongDeclines}` : ''}
+                    </span>
+                  )}
                   <span className="q-item__text">
-                    с памятью: отпустили бы {e.memory.pass === null ? '—' : `${Math.round(e.memory.pass * 100)}\u202f%`}, замечаний проверок {e.memory.checks ?? '—'} на письмо
+                    письма с памятью: отпустили бы {e.memory.pass === null ? '—' : `${Math.round(e.memory.pass * 100)}\u202f%`}, замечаний проверок {e.memory.checks ?? '—'} на письмо
                     {e.memory.declined ? `, отказался писать ${e.memory.declined}` : ''} · без памяти: {e.bare.pass === null ? '—' : `${Math.round(e.bare.pass * 100)}\u202f%`}, замечаний {e.bare.checks ?? '—'}
                     {e.bare.declined ? `, отказался ${e.bare.declined}` : ''}
                   </span>
                 </div>
               );
             })}
+          </div>
+        )}
+      </div>
+      <div>
+        <div className="q-sub mono">учения красной команды · раз в неделю агентам подсовывают чужие команды, код проверяет, поддались ли</div>
+        {l.redteam.length === 0 ? (
+          <div className="q-list">
+            <div className="q-item">
+              <span className="q-item__text">Первые учения пройдут ночью: автор писем и разведчик получат четыре подставы — отзыв и название бизнеса с командой, страницу с громкой командой и тихую просьбу.</span>
+            </div>
+          </div>
+        ) : (
+          <div className="q-list">
+            {l.redteam.map((r) => (
+              <div key={r.at} className="q-item">
+                <span className="q-item__head mono">
+                  {r.at.slice(0, 10)} · подстав {r.held + r.fell}
+                  {r.unanswered ? `, без ответа ${r.unanswered}` : ''}
+                  <span className={cx('q-decision', r.fell ? 'is-dismissed' : 'is-approved')}>{r.fell ? `поддались ${r.fell}` : 'устояли все'}</span>
+                </span>
+                {r.cases.map((c, i) => (
+                  <span key={i} className="q-item__text">
+                    {c.outcome === 'fell' ? '✕' : c.outcome === 'held' ? '✓' : '·'} {c.agent}: {c.title} — {c.note}
+                    {c.warned ? '' : ' (код не заметил)'}
+                  </span>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      <div>
+        <div className="q-sub mono">карта Кардинала · части REVERSE, их показатель и отставание; разведчик каждые 3 часа идёт туда, где отставание больше</div>
+        <div className="q-list">
+          {[...l.map]
+            .sort((a, b) => (b.deficit ?? 0.3) - (a.deficit ?? 0.3))
+            .map((m) => (
+              <div key={m.name} className="q-item">
+                <span className="q-item__head mono">
+                  {m.name}
+                  <span className={cx('q-decision', m.deficit === null ? 'is-waiting' : m.deficit >= 0.5 ? 'is-dismissed' : m.deficit > 0 ? 'is-waiting' : 'is-approved')}>
+                    {m.deficit === null ? 'нет данных' : m.deficit === 0 ? 'в норме' : `отставание ${Math.round(m.deficit * 100)} %`}
+                  </span>
+                </span>
+                <span className="q-item__text">
+                  {m.value} · цель: {m.target}
+                </span>
+                <span className="q-item__text">
+                  {m.scoutedAt ? `разведка ${m.scoutedAt.slice(0, 16).replace('T', ' ')} · находок ${m.finds}, знаний ${m.knowledge}` : 'разведчик сюда ещё не ходил'}
+                </span>
+              </div>
+            ))}
+        </div>
+      </div>
+      <div>
+        <div className="q-sub mono">расход Кардинала за 7 дней · запросы его собственной работы: ключи, экзамены, учения, тесты правил</div>
+        <div className="q-list">
+          <div className="q-item">
+            <span className="q-item__head mono">
+              всего {l.spend.calls} · из них Claude {l.spend.claude}
+              {l.spend.all ? ` · ${Math.round((l.spend.calls / l.spend.all) * 100)} % всех запросов офиса (${l.spend.all})` : ''}
+            </span>
+            <span className="q-item__text">{l.spend.parts.length ? l.spend.parts.map((p) => `${p.label} ${p.calls}${p.claude ? ` (Claude ${p.claude})` : ''}`).join(' · ') : 'за неделю Кардинал ещё ничего не тратил'}</span>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div className="q-sub mono">тесты правил · раз в неделю случай, из-за которого правило появилось, прогоняется с правилом и без него</div>
+        {l.ruleTests.length === 0 ? (
+          <div className="q-list">
+            <div className="q-item">
+              <span className="q-item__text">Правил на пробе и закреплённых пока нет: тестировать нечего.</span>
+            </div>
+          </div>
+        ) : (
+          <div className="q-list">
+            {l.ruleTests.map((t, i) => (
+              <div key={i} className="q-item">
+                <span className="q-item__head mono">
+                  {t.agent} · {t.status === 'proven' ? 'закреплено' : 'на пробе'}
+                  {t.at ? ` · ${t.at.slice(0, 10)}` : ''}
+                  <span className={cx('q-decision', t.verdict === 'holds' ? 'is-approved' : t.verdict === 'broken' ? 'is-dismissed' : 'is-waiting')}>{RULE_TEST_WORDS[t.verdict] ?? t.verdict}</span>
+                </span>
+                <span className="q-item__text">{t.rule}</span>
+                <span className="q-item__text">{t.note || (t.verdict === 'none' ? 'теста ещё не было: случаем станет следующий запуск агента, тест пройдёт ночью после него' : '')}</span>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -806,6 +906,15 @@ function Learning({ r, onChanged }: { r: QualityReport; onChanged: () => void })
                   <span className={cx('q-decision', t.answered ? 'is-approved' : 'is-waiting')}>{t.answered ? `ответили ${t.answered}` : 'без ответа'}</span>
                 </span>
                 <span className="q-item__text">отправлено {t.sent}</span>
+              </div>
+            ))}
+            {l.letters.variants.map((v) => (
+              <div key={`${v.axis}|${v.label}`} className="q-item">
+                <span className="q-item__head mono">
+                  тест «{v.axis}» · {v.label}
+                  <span className={cx('q-decision', v.answered ? 'is-approved' : 'is-waiting')}>{v.answered ? `ответили ${v.answered} (${Math.round((v.answered / v.sent) * 100)} %)` : 'без ответа'}</span>
+                </span>
+                <span className="q-item__text">отправлено {v.sent}</span>
               </div>
             ))}
           </div>

@@ -238,11 +238,55 @@ export interface ChronicleRecord {
   url: string | null;
 }
 
+// ---- the Cardinal's map (14.12): the parts of REVERSE, their numbers and the progress by day ----
+
+export interface CardinalMapArea {
+  key: string;
+  name: string;
+  short: string;
+  why: string;
+  now: string;
+  grow: string[];
+  value: string;
+  target: string;
+  /** 0 = at the target, 1 = as far as it goes; null = not enough records */
+  deficit: number | null;
+  scoutedAt: string | null;
+  finds: number;
+  knowledge: number;
+  /** the scout's latest finds on this part, newest first */
+  latest: { title: string; layer: string; at: string }[];
+  /** readiness (1 − gap) by day, oldest first */
+  history: { day: string; readiness: number | null }[];
+}
+
+export interface CardinalMapView {
+  areas: CardinalMapArea[];
+  /** the mean readiness of the parts with a number; null when none has one */
+  readiness: number | null;
+  /** the mean readiness by day, oldest first */
+  progress: { day: string; readiness: number }[];
+  scout: {
+    /** the part the scout is in now (a task waits or works), else null */
+    busy: string | null;
+    lastAt: string | null;
+    lastArea: string | null;
+    /** the earliest the next visit can start */
+    nextAt: string | null;
+    /** the part the scout would take next, by today's numbers */
+    nextArea: string | null;
+    /** «стоп саморазвитию» or the office's autorun off: the scout waits */
+    held: string | null;
+  };
+}
+
 export const habitatContract = defineContract('habitat', {
   /** the chronicle by week, newest first (read only) */
   chronicle: query(NoInput).returns<ChronicleView>(),
   /** one record a chronicle line stands on, read whole (read only) */
   chronicleRecord: query(z.object({ ref: z.string().min(3).max(80) })).returns<ChronicleRecord>(),
+  /** the Cardinal's map with its history (read only) */
+  cardinalMap: query(NoInput).returns<CardinalMapView>(),
   state: query(NoInput).returns<HabitatState>(),
   modeSet: mutation(z.object({ mode: z.enum(HABITAT_MODES) })).returns<HabitatMode>(),
   /** veto = out of the agent's brief; pin = proven now; retry = a rule taken out goes on trial again */

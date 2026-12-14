@@ -470,7 +470,7 @@ describe('agents module', () => {
     await api.autorunSet({ on: true });
     // the same Thursday as below gives 10 with a mailbox that can send: here neither the conveyor nor the writer's routine starts
     // (since 10.12 the scout of S3X://SYSTEM is one of the morning's jobs)
-    expect(svc.dailyRoutines()).toBe(9);
+    expect(svc.dailyRoutines()).toBe(8);
     const titles = (await api.tasks({})).map((t) => t.title);
     expect(titles.some((t) => t.startsWith('Письма следующим лидам США'))).toBe(false);
     expect(app.ctx.db.prepare("SELECT COUNT(*) AS n FROM agent_runs r JOIN agent_pipelines p ON p.id = r.pipeline_id WHERE p.slug = 'letters'").get()).toEqual({ n: 0 });
@@ -487,9 +487,9 @@ describe('agents module', () => {
     // since 09.12 a mailbox can send only with a password this computer can read (mail-reach.ts)
     app.ctx.secrets.set('mail.pass.us', 'p');
     await api.autorunSet({ on: true });
-    expect(svc.dailyRoutines()).toBe(10); // a Thursday: the security audit is weekly (Thursday), the demo review Sunday; no Polish mailbox, so no Polish letters task; since 10.12 the system's scout every morning
+    expect(svc.dailyRoutines()).toBe(9); // a Thursday: the security audit is weekly (Thursday), the demo review Sunday; no Polish mailbox, so no Polish letters task; the system's scout runs by the Cardinal's map since 14.12, not in the morning circle
     expect(svc.dailyRoutines()).toBe(0); // once per day
-    expect((await api.tasks({})).length).toBe(before + 10);
+    expect((await api.tasks({})).length).toBe(before + 9);
     expect((await api.tasks({})).some((t) => t.title.startsWith('Аудит кода REVERSE'))).toBe(true);
     expect((await api.tasks({})).some((t) => t.title.includes('Польши'))).toBe(false);
 

@@ -1,0 +1,448 @@
+/* The pass gate (PassGate.tsx): his reader picture, and over it the display, the lamp, the light and the S3X pass. */
+.pass-gate {
+  animation: pass-in 0.9s ease both;
+}
+.pass-gate.is-gone {
+  animation: pass-out 0.8s ease forwards;
+}
+@keyframes pass-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes pass-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    filter: blur(4px);
+  }
+}
+
+/* the picture's black is the gate's black; the stage keeps the picture's shape, centred */
+.pass-stage {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(96vw, calc(96vh * 2752 / 1536));
+  aspect-ratio: 2752 / 1536;
+  transform: translate(-50%, -50%);
+  container-type: inline-size;
+}
+.pass-rig {
+  position: absolute;
+  inset: 0;
+  --u: calc(100cqw / 2752);
+}
+.pass-gate.is-error .pass-rig {
+  animation: pass-shake 0.36s ease;
+}
+@keyframes pass-shake {
+  20% {
+    transform: translateX(-0.5%);
+  }
+  45% {
+    transform: translateX(0.4%);
+  }
+  70% {
+    transform: translateX(-0.25%);
+  }
+}
+.pass-reader {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  /* the floor's reflection and the sides fade into the void, no edge of a picture */
+  -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent 99%), linear-gradient(to right, transparent, #000 5%, #000 95%, transparent);
+  mask-image: linear-gradient(to bottom, #000 72%, transparent 99%), linear-gradient(to right, transparent, #000 5%, #000 95%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+/* read: a light runs over the chrome (overlay leaves the black black) */
+.pass-sheen {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  mix-blend-mode: overlay;
+}
+.pass-sheen::after {
+  content: '';
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  width: 28%;
+  left: -40%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.95) 50%, transparent);
+  opacity: 0;
+}
+.pass-gate.is-granted .pass-sheen::after {
+  animation: pass-sheen 1.2s cubic-bezier(0.3, 0, 0.2, 1) 0.15s both;
+}
+@keyframes pass-sheen {
+  0% {
+    left: -40%;
+    opacity: 1;
+  }
+  100% {
+    left: 112%;
+    opacity: 1;
+  }
+}
+
+/* the lamp in the display: breathing while it waits, quick while it reads, red on a fault, a flash when read */
+.pass-lamp {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 50%;
+  --lamp: 232, 236, 241;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0 9%, rgba(var(--lamp), 0.55) 15%, rgba(var(--lamp), 0.12) 36%, transparent 62%);
+  mix-blend-mode: screen;
+  opacity: 0.55;
+  animation: pass-breathe 2.6s ease-in-out infinite;
+}
+.pass-gate.is-reading .pass-lamp {
+  animation: pass-flicker 0.22s steps(2) infinite;
+  opacity: 0.9;
+}
+.pass-gate.is-error .pass-lamp {
+  --lamp: 255, 82, 96;
+  animation: pass-flicker 0.3s steps(2) 3;
+  opacity: 1;
+}
+.pass-gate.is-granted .pass-lamp,
+.pass-gate.is-gone .pass-lamp {
+  animation: pass-flash 1.4s ease-out both;
+}
+@keyframes pass-breathe {
+  50% {
+    opacity: 0.95;
+  }
+}
+@keyframes pass-flicker {
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes pass-flash {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  25% {
+    opacity: 1;
+    transform: scale(2.4);
+  }
+  100% {
+    opacity: 0.85;
+    transform: scale(1.2);
+  }
+}
+
+/* the display: dot-matrix words of light behind the black glass */
+.pass-display {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: calc(var(--u) * 14);
+  padding-left: calc(var(--u) * 46);
+  pointer-events: none;
+  font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
+  color: #e8ecf1;
+  --dot: calc(var(--u) * 7);
+}
+.pass-display p {
+  margin: 0;
+  white-space: nowrap;
+}
+.pass-display__word,
+.pass-display__sub {
+  -webkit-mask-image: radial-gradient(circle, #000 52%, transparent 62%);
+  mask-image: radial-gradient(circle, #000 52%, transparent 62%);
+  -webkit-mask-size: var(--dot) var(--dot);
+  mask-size: var(--dot) var(--dot);
+}
+.pass-display__word {
+  font-size: calc(var(--u) * 78);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.22em;
+  text-shadow: 0 0 calc(var(--u) * 18) rgba(232, 236, 241, 0.75);
+  animation: pass-word 0.42s steps(4) both;
+}
+.pass-display__sub {
+  min-height: calc(var(--u) * 34);
+  font-size: calc(var(--u) * 30);
+  font-weight: 600;
+  letter-spacing: 0.34em;
+  color: #aeb5be;
+  text-shadow: 0 0 calc(var(--u) * 12) rgba(174, 181, 190, 0.6);
+}
+.pass-gate.is-error .pass-display__word,
+.pass-gate.is-error .pass-display__sub {
+  color: #ff6b76;
+  text-shadow: 0 0 calc(var(--u) * 18) rgba(255, 90, 104, 0.7);
+}
+@keyframes pass-word {
+  0% {
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.8;
+  }
+  60% {
+    opacity: 0.2;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+.pass-display__cursor {
+  display: inline-block;
+  width: 0.55em;
+  height: 0.8em;
+  margin-left: 0.25em;
+  background: currentColor;
+  animation: pass-blink 1s steps(1) infinite;
+}
+@keyframes pass-blink {
+  50% {
+    opacity: 0;
+  }
+}
+.pass-display__cells {
+  display: inline-flex;
+  gap: calc(var(--u) * 8);
+}
+.pass-display__cells i {
+  width: calc(var(--u) * 34);
+  height: calc(var(--u) * 26);
+  background: rgba(174, 181, 190, 0.16);
+}
+.pass-display__cells i.is-on {
+  background: #e8ecf1;
+}
+
+/* the slot: the pass is cut at its line, the rest is inside the reader */
+.pass-slot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+.pass-slotlight {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 50%;
+  background: linear-gradient(90deg, transparent, rgba(232, 236, 241, 0.9) 12%, rgba(255, 255, 255, 1) 50%, rgba(232, 236, 241, 0.9) 88%, transparent);
+  filter: blur(calc(var(--u) * 3));
+  mix-blend-mode: screen;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+.pass-gate.is-idle .pass-slotlight {
+  opacity: 0.18;
+}
+.pass-gate.is-reading .pass-slotlight {
+  opacity: 0.75;
+}
+.pass-gate.is-granted .pass-slotlight {
+  opacity: 1;
+}
+
+/* the S3X pass (the site's PassCard): void-chrome substrate, chrome edge, the logo as holographic foil */
+.pass-card {
+  position: absolute;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  border-radius: calc(var(--u) * 26);
+  padding: calc(var(--u) * 2.5);
+  background: linear-gradient(135deg, rgba(220, 228, 240, 0.7), rgba(220, 228, 240, 0.08) 38%, rgba(220, 228, 240, 0.32) 70%, rgba(220, 228, 240, 0.65));
+  box-shadow: 0 0 calc(var(--u) * 60) rgba(200, 210, 225, 0.1);
+  font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
+  outline: none;
+}
+.pass-card:active {
+  cursor: grabbing;
+}
+.pass-card:focus-visible {
+  box-shadow: 0 0 0 calc(var(--u) * 4) rgba(232, 236, 241, 0.6);
+}
+.pass-gate.is-idle .pass-card {
+  animation: pass-glint 3.4s ease-in-out infinite;
+}
+@keyframes pass-glint {
+  50% {
+    box-shadow: 0 0 calc(var(--u) * 90) rgba(200, 210, 225, 0.2);
+  }
+}
+.pass-card__face {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: calc(var(--u) * 24);
+  background: radial-gradient(130% 110% at 18% 0%, #20252d 0%, #0c0e12 58%, #07080a 100%);
+}
+.pass-card__face p {
+  margin: 0;
+}
+.pass-card__grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.07;
+  background: repeating-linear-gradient(0deg, #fff 0 1px, transparent 1px 3px);
+}
+.pass-card__foil,
+.pass-card__logo {
+  position: absolute;
+  right: 4%;
+  top: 12%;
+  width: 40%;
+  height: 64%;
+}
+.pass-card__foil {
+  background-image: linear-gradient(
+    115deg,
+    transparent 18%,
+    rgba(130, 175, 255, 0.9) 33%,
+    rgba(255, 150, 210, 0.85) 44%,
+    rgba(255, 235, 150, 0.85) 54%,
+    rgba(130, 255, 205, 0.85) 65%,
+    transparent 82%
+  );
+  background-size: 260% 100%;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  mix-blend-mode: screen;
+  opacity: 0.8;
+}
+.pass-card__logo {
+  object-fit: contain;
+  opacity: 0.2;
+}
+.pass-card__head {
+  position: absolute;
+  left: 6%;
+  top: 8%;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 10);
+  font-size: calc(var(--u) * 15);
+  letter-spacing: 0.42em;
+  color: #8a929c;
+}
+.pass-card__head i {
+  width: calc(var(--u) * 10);
+  height: calc(var(--u) * 10);
+  border-radius: 50%;
+  background: #9060cc;
+}
+.pass-card__num {
+  position: absolute;
+  left: 6%;
+  top: 37%;
+}
+.pass-card__holder {
+  position: absolute;
+  left: 6%;
+  top: 61%;
+}
+.pass-card__k {
+  margin-bottom: calc(var(--u) * 8) !important;
+  font-size: calc(var(--u) * 13);
+  letter-spacing: 0.5em;
+  color: #5d6570;
+}
+.pass-card__v {
+  font-size: calc(var(--u) * 36);
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: 0.16em;
+  background: linear-gradient(180deg, #f4f7fb 0%, #aeb6c1 45%, #e8ecf1 60%, #7d8693 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.pass-card__h {
+  font-size: calc(var(--u) * 21);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #cdd4dd;
+}
+.pass-card__foot {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  bottom: 7%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  font-size: calc(var(--u) * 13);
+  line-height: 1.7;
+  letter-spacing: 0.36em;
+  color: #5d6570;
+}
+.pass-card__foot svg {
+  width: calc(var(--u) * 176);
+  height: calc(var(--u) * 42);
+  fill: #aab3be;
+  opacity: 0.85;
+}
+.pass-card__glare {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.1) 46%, transparent 60%);
+  pointer-events: none;
+}
+
+/* under the reader, as under his reference: what to do */
+.pass-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 80%;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
+  font-size: clamp(11px, 1.05cqw, 15px);
+  letter-spacing: 0.24em;
+  color: #99a2ad;
+  opacity: 0;
+  animation: title-fade 1s ease 1.6s forwards;
+}
+.pass-hint__key {
+  font-size: 0.82em;
+  color: #6b737d;
+}
+.pass-gate.is-granted .pass-hint,
+.pass-gate.is-gone .pass-hint {
+  animation: pass-out 0.5s ease forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pass-gate,
+  .pass-gate *,
+  .pass-gate *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

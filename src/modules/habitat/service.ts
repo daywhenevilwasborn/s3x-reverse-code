@@ -3,13 +3,14 @@ import { nowIso } from '@main/core/clock';
 import { hasTable } from '@main/db/util';
 import type { ChatMessage } from '@main/system/provider';
 import { DeskError } from '@shared/ipc';
-import { toDayKey } from '@shared/dates';
+import { toDayKey, ownerHour } from '@shared/dates';
 import { pluralRu, truncate } from '@shared/text';
 import { Archive } from '@modules/agents/archive';
 import { outcomeOf } from '@modules/agents/dispatch';
 import { WRITER_SLUGS } from '@modules/agents/outbox-types';
 import { DEPARTMENT_INFO } from '@modules/agents/roster';
 import { supersededLesson, type AgentsService } from '@modules/agents/service';
+import { lastTestOf } from './rule-tests';
 import {
   KEYS,
   KEY_ABOUT,
@@ -575,7 +576,10 @@ export class HabitatService {
         this.log('rolled', `страж снял правило «${truncate(r.text, 110)}»: ${note}`, r.agent_id, `rule:${r.id}`);
         rolled += 1;
       } else {
-        const note = `проба: ${s.runs} ${pluralRu(s.runs, 'задача', 'задачи', 'задач')}, с толком ${pct(rate)}${base !== null ? `, до правила ${pct(base)}` : ''}`;
+        // a rule without a passed test is not made proven (rule-tests.ts, 14.12): it waits on trial for its weekly test
+        const test = lastTestOf(this.db, r.id);
+        if (!test || test.verdict === 'broken') continue;
+        const note = `проба: ${s.runs} ${pluralRu(s.runs, 'задача', 'задачи', 'задач')}, с толком ${pct(rate)}${base !== null ? `, до правила ${pct(base)}` : ''}; тест: ${test.verdict === 'holds' ? 'без правила ошибка возвращается' : 'случай чист'}`;
         this.db.prepare("UPDATE habitat_rules SET status = 'proven', decided_at = ?, decided_by = 'guard', note = ?, updated_at = ? WHERE id = ?").run(this.now(), note, this.now(), r.id);
         this.log('proven', `правило закреплено: «${truncate(r.text, 110)}» (${note})`, r.agent_id, `rule:${r.id}`);
         proven += 1;
@@ -956,7 +960,7 @@ export class HabitatService {
   // ---- the sleep ----
 
   sleepDue(now: Date): boolean {
-    return now.getHours() >= SLEEP_FROM_HOUR && this.meta('sleep_day') !== toDayKey(now);
+    return ownerHour(now) >= SLEEP_FROM_HOUR && this.meta('sleep_day') !== toDayKey(now);
   }
 
   /**
@@ -1250,7 +1254,7 @@ export class HabitatService {
       lines = [];
     }
     const archive = hasTable(this.db, 'archive_items') ? new Archive(this.db, () => now).counts() : { raw: 0, checked: 0, knowledge: 0, rule: 0, dropped: 0 };
-    const hour = now.getHours();
+    const hour = ownerHour(now);
     return {
       now: now.toISOString(),
       mode: this.mode(),

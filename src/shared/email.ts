@@ -64,12 +64,20 @@ export const isAcceptAll = (state: EmailState | string | null | undefined, detai
  *   other 5xx          refused for a reason that is about the sender / policy, the mailbox may still exist → blocked
  *   4xx                try later (greylisting): the address exists as far as we can tell → risky
  */
+/**
+ * A refusal about US (our home IP has no reverse DNS, sits on a residential block list, our domain is not the sender's
+ * source), not about their mailbox (14.12: twelve leads were marked «blocked» for «5.7.25 Forward-confirmed reverse DNS
+ * failed» and would never have been written to). It says nothing about the address: «unknown».
+ */
+export const SENDER_SIDE =
+  /dnsbl|blocklist|blacklist|spamhaus|abusix|\brbl\b|reputation|ip.*(?:block|listed)|reverse dns|\brdns\b|\bptr\b|5\.7\.25|sender[_ ]source|mail_?from_?domain|\bspf\b|client host|dynamic ip|residential|not (?:authori[sz]ed|allowed) to send|helo|ehlo/i;
+
 export function classifyRcpt(code: number, message: string): { state: EmailState; detail: string } {
   const detail = `${code} ${message.replace(/\s+/g, ' ').trim()}`.slice(0, 200);
   if (code === 250 || code === 251) return { state: 'ok', detail };
   if (code >= 400 && code < 500) return { state: 'risky', detail };
   if (code >= 500) {
-    return /5\.1\.1|5\.1\.10|no such user|does not exist|user unknown|unknown user|invalid (?:recipient|address)|no mailbox|not found|disabled/i.test(message)
+    return /5\.1\.1|5\.1\.10|no such (?:user|recipient)|does not exist|user unknown|unknown user|invalid (?:recipient|address)|no mailbox|not found|disabled|unrout(?:e)?able address/i.test(message)
       ? { state: 'bad', detail }
       : { state: 'blocked', detail };
   }

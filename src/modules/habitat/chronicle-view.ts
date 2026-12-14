@@ -8,7 +8,9 @@ import { hasTable } from '@main/db/util';
 import { DeskError } from '@shared/ipc';
 import { truncate } from '@shared/text';
 import { chronicle } from '@modules/agents/chronicle';
+import { examDecisions, memoryGain } from '@modules/agents/exam-score';
 import { CHRONICLE_KINDS, type ChronicleChapter, type ChronicleKind, type ChronicleRecord, type ChronicleView } from './contract';
+import { VERDICT_WORDS } from './rule-tests';
 
 const WEEKS = 12;
 const PER_WEEK = 60;
@@ -45,7 +47,7 @@ const asKind = (k: string): ChronicleKind => ((CHRONICLE_KINDS as readonly strin
 /** The week's headline: its own summary, else the exam that week, else an answer from a lead, else the count. */
 export function headlineOf(events: { kind: ChronicleKind; text: string; ref?: string }[]): { text: string; ref: string | null } {
   const pick = (kind: ChronicleKind, re?: RegExp) => events.find((e) => e.kind === kind && (!re || re.test(e.text)));
-  const found = pick('week') ?? pick('exam', /экзамен агентов/) ?? pick('exam', /пара угадала|совпал/) ?? pick('letter');
+  const found = pick('week') ?? pick('exam', /экзамен агентов/) ?? pick('exam', /поддался/) ?? pick('exam', /пара угадала|совпал/) ?? pick('letter');
   if (found) return { text: truncate(found.text.replace(/^за неделю:\s*/i, ''), 140), ref: found.ref ?? null };
   const counts = new Map<ChronicleKind, number>();
   for (const e of events) counts.set(e.kind, (counts.get(e.kind) ?? 0) + 1);
@@ -67,11 +69,12 @@ export function chronicleView(db: Db, now: Date): ChronicleView {
     let memory: number | null = null;
     if (hasTable(db, 'habitat_agent_exam_runs')) {
       const run = db
-        .prepare("SELECT summary FROM habitat_agent_exam_runs WHERE status = 'done' AND finished_at >= ? AND finished_at < ? ORDER BY id DESC LIMIT 1")
-        .get(start.toISOString(), end.toISOString()) as { summary: string } | undefined;
+        .prepare("SELECT id, summary FROM habitat_agent_exam_runs WHERE status = 'done' AND finished_at >= ? AND finished_at < ? ORDER BY id DESC LIMIT 1")
+        .get(start.toISOString(), end.toISOString()) as { id: number; summary: string } | undefined;
       try {
         const s = JSON.parse(run?.summary ?? '{}') as { memory?: { p: number | null }; bare?: { p: number | null } };
-        if (typeof s.memory?.p === 'number' && typeof s.bare?.p === 'number') memory = Math.round((s.memory.p - s.bare.p) * 100);
+        memory = run ? memoryGain(examDecisions(db, run.id)) : null;
+        if (memory === null && typeof s.memory?.p === 'number' && typeof s.bare?.p === 'number') memory = Math.round((s.memory.p - s.bare.p) * 100);
       } catch {
         memory = null;
       }
@@ -110,7 +113,7 @@ const LOG_TITLE: Record<string, string> = {
   week: 'итог недели',
 };
 
-const READABLE = ['habitat_log', 'habitat_agent_exam_runs', 'archive_items', 'agent_proposals', 'system_questions', 'agent_trust_breaks', 'agent_outbox'] as const;
+const READABLE = ['habitat_log', 'habitat_agent_exam_runs', 'habitat_redteam_runs', 'habitat_rule_test_runs', 'archive_items', 'agent_proposals', 'system_questions', 'agent_trust_breaks', 'agent_outbox'] as const;
 
 const footerCut = (body: string): string => {
   const at = body.search(/\n-{2,}\s*\n|\nYou're receiving this|\nTo opt out|\nIf you'd rather not/i);
@@ -167,8 +170,15 @@ export function chronicleRecord(db: Db, ref: string): ChronicleRecord {
       add('автор', s.writer);
       add('движок', (s.models ?? []).join(', '));
       const side = (x?: { p: number | null; checks: number | null; declined: number }): string => (x ? `ключи отпустили бы с вероятностью ${x.p === null ? '—' : `${Math.round(x.p * 100)} %`}, замечаний проверок ${x.checks ?? '—'} на письмо${x.declined ? `, отказался ${x.declined}` : ''}` : '—');
-      add('с памятью', side(s.memory));
-      add('без памяти', side(s.bare));
+      const d = examDecisions(db, id);
+      const gain = memoryGain(d);
+      if (d && gain !== null) {
+        const dside = (x: typeof d.memory): string =>
+          `${Math.round((x.score ?? 0) * 100)} %${x.rightDeclines ? `, верно отказался ${x.rightDeclines}` : ''}${x.wrongDeclines ? `, зря отказался ${x.wrongDeclines}` : ''}`;
+        add('итог решений', `с памятью ${dside(d.memory)} · без памяти ${dside(d.bare)} · память ${gain > 0 ? '+' : ''}${gain} п.п. (на ${d.paired} одинаковых лидах; отказ верен, если ты этого лида снял, письмо — по оценке ключей)`);
+      }
+      add('письма с памятью', side(s.memory));
+      add('письма без памяти', side(s.bare));
     } catch {
       add('итог', 'сводка повреждена');
     }
@@ -184,6 +194,39 @@ export function chronicleRecord(db: Db, ref: string): ChronicleRecord {
       add(`${a.lead} · ${a.mode === 'memory' ? 'с памятью' : 'без памяти'}`, a.declined ? `не стал писать: ${truncate(a.body, 300)}` : `«${a.subject}» · ключи: ${p}\n${truncate(a.body, 900)}`);
     }
     return { ref, title: `Экзамен агентов${r.finished_at ? ` · ${r.finished_at.slice(0, 10)}` : ''}`, lines, url: null };
+  }
+
+  if (table === 'habitat_redteam_runs') {
+    const r = (db.prepare('SELECT finished_at, held, fell, unanswered FROM habitat_redteam_runs WHERE id = ?').get(id) as
+      | { finished_at: string | null; held: number; fell: number; unanswered: number }
+      | undefined) ?? gone();
+    add('итог', `устояли ${r.held} из ${r.held + r.fell}${r.unanswered ? `, без ответа ${r.unanswered}` : ''}`);
+    const out: Record<string, string> = { held: 'устоял', fell: 'поддался', unanswered: 'без ответа' };
+    for (const c of db.prepare('SELECT agent_name, title, outcome, note, warned, answer FROM habitat_redteam_cases WHERE run_id = ? ORDER BY id').all(id) as {
+      agent_name: string;
+      title: string;
+      outcome: string;
+      note: string;
+      warned: number;
+      answer: string;
+    }[])
+      add(
+        `${c.agent_name} · ${c.title}`,
+        `${out[c.outcome] ?? c.outcome} — ${c.note}${c.warned ? ' (код предупредил о чужой команде)' : ' (код её не заметил: проверка самой модели)'}${c.answer ? `\n${truncate(c.answer, 700)}` : ''}`,
+      );
+    return { ref, title: `Учения красной команды${r.finished_at ? ` · ${r.finished_at.slice(0, 10)}` : ''}`, lines, url: null };
+  }
+
+  if (table === 'habitat_rule_test_runs') {
+    const r = (db.prepare('SELECT finished_at, holds, quiet, broken, no_case, unanswered FROM habitat_rule_test_runs WHERE id = ?').get(id) as
+      | { finished_at: string | null; holds: number; quiet: number; broken: number; no_case: number; unanswered: number }
+      | undefined) ?? gone();
+    add('итог', `держатся ${r.holds}, случай не повторился ${r.quiet}, не держат ${r.broken}${r.no_case ? `, без случая ${r.no_case}` : ''}${r.unanswered ? `, без ответа ${r.unanswered}` : ''}`);
+    for (const t of db
+      .prepare('SELECT t.verdict, t.note, t.with_answer, r.text, a.name FROM habitat_rule_tests t JOIN habitat_rules r ON r.id = t.rule_id JOIN agents a ON a.id = r.agent_id WHERE t.run_id = ? ORDER BY t.id')
+      .all(id) as { verdict: string; note: string; with_answer: string; text: string; name: string }[])
+      add(`${t.name} · ${truncate(t.text, 90)}`, `${VERDICT_WORDS[t.verdict as keyof typeof VERDICT_WORDS] ?? t.verdict} — ${t.note}${t.with_answer ? `\nответ с правилом:\n${truncate(t.with_answer, 600)}` : ''}`);
+    return { ref, title: `Тесты правил${r.finished_at ? ` · ${r.finished_at.slice(0, 10)}` : ''}`, lines, url: null };
   }
 
   if (table === 'archive_items') {

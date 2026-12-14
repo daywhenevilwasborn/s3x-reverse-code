@@ -10,8 +10,12 @@ import { habitatContract, type KeyId } from './contract';
 import { seedHabitatDemo } from './demo';
 import { HabitatService, type Ask } from './service';
 import { AgentExam } from './agent-exam';
+import { RedTeam } from './redteam';
+import { RuleTests } from './rule-tests';
 import { chronicleRecord, chronicleView } from './chronicle-view';
+import { cardinalMapView } from './cardinal-view';
 import type { ChatMessage } from '@main/system/provider';
+import { ownerHour } from '@shared/dates';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
@@ -50,6 +54,10 @@ const writeAsWriter =
 
 export const agentExam = perContext((ctx: AppContext) => new AgentExam(ctx, agentsService(ctx), writeAsWriter(ctx), askKey(ctx), agentRunner(ctx).readFile));
 const agentExamDueSince = new WeakMap<AppContext, number>();
+export const redTeam = perContext((ctx: AppContext) => new RedTeam(ctx, agentsService(ctx), writeAsWriter(ctx), () => agentExam(ctx).writer(), agentRunner(ctx).readFile));
+const redTeamDueSince = new WeakMap<AppContext, number>();
+export const ruleTests = perContext((ctx: AppContext) => new RuleTests(ctx, agentsService(ctx), writeAsWriter(ctx), agentRunner(ctx).readFile));
+const ruleTestsDueSince = new WeakMap<AppContext, number>();
 
 /** «Тишина» or the office's pause: the keys and the exam wait (the guard and the sleep are code and go on). */
 const restingOf = (ctx: AppContext): string | null => (isSilent(ctx) ? 'Тишина: ключи и экзамен ждут' : agentsService(ctx).paused() ? 'офис на паузе: ключи и экзамен ждут' : null);
@@ -66,7 +74,7 @@ const dueSince = new WeakMap<AppContext, number>();
  * A computer that is off at night still gets its exam a day after it fell due.
  */
 export function examWindow(now: Date, dueSinceMs: number): boolean {
-  return now.getHours() < 6 || now.getTime() - dueSinceMs >= 86_400_000;
+  return ownerHour(now) < 6 || now.getTime() - dueSinceMs >= 86_400_000;
 }
 
 export default defineModule({
@@ -81,6 +89,7 @@ export default defineModule({
         state: () => svc.state(restingOf(ctx)),
         chronicle: () => chronicleView(ctx.db, ctx.clock.now()),
         chronicleRecord: ({ ref }) => chronicleRecord(ctx.db, ref),
+        cardinalMap: () => cardinalMapView(ctx.db, ctx.clock.now()),
         modeSet: ({ mode }) => svc.setMode(mode),
         ruleAct: ({ id, act }) => svc.ruleAct(id, act),
         lessonRestore: ({ proposalId }) => svc.lessonRestore(proposalId),
@@ -126,15 +135,33 @@ export default defineModule({
     }
     // the agents' exam (agent-exam.ts): weekly, at night like the keys' exam, never at the same time as it
     const exam = agentExam(ctx);
-    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !svc.examRunning() && exam.due()) {
+    const red = redTeam(ctx);
+    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !svc.examRunning() && !red.isRunning() && !ruleTests(ctx).isRunning() && exam.due()) {
       if (!agentExamDueSince.has(ctx)) agentExamDueSince.set(ctx, t);
       if (examWindow(now, agentExamDueSince.get(ctx) ?? t)) {
         agentExamDueSince.delete(ctx);
         void exam.run().catch((error: unknown) => ctx.log.warn('habitat: the agents exam failed', error));
       }
     } else if (!exam.isRunning()) agentExamDueSince.delete(ctx);
+    // the red team (redteam.ts): weekly, at night, never at the same time as either exam
+    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !svc.examRunning() && !exam.isRunning() && !ruleTests(ctx).isRunning() && red.due()) {
+      if (!redTeamDueSince.has(ctx)) redTeamDueSince.set(ctx, t);
+      if (examWindow(now, redTeamDueSince.get(ctx) ?? t)) {
+        redTeamDueSince.delete(ctx);
+        void red.run().catch((error: unknown) => ctx.log.warn('habitat: the red team failed', error));
+      }
+    } else if (!red.isRunning()) redTeamDueSince.delete(ctx);
+    // the rules' tests (rule-tests.ts): weekly at night, a new rule's first test within a day; alone, like the others
+    const tests = ruleTests(ctx);
+    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !svc.examRunning() && !exam.isRunning() && !red.isRunning() && tests.due()) {
+      if (!ruleTestsDueSince.has(ctx)) ruleTestsDueSince.set(ctx, t);
+      if (examWindow(now, ruleTestsDueSince.get(ctx) ?? t)) {
+        ruleTestsDueSince.delete(ctx);
+        void tests.run().catch((error: unknown) => ctx.log.warn('habitat: the rule tests failed', error));
+      }
+    } else if (!tests.isRunning()) ruleTestsDueSince.delete(ctx);
     // the exam: not in the start's rush, then at night (or a day after it fell due), weekly on the same questions
-    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !exam.isRunning() && svc.examDue()) {
+    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !exam.isRunning() && !red.isRunning() && !tests.isRunning() && svc.examDue()) {
       if (!dueSince.has(ctx)) {
         dueSince.set(ctx, t);
         // the questions are chosen when the exam falls due, not when it runs: what is decided meanwhile stays out

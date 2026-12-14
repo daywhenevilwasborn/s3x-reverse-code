@@ -7,6 +7,7 @@ import { cityBox, cityKey, countryOf, countryOfCity, findCity, languageOf, NICHE
 import { activityOf, signalsOf } from '../leads/signals';
 import type { FinderJob, FinderStart } from './contract';
 import { engineResting, politeTurn, restEngine } from '../agents/web-research';
+import { contactPages, mailsOnPage, mailTier, ownMail as ownSiteMail, rankMails, spareLine } from '@shared/site-mail';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'events'>;
 
@@ -167,6 +168,8 @@ interface Place {
   activityWhy?: string[];
   /** social links on the site that do not look like this business: kept in the notes to check, never a contact */
   unsure?: string[];
+  /** the site's other addresses, best first: tried when the chosen one turns out dead (14.12) */
+  spares?: string[];
   address: string;
   /** the website was not in the map data: it is a guess from the e-mail domain */
   guessed?: boolean;
@@ -223,11 +226,18 @@ const decode = (s: string): string =>
     return Number.isFinite(code) ? String.fromCharCode(code) : m;
   });
 
-function ownMail(addr: string, siteUrl: string): boolean {
-  const dom = addr.split('@')[1] ?? '';
-  const host = siteUrl.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]!.toLowerCase();
-  const base = host.split('.').slice(-2).join('.');
-  return FREE_MAIL.includes(dom) || dom.endsWith(base) || base.endsWith(dom);
+/**
+ * Which address the letter goes to (14.12). The site's own best address wins: the map's tag is often years old or another
+ * business of the owner (Maple Street Coffee → contact@harrowplace.com bounced). The map's address is kept when the site
+ * shows it too or shows none; the rest of the site's addresses stay as spares.
+ */
+export function chooseMail(mapMail: string, siteMails: readonly string[], site: string): { email: string; spares: string[] } {
+  const map = mapMail.trim().toLowerCase();
+  if (siteMails.length === 0) return { email: map, spares: [] };
+  if (map && siteMails.includes(map) && mailTier(map) <= mailTier(siteMails[0]!)) return { email: map, spares: siteMails.filter((m) => m !== map) };
+  const spares = [...siteMails.slice(1)];
+  if (map && !siteMails.includes(map) && ownSiteMail(map, site)) spares.push(map);
+  return { email: siteMails[0]!, spares };
 }
 
 async function readPage(http: Deps['http'], url: string): Promise<{ html: string; final: string }> {
@@ -301,12 +311,17 @@ async function analyze(http: Deps['http'], url: string, name = ''): Promise<Sign
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/\/\*[\s\S]*?\*\//g, ' ');
   const text = decode(visible.replace(/<[^>]+>/g, ' '));
-  const candidates = [...[...visible.matchAll(/mailto:([^"'?>\s]+)/gi)].map((m) => m[1]!), ...(text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) ?? [])];
-  const emails: string[] = [];
-  for (const raw of candidates) {
-    const m = raw.trim().toLowerCase().replace(/[.,;]+$/, '');
-    if (/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(m) && !/\d+\.\d+\.\d+@|@\d/.test(m) && !JUNK_MAIL.test(m) && !emails.includes(m)) emails.push(m);
+  // 14.12: escape-safe («\ninfo@» was read as «ninfo@»), and the contact page too when the home page shows no address a
+  // person reads (Harborlight: home had only webmaster@, the contact page info@ and sales@)
+  let found = mailsOnPage(html).filter((m) => !JUNK_MAIL.test(m) && ownSiteMail(m, final));
+  if (!found.some((m) => mailTier(m) === 0)) {
+    for (const u of contactPages(html, final)) {
+      const more = await readPage(http, u).catch(() => null);
+      if (more) found = [...found, ...mailsOnPage(more.html).filter((m) => !JUNK_MAIL.test(m) && ownSiteMail(m, final))];
+      if (found.some((m) => mailTier(m) === 0)) break;
+    }
   }
+  const emails = rankMails(found, final);
   // the account that looks like this business, not the first link on the page (builder, designer, widget): see social.ts
   const who = { name, domain: final };
   const ig = pickSocial(html, 'instagram', who);
@@ -319,7 +334,7 @@ async function analyze(http: Deps['http'], url: string, name = ''): Promise<Sign
     builder,
     copyrightYear: years.length ? Math.max(...years) : null,
     booking: BOOKING.test(html),
-    emails: emails.filter((m) => ownMail(m, final)).slice(0, 3),
+    emails: emails.slice(0, 4),
     instagram: ig.handle,
     facebook: fb.handle,
     unsure: [...ig.unsure.map((h) => `instagram.com/${h}`), ...fb.unsure.map((h) => `facebook.com/${h}`)],
@@ -642,7 +657,8 @@ export class FinderService {
         try {
           const sig = await analyze(this.deps.http, url, p.name);
           const { score, why } = pitchScore(sig, niche);
-          return { ...p, website: url, email: p.email || sig.emails[0] || '', instagram: p.instagram || sig.instagram, facebook: sig.facebook, unsure: sig.unsure, telegram: p.telegram || sig.telegram, whatsapp: p.whatsapp || sig.whatsapp, russian: sig.unreadable ? null : sig.russian, activity: sig.activity, activityWhy: sig.activityWhy, score, why };
+          const mail = chooseMail(p.email, sig.emails, url);
+          return { ...p, website: url, email: mail.email, spares: mail.spares, instagram: p.instagram || sig.instagram, facebook: sig.facebook, unsure: sig.unsure, telegram: p.telegram || sig.telegram, whatsapp: p.whatsapp || sig.whatsapp, russian: sig.unreadable ? null : sig.russian, activity: sig.activity, activityWhy: sig.activityWhy, score, why };
         } catch {
           // try the next spelling
         }
@@ -687,7 +703,7 @@ export class FinderService {
         city,
         language: languageOf(country),
         status: 'new',
-        notes: `[finder ${today}] score ${p.score}: ${p.why.join('; ') || '—'}${p.activity ? `\nактивность (по странице) ${p.activity}: ${(p.activityWhy ?? []).join('; ')}` : ''}${country === 'CIS' ? `\nязык сайта: ${p.russian ? 'есть русский' : 'сайта нет, проверить вручную'}` : ''}${p.address ? `\n${p.address}` : ''}${p.unsure?.length ? `\nсоцсети на сайте не похожи на этот бизнес (проверить, в контакты не взяты): ${p.unsure.join('  ')}` : ''}`,
+        notes: `[finder ${today}] score ${p.score}: ${p.why.join('; ') || '—'}${p.activity ? `\nактивность (по странице) ${p.activity}: ${(p.activityWhy ?? []).join('; ')}` : ''}${country === 'CIS' ? `\nязык сайта: ${p.russian ? 'есть русский' : 'сайта нет, проверить вручную'}` : ''}${p.address ? `\n${p.address}` : ''}${p.unsure?.length ? `\nсоцсети на сайте не похожи на этот бизнес (проверить, в контакты не взяты): ${p.unsure.join('  ')}` : ''}${p.website ? `\n${spareLine(p.spares ?? []) || 'адреса на сайте: —'}` : ''}`,
       });
       added += 1;
     }

@@ -146,7 +146,7 @@ describe('the stall guard across runs (22.11)', () => {
 
 describe('«Тишина» (22.11)', () => {
   it('holds the daily routines while on, and lets them through once lifted', () => {
-    app = createTestApp({ modules: ['agents'], now: '2026-11-23T09:00:00' });
+    app = createTestApp({ modules: ['agents'], now: '2026-11-23T09:00:00Z' });
     const svc = agentsService(app.ctx);
     svc.setMeta('paused', '1'); // the runner itself stays out of this test: only the routines are watched
     svc.setMeta('autorun', '1');
@@ -170,5 +170,14 @@ describe('a full mailbox day is waiting, not a stall (13.12)', () => {
     // no leads at all is still a stall
     const none = '**Письма США**\nСегодня писем не готовлю: в очереди нет подходящих лидов.';
     expect(judgeSeries([run(t, 'done', none, 3), run(t, 'done', none, 2), run(t, 'done', none, 1)], NOW).stalls).toHaveLength(1);
+  });
+
+  it('a series run in the last three days is live; one whose runs are gone or old is not (14.12)', () => {
+    const t = 'Письма следующим лидам США · партия 6';
+    const old = 'Новостник: утро';
+    const { live, stalls } = judgeSeries([run(t, 'done', 'Сегодня писем не готовлю: ящик на сегодня занят', 1), run(old, 'done', 'итог', 5, 'news')], NOW);
+    expect(live).toHaveLength(1);
+    expect(stalls).toHaveLength(0);
+    expect(judgeSeries([], NOW).live).toHaveLength(0);
   });
 });

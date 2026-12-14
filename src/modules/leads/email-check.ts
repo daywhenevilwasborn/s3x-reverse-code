@@ -1,6 +1,6 @@
 import { promises as dns } from 'node:dns';
 import net from 'node:net';
-import { ACCEPT_ALL, classifyRcpt, type EmailState } from '@shared/email';
+import { ACCEPT_ALL, classifyRcpt, SENDER_SIDE, type EmailState } from '@shared/email';
 
 export interface EmailCheck {
   state: EmailState;
@@ -47,7 +47,7 @@ export async function checkEmail(address: string, from: string, helo: string, de
       const { code, message } = await deps.probe(record.exchange, from, address, helo);
       const verdict = classifyRcpt(code, message);
       // consumer hosts answer with a refusal about OUR address / network, not about theirs
-      if (verdict.state === 'blocked' && /dnsbl|blocklist|blacklist|spamhaus|reputation|poor reputation|ip.*(?:block|listed)/i.test(message)) {
+      if (verdict.state === 'blocked' && SENDER_SIDE.test(message)) {
         return { state: 'unknown', detail: `the server refused this network: ${verdict.detail}` };
       }
       if (verdict.state === 'ok') {

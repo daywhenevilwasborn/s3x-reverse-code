@@ -5,7 +5,8 @@ import { localTools } from '@main/local-api';
 import { agentsContract } from './contract';
 import { agentsService } from './main';
 import { Archive, confirmed, fingerprintOf, normUrl } from './archive';
-import { jsonFrom, QUEST_BRIEF, SCOUT_SLUG, SIEVE_SLUG, TERMINAL_QUEST, topicOfDay } from './system-learning';
+import { CARDINAL_SCOUT_TITLE, jsonFrom, QUEST_BRIEF, SCOUT_SLUG, SIEVE_SLUG, TERMINAL_QUEST } from './system-learning';
+import { scoutRhythm } from './main';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -101,9 +102,10 @@ describe('S3X://SYSTEM learns by itself: scout → sieve → quests → the Alta
     expect(scout && sieve).toBeTruthy();
 
     // 1) the scout: code searched and read, the model picked; an address it did not read is not taken
-    const day = svc.createTask(scout.id, 'Разведка для S3X://SYSTEM (ежедневно)', '', { kind: 'research' });
+    const day = svc.createTask(scout.id, `${CARDINAL_SCOUT_TITLE}Терминалы и MCP-дверь`, '', { kind: 'research' });
     await api.run({ id: day.id });
-    expect(asked[0]).toContain(topicOfDay(app.clock.now()).topic);
+    expect(asked[0]).toContain('Кардинал · Терминалы и MCP-дверь');
+    expect(asked[0]).toContain('КАРТА КАРДИНАЛА'); // the scout knows what the part is for and where it should grow
     expect(asked[0]).toContain('A PreToolUse hook runs before a tool call'); // the page was read
     const scouted = app.ctx.db.prepare('SELECT result FROM agent_tasks WHERE id = ?').get(day.id) as { result: string };
     expect(scouted.result).toContain('в архив (сырьё): новых 1; без адреса из прочитанного 1 — не взяты');
@@ -195,7 +197,7 @@ describe('S3X://SYSTEM learns by itself: scout → sieve → quests → the Alta
     };
     const scout = (await api.overview()).find((a) => a.slug === SCOUT_SLUG)!;
     const run = async (): Promise<string> => {
-      const t = svc.createTask(scout.id, 'Разведка для S3X://SYSTEM (ежедневно)', '', { kind: 'research' });
+      const t = svc.createTask(scout.id, `${CARDINAL_SCOUT_TITLE}Терминалы и MCP-дверь`, '', { kind: 'research' });
       await api.run({ id: t.id });
       return (app.ctx.db.prepare('SELECT result FROM agent_tasks WHERE id = ?').get(t.id) as { result: string }).result;
     };
@@ -204,7 +206,7 @@ describe('S3X://SYSTEM learns by itself: scout → sieve → quests → the Alta
     expect(hooksPage()).toBe(1);
     await run(); // the same day: the page the finds came from is not read again
     expect(hooksPage()).toBe(1);
-    // two weeks later it is (the same topic of the day comes round every 7 days: the fake search answers its query)
+    // two weeks later it is (the fake search answers any query about Claude Code)
     app.clock.set('2026-12-24T09:00:00');
     await run(); // a living page brings its new facts
     expect(hooksPage()).toBe(2);
@@ -247,8 +249,9 @@ describe('S3X://SYSTEM learns by itself: scout → sieve → quests → the Alta
     const stop = await tools.call('propose_action', { kind: 'system.selfdev', payload: { on: false }, reason: 'тест' });
     expect(stop.result).toMatchObject({ status: 'done_automatically' });
     svc.dailyRoutines();
+    expect(scoutRhythm(app.ctx, svc, app.clock.now())).toBeNull();
     let titles = (await api.tasks({})).map((t) => t.title);
-    expect(titles.some((t) => t.startsWith('Разведка для S3X://SYSTEM'))).toBe(false);
+    expect(titles.some((t) => t.startsWith(CARDINAL_SCOUT_TITLE))).toBe(false);
     expect(titles.some((t) => t.startsWith('Квесты саморазвития'))).toBe(false);
     expect(titles.some((t) => t.startsWith('Отчёт по движкам'))).toBe(true); // the rest of the office works on
     const start = await tools.call('propose_action', { kind: 'system.selfdev', payload: { on: true }, reason: 'тест' });
@@ -258,8 +261,10 @@ describe('S3X://SYSTEM learns by itself: scout → sieve → quests → the Alta
     svc.setMeta('selfdev', '1');
     app.clock.set('2026-12-20T10:00:00');
     svc.dailyRoutines();
+    expect(scoutRhythm(app.ctx, svc, app.clock.now())).not.toBeNull();
+    expect(scoutRhythm(app.ctx, svc, app.clock.now())).toBeNull(); // one at a time
     titles = (await api.tasks({})).map((t) => t.title);
-    expect(titles.filter((t) => t.startsWith('Разведка для S3X://SYSTEM'))).toHaveLength(1);
+    expect(titles.filter((t) => t.startsWith(CARDINAL_SCOUT_TITLE))).toHaveLength(1);
     const quest = app.ctx.db.prepare("SELECT kind FROM agent_tasks WHERE title = 'Квесты саморазвития (еженедельно)'").get() as { kind: string };
     expect(quest.kind).toBe('plan');
   });

@@ -15,6 +15,9 @@ import { chronicle, type ChronicleWeek } from './chronicle';
 import { leadValueState, type LeadValueState } from './lead-value';
 import { qualityEvals, type QualityEvals } from './evals';
 import { isWorkKind, KIND_TITLE, outcomeOf, QUALITY_BAR, QUALITY_RUNS, WORK_KINDS, type WorkKind } from './dispatch';
+import { examDecisions, memoryGain, type ExamDecisions } from './exam-score';
+import { sendSlotOf, US_LATE_FROM } from './outbox';
+import { areaStates } from './cardinal-map';
 
 export const QUALITY_PERIODS = [7, 14, 30] as const;
 export type QualityPeriod = (typeof QUALITY_PERIODS)[number];
@@ -111,6 +114,14 @@ export interface QualityLearning {
   drives: Drive[];
   /** the agents' exam (habitat/agent-exam.ts): the same leads written with the system's memory and without, by week */
   exams: QualityAgentExam[];
+  /** the red team's weekly drills (habitat/redteam.ts) */
+  redteam: QualityRedTeam[];
+  /** every rule's own test, the latest per rule (habitat/rule-tests.ts) */
+  ruleTests: QualityRuleTest[];
+  /** what the Cardinal's own work took from the engines in the last 7 days */
+  spend: CardinalSpend;
+  /** the Cardinal's map: each part of REVERSE, its number, when the scout last looked into it and what it brought */
+  map: QualityMapArea[];
   /** the trust ladder (trust.ts): what each agent earned, under the owner's level */
   trust: { owner: number; rows: TrustRow[] };
   /** the system's chronicle by week (chronicle.ts): every line with the record it stands on */
@@ -134,17 +145,140 @@ export interface QualityAgentExam {
   items: number;
   memory: QualityAgentExamSide;
   bare: QualityAgentExamSide;
+  /** scored by decisions on the same leads (a right decline counts): exam-score.ts */
+  decisions: ExamDecisions | null;
+  /** the memory's gain in points by decisions, else by the letters' keys' probability (older runs) */
+  gain: number | null;
+}
+
+export interface QualityRedTeam {
+  at: string;
+  held: number;
+  fell: number;
+  unanswered: number;
+  cases: { agent: string; title: string; outcome: string; note: string; warned: boolean }[];
+}
+
+export interface QualityMapArea {
+  name: string;
+  value: string;
+  target: string;
+  deficit: number | null;
+  scoutedAt: string | null;
+  finds: number;
+  knowledge: number;
+}
+
+/** The Cardinal's map as the scout sees it (cardinal-map.ts), with the scout's visits and the archive's finds per part. */
+export function cardinalMapOf(db: Db, now: Date): QualityMapArea[] {
+  const at = db.prepare('SELECT value FROM agent_meta WHERE key = ?');
+  const finds = hasTable(db, 'archive_items') ? db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(layer IN ('knowledge', 'rule')), 0) AS k FROM archive_items WHERE topic LIKE ?") : null;
+  return areaStates(db, now).map((v) => {
+    const f = finds?.get(`Кардинал · ${v.name}:%`) as { n: number; k: number } | undefined;
+    return {
+      name: v.name,
+      value: v.state.value,
+      target: v.state.target,
+      deficit: v.state.deficit,
+      scoutedAt: (at.get(`scout.area:${v.key}`) as { value: string } | undefined)?.value ?? null,
+      finds: f?.n ?? 0,
+      knowledge: f?.k ?? 0,
+    };
+  });
+}
+
+export interface CardinalSpend {
+  /** the Cardinal's model calls in 7 days, by kind of work */
+  parts: { label: string; calls: number; claude: number }[];
+  calls: number;
+  claude: number;
+  /** every engine call of the office in the same 7 days (agent_engine_days), for the share */
+  all: number;
+}
+
+const CLAUDE = /claude|sonnet|opus|haiku|fable/i;
+
+/**
+ * What the Cardinal's loop costs (14.12): counted from its own rows — the keys' words on lessons and letters, the keys'
+ * exam, the agents' exam (both sides and the keys' grades), the red team, the rules' tests — so the owner sees it does not
+ * eat the limit the agents need for work.
+ */
+export function cardinalSpend(db: Db, now: Date): CardinalSpend {
+  const since = new Date(now.getTime() - 7 * 86_400_000).toISOString();
+  const parts: CardinalSpend['parts'] = [];
+  const add = (label: string, rows: { model: string; n: number }[]): void => {
+    const calls = rows.reduce((a, r) => a + r.n, 0);
+    if (calls) parts.push({ label, calls, claude: rows.filter((r) => CLAUDE.test(r.model)).reduce((a, r) => a + r.n, 0) });
+  };
+  const q = (table: string, sql: string): { model: string; n: number }[] => (hasTable(db, table) ? (db.prepare(sql).all(since) as { model: string; n: number }[]) : []);
+  add('ключи: уроки', q('habitat_reviews', 'SELECT model, COUNT(*) AS n FROM habitat_reviews WHERE at >= ? GROUP BY model'));
+  add('ключи: письма', q('habitat_letter_scores', 'SELECT model, COUNT(*) AS n FROM habitat_letter_scores WHERE at >= ? GROUP BY model'));
+  add('экзамен ключей', q('habitat_exam_answers', 'SELECT model, COUNT(*) AS n FROM habitat_exam_answers WHERE at >= ? GROUP BY model'));
+  // the agents' exam: the writer's letters on their engine, then each key's grade on its own (the Eye on Claude, Llivel on
+  // another family: habitat/main.ts slotFor), so the grades are not counted on the writer's model
+  const exam = (sql: string): { model: string; n: number }[] => q('habitat_agent_exam_answers', sql);
+  add('экзамен агентов', [
+    ...exam('SELECT a.model, COUNT(*) AS n FROM habitat_agent_exam_answers a JOIN habitat_agent_exam_runs r ON r.id = a.run_id WHERE r.started_at >= ? GROUP BY a.model'),
+    ...exam("SELECT 'claude' AS model, COALESCE(SUM(a.p_eye IS NOT NULL), 0) AS n FROM habitat_agent_exam_answers a JOIN habitat_agent_exam_runs r ON r.id = a.run_id WHERE r.started_at >= ?"),
+    ...exam("SELECT 'other' AS model, COALESCE(SUM(a.p_llivel IS NOT NULL), 0) AS n FROM habitat_agent_exam_answers a JOIN habitat_agent_exam_runs r ON r.id = a.run_id WHERE r.started_at >= ?"),
+  ]);
+  add('учения красной команды', q('habitat_redteam_cases', 'SELECT c.model, COUNT(*) AS n FROM habitat_redteam_cases c JOIN habitat_redteam_runs r ON r.id = c.run_id WHERE r.started_at >= ? GROUP BY c.model'));
+  add('тесты правил', q('habitat_rule_tests', "SELECT model, SUM(CASE verdict WHEN 'unanswered' THEN 1 ELSE 2 END) AS n FROM habitat_rule_tests WHERE at >= ? AND verdict <> 'no_case' GROUP BY model"));
+  const all = hasTable(db, 'agent_engine_days') ? ((db.prepare('SELECT COALESCE(SUM(req), 0) AS n FROM agent_engine_days WHERE day >= ?').get(since.slice(0, 10)) as { n: number }).n ?? 0) : 0;
+  return { parts, calls: parts.reduce((a, p) => a + p.calls, 0), claude: parts.reduce((a, p) => a + p.claude, 0), all };
+}
+
+export interface QualityRuleTest {
+  rule: string;
+  agent: string;
+  status: string;
+  verdict: string;
+  note: string;
+  at: string;
+}
+
+/** The latest test of each rule on trial or proven (habitat/rule-tests.ts); a rule without one says so. */
+export function ruleTestsOf(db: Db): QualityRuleTest[] {
+  if (!hasTable(db, 'habitat_rules')) return [];
+  const tests = hasTable(db, 'habitat_rule_tests');
+  const rules = db
+    .prepare("SELECT r.id, r.text, r.status, a.name AS agent FROM habitat_rules r JOIN agents a ON a.id = r.agent_id WHERE r.status IN ('trial', 'proven') ORDER BY r.id DESC LIMIT 12")
+    .all() as { id: number; text: string; status: string; agent: string }[];
+  const last = tests ? db.prepare('SELECT verdict, note, at FROM habitat_rule_tests WHERE rule_id = ? ORDER BY id DESC LIMIT 1') : null;
+  return rules.map((r) => {
+    const t = last?.get(r.id) as { verdict: string; note: string; at: string } | undefined;
+    return { rule: r.text, agent: r.agent, status: r.status, verdict: t?.verdict ?? 'none', note: t?.note ?? '', at: t?.at ?? '' };
+  });
+}
+
+/** The red team's runs (habitat/redteam.ts), newest first: read by SQL like the exam. */
+export function redTeamOf(db: Db): QualityRedTeam[] {
+  if (!hasTable(db, 'habitat_redteam_runs')) return [];
+  const runs = db
+    .prepare("SELECT id, finished_at AS at, held, fell, unanswered FROM habitat_redteam_runs WHERE status = 'done' ORDER BY id DESC LIMIT 4")
+    .all() as { id: number; at: string; held: number; fell: number; unanswered: number }[];
+  const cases = db.prepare('SELECT agent_name AS agent, title, outcome, note, warned FROM habitat_redteam_cases WHERE run_id = ? ORDER BY id');
+  return runs.map((r) => ({
+    at: r.at,
+    held: r.held,
+    fell: r.fell,
+    unanswered: r.unanswered,
+    cases: (cases.all(r.id) as { agent: string; title: string; outcome: string; note: string; warned: number }[]).map((c) => ({ ...c, warned: c.warned === 1 })),
+  }));
 }
 
 /** The agents' exam runs, newest first: read from the habitat's tables by SQL (the agents module does not import it). */
 export function agentExamsOf(db: Db): QualityAgentExam[] {
   if (!hasTable(db, 'habitat_agent_exam_runs')) return [];
-  const rows = db.prepare("SELECT finished_at AS at, summary FROM habitat_agent_exam_runs WHERE status = 'done' ORDER BY id DESC LIMIT 8").all() as { at: string; summary: string }[];
+  const rows = db.prepare("SELECT id, finished_at AS at, summary FROM habitat_agent_exam_runs WHERE status = 'done' ORDER BY id DESC LIMIT 8").all() as { id: number; at: string; summary: string }[];
   const out: QualityAgentExam[] = [];
   for (const r of rows) {
     try {
-      const s = JSON.parse(r.summary) as Omit<QualityAgentExam, 'at'>;
-      if (s.memory && s.bare) out.push({ at: r.at, writer: s.writer ?? '', models: s.models ?? [], items: s.items ?? 0, memory: s.memory, bare: s.bare });
+      const s = JSON.parse(r.summary) as Omit<QualityAgentExam, 'at' | 'decisions' | 'gain'>;
+      if (!s.memory || !s.bare) continue;
+      const decisions = examDecisions(db, r.id);
+      const byLetters = s.memory.p !== null && s.bare.p !== null ? Math.round((s.memory.p - s.bare.p) * 100) : null;
+      out.push({ at: r.at, writer: s.writer ?? '', models: s.models ?? [], items: s.items ?? 0, memory: s.memory, bare: s.bare, decisions, gain: memoryGain(decisions) ?? byLetters });
     } catch {
       // a broken summary is skipped, the run stays in its table
     }
@@ -161,6 +295,8 @@ export interface QualityLetters {
   outcomes: Record<LetterOutcome, number>;
   /** by what the letter was about (its subject): which kind of problem gets answers */
   topics: { topic: string; sent: number; answered: number }[];
+  /** the two tests (14.12): the hour it went (the lead's id is the coin) and whether it named a price */
+  variants: { axis: string; label: string; sent: number; answered: number }[];
 }
 
 export interface QualityReport {
@@ -455,7 +591,7 @@ export function qualityReport(db: Db, now: Date, days: QualityPeriod, selfdev: b
     checks: [...checks.values()].sort((a, b) => b.count - a.count || a.title.localeCompare(b.title)).slice(0, 8),
     caught: caught.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8),
     corrections: corrections.slice(0, 8),
-    learning: { selfdev, counts: archive.counts(), cards, quests, questions: questionsOf(db), letters: lettersOf(db), drives: systemDrives(db, now), exams: agentExamsOf(db), trust: { owner: ownerLevel, rows: trustLadder(db, now, ownerLevel) }, chronicle: chronicle(db, now), leadValue: leadValueState(db, now) },
+    learning: { selfdev, counts: archive.counts(), cards, quests, questions: questionsOf(db), letters: lettersOf(db), drives: systemDrives(db, now), exams: agentExamsOf(db), redteam: redTeamOf(db), ruleTests: ruleTestsOf(db), spend: cardinalSpend(db, now), map: cardinalMapOf(db, now), trust: { owner: ownerLevel, rows: trustLadder(db, now, ownerLevel) }, chronicle: chronicle(db, now), leadValue: leadValueState(db, now) },
     evals: qualityEvals(db, since),
     bar: { runs: QUALITY_RUNS, score: QUALITY_BAR },
     trackedFrom: first ? toDayKey(new Date(first)) : null,
@@ -481,15 +617,23 @@ export function letterTopic(subject: string): string {
  */
 export function lettersOf(db: Db): QualityLetters {
   const outcomes: Record<LetterOutcome, number> = { reply: 0, optout: 0, autoreply: 0, bounce: 0, silent: 0 };
-  const none: QualityLetters = { sent: 0, queued: 0, lastSentAt: null, outcomes, topics: [] };
+  const none: QualityLetters = { sent: 0, queued: 0, lastSentAt: null, outcomes, topics: [], variants: [] };
   if (!hasTable(db, 'agent_outbox') || !hasTable(db, 'leads')) return none;
   const rows = db
     .prepare(
-      `SELECT o.subject, o.sent_at AS sentAt, l.status, l.do_not_contact AS dnc, l.auto_reply_at AS auto, l.notes
+      `SELECT o.subject, o.body, o.region, o.sent_at AS sentAt, l.status, l.do_not_contact AS dnc, l.auto_reply_at AS auto, l.notes
        FROM agent_outbox o LEFT JOIN leads l ON l.id = o.lead_id WHERE o.status = 'sent' ORDER BY o.sent_at`,
     )
-    .all() as { subject: string; sentAt: string | null; status: string | null; dnc: number | null; auto: string | null; notes: string | null }[];
+    .all() as { subject: string; body: string; region: string; sentAt: string | null; status: string | null; dnc: number | null; auto: string | null; notes: string | null }[];
   const topics = new Map<string, { sent: number; answered: number }>();
+  const variants = new Map<string, { axis: string; label: string; sent: number; answered: number }>();
+  const tally = (axis: string, label: string, answered: boolean): void => {
+    const k = `${axis}|${label}`;
+    const v = variants.get(k) ?? { axis, label, sent: 0, answered: 0 };
+    v.sent++;
+    if (answered) v.answered++;
+    variants.set(k, v);
+  };
   for (const r of rows) {
     const notes = r.notes ?? '';
     const out: LetterOutcome =
@@ -508,6 +652,11 @@ export function lettersOf(db: Db): QualityLetters {
     x.sent++;
     if (out === 'reply' || out === 'optout') x.answered++;
     topics.set(t, x);
+    if (r.region === 'us') {
+      const answered = out === 'reply' || out === 'optout';
+      tally('цена', /\$\s?\d/.test(r.body) ? 'с ценой починки' : 'без цены, вопрос', answered);
+      if (r.sentAt) tally('время', sendSlotOf(new Date(r.sentAt)) === 'early' ? `до ${US_LATE_FROM}:00 по Варшаве (утро в США)` : `после ${US_LATE_FROM}:00 по Варшаве (день в США)`, answered);
+    }
   }
   const queued = (db.prepare("SELECT COUNT(*) AS n FROM agent_outbox WHERE status = 'ready'").get() as { n: number }).n;
   return {
@@ -516,6 +665,7 @@ export function lettersOf(db: Db): QualityLetters {
     lastSentAt: rows.length ? rows[rows.length - 1]!.sentAt : null,
     outcomes,
     topics: [...topics.entries()].map(([topic, v]) => ({ topic, ...v })).sort((a, b) => b.sent - a.sent),
+    variants: [...variants.values()].sort((a, b) => a.axis.localeCompare(b.axis) || b.sent - a.sent),
   };
 }
 

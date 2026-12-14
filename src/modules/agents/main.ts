@@ -30,7 +30,9 @@ import { NOT_PLANNED, parsePlan } from './recipes';
 import { KIND_TITLE, ledger, WORK_KINDS, type WorkKind } from './dispatch';
 import { DEPARTMENT_INFO, ROSTER } from './roster';
 import { LAYER_TITLE, LAYERS, type Layer } from './archive';
-import { archiveOf, queueSieve, selfdevOn } from './system-learning';
+import { archiveOf, CARDINAL_SCOUT_TITLE, queueSieve, SCOUT_SLUG, scoutPick, selfdevOn } from './system-learning';
+import { ownerHour } from '@shared/dates';
+import { snapshotAreas } from './cardinal-map';
 import { codeReviewTick } from './code-review';
 import { agentTrust } from './trust';
 import { qualityReport } from './quality';
@@ -766,6 +768,14 @@ export default defineModule({
     if (sendsOutside(ctx.team)) {
       // «Тишина»: no new routine tasks and no letter leaves; replies are still read
       if (!silent) svc.dailyRoutines();
+      if (!silent) {
+        try {
+          scoutRhythm(ctx, svc, now);
+          mapSnapshot(ctx, now);
+        } catch (error) {
+          ctx.log.warn('agents: the scout rhythm failed', error);
+        }
+      }
       if (!silent) void outboxService(ctx)
         .tick()
         .then(() => ctx.health.ok('autosend', 'автоотправка писем (очередь)'))
@@ -792,6 +802,36 @@ export default defineModule({
   },
 });
 
+/** How often the scout looks into the Cardinal's map, and in which hours of the owner's day (14.12). */
+export const SCOUT_EVERY_HOURS = 3;
+const SCOUT_HOURS: [number, number] = [8, 23];
+
+/**
+ * The scout by the Cardinal's map (cardinal-map.ts): every few hours of the owner's day, one task on the part of REVERSE
+ * that lags most, while no scout task waits or works. «стоп саморазвитию» and the office's autorun hold it.
+ */
+export function scoutRhythm(ctx: AppContext, svc: ReturnType<typeof agentsService>, now: Date): number | null {
+  if (svc.meta('autorun') !== '1' || !selfdevOn(svc)) return null;
+  const h = ownerHour(now);
+  if (h < SCOUT_HOURS[0] || h >= SCOUT_HOURS[1]) return null;
+  const scout = ctx.db.prepare('SELECT id FROM agents WHERE slug = ?').get(SCOUT_SLUG) as { id: number } | undefined;
+  if (!scout) return null;
+  if (ctx.db.prepare("SELECT 1 FROM agent_tasks WHERE agent_id = ? AND status IN ('queued', 'running')").get(scout.id)) return null;
+  const last = ctx.db.prepare('SELECT MAX(created_at) AS at FROM agent_tasks WHERE agent_id = ?').get(scout.id) as { at: string | null };
+  if (last.at && now.getTime() - Date.parse(last.at) < SCOUT_EVERY_HOURS * 3_600_000) return null;
+  const pick = scoutPick(ctx);
+  return svc.createTask(scout.id, `${CARDINAL_SCOUT_TITLE}${pick.area.name}`, `Карта Кардинала: область «${pick.area.name}» (${pick.state.value}); направление: ${pick.direction}. Находки со ссылкой — в архив, их проверит сито.`, { kind: 'research' }).id;
+}
+
+/** The map's numbers are written once an hour (the latest of the day stays): the progress the map in «Среда» draws. */
+const lastMapSnapshot = new WeakMap<AppContext, number>();
+export function mapSnapshot(ctx: AppContext, now: Date): void {
+  const last = lastMapSnapshot.get(ctx) ?? 0;
+  if (now.getTime() - last < 3_600_000) return;
+  lastMapSnapshot.set(ctx, now.getTime());
+  snapshotAreas(ctx.db, now);
+}
+
 const lastStallCheck = new WeakMap<AppContext, number>();
 const lastArchiveBurn = new WeakMap<AppContext, string>();
 const lastCodeReview = new WeakMap<AppContext, number>();
@@ -808,7 +848,7 @@ export function stallCheck(ctx: AppContext, now: Date): { stalls: number } {
        FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE t.updated_at >= ? AND t.status IN ('done', 'failed', 'waiting')`,
     )
     .all(since) as SeriesRun[];
-  const { stalls, fine } = judgeSeries(runs, now);
+  const { stalls, fine, live } = judgeSeries(runs, now);
   const svc = agentsService(ctx);
   for (const s of stalls) {
     // a writer whose mailbox cannot send from this computer is held by the balance on purpose (09.12): it is not run, so
@@ -824,6 +864,9 @@ export function stallCheck(ctx: AppContext, now: Date): { stalls: number } {
     });
   }
   for (const job of fine) if (ctx.health.broken().some((b) => b.job === job)) ctx.health.ok(job, 'застой рутины');
+  // a stall whose work is no longer run (nothing in three days, or its runs deleted) is history: it leaves the board
+  const current = new Set([...live, ...stalls.map((s) => s.job)]);
+  for (const b of ctx.health.broken()) if (b.job.startsWith('agents.stall.') && !current.has(b.job)) ctx.health.retire(b.job, 'этой работы больше нет: за три дня ни одного запуска');
   // an engine switched off is not broken any more: its old «ключ не принят» leaves the pulse (Mistral 402, 29.11–09.12)
   const off = new Set((ctx.db.prepare('SELECT slot FROM agent_engines WHERE enabled = 0').all() as { slot: number }[]).map((r) => `engine.${r.slot}`));
   for (const b of ctx.health.broken()) if (off.has(b.job)) ctx.health.retire(b.job, 'движок выключен');

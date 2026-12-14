@@ -8,7 +8,8 @@ import { defined, hasTable, likePattern, placeholders, searchText } from '@main/
 import { searchSite } from '@modules/finder/service';
 import { TemplatesService } from '@modules/templates/service';
 import { chooseTemplate, pickVariant, renderTemplate } from '@modules/templates/render';
-import { extractEmail, parseBounce, type BounceReason, type EmailState } from '@shared/email';
+import { extractEmail, parseBounce, SENDER_SIDE, type BounceReason, type EmailState } from '@shared/email';
+import { contactPages, mailsOnPage, mailTier, rankMails, spareLine, sparesOf, SPARE_PREFIX } from '@shared/site-mail';
 import { checkEmail } from './email-check';
 import { checkSite, type SiteReport, findingFor, isSlow, readSignals, type SiteSpeed } from './site-check';
 import { activityLine, activityOf, shopifyProducts, signalsLine, sitemapFreshness, type SiteSignals } from './signals';
@@ -604,8 +605,11 @@ export class LeadsService {
 
   /** Checks the queued e-mail leads whose address has not been looked at yet (a few at a time; each check is a network round trip). */
   async verifyQueue(limit = 15): Promise<VerifyQueueResult> {
+    // a refusal about our own network was once read as «the address is blocked» (5.7.25, RBL): it says nothing about theirs
+    const wrong = this.db.prepare("SELECT id, email_detail FROM leads WHERE email_state = 'blocked' AND email_detail NOT LIKE 'spam_filter:%'").all() as { id: number; email_detail: string }[];
+    for (const r of wrong) if (SENDER_SIDE.test(r.email_detail)) this.db.prepare("UPDATE leads SET email_state = 'unknown', email_detail = ? WHERE id = ?").run(`the server refused this network: ${r.email_detail}`.slice(0, 200), r.id);
     const rows = this.db
-      .prepare("SELECT id FROM leads WHERE channel = 'email' AND status = 'queued' AND email_state = 'unknown' AND do_not_contact = 0 ORDER BY id LIMIT ?")
+      .prepare("SELECT id FROM leads WHERE channel = 'email' AND status = 'queued' AND email_state = 'unknown' AND email_checked_at IS NULL AND do_not_contact = 0 ORDER BY screen_score DESC, id LIMIT ?")
       .all(limit) as { id: number }[];
     const results: VerifyQueueResult['results'] = [];
     for (let i = 0; i < rows.length; i += 3) {
@@ -622,6 +626,122 @@ export class LeadsService {
       for (const r of done) if (r) results.push(r);
     }
     return { checked: results.length, results };
+  }
+
+  /* ---------- which address (14.12) ---------- */
+
+  /** The addresses the lead's own site shows now (home page and up to two contact pages), best first; [] when it cannot be read. */
+  async siteMails(url: string): Promise<string[]> {
+    const read = async (u: string): Promise<{ html: string; final: string } | null> => {
+      try {
+        const res = await this.deps.http(u, {
+          headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' },
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (!res.ok) return null;
+        return { html: (await res.text()).slice(0, 600_000), final: res.url || u };
+      } catch {
+        return null;
+      }
+    };
+    const start = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+    const home = (await read(start)) ?? (start.startsWith('https://') ? await read(start.replace(/^https:/, 'http:')) : null);
+    if (!home) return [];
+    let found = mailsOnPage(home.html);
+    for (const u of contactPages(home.html, home.final)) {
+      const page = await read(u);
+      if (page) found = [...found, ...mailsOnPage(page.html)];
+    }
+    return rankMails(found, home.final);
+  }
+
+  /** The other addresses to try for this lead: the ones the finder kept, else the ones its site shows now (read once, kept). */
+  private async sparesFor(lead: Lead): Promise<string[]> {
+    const current = extractEmail(lead.contact);
+    let spares = sparesOf(lead.notes);
+    if (spares === null) {
+      if (!this.hasOwnSite(lead)) return [];
+      const site = await this.siteMails(lead.url);
+      spares = site.filter((m) => m !== current);
+      const fresh = this.get(lead.id);
+      const kept = fresh.notes.split('\n').filter((l) => !l.startsWith(SPARE_PREFIX));
+      this.db.prepare('UPDATE leads SET notes = ? WHERE id = ?').run([...kept, spareLine(spares) || `${SPARE_PREFIX} —`].join('\n').slice(0, 5000), lead.id);
+    }
+    const suppressed = (m: string) => this.db.prepare('SELECT 1 FROM suppressions WHERE email = ?').get(m) !== undefined;
+    return spares.filter((m) => m !== current && !suppressed(m));
+  }
+
+  /** The lead's e-mail is now `next`: the old one is written down with the reason, the new one is not checked yet. */
+  private switchAddress(lead: Lead, next: string, why: string): Lead {
+    const old = extractEmail(lead.contact);
+    const contact = old ? lead.contact.replace(new RegExp(old.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), next) : `${next}  ${lead.contact}`.trim();
+    const spares = (sparesOf(lead.notes) ?? []).filter((m) => m !== next && m !== old);
+    const kept = lead.notes.split('\n').filter((l) => !l.startsWith(SPARE_PREFIX));
+    const notes = [...kept, `[${this.today()}] адрес заменён: ${old ?? '—'} → ${next} (${why})`, spareLine(spares) || `${SPARE_PREFIX} —`].join('\n').slice(0, 5000);
+    const now = nowIso(this.deps.clock);
+    this.db
+      .prepare("UPDATE leads SET contact = ?, search_text = ?, notes = ?, email_state = 'unknown', email_checked_at = NULL, email_detail = '', updated_at = ? WHERE id = ?")
+      .run(contact, searchText(lead.name, lead.url, contact, lead.niche, lead.city, notes), notes, now, lead.id);
+    this.deps.activity.add('leads', 'lead.address_switched', { name: lead.name, from: old ?? '', to: next }, lead.id);
+    return this.get(lead.id);
+  }
+
+  /** The first spare that is not known to be dead (each is asked once); null when none is left. */
+  private async nextLiveSpare(lead: Lead): Promise<string | null> {
+    const o = this.deps.settings.section('outreach');
+    const helo = o.heloHost || o.senderEmail.split('@')[1] || 'localhost';
+    for (const m of await this.sparesFor(lead)) {
+      const r = await this.checker(m, o.senderEmail || `postmaster@${helo}`, helo);
+      if (r.state !== 'bad' && r.state !== 'blocked') return m;
+    }
+    return null;
+  }
+
+  /**
+   * The last look at the address before the first letter goes (14.12). An address never checked is checked now; a dead one
+   * gives way to the site's next live address; a technical box (webmaster@, postmaster@) gives way to one a person reads.
+   * `ok: false` = no address of this business takes mail: the letter does not go.
+   */
+  async confirmAddress(id: number): Promise<{ ok: boolean; address: string | null; switched: string | null; reason: string }> {
+    let lead = this.get(id);
+    const address = extractEmail(lead.contact);
+    if (!address) return { ok: false, address: null, switched: null, reason: 'в контакте нет адреса' };
+    let switched: string | null = null;
+    if (mailTier(address) === 2) {
+      const better = (await this.sparesFor(lead)).find((m) => mailTier(m) < 2);
+      if (better) {
+        lead = this.switchAddress(lead, better, `${address} — технический ящик, его читает веб-мастер, а не владелец`);
+        switched = address;
+      }
+    }
+    if (lead.emailCheckedAt === null) lead = await this.verifyEmail(id);
+    if (lead.emailState === 'bad' || lead.emailState === 'blocked') {
+      const dead = extractEmail(lead.contact)!;
+      const spare = await this.nextLiveSpare(lead);
+      if (!spare) return { ok: false, address: dead, switched, reason: `адрес ${dead} не принимает почту (${lead.emailDetail.slice(0, 80)}), других живых адресов на сайте нет` };
+      this.suppress(dead, `dead before the first letter: ${lead.emailDetail.slice(0, 80)}`);
+      lead = this.switchAddress(lead, spare, `${dead} не принимает почту`);
+      switched = switched ?? dead;
+      lead = await this.verifyEmail(id);
+    }
+    return { ok: true, address: extractEmail(lead.contact), switched, reason: '' };
+  }
+
+  /**
+   * The address our letter went to is dead (a bounce «no such mailbox», an auto-reply «this address is no longer valid»).
+   * When the site shows another live address, the lead moves to it and is open for one letter again (the first one reached
+   * nobody); the caller queues the same letter there, held for the owner. Null when there is none.
+   */
+  async recoverAddress(id: number, why: string): Promise<string | null> {
+    const lead = this.get(id);
+    const dead = extractEmail(lead.contact);
+    const spare = await this.nextLiveSpare(lead);
+    if (!spare) return null;
+    if (dead) this.suppress(dead, why.slice(0, 80));
+    this.switchAddress(lead, spare, why);
+    // the do-not-contact mark of a bounce was about the dead box, not the business: the dead box stays suppressed
+    this.db.prepare("UPDATE leads SET do_not_contact = 0, status = 'paused', next_followup_on = NULL WHERE id = ? AND status NOT IN ('replied', 'call', 'won', 'lost')").run(id);
+    return spare;
   }
 
   /**
@@ -643,6 +763,16 @@ export class LeadsService {
     }
     this.deps.activity.add('leads', 'lead.bounced', { name: lead.name, reason }, lead.id);
     return { lead: this.get(lead.id), reason, address };
+  }
+
+  /** An auto-reply said the address itself is dead («no longer valid»): nothing goes there again; the business is not closed. */
+  deadAddress(id: number, detail: string): Lead {
+    const lead = this.get(id);
+    const address = extractEmail(lead.contact);
+    this.setEmailState(id, 'bad', `автоответ: ${detail.replace(/\s+/g, ' ').trim()}`);
+    if (address) this.suppress(address, 'auto-reply: the address is no longer used');
+    this.deps.activity.add('leads', 'lead.dead_address', { name: lead.name }, id);
+    return this.get(id);
   }
 
   /** The lead said "no": closed, never offered again, the address stays blocked even if the sheet is imported once more. */

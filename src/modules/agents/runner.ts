@@ -1,5 +1,6 @@
 import { runsAgent } from '@main/core/team';
 import { checkFacts, factBlock } from './fact-check';
+import { freezeCase, needsCase } from './lesson-cases';
 import { DeskError } from '@shared/ipc';
 import { truncate } from '@shared/text';
 import type { SecretKey } from '@shared/secrets';
@@ -632,6 +633,8 @@ ${truth}${langLine}` },
       }
 
       let evidence = `${system}\n${task.title}\n${task.brief}\n${recipe?.evidence ?? ''}`;
+      // what the tools returned in this run, for the case a lesson is frozen with (lesson-cases.ts)
+      let materials = '';
       let proposals = 0;
       const callTool = async (call: ToolCall): Promise<string> => {
         const began = performance.now();
@@ -666,6 +669,7 @@ ${truth}${langLine}` },
         }
         const json = truncateToolResult(result, TOOL_BUDGET).json;
         evidence += `\n${json}`;
+        materials += `\n### ${call.name}(${truncate(call.arguments, 200)})\n${json}`;
         this.svc.appendLog(taskId, `${call.name}(${truncate(call.arguments, 100)}) → ${truncate(json, 160)}`, 'tool', null, {
           tool: call.name,
           args: call.arguments,
@@ -823,6 +827,14 @@ ${factBlock(doubts)}`;
       }
       // a run that went wrong teaches: the loop had to be stopped, links nobody read, figures the sources do not hold
       const wrong = [stopped ? `цикл остановлен: ${stopped}` : '', invented.length ? `ссылки без источника: ${invented.length}` : '', answer.includes('⚠ Сверка цифр с источниками') ? 'цифры расходятся с источниками' : ''].filter(Boolean);
+      // the run is frozen as the case of its lesson, or as the case of an older rule that has none yet (rule tests, 14.12)
+      if (wrong.length || needsCase(this.ctx.db, agent.id)) {
+        try {
+          freezeCase(this.ctx.db, { taskId, agentId: agent.id, what: wrong.join('; '), ask: userText, materials, pages, answer }, this.deps.clock.now().toISOString());
+        } catch (e) {
+          this.deps.log.warn('agents: the case of a lesson could not be frozen', e);
+        }
+      }
       if (wrong.length) void this.lesson(taskId, agent.id, task.title, wrong.join('; '));
       if (agent.slug === 'llivel' && /^цель[:\s]/i.test(task.title.trim())) answer = this.launchPlan(taskId, task.title, task.brief, answer);
       // S3X://SYSTEM learns (system-learning.ts): the scout's finds go to the archive, the sieve moves them through its

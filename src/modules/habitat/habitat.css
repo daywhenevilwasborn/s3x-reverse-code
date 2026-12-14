@@ -44,7 +44,8 @@
 .hab-exam,
 .hab-codex,
 .hab-stream,
-.hab-chron {
+.hab-chron,
+.hab-cmap {
   position: relative;
   min-width: 0;
   padding: 12px 16px 14px;
@@ -58,7 +59,8 @@
 .hab-exam::before,
 .hab-codex::before,
 .hab-stream::before,
-.hab-chron::before {
+.hab-chron::before,
+.hab-cmap::before {
   content: '';
   position: absolute;
   top: 0;
@@ -74,7 +76,8 @@
 .hab-exam::after,
 .hab-codex::after,
 .hab-stream::after,
-.hab-chron::after {
+.hab-chron::after,
+.hab-cmap::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -1883,6 +1886,411 @@
   animation: none !important;
   transition: none !important;
 }
+/* ---------- the Cardinal's map (14.12): the parts of REVERSE on one orbit ---------- */
+.hab-cmap {
+  --c: var(--hab-none);
+}
+.hab-cmap__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+@container hab (max-width: 980px) {
+  .hab-cmap__body {
+    grid-template-columns: 1fr;
+  }
+}
+.hab-cmap__orbit {
+  position: relative;
+  min-width: 0;
+  background: var(--dots);
+  border: 1px solid var(--hair);
+}
+.hab-cmap__orbit svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.hab-cmap__ring {
+  fill: none;
+  stroke: var(--hair2);
+  stroke-width: 1;
+  stroke-dasharray: 2 6;
+}
+.hab-cmap__ring.is-inner {
+  stroke: color-mix(in srgb, var(--holo-b) 30%, transparent);
+  stroke-dasharray: 1 9;
+  transform-origin: 500px 258px;
+  animation: hab-spin 120s linear infinite;
+}
+.hab-cmap__link {
+  fill: none;
+  stroke: color-mix(in srgb, var(--c) 34%, transparent);
+  stroke-width: 1;
+  transition: stroke 0.3s var(--ease-out), stroke-width 0.3s var(--ease-out);
+}
+.hab-cmap__link.is-high,
+.hab-cmap__node.is-high,
+.hab-cmap__chip.is-high,
+.hab-cmap__card.is-high {
+  --c: var(--hab-high);
+}
+.hab-cmap__link.is-mid,
+.hab-cmap__node.is-mid,
+.hab-cmap__chip.is-mid,
+.hab-cmap__card.is-mid {
+  --c: var(--hab-mid);
+}
+.hab-cmap__link.is-low,
+.hab-cmap__node.is-low,
+.hab-cmap__chip.is-low,
+.hab-cmap__card.is-low {
+  --c: var(--hab-low);
+}
+.hab-cmap__link.is-on {
+  stroke: color-mix(in srgb, var(--c) 80%, #fff);
+  stroke-width: 1.6;
+}
+.hab-cmap__link.is-next {
+  stroke: var(--chrome-2);
+  stroke-dasharray: 5 7;
+  animation: hab-cmap-march 1.6s linear infinite;
+}
+.hab-cmap__link.is-busy {
+  stroke: #fff;
+  stroke-width: 1.8;
+  filter: drop-shadow(0 0 4px var(--holo-b));
+}
+.hab-cmap__spark-dot {
+  fill: #fff;
+  filter: drop-shadow(0 0 5px var(--holo-b));
+}
+.hab-cmap__corehalo {
+  fill: color-mix(in srgb, var(--holo-b) 10%, transparent);
+  animation: hab-breathe 5s ease-in-out infinite;
+}
+.hab-cmap__coreturn {
+  fill: none;
+  stroke: var(--chrome-2);
+  stroke-width: 1;
+  stroke-dasharray: 3 5;
+  transform-origin: 500px 258px;
+  animation: hab-spin 40s linear infinite;
+}
+.hab-cmap__corebody {
+  fill: var(--holo-tile);
+  fill: color-mix(in srgb, var(--holo-a) 22%, #07080d);
+  stroke: var(--chrome-1);
+  stroke-width: 1.2;
+}
+.hab-cmap__coreword {
+  font: 500 9px var(--font-mono);
+  letter-spacing: 0.22em;
+  fill: var(--muted);
+}
+.hab-cmap__corevalue {
+  font: 500 26px var(--font-mono);
+  fill: var(--text);
+  letter-spacing: 0.02em;
+}
+.hab-cmap__node {
+  cursor: pointer;
+  outline: none;
+  animation: hab-cmap-node 0.7s var(--ease-out) both;
+  animation-delay: calc(var(--i) * 60ms);
+}
+.hab-cmap__hit {
+  fill: transparent;
+}
+.hab-cmap__halo {
+  fill: color-mix(in srgb, var(--c) 10%, transparent);
+  opacity: 0;
+  transition: opacity 0.3s var(--ease-out);
+}
+.hab-cmap__node:hover .hab-cmap__halo,
+.hab-cmap__node:focus-visible .hab-cmap__halo,
+.hab-cmap__node.is-on .hab-cmap__halo {
+  opacity: 1;
+}
+.hab-cmap__node:focus-visible .hab-cmap__halo {
+  stroke: var(--chrome-1);
+  stroke-width: 1;
+}
+.hab-cmap__node.is-busy .hab-cmap__halo {
+  opacity: 1;
+  animation: hab-breathe 1.8s ease-in-out infinite;
+}
+.hab-cmap__body {
+  fill: #07080d;
+}
+.hab-cmap__track {
+  fill: none;
+  stroke: var(--hair);
+  stroke-width: 4;
+}
+.hab-cmap__track.is-none {
+  stroke: var(--hab-none);
+  stroke-width: 1.2;
+  stroke-dasharray: 3 4;
+}
+.hab-cmap__arc {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-dasharray: var(--len) var(--circ);
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--c) 60%, transparent));
+  animation: hab-cmap-fill 1.1s var(--ease-out) both;
+  animation-delay: calc(var(--i) * 60ms + 0.2s);
+}
+.hab-cmap__node.is-on .hab-cmap__body {
+  fill: color-mix(in srgb, var(--c) 16%, #07080d);
+}
+.hab-cmap__val {
+  font: 500 15px var(--font-mono);
+  fill: var(--text);
+}
+.hab-cmap__label {
+  font: 500 10.5px var(--font-mono);
+  letter-spacing: 0.16em;
+  fill: var(--chrome-1);
+}
+.hab-cmap__node.is-on .hab-cmap__label {
+  fill: #fff;
+}
+.hab-cmap__badge {
+  font: 500 10px var(--font-mono);
+  fill: var(--holo-w);
+}
+.hab-cmap__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 6px 10px 8px;
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+.hab-cmap__legend span::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  border: 2px solid var(--c, var(--hab-none));
+  vertical-align: -1px;
+}
+.hab-cmap__legend .is-high {
+  --c: var(--hab-high);
+}
+.hab-cmap__legend .is-mid {
+  --c: var(--hab-mid);
+}
+.hab-cmap__legend .is-low {
+  --c: var(--hab-low);
+}
+.hab-cmap__legend .is-none::before {
+  border-style: dashed;
+  border-width: 1px;
+}
+.hab-cmap__legend .is-know::before {
+  display: none;
+}
+
+.hab-cmap__card {
+  min-width: 0;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--hair);
+  border-left: 2px solid var(--c, var(--hab-none));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c, var(--hab-none)) 8%, transparent), transparent 40%);
+  animation: hab-cmap-card 0.45s var(--ease-out) both;
+}
+.hab-cmap__cardhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.hab-cmap__name {
+  font-size: 15px;
+  color: var(--text);
+}
+.hab-cmap__chip {
+  font: 500 10px var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  color: var(--c, var(--muted));
+  border: 1px solid color-mix(in srgb, var(--c, var(--hab-none)) 55%, transparent);
+}
+.hab-cmap__metric {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+.hab-cmap__target {
+  margin-top: 2px;
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+.hab-cmap__facts {
+  margin: 10px 0 0;
+  display: grid;
+  gap: 9px;
+}
+.hab-cmap__facts dt {
+  font-size: 9.5px;
+  letter-spacing: 0.2em;
+  color: var(--chrome-2);
+  margin-bottom: 2px;
+}
+.hab-cmap__facts dd {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.hab-cmap__grow,
+.hab-cmap__finds {
+  margin: 0;
+  padding-left: 16px;
+}
+.hab-cmap__grow li::marker {
+  color: var(--chrome-2);
+}
+.hab-cmap__finds {
+  list-style: none;
+  padding-left: 0;
+  margin-top: 4px;
+}
+.hab-cmap__finds li.is-knowledge,
+.hab-cmap__finds li.is-rule {
+  color: var(--text);
+}
+.hab-cmap__finds li.is-dropped {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+.hab-cmap__spark {
+  margin-top: 10px;
+}
+.hab-cmap__spark svg {
+  display: block;
+  width: 100%;
+  height: 34px;
+}
+.hab-cmap__spark.is-tall svg {
+  height: 56px;
+}
+.hab-cmap__spark.is-empty {
+  margin-top: 10px;
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  color: var(--dim);
+}
+.hab-cmap__sparktarget {
+  stroke: color-mix(in srgb, var(--hab-high) 40%, transparent);
+  stroke-width: 0.4;
+  stroke-dasharray: 1.5 2;
+  vector-effect: non-scaling-stroke;
+}
+.hab-cmap__sparkbase {
+  stroke: var(--hair);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.hab-cmap__sparkline {
+  fill: none;
+  stroke: var(--c, var(--chrome-1));
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+  animation: hab-fade 0.8s var(--ease-out) both;
+}
+.hab-cmap__sparkdot {
+  stroke: var(--c, var(--chrome-1));
+  stroke-width: 5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.hab-cmap__node.is-low .hab-cmap__track {
+  stroke: color-mix(in srgb, var(--hab-low) 38%, transparent);
+}
+/* in one column the orbit is drawn smaller: its words grow so they stay readable */
+@container hab (max-width: 980px) {
+  .hab-cmap__label {
+    font-size: 17px;
+  }
+  .hab-cmap__val {
+    font-size: 20px;
+  }
+  .hab-cmap__badge {
+    font-size: 15px;
+  }
+  .hab-cmap__coreword {
+    font-size: 12px;
+  }
+  .hab-cmap__corevalue {
+    font-size: 27px;
+  }
+}
+.hab-cmap__sparklegend {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: 3px;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+.hab-cmap__progress {
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--hair);
+}
+.hab-cmap__progresshead {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  font-size: 9.5px;
+  letter-spacing: 0.18em;
+  color: var(--chrome-1);
+}
+.hab-cmap__scout {
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  text-transform: none;
+}
+
+@keyframes hab-cmap-fill {
+  from {
+    stroke-dasharray: 0 var(--circ);
+  }
+}
+@keyframes hab-cmap-node {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@keyframes hab-cmap-march {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+@keyframes hab-cmap-card {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .habitat * {
     animation: none !important;

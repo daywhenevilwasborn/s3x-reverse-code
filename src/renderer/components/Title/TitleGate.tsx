@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTitle } from '../../store/title';
 import { TitleScreen } from './TitleScreen';
+import { PassGate } from './PassGate';
 import './title.css';
 
 /** The bar never runs faster than this, so the title screen is seen even when REVERSE is up at once. */
@@ -11,6 +12,7 @@ const MIN_MS = 2400;
  * Earth leads nowhere else here; enter with space, Enter or a mouse button). Over everything while REVERSE starts:
  * the bar fills with the real start (the app's state is in, `ready`), never faster than MIN_MS; when it is full the
  * screen waits for the way in, then fades and REVERSE comes in. Opened again from inside, the bar is full at once.
+ * At the start the way in goes through the pass gate (PassGate.tsx, 14.12): his S3X pass swiped through the reader.
  */
 export function TitleGate({ ready }: { ready: boolean }) {
   const open = useTitle((s) => s.open);
@@ -19,6 +21,8 @@ export function TitleGate({ ready }: { ready: boolean }) {
   const started = useRef(performance.now());
   const readyRef = useRef(ready);
   readyRef.current = ready;
+  // after the hole, at the start: the pass gate (14.12); opened again from inside REVERSE, straight back in
+  const [atGate, setAtGate] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -52,16 +56,14 @@ export function TitleGate({ ready }: { ready: boolean }) {
   }, [open]);
 
   if (!open) return null;
-  return (
-    <TitleScreen
-      progress={progress}
-      onEnter={() => {
-        // REVERSE comes in out of the dark
-        const root = document.documentElement;
-        root.dataset.entering = '';
-        window.setTimeout(() => delete root.dataset.entering, 1200);
-        useTitle.getState().hide();
-      }}
-    />
-  );
+  const enter = () => {
+    // REVERSE comes in out of the dark
+    const root = document.documentElement;
+    root.dataset.entering = '';
+    window.setTimeout(() => delete root.dataset.entering, 1200);
+    setAtGate(false);
+    useTitle.getState().hide();
+  };
+  if (atGate) return <PassGate onDone={enter} />;
+  return <TitleScreen progress={progress} onEnter={() => (returning ? enter() : setAtGate(true))} />;
 }

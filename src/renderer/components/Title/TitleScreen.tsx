@@ -73,25 +73,7 @@ export function TitleScreen({ progress, onEnter }: { progress: number; onEnter?:
       // sizes come from the whole screen, not the window (27.11): the words and the bar keep their size in a small window
       style={{ '--sw': `${screen.width}px`, '--sh': `${screen.height}px` } as React.CSSProperties}
     >
-      {/* the window can still be moved by its top edge while the title screen covers it */}
-      <div className="title-drag" />
-      <div className="title-winbtns" onPointerDown={(e) => e.stopPropagation()}>
-        <button type="button" title="Свернуть" aria-label="Свернуть" onClick={() => void win.minimize()}>
-          <svg viewBox="0 0 10 10" aria-hidden="true">
-            <path d="M1 5.5h8" />
-          </svg>
-        </button>
-        <button type="button" title="Развернуть" aria-label="Развернуть" onClick={() => void win.toggleMaximize().then((m) => useApp.getState().setMaximized(m))}>
-          <svg viewBox="0 0 10 10" aria-hidden="true">
-            <path d="M1.5 1.5h7v7h-7z" />
-          </svg>
-        </button>
-        <button type="button" className="is-close" title="Закрыть" aria-label="Закрыть" onClick={() => void win.close()}>
-          <svg viewBox="0 0 10 10" aria-hidden="true">
-            <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" />
-          </svg>
-        </button>
-      </div>
+      <TitleWindowControls />
       <div className="title-corner">
         <Decode text="S3X" delay={200} ms={500} />
       </div>
@@ -99,7 +81,7 @@ export function TitleScreen({ progress, onEnter }: { progress: number; onEnter?:
       {/* the picture is laid out at the size of the whole screen and the window shows its middle: a small window crops
           it, never shrinks it (27.11, Lelouch) */}
       <div className="title-frame" style={{ width: screen.width, height: screen.height }}>
-      <TitleStage leaving={leaving} onGone={() => leaving && onEnter?.(leaving)} />
+        <TitleStage leaving={leaving} onGone={() => leaving && onEnter?.(leaving)} />
       </div>
       {/* under the logo, as on the S3X site's loader: the name in its «S3X://SYSTEM» voice, then the log (01.12) */}
       <div className="title-name">
@@ -116,7 +98,14 @@ export function TitleScreen({ progress, onEnter }: { progress: number; onEnter?:
       <div className="title-loader">
         <div className="title-bar-box">
           <canvas ref={canvas} className="title-bar-canvas" aria-hidden="true" />
-          <div ref={bar} className="title-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(Math.min(1, progress) * 100)} />
+          <div
+            ref={bar}
+            className="title-bar"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(Math.min(1, progress) * 100)}
+          />
         </div>
         <div className="title-loading">
           {ready ? (
@@ -135,5 +124,38 @@ export function TitleScreen({ progress, onEnter }: { progress: number; onEnter?:
         </div>
       </div>
     </div>
+  );
+}
+
+/** The window's own controls while a full-window screen of the start covers it: the strip it is moved by, and
+ *  minimize, maximize, close (the title screen, the pass gate). */
+export function TitleWindowControls() {
+  return (
+    <>
+      {/* the window can still be moved by its top edge while the title screen covers it */}
+      <div className="title-drag" />
+      <div className="title-winbtns" onPointerDown={(e) => e.stopPropagation()}>
+        <button type="button" title="Свернуть" aria-label="Свернуть" onClick={() => void win.minimize()}>
+          <svg viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M1 5.5h8" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          title="Развернуть"
+          aria-label="Развернуть"
+          onClick={() => void win.toggleMaximize().then((m) => useApp.getState().setMaximized(m))}
+        >
+          <svg viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M1.5 1.5h7v7h-7z" />
+          </svg>
+        </button>
+        <button type="button" className="is-close" title="Закрыть" aria-label="Закрыть" onClick={() => void win.close()}>
+          <svg viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" />
+          </svg>
+        </button>
+      </div>
+    </>
   );
 }

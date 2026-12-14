@@ -11,6 +11,7 @@ import { habitatContract, MODE_TITLE, type HabitatMode } from './contract';
 import { Codex, ExamCard, KeyCard, LoopStrip, ModeSwitch, Stream } from './parts';
 import { UnitWindow } from './UnitWindow';
 import { Chronicle } from './Chronicle';
+import { CardinalMap } from './CardinalMap';
 import { World, type Picked } from './World';
 import './habitat.css';
 
@@ -88,6 +89,7 @@ export function HabitatScreen() {
           <UnitWindow unit={unit} state={s} />
         </div>
         <LoopStrip state={s} />
+        <CardinalMap />
         <div className="hab__keys">
           {s.keys.map((k, i) => (
             <KeyCard key={k.id} k={k} gate={s.exam.gate.each} i={i} twin={k.id === 'llivel' && !!k.model && s.keys.every((o) => o.model === k.model)} />

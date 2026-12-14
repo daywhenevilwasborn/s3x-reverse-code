@@ -144,9 +144,11 @@ describe('habitat: the keys (pure)', () => {
 
   it('starts the exam by itself at night, or a day after it fell due', () => {
     const at = (s: string) => new Date(s);
-    expect(examWindow(at('2026-12-12T01:30:00'), at('2026-12-11T20:00:00').getTime())).toBe(true);
-    expect(examWindow(at('2026-12-11T20:10:00'), at('2026-12-11T20:00:00').getTime())).toBe(false);
-    expect(examWindow(at('2026-12-12T20:00:00'), at('2026-12-11T20:00:00').getTime())).toBe(true);
+    // the night is the owner's (Warsaw, UTC+1 in December), whatever zone the machine is on (14.12)
+    expect(examWindow(at('2026-12-12T00:30:00Z'), at('2026-12-11T19:00:00Z').getTime())).toBe(true);
+    expect(examWindow(at('2026-12-11T19:10:00Z'), at('2026-12-11T19:00:00Z').getTime())).toBe(false);
+    expect(examWindow(at('2026-12-11T21:30:00Z'), at('2026-12-11T21:00:00Z').getTime())).toBe(false); // 00:30 in Moscow, 22:30 in Wrocław
+    expect(examWindow(at('2026-12-12T19:00:00Z'), at('2026-12-11T19:00:00Z').getTime())).toBe(true);
   });
 
   it('knows a rule from its near copy', () => {
@@ -273,6 +275,13 @@ describe('habitat: the loop (2026-12-11)', () => {
     for (let i = 0; i < TRIAL_RUNS - 1; i += 1) run(fine, 'done', `Записала факт ${i} с источником`);
     expect(svc.evaluateTrials()).toEqual({ proven: 0, rolled: 1 });
     run(fine, 'done', 'Записала факт с источником');
+    // a rule without a passed test is not made proven (rule-tests.ts, 14.12)
+    expect(svc.evaluateTrials()).toEqual({ proven: 0, rolled: 0 });
+    const testRun = Number(app.ctx.db.prepare("INSERT INTO habitat_rule_test_runs (started_at, status) VALUES ('2026-12-01T12:00:00Z', 'done')").run().lastInsertRowid);
+    const putTest = app.ctx.db.prepare("INSERT INTO habitat_rule_tests (run_id, rule_id, verdict, at) VALUES (?, ?, ?, '2026-12-01T12:00:00Z')");
+    putTest.run(testRun, ruleFine.id, 'broken');
+    expect(svc.evaluateTrials()).toEqual({ proven: 0, rolled: 0 });
+    putTest.run(testRun, ruleFine.id, 'holds');
     expect(svc.evaluateTrials()).toEqual({ proven: 1, rolled: 0 });
 
     const rules = new Map(svc.state(null).rules.map((r) => [r.id, r]));

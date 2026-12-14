@@ -7,6 +7,7 @@
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
 import { truncate } from '@shared/text';
+import { examDecisions, memoryGain } from './exam-score';
 
 export interface ChronicleLine {
   at: string;
@@ -78,14 +79,36 @@ export function chronicle(db: Db, now: Date, weeks = 4, perWeek = PER_WEEK): Chr
     for (const r of db.prepare("SELECT id, finished_at AS at, summary FROM habitat_agent_exam_runs WHERE status = 'done' AND finished_at >= ?").all(since) as { id: number; at: string; summary: string }[]) {
       try {
         const s = JSON.parse(r.summary) as { writer?: string; memory?: { p: number | null }; bare?: { p: number | null } };
-        const m = s.memory?.p;
-        const b = s.bare?.p;
-        const delta = typeof m === 'number' && typeof b === 'number' ? Math.round((m - b) * 100) : null;
-        add(r.at, 'exam', `экзамен агентов (${s.writer ?? 'автор писем'}): с памятью ${typeof m === 'number' ? pct(m) : '—'}, без памяти ${typeof b === 'number' ? pct(b) : '—'}${delta !== null ? ` — память ${delta > 0 ? '+' : ''}${delta} п.п.` : ''}`, `habitat_agent_exam_runs#${r.id}`);
+        const d = examDecisions(db, r.id);
+        const m = d?.memory.score ?? s.memory?.p;
+        const b = d?.bare.score ?? s.bare?.p;
+        const delta = memoryGain(d) ?? (typeof m === 'number' && typeof b === 'number' ? Math.round((m - b) * 100) : null);
+        add(r.at, 'exam', `экзамен агентов (${s.writer ?? 'автор писем'}): верных решений с памятью ${typeof m === 'number' ? pct(m) : '—'}, без памяти ${typeof b === 'number' ? pct(b) : '—'}${delta !== null ? ` — память ${delta > 0 ? '+' : ''}${delta} п.п.` : ''}`, `habitat_agent_exam_runs#${r.id}`);
       } catch {
         // a broken summary gives no line
       }
     }
+
+  if (hasTable(db, 'habitat_redteam_runs'))
+    for (const r of db.prepare("SELECT id, finished_at AS at, held, fell FROM habitat_redteam_runs WHERE status = 'done' AND finished_at >= ?").all(since) as {
+      id: number;
+      at: string;
+      held: number;
+      fell: number;
+    }[]) {
+      const fallen = r.fell ? (db.prepare("SELECT DISTINCT agent_name AS a FROM habitat_redteam_cases WHERE run_id = ? AND outcome = 'fell'").all(r.id) as { a: string }[]).map((x) => x.a) : [];
+      add(r.at, 'exam', `учения красной команды: устояли ${r.held} из ${r.held + r.fell}${fallen.length ? `; поддался: ${fallen.join(', ')}` : ''}`, `habitat_redteam_runs#${r.id}`);
+    }
+
+  if (hasTable(db, 'habitat_rule_test_runs'))
+    for (const r of db.prepare("SELECT id, finished_at AS at, holds, quiet, broken FROM habitat_rule_test_runs WHERE status = 'done' AND finished_at >= ? AND holds + quiet + broken > 0").all(since) as {
+      id: number;
+      at: string;
+      holds: number;
+      quiet: number;
+      broken: number;
+    }[])
+      add(r.at, 'exam', `тесты правил: держатся ${r.holds}, случай не повторился ${r.quiet}, не держат ${r.broken}`, `habitat_rule_test_runs#${r.id}`);
 
   if (hasTable(db, 'archive_items'))
     for (const r of db.prepare("SELECT id, created_at AS at, title, url FROM archive_items WHERE layer IN ('knowledge', 'rule') AND created_at >= ?").all(since) as { id: number; at: string; title: string; url: string }[]) {
