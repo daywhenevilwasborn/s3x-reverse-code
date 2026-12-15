@@ -1,4 +1,4 @@
--- 30.11.2026 evening (Lelouch: «чтобы учились торговать не только на мемкоинах, а просто на крипте тоже»): the big
+-- 30.11.2026 evening: the big
 -- coins on hourly candles (Binance's open market data), a lab that searches strategies on two years of them, and the
 -- learning trades each candidate makes forward. Nothing here touches the memecoin lab or its traders.
 

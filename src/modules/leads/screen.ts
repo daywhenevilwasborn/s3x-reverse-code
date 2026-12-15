@@ -31,14 +31,14 @@ const WEIGHT: Record<SiteProblem, number> = {
   no_tel: 1,
   no_booking: 1,
   raw_code: 4,
-  // 16.11: what a visitor sees broken is a reason on its own
+  // what a visitor sees broken is a reason on its own
   placeholder: 4,
   broken_media: 4,
   broken_links: 4,
   closed: 0,
   blocked: 0,
   hijacked: 0,
-  // 26.11: old software with publicly known holes (the «site protection» fix): real, but the owner does not see it
+  // old software with publicly known holes (the «site protection» fix): real, but the owner does not see it
   outdated_cms: 3,
 };
 
@@ -59,7 +59,7 @@ export interface ScreenDetail {
   checkAlive: boolean;
   /** Google PageSpeed on a phone, once measured */
   speed?: SiteSpeed;
-  /** buying signals of the home page (20.11): ads, AI readiness, who made the site */
+  /** buying signals of the home page: ads, AI readiness, who made the site */
   signals?: SiteSignals;
 }
 

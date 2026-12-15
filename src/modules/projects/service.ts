@@ -55,9 +55,6 @@ const toProject = (r: ProjectRow): Project => ({
   updatedAt: r.updated_at,
 });
 
-/** Stages after which a deadline no longer matters. */
-export const CLOSED_STAGES: readonly ProjectStage[] = ['delivered', 'paid'];
-
 const SELECT = 'SELECT p.*, c.name AS client_name FROM projects p LEFT JOIN clients c ON c.id = p.client_id';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'activity'>;

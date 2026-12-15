@@ -5,8 +5,8 @@ import { labForward, labLive } from './lab';
 import { liveCoin, liveSignal, type LiveCoin } from './live';
 
 /**
- * The learning trades (29.11, Lelouch: «чтобы постоянно была торговля … иначе по 3 процента в сутки мы будем идти очень
- * долго»). The demo account is the exam: it trades only what is proven, under the risk rules and the daily stop. The
+ * The learning trades: trading never stops, or learning at a few trades a day would take far too long. The demo
+ * account is the exam: it trades only what is proven, under the risk rules and the daily stop. The
  * learning goes here instead, without those limits: every strategy of the shadow and the admitted opens a virtual trade
  * on every live coin where its entry fires, at the live price, and closes it by its own take, stop, trailing stop or time,
  * at the same costs as the history (a fixed 0.2 SOL). Hundreds of trades a day, forward in time — the one test a search
@@ -65,7 +65,7 @@ export function shadowExit(
   const hm = t.halfMult ?? null;
   // with the half sold, the trade's result is half of each, and the rest's stop is the entry
   const done = (m: number, reason: string) => (hm === null ? { mult: m, reason } : { mult: 0.5 * hm + 0.5 * m, reason: `½ на +${t.half}% · ${reason}` });
-  // 04.12: a rug sells for nothing — the demo account gets no route and closes at 0, so the learning trade does too
+  // a rug sells for nothing — the demo account gets no route and closes at 0, so the learning trade does too
   if (rugged) return done(0, 'обвал (rug)');
   if (mult !== null && !stale) {
     if (hm !== null && mult <= 1) return done(mult, 'безубыток');
@@ -123,7 +123,7 @@ export function markShadow(ctx: AppContext, fr: Friction, solUsd: number, upSinc
     // a price far above anything seen a minute ago is a print nobody could trade at (backtest.ts cleanCandles): not a price
     const mult = seen !== null && seen > SHADOW.maxJump * Math.max(1, r.last_mult, r.best_mult) ? null : seen;
     const best = mult !== null && !stale ? Math.max(r.best_mult, mult) : r.best_mult;
-    // 04.12: the pool drained while the last price still shows (the demo account found «no route» on coins the learning
+    // the pool drained while the last price still shows (the demo account found «no route» on coins the learning
     // trades closed at the take): a liquidity pull is a rug, whatever RugCheck said when the coin was checked
     const pulled = liquidityPulled(r.liq_usd, r.liquidity_usd);
     if (pulled && r.rugged !== 1) markRug.run(r.token_id);

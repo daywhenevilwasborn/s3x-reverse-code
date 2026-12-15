@@ -1,6 +1,6 @@
 /**
- * The agents' own exam (13.12, the plan «Живое обучение»: «замороженные экзамены по каждой роли и кривая обучения с
- * абляцией — с памятью / без памяти»). The US writer writes the same frozen leads twice, on the same engine:
+ * The agents' own exam: a frozen exam per role and a learning curve by ablation, with memory and without it. The US
+ * writer writes the same frozen leads twice, on the same engine:
  *
  *   memory — its whole card as in work: the owner's corrections and praise, the habitat's rules, its «сейчас», and the
  *            reviewed letters of similar leads (precedents);
@@ -16,13 +16,7 @@ import { nowIso } from '@main/core/clock';
 import { hasTable } from '@main/db/util';
 import type { ChatMessage } from '@main/system/provider';
 import { truncate } from '@shared/text';
-import { fixOffers, isOrderingNiche, lintDraft, momentFor, splitDrafts, voiceFor } from '@modules/agents/letter-style';
-import { factFlags, parseDraft } from '@modules/agents/outbox';
-import { decidedLetters, pickPrecedents, precedentsText } from '@modules/agents/precedents';
-import { US_LETTER_ASK } from '@modules/agents/recipes';
-import { COMMON_RULES } from '@modules/agents/runner';
-import { mailboxOfWriter, regionOf, WRITER_SLUGS } from '@modules/agents/outbox-types';
-import type { AgentsService } from '@modules/agents/service';
+import { type AgentsService, COMMON_RULES, decidedLetters, factFlags, fixOffers, isOrderingNiche, lintDraft, mailboxOfWriter, momentFor, parseDraft, pickPrecedents, precedentsText, regionOf, splitDrafts, US_LETTER_ASK, voiceFor, WRITER_SLUGS } from '@modules/agents/api';
 import { KEYS, type KeyId } from './contract';
 import { letterFacts, letterGradeMessages, parseP } from './keys';
 

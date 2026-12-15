@@ -17,6 +17,7 @@ import { fetchFeed, WebhookListener, type ListenerStatus } from './net';
 import { SignalLogService } from './log-service';
 import { SignalsService } from './service';
 import { MODEL_SIGN, nextModel, nextNumber, SIGNAL_PLATFORMS, threadOf, type LogEntryLike } from '@shared/signal-log';
+import { backgroundJobs } from '@main/core/jobs';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
@@ -43,10 +44,10 @@ export async function pollFeedOnce(ctx: AppContext): Promise<{ received: number;
   return { received: stored.length, error: null };
 }
 
-/** Background part (app runtime only): feed timer and the 127.0.0.1 webhook listener. */
+const FEED_JOB = 'signals.feed';
+
+/** Background part (app runtime only): the feed poll job and the 127.0.0.1 webhook listener. */
 class SignalsRuntime {
-  private timer: NodeJS.Timeout | null = null;
-  private firstPoll: NodeJS.Timeout | null = null;
   private readonly listener: WebhookListener;
   private readonly unsubscribe: (() => void)[] = [];
 
@@ -71,14 +72,11 @@ class SignalsRuntime {
   }
 
   private applyFeed(): void {
-    if (this.timer) clearInterval(this.timer);
-    if (this.firstPoll) clearTimeout(this.firstPoll);
-    this.timer = null;
-    this.firstPoll = null;
+    backgroundJobs.cancel(FEED_JOB);
     const feeds = this.ctx.settings.section('feeds');
     if (!feeds.pollEnabled || !this.ctx.secrets.status()['feeds.pollUrl']) return;
     const poll = () =>
-      void pollFeedOnce(this.ctx)
+      pollFeedOnce(this.ctx)
         .then((r) =>
           r.error
             ? this.ctx.health.fail('feeds.poll', 'лента сигналов (опрос)', { error: r.error.slice(0, 160), hint: 'проверь адрес и токен ленты: Настройки → секреты', after: 3 })
@@ -88,8 +86,8 @@ class SignalsRuntime {
           this.ctx.log.warn('feed poll failed', error);
           this.ctx.health.fail('feeds.poll', 'лента сигналов (опрос)', { error: String(error instanceof Error ? error.message : error).slice(0, 160), hint: 'проверь адрес ленты: Настройки → секреты', after: 3 });
         });
-    this.firstPoll = setTimeout(poll, 10_000);
-    this.timer = setInterval(poll, feeds.pollIntervalMin * 60_000);
+    // a job never overlaps itself: a slow feed is not asked again while the last answer is still coming
+    backgroundJobs.every({ id: FEED_JOB, label: 'Лента сигналов: опрос', firstMs: 10_000, everyMs: feeds.pollIntervalMin * 60_000, run: poll });
   }
 
   private async applyWebhook(): Promise<void> {
@@ -105,8 +103,7 @@ class SignalsRuntime {
 
   async stop(): Promise<void> {
     for (const off of this.unsubscribe.splice(0)) off();
-    if (this.timer) clearInterval(this.timer);
-    if (this.firstPoll) clearTimeout(this.firstPoll);
+    backgroundJobs.cancel(FEED_JOB);
     await this.listener.stop();
   }
 }

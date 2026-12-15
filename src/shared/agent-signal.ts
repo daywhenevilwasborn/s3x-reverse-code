@@ -1,6 +1,6 @@
 import type { ToastInput } from './toast';
 
-/** A local Claude session (Llivel or the Eye) telling Lelouch it finished or needs him. */
+/** A local Claude session (Llivel or the Eye) telling the owner it finished or needs him. */
 export type AgentName = 'llivel' | 'eye';
 export type AgentSignalKind = 'done' | 'input';
 

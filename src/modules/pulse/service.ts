@@ -2,7 +2,8 @@ import { profiler } from '@main/core/profile';
 import { FATE, fateOf, reservesOf } from './fate';
 import { clustersStep } from './cluster';
 import { collectAttention, collectBets, collectShips, collectSky, worldBoard, type WorldBoard } from './world';
-import { collectCandles, collectFunding, cryptoBoard, cryptoForward, cryptoLabStep, warmSeries, type CryptoBoard } from './crypto';
+import { cryptoBoard, cryptoForward, cryptoLabStep, type CryptoBoard } from './crypto';
+import { collectCandles, collectFunding, warmSeries } from './crypto-data';
 import { walletsFind, walletsStep } from './wallets';
 import { DeskError } from '@shared/ipc';
 import type { AppContext } from '@main/core/context';
@@ -12,7 +13,8 @@ import { checklist, redFlags, scoreOf, type DevHistory, type RuleResult } from '
 import { PaperDesk } from './paper';
 import { runBacktestsSoft } from './history-cache';
 import { cleanCandles, packCandles, type BacktestReport, type Friction } from './backtest';
-import { labBoard, labRejudge, labStep, type Family, type LabBoard, type LabStatus } from './lab';
+import { labBoard, labRejudge, labStep, type LabBoard, type LabStatus } from './lab';
+import { type Family } from './lab-genome';
 import { shadowStep } from './shadow';
 import { autoTrade } from './live';
 import { RISK } from './risk';
@@ -96,7 +98,7 @@ const CHECK_AFTER_MS = 4 * 60_000;
 const RECHECK_MS = 6 * 3_600_000;
 /** checks per minute */
 const CHECKS_PER_TICK = 2;
-/** developers of the coins checked before 05.12, read a minute */
+/** developers of coins checked before the developer rule existed, read per minute */
 const CREATOR_FILL_PER_TICK = 2;
 /** DexScreener reads 30 tokens per request; this many requests per refresh */
 const REFRESH_BATCHES = 6;
@@ -113,7 +115,7 @@ const HISTORY_GAP_MS = 2_500;
 const HISTORY_AT_H = [2, 24];
 /**
  * coins worth a story: checked, followed, or traded at least this much in a day. The same floor as a live entry's
- * volume (29.11): a higher one kept only the coins that went on to trade, so early entries looked better than they are.
+ * volume: a higher one kept only the coins that went on to trade, so early entries looked better than they are.
  */
 const HISTORY_MIN_VOL24 = 1_000;
 /** stories older than this are dropped (the replay's verdicts stay in pulse_backtests) */
@@ -500,7 +502,7 @@ export class PulseService {
   }
 
   /**
-   * The coins checked before the developer was kept (before 05.12): their developer is read once, newest first, a few a
+   * The coins checked before the developer was kept: their developer is read once, newest first, a few a
    * minute (rugcheck is unpublished, so gently). Only the name is kept: their old checks stay as they were.
    */
   private async fillCreators(): Promise<number> {
@@ -563,7 +565,7 @@ export class PulseService {
       .prepare('DELETE FROM pulse_tokens WHERE tracked = 0 AND first_seen_at < ? AND COALESCE(vol_h24, 0) < ? AND id NOT IN (SELECT token_id FROM pulse_candles WHERE candles > 0)')
       .run(before, FORGET_BELOW_VOL24);
     this.db.prepare('DELETE FROM pulse_events WHERE id <= (SELECT id FROM pulse_events ORDER BY id DESC LIMIT 1 OFFSET ?)').run(KEEP_EVENTS);
-    // snapshots come every 5 minutes now (29.11, the live signals need them); after two days a couple an hour are enough
+    // snapshots come every 5 minutes now (the live signals need them); after two days a couple an hour are enough
     // for what reads old ones (the replay's liquidity at a moment)
     this.db.prepare("DELETE FROM pulse_snapshots WHERE at < ? AND strftime('%M', at) >= '10'").run(new Date(this.nowMs() - 2 * 86_400_000).toISOString());
   }
@@ -654,7 +656,7 @@ export class PulseService {
     }[];
     let n = 0;
     for (const [i, d] of due.entries()) {
-      if (i) await new Promise((r) => setTimeout(r, HISTORY_GAP_MS));
+      if (i) await this.ctx.clock.wait(HISTORY_GAP_MS);
       const born = new Date(d.born).getTime();
       const end = Math.min(now, born + 24 * 3_600_000);
       const limit = Math.min(1000, Math.ceil((end - born) / STEP_MS) + 3);
@@ -675,7 +677,7 @@ export class PulseService {
   }
 
   /**
-   * The fate of the history's coins (13.12): a day after the launch, is the pool still there? Candles end silently when
+   * The fate of the history's coins: a day after the launch, is the pool still there? Candles end silently when
    * the liquidity is pulled, so without this the backtest sold drained coins at their last price. 30 coins a minute,
    * oldest first: the backlog of the history is asked in about half a day, then each new coin a day after its launch.
    */
@@ -696,7 +698,7 @@ export class PulseService {
       let res = await this.get(url);
       // too many requests (the candles share the limit): once more a little later, then the next tick
       if (res.status === 429) {
-        await new Promise((r) => setTimeout(r, FATE.retryMs));
+        await this.ctx.clock.wait(FATE.retryMs);
         res = await this.get(url);
       }
       if (res.status === 429) break;

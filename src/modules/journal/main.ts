@@ -3,7 +3,7 @@ import { defineModule } from '@main/module-types';
 import { journalContract } from './contract';
 import { lensData } from './lenses';
 
-/** The journal (28.11, Lelouch): everything REVERSE did, as a list or through the five lenses. Reads only. */
+/** The journal: everything REVERSE did, as a list or through the five lenses. Reads only. */
 export default defineModule({
   id: 'journal',
   migrations: [],

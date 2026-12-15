@@ -1,7 +1,7 @@
 import { motion, useMotionTemplate, useMotionValue, useSpring, useTransform } from 'framer-motion'
 import { useRef, useState } from 'react'
 import logoUrl from '../../../renderer/assets/brand/s3x-logo.png?inline'
-import { passBars } from './bars'
+import { barStarts, passBars } from './bars'
 
 // The S3X ticket: one per event (an order, a drop, an entry), unlike the pass, which is one per
 // person. Vertical, notched, with a foil face that shifts with the tilt and a paper-silver back.
@@ -57,14 +57,12 @@ type TicketProps = {
 function Bars({ seed, color, height }: { seed: string; color: string; height: number }) {
   const list = passBars(seed)
   const total = list.reduce((a, b) => a + b + 1, 0)
-  let x = 0
+  const starts = barStarts(list)
   return (
     <svg width="100%" height={height} viewBox={`0 0 ${total} 10`} preserveAspectRatio="none" aria-hidden>
-      {list.map((w, i) => {
-        const r = <rect key={i} x={x} y="0" width={w} height="10" fill={color} />
-        x += w + 1
-        return r
-      })}
+      {list.map((w, i) => (
+        <rect key={i} x={starts[i]} y="0" width={w} height="10" fill={color} />
+      ))}
     </svg>
   )
 }

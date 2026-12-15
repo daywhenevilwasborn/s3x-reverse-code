@@ -3,7 +3,7 @@ import { hasTable } from '@main/db/util';
 import type { NavTarget } from '@shared/types';
 
 /**
- * «Пока тебя не было» for the whole of REVERSE (22.11; StarNet away-briefing.js: ONE return report composed from durable
+ * «Пока тебя не было» for the whole of REVERSE (StarNet away-briefing.js: ONE return report composed from durable
  * truth). Until now the office told only about its own tasks; letters, replies, the friend's calls, Useme, new leads,
  * broken jobs and what waits on the Altar were scattered over a dozen screens and toasts. Every line here is a count of
  * real rows or a row's own words — nothing is written by a model, nothing is padded — and with nothing to tell there is no

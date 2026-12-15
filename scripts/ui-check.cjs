@@ -1,18 +1,18 @@
-// `node scripts/ui-check.cjs [out-dir]` — a look over the whole interface before saying «готово» (26.11, Lelouch:
+// `node scripts/ui-check.cjs [out-dir]` — a look over the whole interface before saying «готово» (the owner:
 // small crooked things kept slipping through). Needs `npm run preview:web` running (the renderer in a browser with demo
 // data) and Edge. For every section, at a big and a small window, it saves a screenshot and checks by itself:
 //   covered   a button, field, checkbox or link whose middle is under something else (a thorn, a pill, a panel):
-//             the click would not reach it (the leads' «select all» under the header's thorns, 26.11);
+//             the click would not reach it (the leads' «select all» under the header's thorns);
 //   clipped   a short label (button, tab, chip, menu item) cut off without an ellipsis meant for it;
 //   picture   a live control or glass that lost its mark while its old picture shows again (pressing the microphone
-//             showed the old lit photo, 26.11);
+//             showed the old lit photo);
 //   errors    page errors and console errors.
 // It prints one line per finding and writes report.md with the screenshots next to it. Dev only, not part of a build.
 const { chromium } = require('D:/desk-eye/node_modules/playwright-core');
 const fs = require('fs');
 const path = require('path');
 
-// Site mode, for the demo and client sites (26.11, Lelouch: «этот тестировщик нужен так же на сайты демо»):
+// Site mode, for the demo and client sites:
 //   node scripts/ui-check.cjs OUT --site https://example.pages.dev / /about /contact
 // checks every page at a desktop and a phone size: the same covered / clipped / errors, plus a page wider than the
 // phone (sideways scroll), images that did not load, and links to the page itself that lead nowhere (#missing-id).
@@ -71,7 +71,7 @@ function inspect() {
       const cs = getComputedStyle(a);
       if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
       const b = a.getBoundingClientRect();
-      // half out at the edge of a scrolling box counts as scrolled out too (01.12: a toggle 2 px above the bottom edge
+      // half out at the edge of a scrolling box counts as scrolled out too (a toggle 2 px above the bottom edge
       // of the settings list was reported as covered by the list itself)
       const edge = /(auto|scroll)/.test(cs.overflowY) ? Math.min(6, r.height / 2) : 0;
       if (x < b.left || x > b.right || y < b.top + edge || y > b.bottom - edge) {
@@ -95,7 +95,7 @@ function inspect() {
     const text = (el.textContent || '').trim();
     if (!text || text.length > 40) continue;
     // the live chrome canvas is sized in 128 px steps and drawn in its corner (lib/live-controls.ts place): its clear
-    // rest overflows on purpose and says nothing about the label (01.12: 12 false «clipped» on the dropdowns)
+    // rest overflows on purpose and says nothing about the label (12 false «clipped» on the dropdowns)
     const live = el.querySelector(':scope > canvas.livectl');
     if (live) live.style.display = 'none';
     const over = el.scrollWidth > el.clientWidth + 2;

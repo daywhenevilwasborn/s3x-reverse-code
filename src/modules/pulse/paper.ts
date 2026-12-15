@@ -93,7 +93,7 @@ export interface PaperStats {
   maxDrawdownPct: number;
   /** written off: no route to sell */
   deadCoins: number;
-  // by volume, not by count (Lelouch 28.11): what a win brings and a loss takes, in SOL
+  // by volume, not by count: what a win brings and a loss takes, in SOL
   avgWinSol: number | null;
   /** negative */
   avgLossSol: number | null;
@@ -151,7 +151,7 @@ interface TradeRow {
   hold_until?: string | null;
   trail_pct?: number | null;
   trail_arm_pct?: number | null;
-  /** sell half at +half_pct% (05.12); half_sol = what the half brought, already back on the account */
+  /** sell half at +half_pct%; half_sol = what the half brought, already back on the account */
   half_pct?: number | null;
   half_sol?: number | null;
 }
@@ -311,7 +311,7 @@ export class PaperDesk {
     const halved = t.half_sol !== null && t.half_sol !== undefined;
     const basis = halved ? t.cost_sol / 2 : t.cost_sol;
     const pct = round(((value - basis) / basis) * 100, 2);
-    // the half (05.12): sold at the market once the trade is half_pct% up, unless the take would end it all first
+    // the half: sold at the market once the trade is half_pct% up, unless the take would end it all first
     if (!halved && t.half_pct && pct >= t.half_pct && (t.take_profit_pct === null || t.take_profit_pct > t.half_pct)) {
       const raw = BigInt(t.tokens_raw);
       const halfRaw = raw / 2n;

@@ -32,7 +32,7 @@ export function PresenceControls({ compact = false }: { compact?: boolean }) {
   const earHeard = useLlivel((s) => s.earHeard);
   return (
     <div className={cx('pctl mono', compact && 'pctl--compact')}>
-      {/* the two switches that stay on (26.11, Lelouch: «ухо» and «поверх» one look, the modes another) */}
+      {/* the two switches that stay on (they share one look, the modes another) */}
       <span className="pctl__toggles">
         <button
           type="button"

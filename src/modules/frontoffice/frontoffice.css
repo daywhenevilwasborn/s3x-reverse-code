@@ -75,7 +75,7 @@
 
 .fo__deskline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; font-size: 13px; }
 
-/* the trades and why they need the front desk (18.11) */
+/* the trades and why they need the front desk */
 .fo-niches__group { margin: var(--space-4) 0; }
 .fo-niches__group h3 { font-size: var(--font-size-md, 15px); margin: 0 0 var(--space-2); font-weight: 600; }
 .fo-niches__group h3 .muted { font-weight: 400; font-size: var(--font-size-sm); }
@@ -88,7 +88,7 @@
 .fo-niche--good { border-left-color: var(--muted); }
 .fo-niche__ask { font-style: italic; margin-top: var(--space-1) !important; }
 
-/* the owner's guide (20.11) */
+/* the owner's guide */
 .fo-guide{display:grid;gap:var(--space-3);max-width:880px}
 .fo-guide__block{border:var(--border-width) solid var(--hair-faint);border-radius:var(--radius);padding:var(--space-3)}
 .fo-guide__block h3{margin:0 0 var(--space-2)}

@@ -9,3 +9,14 @@ export function passBars(seed: string): number[] {
   }
   return out;
 }
+
+/** Where each bar starts (one unit of gap after every bar), so the bars draw without a running counter. */
+export function barStarts(widths: readonly number[]): number[] {
+  const starts: number[] = [];
+  let x = 0;
+  for (const w of widths) {
+    starts.push(x);
+    x += w + 1;
+  }
+  return starts;
+}

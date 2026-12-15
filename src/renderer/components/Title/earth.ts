@@ -4,7 +4,7 @@ import nightUrl from '../../assets/earth/earth-nightmap-4k.webp';
 import cloudsUrl from '../../assets/earth/earth-clouds-4k.webp';
 
 /*
- * The Earth of the title screen (27.11, Lelouch: the title screen is a «level» like a game menu; the Earth stands on
+ * The Earth of the title screen (the title screen is a «level» like a game menu; the Earth stands on
  * the RIGHT, the black hole on the left). Mostly its night side faces us, with the golden lights of the cities, as on
  * his sheet; the Sun stands behind and to the left, so a thin lit crescent turns towards the middle of the screen.
  * One shader does the day and night maps across the terminator, the clouds (they drift a little faster than the
@@ -132,7 +132,7 @@ const TURN_SECONDS = 360;
 const START = -2.35;
 
 /**
- * `shared`: the stage's one camera and how deep the planet stands (27.11, the fly-in follows the logo through one 3D
+ * `shared`: the stage's one camera and how deep the planet stands (the fly-in follows the logo through one 3D
  * world); the planet is placed so that from the camera's starting point it fills the same part of the screen.
  */
 export function createEarthLayer(renderer: THREE.WebGLRenderer, place: EarthPlacement = EARTH_RIGHT, shared?: { camera: THREE.PerspectiveCamera; depth: number; eyeZ: number }): EarthLayer {

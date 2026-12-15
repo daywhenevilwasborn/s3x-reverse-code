@@ -2,7 +2,7 @@ import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
 
 /**
- * The journal through lenses (28.11, Lelouch: «встраивай … чтобы можно было переключать»): the same journal as the list,
+ * The journal through lenses: the same journal as the list,
  * folded into five shapes, each answering one question (renderer/components/Lenses). Only time, part, kind and state
  * travel: no names, addresses or texts.
  */

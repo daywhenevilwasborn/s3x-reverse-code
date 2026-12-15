@@ -22,7 +22,6 @@ interface GigRow {
   category: string;
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const toGig = (r: GigRow): Gig => ({
   id: r.id,
@@ -185,7 +184,7 @@ export class GigsService {
         const last = (this.db.prepare('SELECT last_ok_at FROM gig_sources WHERE source = ?').get(source.id) as { last_ok_at: string | null } | undefined)?.last_ok_at;
         if (last && this.deps.clock.now().getTime() - Date.parse(last) < source.minGapMs) continue;
       }
-      // a Reddit board without the owner's app key is simply off (20.11: he cannot get a key): no request, no note
+      // a Reddit board without the owner's app key is simply off (he cannot get a key): no request, no note
       if (source.auth === 'reddit' && !this.deps.secrets?.get('reddit.app')) continue;
       try {
         const auth: Record<string, string> = {};
@@ -196,7 +195,7 @@ export class GigsService {
         const urls = source.pages ? Array.from({ length: source.pages.count }, (_, i) => source.pages!.url(i + 1)) : [source.url];
         const found: RawGig[] = [];
         for (const [i, url] of urls.entries()) {
-          if (i > 0) await sleep(source.pages!.pauseMs);
+          if (i > 0) await this.deps.clock.wait(source.pages!.pauseMs);
           const response = await this.deps.http(url, {
             headers: { 'user-agent': 'S3X-REVERSE/0.1 (personal desk; reads public feeds)', accept: 'application/json, application/rss+xml, application/atom+xml, text/html, */*', ...auth },
             signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),

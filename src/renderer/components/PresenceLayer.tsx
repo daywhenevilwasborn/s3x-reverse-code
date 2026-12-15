@@ -18,12 +18,13 @@ import '../styles/presence.css';
 import { NglEyes, type NglMood } from './NglEyes';
 import { PresenceOrb } from './PresenceOrb';
 import { useOrb } from './LlivelOrb';
+import { useRecent } from '../lib/use-now';
 
 const NAME: Record<Persona, string> = { llivel: 'Лливель', eye: 'Глаз' };
 const SIGIL: Record<Persona, string> = { llivel: '♠', eye: '𓂀' };
 const MODE_TEXT = { listening: 'слушаю', thinking: 'думаю', speaking: 'говорю' } as const;
 
-/** The stage of the Лливель tab, when it is on screen: the orb lives there instead of the corner. */
+/** The stage of the Llivel tab, when it is on screen: the orb lives there instead of the corner. */
 function anchorRect(): Rect | null {
   const el = document.querySelector<HTMLElement>('[data-presence-anchor]');
   if (!el) return null;
@@ -41,7 +42,7 @@ const clock = (ms: number): string => {
 /** The task card next to the orb while it works (Rose-style): kind, title, what it does now, a segmented bar, counters. */
 export function TaskCard() {
   const task = useLlivel((s) => s.task);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!task) return;
     const t = setInterval(() => setNow(Date.now()), 500);
@@ -120,7 +121,7 @@ function Meter() {
 
 /**
  * ONE presence for the whole app: a single orb (one WebGL canvas that is never re-created) that moves between its home
- * — the corner, or the stage of the Лливель tab when that tab is open — the middle of the window when it is awake, and
+ * — the corner, or the stage of the Llivel tab when that tab is open — the middle of the window when it is awake, and
  * the corner while it works or presents. The phase follows what happens: the voice wakes it, a task sends it to work,
  * a report makes it present, and with nothing going on it falls asleep after a few seconds.
  */
@@ -176,7 +177,7 @@ export function PresenceLayer() {
 
   // follow the window and the anchor (the tab can open, close or resize at any time). Looked at ten times a second and
   // at once on a scroll or a resize: every frame, the measuring made the browser lay the page out again whenever
-  // anything on it moved (about 5% of the time on an idle «Офис агентов», 26.11)
+  // anything on it moved (about 5% of the time on an idle «Офис агентов»)
   useEffect(() => {
     let raf = 0;
     let last = '';
@@ -216,7 +217,8 @@ export function PresenceLayer() {
   const awakeHere = phase === 'awake' && !anchor;
   const small = place.w < 120;
   const label = mode !== 'idle' ? MODE_TEXT[mode] : task ? 'работаю' : phase === 'presenting' ? 'показываю' : phase === 'sleep' ? 'сплю' : 'здесь';
-  const line = hud && Date.now() - hud.at < 30_000 ? hud.text : '';
+  const hudFresh = useRecent(hud?.at, 30_000);
+  const line = hud && hudFresh ? hud.text : '';
 
   // floating over the screen: the orb, its cards and the voice are in that window (one presence, never two)
   if (overlay) return null;

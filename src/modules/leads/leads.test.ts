@@ -251,7 +251,7 @@ describe('re-import merges into existing leads', () => {
     // the sheet moved on: A was written to, B answered earlier in the app and must not go back to "sent"
     const b = (await leads.list({ sort: 'name' })).items.find((l) => l.name === 'Barber B')!;
     await leads.update({ id: b.id, patch: { status: 'replied' } });
-    write(['Barber A;https://instagram.com/a;wysłano;\"tylko IG\nautoodpowiedź\";12.10.2026', 'Barber B;https://instagram.com/b;wysłano;;12.10.2026', 'Barber C;https://instagram.com/c;nowy;;']);
+    write(['Barber A;https://instagram.com/a;wysłano;"tylko IG\nautoodpowiedź";12.10.2026', 'Barber B;https://instagram.com/b;wysłano;;12.10.2026', 'Barber C;https://instagram.com/c;nowy;;']);
     app.platform.nextOpenFiles = [file];
     const report = await leads.importCsv();
     expect(report).toMatchObject({ imported: 1, duplicates: 2, updated: 2 });

@@ -1,4 +1,4 @@
--- claude-seo looks at a lead's site (20.11.2026): page checks and AI-readiness checks, kept as JSON, newest wins.
+-- claude-seo looks at a lead's site: page checks and AI-readiness checks, kept as JSON, newest wins.
 CREATE TABLE seo_reports (
   id      INTEGER PRIMARY KEY,
   lead_id INTEGER,

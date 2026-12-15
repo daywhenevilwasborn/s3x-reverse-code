@@ -3,7 +3,7 @@ import { nowIso } from '@main/core/clock';
 import { rpc } from './wallets';
 
 /**
- * Who funded the biggest holders (13.12, Lelouch: «давай проверим» — Bubblemaps' idea without paying for it). A scam
+ * Who funded the biggest holders (Bubblemaps' idea without paying for it). A scam
  * spreads its supply over fresh wallets funded from one place: the top 10 look smeared and safe, one hand holds them.
  * For a coin minutes after its launch: the biggest token accounts → their owners (pools and programs left out) → each
  * wallet's first transaction → who sent it its first SOL, and when. Measured forward only: after a drain the holders

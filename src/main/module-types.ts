@@ -47,7 +47,11 @@ export interface MainModule {
   seedDemo?(ctx: AppContext): void;
   /** Runs once after migrations, before IPC is available (seeding, recovery). */
   init?(ctx: AppContext): void;
-  /** Starts background work (app runtime only, never in tests). */
+  /**
+   * Connects the module to the outside world and starts its background work: real mail servers, child processes,
+   * the microphone, timers. Only the running app calls it, never the tests, so a test is offline by construction
+   * (no `process.env.VITEST` checks in the product code).
+   */
   start?(ctx: AppContext): void;
   stop?(): void | Promise<void>;
 }

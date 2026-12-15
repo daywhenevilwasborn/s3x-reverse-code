@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeskError } from '@shared/ipc';
 import { onDeskEvent } from './events';
+import { useLatest } from './use-latest';
 
 export interface QueryState<T> {
   data: T | undefined;
@@ -17,13 +18,18 @@ export function useQuery<T>(fetcher: () => Promise<T>, deps: readonly unknown[],
   const [data, setData] = useState<T | undefined>(undefined);
   const [error, setError] = useState<DeskError | Error | null>(null);
   const [loading, setLoading] = useState(true);
-  const fetcherRef = useRef(fetcher);
-  fetcherRef.current = fetcher;
+  const fetcherRef = useLatest(fetcher);
   const seq = useRef(0);
 
-  const load = useCallback(() => {
-    const id = ++seq.current;
+  // New deps mean a new request: show it as loading in the same render, not one frame later.
+  const [seenDeps, setSeenDeps] = useState(deps);
+  if (!sameDeps(seenDeps, deps)) {
+    setSeenDeps(deps);
     setLoading(true);
+  }
+
+  const fetchNow = useCallback(() => {
+    const id = ++seq.current;
     fetcherRef
       .current()
       .then((value) => {
@@ -38,10 +44,15 @@ export function useQuery<T>(fetcher: () => Promise<T>, deps: readonly unknown[],
       .finally(() => {
         if (id === seq.current) setLoading(false);
       });
-  }, []);
+  }, [fetcherRef]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(load, deps);
+  const load = useCallback(() => {
+    setLoading(true);
+    fetchNow();
+  }, [fetchNow]);
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the caller owns the dependency list, as with useEffect itself
+  useEffect(fetchNow, deps);
 
   const refreshKey = refreshOn.join('|');
   useEffect(() => {
@@ -60,4 +71,8 @@ export function useQuery<T>(fetcher: () => Promise<T>, deps: readonly unknown[],
   }, [refreshKey, load]);
 
   return { data, error, loading, reload: load };
+}
+
+function sameDeps(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
 }

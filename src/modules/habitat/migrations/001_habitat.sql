@@ -1,5 +1,5 @@
--- 11.12.2026: the habitat of S3X://SYSTEM (Lelouch: «чтобы автоматически это всё делалось и проверялось тобой или
--- глазом, а не совсем мной»). Two review keys judge the agents' lessons; a lesson both accept goes on trial in the
+-- 11.12.2026: the habitat of S3X://SYSTEM (run and checked by the system
+-- itself rather than by the owner). Two review keys judge the agents' lessons; a lesson both accept goes on trial in the
 -- agent's brief, and a guard keeps it or rolls it back by the agent's next runs. The keys earn the right to decide
 -- alone on an exam of past decisions (letters released or skipped, the owner's marks on tasks).
 

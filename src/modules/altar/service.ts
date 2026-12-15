@@ -6,7 +6,7 @@ import { nowIso } from '@main/core/clock';
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
 import { KEYS } from '@modules/habitat/contract';
-import { letterFp, LETTER_TAKEN_APART } from '@modules/habitat/keys';
+import { LETTER_TAKEN_APART, letterFp } from '@modules/habitat/api';
 import type { AltarBoard, AltarEntry, AltarItem, AltarKind, AltarNicheStat, AltarRevise, AltarStatus, AltarSubmit } from './contract';
 
 interface Row {
@@ -43,7 +43,7 @@ const parseFiles = (raw: string): string[] => {
 
 /** What the owner sees, hashed: the same work is not put up twice, and work changed after a yes needs a new yes. */
 /**
- * What the habitat's two review keys said about a lesson (habitat module, 11.12): shown under the lesson as the checks'
+ * What the habitat's two review keys said about a lesson (habitat module): shown under the lesson as the checks'
  * remarks, so a split or an only-sorting pair still saves the owner reading the whole run.
  */
 function keyWords(db: Db, proposalId: number): string[] {
@@ -55,7 +55,7 @@ function keyWords(db: Db, proposalId: number): string[] {
 }
 
 /**
- * What the two keys said about the held letters (habitat, 11.12 evening): each key's chance that the reviewer releases
+ * What the two keys said about the held letters (habitat): each key's chance that the reviewer releases
  * the letter as it is. Only a word on the text shown now counts: a letter edited after its score waits for a new one.
  */
 function letterWords(db: Db): Map<number, { key: string; p: number; reason: string; fp: string }[]> {
@@ -240,7 +240,7 @@ export class AltarService {
         )
         .all() as { id: number; region: string; mailbox: string | null; subject: string; body: string; issues: string; created_at: string; name: string }[];
       letters = rows.length;
-      // the order the keys give (11.12 evening): letters both keys expect to go out first, then the ones not scored yet,
+      // the order the keys give: letters both keys expect to go out first, then the ones not scored yet,
       // then the doubtful ones, and last the letters the code checks already took apart (their remark says why)
       const said = letterWords(db);
       const ranked = rows

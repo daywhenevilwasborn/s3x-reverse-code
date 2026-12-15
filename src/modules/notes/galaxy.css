@@ -1,4 +1,4 @@
-/* The memory as a galaxy (18.11). Black void, cold silver, light wide capitals; mono only for readouts. */
+/* The memory as a galaxy. Black void, cold silver, light wide capitals; mono only for readouts. */
 .mgx { position: relative; flex: 1; min-height: 0; overflow: hidden; background: transparent; color: #e8ecf1; isolation: isolate; }
 .mgx--empty { display: grid; place-items: center; color: #99a2ad; font-family: var(--font-mono); font-size: 12px; }
 .mgx__sky { position: absolute; inset: 0; }
@@ -13,7 +13,7 @@
 .mgx__hello { position: absolute; left: 28px; top: 24px; max-width: min(440px, 42%); pointer-events: none; }
 .mgx__day { margin: 0 0 6px; font: 10px var(--font-mono); letter-spacing: 0.2em; text-transform: uppercase; color: #6f7782; }
 .mgx__hello h2 { margin: 0 0 10px; font: 300 22px/1.2 var(--font-title); letter-spacing: 0.32em; text-transform: uppercase; color: #f4f7fa; }
-/* the text lets clicks through to the galaxy's labels under it, its links still take them (26.11) */
+/* the text lets clicks through to the galaxy's labels under it, its links still take them */
 .mgx__lead { margin: 0 0 12px; font-size: 13px; line-height: 1.55; color: #b8c0ca; pointer-events: none; }
 .mgx__lead button { pointer-events: auto; }
 .mgx__lead button { background: none; border: 0; padding: 0; color: #e8ecf1; font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(232, 236, 241, 0.25); text-underline-offset: 3px; }

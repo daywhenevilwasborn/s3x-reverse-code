@@ -40,4 +40,3 @@ export const MODULES = [
   'settings',
 ] as const;
 
-export type ModuleId = (typeof MODULES)[number];

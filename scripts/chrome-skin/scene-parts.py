@@ -1,4 +1,4 @@
-"""Cut the Office stage buttons out of Lelouch's three button sheets (26.11, D:\\S3X_Branding\\reverse_ui), the parts he
+"""Cut the Office stage buttons out of the owner's three button sheets (D:\\S3X_Branding\\reverse_ui), the parts he
 chose from each:
   sheet_scene_mic.jpg       the microphone: off, hover (lit silver), listening (blue glass with rings of light)
   sheet_scene_playstop.jpg  stop (dark, red glass, pressed) and start (dark, lit, liquid light pouring in)

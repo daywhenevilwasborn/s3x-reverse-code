@@ -3,7 +3,7 @@ import { command, defineContract, mutation, NoInput, query } from '@shared/ipc';
 import { zId } from '@shared/schemas';
 import type { AnswerMeta } from '@shared/assistant';
 
-export type { AnswerMeta, TraceEntry } from '@shared/assistant';
+export type { AnswerMeta } from '@shared/assistant';
 
 export interface ChatEntry {
   id: number;

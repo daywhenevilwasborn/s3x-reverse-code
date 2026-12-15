@@ -102,13 +102,13 @@ describe('claude-seo in REVERSE', () => {
     const lead = await leads.create({ name: 'Smile Dental', channel: 'email', url: 'https://smile.example/', contact: 'hi@smile.example', city: 'Wrocław', niche: 'dentist' });
     const svc = new LeadsService(app.ctx);
     const fake = async (url: string, at: string): Promise<SeoReport> => ({ url, at, title: 'Smile', words: 0, h1: 0, jsonld: 0, checks: 47, page: summarizePage(PAGE_JSON).page, agent: summarizeAgentic(AGENT_JSON) });
-    const r = await svc.seoAudit(lead.id, fake);
+    const r = await svc.site.seoAudit(lead.id, fake);
     expect(r.agent[0]!.id).toBe('server-rendered');
     expect((await leads.seoReport({ id: lead.id }))?.page).toHaveLength(2);
     const notes = (await leads.get({ id: lead.id })).lead.notes;
     expect(notes).toMatch(/^seo-аудит \[2026-11-20\]: на странице замечаний 2, для ИИ 2 \(Primary content present without JavaScript;/m);
     // a second audit replaces the line, never stacks it
-    await svc.seoAudit(lead.id, fake);
+    await svc.site.seoAudit(lead.id, fake);
     expect((await leads.get({ id: lead.id })).lead.notes.match(/seo-аудит/g)).toHaveLength(1);
   });
 
@@ -118,9 +118,9 @@ describe('claude-seo in REVERSE', () => {
     const lead = await leads.create({ name: 'Smile Dental', channel: 'email', url: 'https://smile.example/', contact: 'hi@smile.example', city: 'Wrocław', niche: 'dentist', language: 'pl' });
     app.ctx.db.prepare("UPDATE leads SET screen_state = 'strong', screen_score = 6, screen_detail = ? WHERE id = ?").run(JSON.stringify({ problems: ['no_booking'], builder: null, year: null, reachable: true, checkAlive: false }), lead.id);
     const svc = new LeadsService(app.ctx);
-    expect(await svc.signalsBatch(4, async () => signalsOf(PAGE, null))).toBe(1);
+    expect(await svc.site.signalsBatch(4, async () => signalsOf(PAGE, null))).toBe(1);
     // done once: the next pass has nothing left
-    expect(await svc.signalsBatch(4, async () => signalsOf(PAGE, null))).toBe(0);
+    expect(await svc.site.signalsBatch(4, async () => signalsOf(PAGE, null))).toBe(0);
     const got = (await leads.get({ id: lead.id })).lead;
     expect(got.signals?.googleAds).toBe(true);
     expect(got.notes).toMatch(/сигналы: платит за рекламу в Google и Meta/);

@@ -1,5 +1,5 @@
 // `node scripts/scroll-perf.mjs "Лиды,Оферты"` — scrolls sections of the RUNNING REVERSE (real data) over its debug port
-// 127.0.0.1:9222 and prints frames, frames over 50 ms, the longest one, layout/style/script time (26.11: the freezes
+// 127.0.0.1:9222 and prints frames, frames over 50 ms, the longest one, layout/style/script time (the freezes
 // were found with this). PRE="<js>" runs an expression first (to switch something off and compare). Run it from the
 // PowerShell tool and let it stay connected (the port guard looks the client up).
 const want = (process.argv[2] || '').split(',').filter(Boolean);

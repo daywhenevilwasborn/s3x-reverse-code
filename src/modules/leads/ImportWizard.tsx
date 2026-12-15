@@ -5,6 +5,7 @@ import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
 import { notify } from '@renderer/store/ui';
 import { IMPORT_FIELDS, leadsContract, type ImportMapping, type ImportPreview, type ImportSession } from './contract';
+import { useChanged } from '@renderer/lib/use-changed';
 
 const leads = api(leadsContract);
 const SKIP = '';
@@ -12,20 +13,20 @@ const SKIP = '';
 /** Pick a file → map columns → dry run → commit. The file never leaves the main process. */
 export function ImportWizard({ session, onClose }: { session: ImportSession | null; onClose: () => void }) {
   const [mapping, setMapping] = useState<ImportMapping>({});
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [dryRun, setPreview] = useState<ImportPreview | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  // a new file starts from the columns the main process guessed
+  if (useChanged(session, true)) {
     setMapping(session?.mapping ?? {});
     setPreview(null);
-  }, [session]);
+  }
+  // without a name column there is nothing to preview
+  const preview = session && mapping.name ? dryRun : null;
 
   // every change of the mapping re-runs the dry run
   useEffect(() => {
-    if (!session || !mapping.name) {
-      setPreview(null);
-      return;
-    }
+    if (!session || !mapping.name) return;
     let live = true;
     leads
       .importPreview({ token: session.token, mapping })

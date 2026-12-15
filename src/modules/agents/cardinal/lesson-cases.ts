@@ -1,0 +1,81 @@
+/**
+ * The case a rule was made against («у каждого правила свой тест»). When a run goes wrong and a lesson is drafted,
+ * the run is frozen here: what the agent was asked, what its tools returned, the pages it read and what it answered.
+ * The habitat replays the case weekly with the rule and without it (habitat/rule-tests.ts). Rules born before this have
+ * no frozen case: the next run of their agent becomes their case.
+ */
+import type { Db } from '@main/db/connection';
+import { hasTable } from '@main/db/util';
+import type { SourcePage } from '../run/fact-check';
+
+export const CASE_ASK_MAX = 30_000;
+export const CASE_MATERIALS_MAX = 60_000;
+const PAGE_TEXT_MAX = 8_000;
+const PAGES_MAX = 12;
+
+export interface LessonCase {
+  taskId: number;
+  agentId: number;
+  /** what went wrong (the lesson's «why»), empty for a run frozen only to give an older rule its case */
+  what: string;
+  ask: string;
+  materials: string;
+  pages: SourcePage[];
+  answer: string;
+  createdAt: string;
+}
+
+const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max)}\n…(обрезано)` : s);
+
+export function freezeCase(db: Db, c: Omit<LessonCase, 'createdAt'>, at: string): void {
+  if (!hasTable(db, 'agent_lesson_cases')) return;
+  const pages = c.pages.slice(0, PAGES_MAX).map((p) => ({ n: p.n, url: p.url, text: p.text.slice(0, PAGE_TEXT_MAX) }));
+  db.prepare('INSERT OR REPLACE INTO agent_lesson_cases (task_id, agent_id, what, ask, materials, pages, answer, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+    c.taskId,
+    c.agentId,
+    c.what,
+    cut(c.ask, CASE_ASK_MAX),
+    cut(c.materials, CASE_MATERIALS_MAX),
+    JSON.stringify(pages),
+    c.answer.slice(0, 6000),
+    at,
+  );
+}
+
+/** An agent with a rule on trial or proven, and no case of its own yet: its next run is frozen for the rule's test. */
+export function needsCase(db: Db, agentId: number): boolean {
+  if (!hasTable(db, 'agent_lesson_cases') || !hasTable(db, 'habitat_rules')) return false;
+  const rule = db.prepare("SELECT 1 FROM habitat_rules WHERE agent_id = ? AND status IN ('trial', 'proven') LIMIT 1").get(agentId);
+  if (!rule) return false;
+  return !db.prepare('SELECT 1 FROM agent_lesson_cases WHERE agent_id = ? LIMIT 1').get(agentId);
+}
+
+interface CaseRow {
+  task_id: number;
+  agent_id: number;
+  what: string;
+  ask: string;
+  materials: string;
+  pages: string;
+  answer: string;
+  created_at: string;
+}
+
+const toCase = (r: CaseRow): LessonCase => {
+  let pages: SourcePage[] = [];
+  try {
+    const parsed = JSON.parse(r.pages) as unknown;
+    if (Array.isArray(parsed)) pages = parsed as SourcePage[];
+  } catch {
+    // a broken list of pages gives a case without the figures check
+  }
+  return { taskId: r.task_id, agentId: r.agent_id, what: r.what, ask: r.ask, materials: r.materials, pages, answer: r.answer, createdAt: r.created_at };
+};
+
+/** The rule's case: the run its lesson came from, else the agent's newest frozen run. */
+export function caseFor(db: Db, agentId: number, taskId: number | null): LessonCase | null {
+  if (!hasTable(db, 'agent_lesson_cases')) return null;
+  const own = taskId !== null ? (db.prepare('SELECT * FROM agent_lesson_cases WHERE task_id = ? AND agent_id = ?').get(taskId, agentId) as CaseRow | undefined) : undefined;
+  const row = own ?? (db.prepare('SELECT * FROM agent_lesson_cases WHERE agent_id = ? ORDER BY created_at DESC, task_id DESC LIMIT 1').get(agentId) as CaseRow | undefined);
+  return row ? toCase(row) : null;
+}

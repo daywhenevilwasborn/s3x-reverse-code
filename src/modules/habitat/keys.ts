@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { ChatMessage } from '@main/system/provider';
 import { pluralRu, truncate } from '@shared/text';
-import { jsonFrom } from '@modules/agents/system-learning';
+import { jsonFrom } from '@modules/agents/api';
 import { KEYS, KEY_TITLE, type ExamScore, type KeyId } from './contract';
 
 /**
- * The two review keys of S3X://SYSTEM (11.12, Lelouch: «проверялось тобой или глазом, а не совсем мной»). A key is a
+ * The two review keys of S3X://SYSTEM. A key is a
  * way of looking, not a person: «Лливель» judges by the owner's standards, «Глаз» by the facts of the run. Each key
  * answers alone and never sees the other's word, and the two run on engines of different families where they can, so
  * one model's blind spot is not counted twice. Everything here is pure (prompts, reading answers, the exam's numbers),
@@ -26,7 +26,7 @@ const system = (key: KeyId, job: string): ChatMessage => ({
 
 /**
  * A long text for a key: the start, cut at a paragraph where it can be, with a plain mark that the cut is ours.
- * 11.12: the exam showed the keys 1400 signs of 2300–4700, and they failed the work for «the letter breaks off
+ * the exam showed the keys 1400 signs of 2300–4700, and they failed the work for «the letter breaks off
  * mid-word» — a break the exam itself had made.
  */
 export function cutForKey(text: string, max: number): string {
@@ -121,11 +121,11 @@ export function pairOf(a: KeyWord | null, b: KeyWord | null): Pair | null {
 
 /**
  * The standard a US letter is released by, as the reviewers really apply it: the writers' own rules (letter-style.ts
- * US_STYLE, 16.11–01.12) and the reasons letters were taken out. 11.12 evening: the first version was stricter than
+ * US_STYLE) and the reasons letters were taken out. The first version was stricter than
  * the real one («one problem → one solution and one price» read as «nothing else in the letter»), so both keys failed
  * the lines the design asks for (the «I also noticed …» line, the new-site line) and the missing CAN-SPAM footer that
  * the code adds itself. The pair still ranked the letters right (released ones higher), only below one half nearly all.
- * The reasons to take a letter out are the reviewers' own (01.12 and 11.12): a known-holes line among the small things
+ * The reasons to take a letter out are the reviewers' own: a known-holes line among the small things
  * went out, the same threat as the letter's main point did not.
  */
 const LETTER_STANDARD = [
@@ -248,7 +248,7 @@ export function brier(rows: readonly Scored[]): number | null {
 }
 
 /**
- * When the keys may decide alone (the owner's own rule of 13.11, applied to the reviewers: trust after a record without
+ * When the keys may decide alone (the owner's own rule, applied to the reviewers: trust after a record without
  * mistakes, and it is taken away by mistakes): enough exam questions, the pair right often enough and each key
  * not far behind, and the owner has not overruled them twice in two weeks.
  */
@@ -279,7 +279,7 @@ const NEGATION = /(^|[^\p{L}])(не|нельзя|никогда|ни|без|за
 const NEGATION_WORDS = new Set(['нельзя', 'никогда', 'без', 'запрещено', 'избегай', 'never', 'not']);
 
 /**
- * Two rules of one agent that pull apart (13.12, the sleep): nearly the same words, one of them forbids what the other
+ * Two rules of one agent that pull apart (the sleep): nearly the same words, one of them forbids what the other
  * asks. Words only, no model: it finds candidates for the owner, it decides nothing.
  */
 export function rulesContradict(a: string, b: string): boolean {
@@ -298,7 +298,7 @@ function lessonStems(text: string): Set<string> {
 }
 
 /**
- * How alike a new lesson is to a rule, by stems (13.12): the same mistake comes back in other words and other endings —
+ * How alike a new lesson is to a rule, by stems: the same mistake comes back in other words and other endings —
  * lesson #34 said what rule #30 said with a likeness of 0.32 by whole words. Used for repeats, not for merging.
  */
 export function lessonLikeness(a: string, b: string): number {

@@ -2,8 +2,7 @@ import * as THREE from 'three';
 import { PHOTO_CHROME } from './logo';
 
 /*
- * Chrome shards around the logo (27.11, Lelouch: «хромовые осколки», then «не только треугольнички, что-то
- * разнообразное»). A small swarm of chrome pieces of different kinds — long splinters, flat broken plates, curved thorns
+ * Chrome shards around the logo, of many shapes, not only triangles. A small swarm of chrome pieces of different kinds — long splinters, flat broken plates, curved thorns
  * like the sigil's own, beads and drops of liquid chrome, crescent blades, rough chunks, broken bits of a ring — each on
  * its own slow tilted orbit round the logo, turning and catching the light.
  */
@@ -115,7 +114,7 @@ export function createShards(scene: THREE.Scene, pieces: THREE.BufferGeometry[] 
     }
   }
 
-  // 28.11 «меньше осколков, много летает»: the photo logo gets 12, not 22
+  // fewer shards around the photo logo: 12, not 22
   const shards = Array.from({ length: model ? 12 : COUNT }, (_, i) => {
     const kind = kinds[i % kinds.length]!;
     const mesh = new THREE.Mesh(kind.geo, kind.flat ? faceted : smooth);

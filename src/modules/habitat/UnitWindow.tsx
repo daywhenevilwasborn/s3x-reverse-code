@@ -6,7 +6,7 @@ import { bandOf, classCode, unitCode, type Band } from './glyph';
 import { SigilSvg } from './World';
 
 /**
- * The window of one unit (Lelouch's reference: a system window over an object — its id, its class, its durability —
+ * The window of one unit (the owner's reference: a system window over an object — its id, its class, its durability —
  * glowing in the air). Ours carries the agent's real record in REVERSE's own chrome: the code made from its slug, its
  * pixel sigil, how steady its work is (the share of runs that came to something, as the dispatcher counts it), its
  * class (department and role), the rules it carries and the rhythm of its last runs. The core has the same window

@@ -1,5 +1,5 @@
 /**
- * A coin's fate (13.12): was its pool drained? Asked a day after the launch, when most rugs are done, from the pool's own
+ * A coin's fate: was its pool drained? Asked a day after the launch, when most rugs are done, from the pool's own
  * reserve on GeckoTerminal. The same rule as the learning trades' `liquidityPulled`: under $500, or under 5 % of the most
  * liquidity the coin had. A pool GeckoTerminal does not return is 'gone': unknown, not drained — DexScreener and
  * GeckoTerminal drop dead pairs and coins still on the curve whose pools hold money and can be sold into.

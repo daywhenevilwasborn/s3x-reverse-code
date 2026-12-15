@@ -6,7 +6,7 @@ import sigilSvg from '../../assets/title/logo-sigil.svg?raw';
 import photoMeshUrl from '../../assets/title/logo-mesh.bin?url';
 
 /*
- * The logo built from the logo photo (27.11, Lelouch: «точная 3д моделька как на фото лого»): the photo's outline,
+ * The logo built from the logo photo: the photo's outline,
  * every branch a round chrome tube (scripts/title-logo/build_logo_mesh.py). On trial: preloadPhotoLogo() before the
  * stage is made puts it in place of the extruded SVG.
  */
@@ -45,14 +45,14 @@ export async function preloadPhotoLogo(url: string = photoMeshUrl): Promise<void
 export function photoLogo(): THREE.BufferGeometry | null {
   return photoGeometry;
 }
-/** The photo logo's chrome (28.11, tuned with Lelouch); the shards cut from it wear the same. */
+/** The photo logo's chrome (tuned with the owner); the shards cut from it wear the same. */
 export const PHOTO_CHROME = { color: 0xb3b6bc, roughness: 0.12, envMapIntensity: 0.65, lightGain: 0.4 };
 
 /*
  * The logo in the middle of the title screen: the same chrome sigil as on the S3X site (D:\s3x-website, HeroLogo3D +
  * lib/sigilGeometry + lib/sigilShatter, ported here): the SVG extruded with a bevel, cut into shards that fly in from
  * the depth and lock together, turning hard towards the cursor, and every few seconds a few shards slip out and snap
- * back. (The two chrome rings around it of the first try are gone: Lelouch, «это не нужно».)
+ * back. (The two chrome rings around it of the first try are gone: the owner, «это не нужно».)
  */
 
 const SOURCE_WIDTH = 812;
@@ -160,7 +160,7 @@ function shatterIndexed(src: THREE.BufferGeometry): THREE.BufferGeometry {
   const index = src.index!;
   src.computeBoundingBox();
   const bb = src.boundingBox!;
-  // 28.11 Lelouch: «словно квадратами отрывается»: not a grid but broken pieces. Voronoi cells round seeds spread
+  // not a grid but broken pieces. Voronoi cells round seeds spread
   // over the logo itself, their borders shaken by noise, so each piece comes off with a torn, jagged edge.
   const W = bb.max.x - bb.min.x;
   const CELLS = 84;
@@ -231,7 +231,7 @@ function shatterIndexed(src: THREE.BufferGeometry): THREE.BufferGeometry {
     N[i * 3] = nor.getX(v); N[i * 3 + 1] = nor.getY(v); N[i * 3 + 2] = nor.getZ(v);
     cellOfV[i] = extraCell[j]!;
   });
-  // 28.11 Lelouch: a cell can hold bits of the logo that do not touch (two claws in one cell), and they flew as one
+  // a cell can hold bits of the logo that do not touch (two claws in one cell), and they flew as one
   // piece, «связаны пустотой». Each connected part of a cell becomes a piece of its own.
   const parent = new Int32Array(n);
   for (let i = 0; i < n; i++) parent[i] = i;
@@ -334,7 +334,7 @@ function withAssembly(mat: THREE.Material, uniforms: { uAssemble: { value: numbe
 }
 
 /**
- * A photo studio for the chrome (27.11, the photo model): black all round, a big softbox above, two tall strips at the
+ * A photo studio for the chrome (the photo model): black all round, a big softbox above, two tall strips at the
  * sides, a low one below. Chrome is only what it mirrors, so this is what gives it the photo's hard white and deep black.
  */
 function studioScene(): THREE.Scene {
@@ -391,7 +391,7 @@ function breakPieces(geo: THREE.BufferGeometry, width: number, count: number): T
         I.push(n);
       }
     }
-    // 28.11 Lelouch: «есть передняя и задняя часть, а боковой нету»: close the break. The open edges of the piece
+    // close the break. The open edges of the piece
     // chain into loops (front cut, rim, back cut); each loop is capped with a fan from its middle, on its own
     // vertices so the break face is lit as a face of its own, not smoothed into the skin.
     const skinCount = I.length;
@@ -496,10 +496,10 @@ export function createLogoLayer(renderer: THREE.WebGLRenderer, place: LogoPlacem
   voidLight.position.set(-5, 3, 1);
   const earthLight = new THREE.PointLight(0xffc27a, 2.5, 20, 2);
   earthLight.position.set(5, -3.5, 1.5);
-  // a light that sweeps across the chrome now and then (27.11, «блик на лого»), as on the site
+  // a light that sweeps across the chrome now and then («блик на лого»), as on the site
   const sweep = new THREE.PointLight(0xf2f4ff, 0, 7, 2);
   scene.add(key, rim, fill, voidLight, earthLight, sweep);
-  // 28.11 Lelouch: «меньше света реакции у лого»: the photo chrome answers the lamps and the sweep more quietly
+  // the photo chrome answers the lamps and the sweep more quietly
   let lightGain = model ? PHOTO_CHROME.lightGain : 1;
   const lamps = [key, rim, fill, voidLight, earthLight];
   const lampBase = lamps.map((l) => l.intensity);
@@ -513,7 +513,7 @@ export function createLogoLayer(renderer: THREE.WebGLRenderer, place: LogoPlacem
   const chrome = new THREE.MeshPhysicalMaterial({ color: 0x8f9096, metalness: 1, roughness: 0.14, envMapIntensity: 0.55, clearcoat: 0.4, clearcoatRoughness: 0.2 });
   if (model) {
     // the photo's chrome: a near-white mirror, sharp, all its look from the studio around it
-    // 28.11 Lelouch: «сильно отражает» — then rougher was «матовый», a two-tone room «ещё хуже».
+    // then rougher was «матовый», a two-tone room «ещё хуже».
     // Back to this first look, only the mirror a little dimmer: same studio, same sharpness, less of the room in it.
     // «всё равно пересвечено» → color b3b6bc; «чуть-чуть матовей» → roughness 0.12 (0.2 was too matte);
     // «отражение студии тоже меньше» → env 0.65, the same sharpness
@@ -526,7 +526,7 @@ export function createLogoLayer(renderer: THREE.WebGLRenderer, place: LogoPlacem
   }
   withAssembly(chrome, uniforms);
   const whole = model ? model.clone() : sigilGeometry();
-  // the six spike tips (27.11, the trails start there): the points of the sigil furthest out in six directions
+  // the six spike tips (the trails start there): the points of the sigil furthest out in six directions
   const tipLocal: THREE.Vector3[] = (() => {
     const pos = whole.getAttribute('position') as THREE.BufferAttribute;
     const dirs: [number, number][] = [[0, 1], [0, -1], [-1, 0.35], [-1, -0.3], [1, 0.35], [1, -0.3]];
@@ -654,7 +654,7 @@ export function createLogoLayer(renderer: THREE.WebGLRenderer, place: LogoPlacem
         // the launch: a flash across the chrome, close in front
         sweep.intensity = flight.flash * 60 * lightGain;
         sweep.position.set(flight.pos.x + (flight.flash - 0.5) * 2 * scale, flight.pos.y + 0.3 * scale, flight.pos.z + 1.2);
-        // the target shines in the chrome, stronger as it nears (27.11, «отражения на хроме»): the hole's violet, the
+        // the target shines in the chrome, stronger as it nears («отражения на хроме»): the hole's violet, the
         // Earth's gold; the light sits between the logo and the target
         const into = flight.kind === 'hole' ? voidLight : earthLight;
         const other = flight.kind === 'hole' ? earthLight : voidLight;

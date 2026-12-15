@@ -9,10 +9,10 @@ import { signalsOf, type SiteSignals } from './signals';
  */
 export type SiteProblem = 'cert' | 'no_https' | 'unreachable' | 'parked' | 'flash' | 'no_mobile' | 'legacy' | 'dated' | 'no_booking' | 'raw_code' | 'slow' | 'chain' | 'closed' | 'blocked' | 'no_tel' | 'hijacked' | 'placeholder' | 'broken_media' | 'broken_links' | 'outdated_cms';
 
-/** What a visitor sees, quoted, per problem (16.11): the letter quotes it, so the owner finds it in ten seconds. */
+/** What a visitor sees, quoted, per problem: the letter quotes it, so the owner finds it in ten seconds. */
 export type SiteSeen = Partial<Record<SiteProblem, string>>;
 
-/** What exactly is wrong with a certificate: the letter names it as it is (14.11: a self-signed one was called «expired or for another domain»). */
+/** What exactly is wrong with a certificate: the letter names it as it is (a self-signed one was called «expired or for another domain»). */
 export type CertKind = 'self_signed' | 'expired' | 'mismatch' | 'other';
 
 export interface SiteReport {
@@ -32,7 +32,7 @@ export interface SiteReport {
   certKind?: CertKind;
   /**
    * Whether the page a visitor reads names the business (its distinctive words, not the domain). False = the address now
-   * shows somebody else's site (14.11: a salon's domain had become a slot-casino page and still got a letter). Absent when
+   * shows somebody else's site (a salon's domain had become a slot-casino page and still got a letter). Absent when
    * the name has no distinctive word or the page has too little text to tell.
    */
   nameSeen?: boolean;
@@ -165,7 +165,7 @@ export function visibleText(html: string): string {
     .replace(/<noscript\b[\s\S]*?<\/noscript>/gi, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ')
     // a comment left open hides the rest of the page from a visitor; it is also what a page cut at its size limit ends with
-    // (17.11, gallowaylane.com: the cut fell inside «<!-- For Pages -->» and the open half was taken for visible code)
+    // (gallowaylane.com: the cut fell inside «<!-- For Pages -->» and the open half was taken for visible code)
     .replace(/<!--[\s\S]*$/, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/<[a-z/][^>]*$/i, ' ')
@@ -190,7 +190,7 @@ const BUILDER_APPS: [RegExp, string][] = [
   [/13d21c63-b5ec-5912-8397-c3a5ddb27a97/, 'Wix Bookings'],
   [/1380b703-ce81-ff05-f115-39571d94dfcd/, 'Wix Stores'],
   [/9a5d83fd-8570-482e-81ab-cfa88942ee60|restaurants-orders-(?:ooi|bob)|restaurants-menu-olo/, 'Wix Restaurants (заказ)'],
-  // Duda puts the Ecwid script address on every site as a setting: only a script with a store number is a shop (Hair by Ada, 04.11)
+  // Duda puts the Ecwid script address on every site as a setting: only a script with a store number is a shop (Hair by Ada)
   [/(?:app\.ecwid\.com|multiscreenstore\.com)\/script\.js\?\d+|ecwid-productBrowser/, 'магазин Ecwid'],
   [/static\.squarespace\.com\/[^"']*commerce|"isCommerceEnabled"\s*:\s*true|squarespace-commerce/, 'магазин Squarespace'],
   [/cdn\.shopify\.com|Shopify\.shop\s*=/, 'магазин Shopify'],
@@ -225,7 +225,7 @@ export function bookingEvidence(html: string, site?: string): string | null {
     const label = (visibleText(m[3] ?? '') + ' ' + (attrs.match(/aria-label=["']([^"']+)/i)?.[1] ?? '')).trim();
     const href = attrs.match(/href=["']([^"']+)/i)?.[1] ?? '';
     if (NOT_BOOKING.test(label) || NOT_BOOKING.test(href)) continue;
-    // a printed form (PDF) is not ordering online (Blythe Bagels catering form, re-screen 04.11)
+    // a printed form (PDF) is not ordering online (Blythe Bagels catering form, re-screen)
     if (/\.pdf(?:[?#]|$)/i.test(href)) continue;
     const say = () => `ссылка «${label.slice(0, 40) || '—'}»${href ? ` → ${href.slice(0, 90)}` : ''}`;
     if (BOOKING_TEXT.test(label) || /^\s*(?:shop|store|order|menu & order)\s*$/i.test(label) || /\b(?:view |my |shopping )?cart\b|\bour (?:shop|store)\b|\bshop (?:all|online|flowers|cakes|now)\b/i.test(label)) return say();
@@ -235,7 +235,7 @@ export function bookingEvidence(html: string, site?: string): string | null {
     if (h && own && h !== own && !h.endsWith(`.${own}`) && /(?:^|[.-])(?:book(?:ing|ings)?|appointments?|schedul\w*|reserv\w*|orders?|ordering|online-?order\w*|patient-?portal\w*|portal|shop|store)(?:[.-])/i.test(h) && !/facebook|instagram|google|yelp|apple|amazon/i.test(h)) return say();
   }
   // builders (GoDaddy) keep an embedded widget as escaped HTML inside their settings: «&lt;script src=&#x27;…square.site/
-  // appointments…» (14.11: Bellamy City Barber had Square booking and still got «no way to book»)
+  // appointments…» (Bellamy City Barber had Square booking and still got «no way to book»)
   const raw = /&lt;|&#x27;|&#39;|&quot;/.test(html) ? `${html}\n${decodeEntities(html)}` : html;
   for (const [re, name] of BUILDER_APPS) if (re.test(raw)) return `на странице ${name}`;
   const frame = /<(?:iframe|script)[^>]+src=["']([^"']*(?:calendly|opentable|resy|booksy|fresha|vagaro|mindbody|acuity|zocdoc|simplybook|setmore|tock|schedulista|genbook|squareup|square\.site|getsquire|momence|punchpass|walla|marianatek|arketa|healcode|carestack|nexhealth|localmed|modento|jotform|typeform|cognitoforms)[^"']*)/i.exec(raw);
@@ -290,7 +290,7 @@ export function secondLookPages(html: string, base: string, max = 5): string[] {
 }
 
 /**
- * Text a builder template leaves until the owner replaces it (16.11: Mossley Cake Studio showed «Your Custom Text Here»,
+ * Text a builder template leaves until the owner replaces it (Mossley Cake Studio showed «Your Custom Text Here»,
  * «Aenean eu leo quam» and «This block is invalid» on its homepage). A visitor sees it at once; the owner rarely does.
  */
 const PLACEHOLDER_TEXT =
@@ -331,7 +331,7 @@ export function analyzeHtml(html: string, nowYear: number, site?: string): { pro
   const year = years.length ? Math.max(...years) : null;
   if (year !== null && year <= nowYear - 7) problems.push('dated');
   const visible = visibleText(text);
-  // a builder's "Launching Soon" page: big in bytes (GoDaddy's is 85 KB of scripts) but only a few words for a visitor (Pemberly Barbers, 04.11)
+  // a builder's "Launching Soon" page: big in bytes (GoDaddy's is 85 KB of scripts) but only a few words for a visitor (Pemberly Barbers)
   if (!problems.includes('parked') && visible.length < 1500 && /launching soon|coming soon|under construction|site is being built|website is on its way/i.test(visible)) problems.push('parked');
   // code a visitor can see as text: a broken comment or template tag at the top of the page
   if (/(?:^|\s)!--\s|<!--|(?:^|\s)-->|\{\{\s*[\w.]+\s*\}\}|<\?php|\[\/?(?:vc_|et_pb_)/i.test(visible.slice(0, 4000))) {
@@ -351,7 +351,7 @@ export function analyzeHtml(html: string, nowYear: number, site?: string): { pro
   const spam = (s: string): number => s.match(SPAM_WORDS)?.length ?? 0;
   if (spam(title) > 0 || spam(visible.slice(0, 6000)) >= 2) problems.push('hijacked');
   if (/temporarily closed|permanently closed|closed permanently|we are (?:now )?closed for good|went underground|has closed its doors|zamknięte na stałe|lokal zamknięty/i.test(visible)) problems.push('closed');
-  // a site that sells its own franchise is a chain: a letter to one studio goes to a head office's template site (Mila Stretch, 05.11)
+  // a site that sells its own franchise is a chain: a letter to one studio goes to a head office's template site (Mila Stretch)
   if (/href=["'][^"']*\/(?:[\w-]*-)?franchis\w*\/?["'#?]|>\s*(?:own a franchise|franchise opportunit\w*|franchising|become a franchisee)\s*</i.test(html)) problems.push('chain');
   const found = bookingEvidence(html.slice(0, 2_000_000), site);
   if (!problems.includes('parked') && visible.length > 300 && !found) problems.push('no_booking');
@@ -359,8 +359,8 @@ export function analyzeHtml(html: string, nowYear: number, site?: string): { pro
 }
 
 /**
- * Images on the page a browser would try to show (no data: URIs, no tracking pixels), absolute, up to `max`. 11.12: not
- * the ones in commented-out code (sheldonworks.com's old «logo.svg» was never on screen), and for a lazy loader the picture
+ * Images on the page a browser would try to show (no data: URIs, no tracking pixels), absolute, up to `max`. not
+ * the ones in commented-out code (lumenry.com's old «logo.svg» was never on screen), and for a lazy loader the picture
  * it swaps in, not its placeholder (Slider Revolution's «dummy.png» answers 404 while every slide shows) — two letters
  * promised to fix an image no visitor could see.
  */
@@ -397,7 +397,7 @@ export function pageLinks(html: string, base: string, max = 15): { url: string; 
   const out: { url: string; label: string }[] = [];
   for (const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
     // a mail address hidden from spam bots as character codes (href="&#x6d;&#x61;…" = mailto:…) is no page: read the
-    // codes first, or the «#» in them cut the address to «&» and the check reported «/&» as a dead link (26.11, rushtonplace.com)
+    // codes first, or the «#» in them cut the address to «&» and the check reported «/&» as a dead link (rushtonplace.com)
     const rawHref = m[1]!.match(/href=["']([^"']+)/i)?.[1];
     const href = rawHref === undefined ? undefined : numericEntities(rawHref).split('#')[0];
     if (!href || /^(?:mailto|tel|javascript|sms):/i.test(href) || /\.(?:pdf|jpe?g|png|gif|webp|svg|mp4|zip|docx?)(?:\?|$)/i.test(href)) continue;
@@ -449,7 +449,7 @@ function statusOf(url: string, hops = 0): Promise<number> {
 const GONE = (status: number): boolean => status === 404 || status === 410;
 
 /**
- * What a visitor clicks into and hits a wall (16.11): images that do not load (a broken-image box) and the site's own links
+ * What a visitor clicks into and hits a wall: images that do not load (a broken-image box) and the site's own links
  * that lead to «Page not found». Each is looked at twice before it counts.
  */
 export async function brokenParts(html: string, base: string, look: (url: string) => Promise<number> = statusOf): Promise<{ images: string[]; links: string[] }> {
@@ -477,7 +477,7 @@ const COUNTRY_NAMES: [RegExp, string][] = [
 ];
 
 /**
- * Where the business on this page is: from the site's own address and phone, never from the name of a city (05.11: «East
+ * Where the business on this page is: from the site's own address and phone, never from the name of a city («East
  * Vancouver» looked Canadian, the address said Vancouver WA 98683, a suburb of Portland). The strongest proof wins: the
  * country in the page's structured address, then a national domain, then the street address (a state with a ZIP, a
  * province with a Canadian postcode, a British postcode) and the phone numbers. Null when the page does not say.
@@ -597,7 +597,7 @@ export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear
     const problems: SiteProblem[] = ['unreachable'];
     return { url: rawUrl, problems, builder: null, year: null, finding: findingFor(problems, null, null) };
   }
-  // 16.11 (Norwood Cafe): with a broken certificate the https address of a shared host may show SOMEONE ELSE's site (an
+  // (Norwood Cafe): with a broken certificate the https address of a shared host may show SOMEONE ELSE's site (an
   // «Online Radio» page) while http shows the business. Then the business's page is the http one, and the fault a visitor
   // meets is «https opens another site», not a certificate warning on their own page.
   let otherOnHttps = '';
@@ -622,7 +622,7 @@ export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear
   const problems: SiteProblem[] = [...page.problems];
   let evidence = page.evidence;
   // «no booking» is the finding the letters lean on most, and the home page often hides it (a «Book» page, a menu with an
-  // order button, a consult form): read up to five inner pages before saying it (04.11: 5 of 8 practice drafts were wrong here)
+  // order button, a consult form): read up to five inner pages before saying it (5 of 8 practice drafts were wrong here)
   if (problems.includes('no_booking')) {
     const pages = secondLookPages(fetched.html, fetched.finalUrl);
     const looks = await Promise.all(
@@ -691,7 +691,7 @@ async function robotsOf(pageUrl: string): Promise<string | null> {
 }
 
 /**
- * Only the buying signals, for leads looked at before 20.11 (the full check reads inner pages and every link; this reads
+ * Only the buying signals, for leads looked at before (the full check reads inner pages and every link; this reads
  * the home page and robots.txt). Null when the site does not answer.
  */
 export async function readSignals(rawUrl: string): Promise<SiteSignals | null> {

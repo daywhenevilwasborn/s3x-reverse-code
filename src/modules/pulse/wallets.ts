@@ -1,14 +1,14 @@
 import type { AppContext } from '@main/core/context';
+import type { Clock } from '@main/core/clock';
 import { nowIso } from '@main/core/clock';
 import type { Db } from '@main/db/connection';
 
 /**
- * Wallets (30.11 night, Lelouch: «можешь реально построить копирование чужих кошельков?» — «строй»). After a video on
- * copy trading memecoins whose lesson was: the copy is always a shadow of the wallet, late and dearer — the target made
+ * Wallets. The lesson of copy trading memecoins: the copy is always a shadow of the wallet, late and dearer — the target made
  * +388 SOL, its copy −13.9.
  *
  * So this measures what a copy would really get, before any money: every swap of the watched wallets is read from the
- * chain (Solana RPC: the free public one, and Helius with Lelouch's key for the reading of transactions), and each buy
+ * chain (Solana RPC: the free public one, and Helius with the owner's key for the reading of transactions), and each buy
  * gets a learning copy that enters at the price of the first other swap of that coin at least 3 seconds later and
  * leaves the same way after the wallet sells — the «entry against the target» is the number that decides. Each wallet
  * gets a card checked for the six traps of that video. Demo only: no keys of wallets, no orders.
@@ -39,13 +39,14 @@ export const WALLETS = {
   heliusGapMs: 200,
 };
 
-let heliusNext = 0;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** when the next Helius call may go out, per clock (one clock per app) */
+const heliusNext = new WeakMap<Clock, number>();
 /** a place in the Helius queue: calls go out one by one, `heliusGapMs` apart */
-async function heliusTurn(): Promise<void> {
-  const at = Math.max(Date.now(), heliusNext);
-  heliusNext = at + WALLETS.heliusGapMs;
-  if (at > Date.now()) await sleep(at - Date.now());
+async function heliusTurn(clock: Clock): Promise<void> {
+  const now = clock.now().getTime();
+  const at = Math.max(now, heliusNext.get(clock) ?? 0);
+  heliusNext.set(clock, at + WALLETS.heliusGapMs);
+  if (at > now) await clock.wait(at - now);
 }
 
 const WSOL = 'So11111111111111111111111111111111111111112';
@@ -55,7 +56,7 @@ const RENT_ATA = 0.00203928;
 
 export const isAddress = (s: string): boolean => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
 
-/** One JSON-RPC call. `helius`: through Lelouch's Helius key when there is one (counted per day), else the public node. */
+/** One JSON-RPC call. `helius`: through the owner's Helius key when there is one (counted per day), else the public node. */
 export async function rpc<T>(ctx: AppContext, method: string, params: unknown[], helius: boolean): Promise<T> {
   const day = ctx.clock.now().toISOString().slice(0, 10);
   const raw = ctx.state.get('pulse.helius.use');
@@ -64,13 +65,13 @@ export async function rpc<T>(ctx: AppContext, method: string, params: unknown[],
   const key = helius && today < WALLETS.heliusDay ? ctx.secrets.get('pulse.helius') : null;
   const url = key ? `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(key)}` : PUBLIC_RPC;
   const call = async () => {
-    if (key) await heliusTurn();
+    if (key) await heliusTurn(ctx.clock);
     return ctx.http(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(20_000) });
   };
   let res = await call();
   // too often: one more try after a pause (Helius free plan: 10 a second)
   if (res.status === 429) {
-    await sleep(WALLETS.heliusGapMs * 8);
+    await ctx.clock.wait(WALLETS.heliusGapMs * 8);
     res = await call();
   }
   if (key) ctx.state.set('pulse.helius.use', JSON.stringify({ day, n: today + 1 }));
@@ -184,13 +185,13 @@ export interface WalletCard {
   /** coins sold within 10 s of the buy, % — a bot */
   botShare: number | null;
   /**
-   * coins sold 10 s – 5 min after the buy, % (05.12, a TikTok on finding wallets: «покупает, а через 2–3 минуты продаёт —
-   * скорее всего зарабатывает на тех, кто копирует его сделки»)
+   * coins sold 10 s – 5 min after the buy, % (a wallet that sells 2–3 minutes after buying most likely earns on those
+   * who copy its trades)
    */
   flipShare?: number | null;
-  /** new coins bought per day it traded (the same video: «если покупает каждую новую монету подряд, одна удачная ничего не говорит») */
+  /** new coins bought per day it traded (a wallet that buys every new coin proves nothing by one lucky pick) */
   coinsPerDay?: number | null;
-  /** days since its last swap («давно ничего не покупал — пользы не будет») */
+  /** days since its last swap (a wallet idle for long is of no use) */
   idleDays?: number | null;
   medianHoldS: number | null;
   medianFeeSol: number | null;
@@ -296,7 +297,7 @@ export function walletCard(swaps: Swap[], copies: { ret: number | null; gap: num
     traps: [],
     verdict: 'watch',
   };
-  // the six traps of the video, in its order
+  // the six traps of copy trading
   if (card.winRate !== null && card.honestWin !== null && card.winRate - card.honestWin >= 20) card.traps.push(`винрейт ${card.winRate}% без непроданных; честно ${card.honestWin}%`);
   // a small sample is a caution, not a trap: it does not decide the verdict
   const thin = closed > 0 && closed < 5 ? `закрыто всего ${closed} монет — выборка мала` : null;
@@ -306,7 +307,7 @@ export function walletCard(swaps: Swap[], copies: { ret: number | null; gap: num
   if (card.medianFeeSol !== null && card.medianFeeSol >= 0.005) card.traps.push(`платит ~${card.medianFeeSol.toFixed(3)} SOL за место первым в блоке — копия войдёт дороже`);
   if (card.medianBuySol !== null && card.medianBuySol >= WALLETS.sizeSol * 40) card.traps.push(`входит по ~${card.medianBuySol} SOL — кит, его вход сам двигает цену`);
   if (card.copies.gap !== null && card.copies.n >= 5 && card.copies.gap >= WALLETS.pause.maxGapPct) card.traps.push(`копия входит дороже на ${card.copies.gap}%`);
-  // 05.12, a video on finding the wallets that enter strong coins early: three more ways a good-looking wallet is no use
+  // three more ways a good-looking wallet is no use
   if (!thin && card.flipShare && card.flipShare >= 50) card.traps.push(`${card.flipShare}% монет продаёт через 10 с – 5 мин — похоже, зарабатывает на тех, кто его копирует`);
   if (card.coinsPerDay !== null && card.coinsPerDay !== undefined && card.coinsPerDay >= 25 && buyDays.size >= 2)
     card.traps.push(`покупает ~${card.coinsPerDay} новых монет в день — ранний вход в одну удачную ничего не значит`);
@@ -541,7 +542,7 @@ export function walletsBoard(ctx: AppContext): WalletsBoard {
 
 /**
  * The addresses in what was pasted: bare addresses or links (gmgn.ai/sol/address/…, solscan.io/account/…,
- * birdeye.so/profile/…), one or many, separated by anything (30.11 night: Lelouch pastes from GMGN).
+ * birdeye.so/profile/…), one or many, separated by anything (the owner pastes from GMGN).
  */
 export function addressesIn(text: string): string[] {
   const out: string[] = [];

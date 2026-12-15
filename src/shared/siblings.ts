@@ -4,7 +4,7 @@
  *
  * The check is deliberately narrow, to never hide a real separate business: the same city, and a shared brand core of at
  * least 6 letters taken from the name or the site's domain, after the generic words of the niche and the place are dropped.
- * And the same trade (11.12): a place name is a brand core too («Brindle tattoo», «Brindle Dental Group», «Ashby Avenue
+ * And the same trade: a place name is a brand core too («Brindle tattoo», «Brindle Dental Group», «Ashby Avenue
  * Tattoo», «Ashby Avenue Family Dental»), and four real businesses waited for an answer from a «sister» they never had.
  * Two leads on one website are one business whatever their trades (a chain's location pages).
  */

@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs';
 import type { Db } from '../db/connection';
 
 /**
- * The speedometer (13.12, Lelouch: «давай дальше улучшать reverse» — measure first, then decide what goes to Rust).
+ * The speedometer (measure first, then decide what goes to Rust).
  * Times what the main process spends its time on: every SQL statement (grouped by its text), every screen request
  * (IPC channel) and every background job, plus how long the event loop was blocked and by what. Kept in memory,
  * written to perf.json in the data folder every few minutes; nothing goes into the database. Off with S3X_PROFILE=off.
@@ -94,7 +94,6 @@ export class Profiler {
   wrapDb(db: Db): Db {
     if (!this.on) return db;
     const prepare = db.prepare.bind(db) as unknown as (sql: string) => Record<string, unknown>;
-    const self = this;
     Object.defineProperty(db, 'prepare', {
       configurable: true,
       writable: true,
@@ -110,7 +109,7 @@ export class Profiler {
             try {
               return bound(...a);
             } finally {
-              self.add('sql', key, performance.now() - t);
+              this.add('sql', key, performance.now() - t);
             }
           };
         }

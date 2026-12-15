@@ -9,7 +9,7 @@ import { useQuery } from '@renderer/lib/use-query';
 import { habitatContract, type CardinalMapArea, type CardinalMapView } from './contract';
 
 /**
- * «Карта Кардинала» (14.12, Lelouch: «визуальную карту, чтобы можно было понимать, что и как, идёт ли прогресс»). The
+ * «Карта Кардинала». The
  * parts of REVERSE on one orbit around the core: each part a ring filled by its readiness (1 − its gap to the target),
  * coloured by how far it lags; the line to the part the scout is in carries a light. A click opens the part's card: why
  * it exists, how it works, where it grows, its readiness by day and what the scout brought. Under the orbit the whole

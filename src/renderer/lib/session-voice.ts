@@ -76,7 +76,7 @@ async function typeInto(id: SessionId, text: string): Promise<void> {
 }
 
 /**
- * Hands a request to Лливель's or the Eye's own session and waits for that session to finish its turn.
+ * Hands a request to Llivel's or the Eye's own session and waits for that session to finish its turn.
  * onProgress gets the tool steps while it works. Resolves with the session's last words.
  */
 /** Marks a spoken request, so the session answers with a short first sentence before it works (see the memory rule). */

@@ -8,7 +8,7 @@ import { useLlivel } from '../store/llivel';
 
 const agents = api(agentsContract);
 
-/** Agents whose finished work is a report worth calling Lelouch for (not the office's own checks). */
+/** Agents whose finished work is a report worth calling the owner for (not the office's own checks). */
 const REPORTERS = /исследовател|стратег|разведчик|штаб|аналитик/i;
 
 /**

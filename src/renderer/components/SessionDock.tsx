@@ -9,6 +9,7 @@ import { errorText } from '@renderer/lib/errors';
 import { useSwapIn } from '@renderer/lib/swap';
 import { notify } from '@renderer/store/ui';
 import { level, useSessions } from '@renderer/store/sessions';
+import { useNow } from '../lib/use-now';
 
 const agents = api(agentsContract);
 
@@ -113,7 +114,7 @@ function SessionTerminal({ info, id }: { info: BridgeInfo; id: SessionId }) {
 }
 
 /**
- * The session window: Лливель and the Eye as their real Claude Code terminals, kept alive by the bridge outside
+ * The session window: Llivel and the Eye as their real Claude Code terminals, kept alive by the bridge outside
  * the app. Opens from anywhere (Ctrl+` or the button), and from the cathedral when you walk up to one of them.
  */
 export function SessionDock() {
@@ -124,13 +125,8 @@ export function SessionDock() {
   const swapRef = useRef<HTMLElement>(null);
   useSwapIn(swapRef, active, ['llivel', 'eye']);
 
-  const refresh = useCallback(async () => {
-    try {
-      setInfo(await agents.bridgeInfo());
-    } catch (e) {
-      notify(errorText(e), 'warn');
-    }
-  }, []);
+  const refresh = useCallback(() => agents.bridgeInfo().then(setInfo, (e: unknown) => notify(errorText(e), 'warn')), []);
+  const now = useNow(open ? 1000 : null);
 
   useEffect(() => {
     if (!open) return;
@@ -188,7 +184,7 @@ export function SessionDock() {
             <div className="sdock__tabs">
               {(['llivel', 'eye'] as SessionId[]).map((id) => {
                 const s = info?.sessions.find((x) => x.id === id);
-                const recent = s?.lastOutputAt && Date.now() - new Date(s.lastOutputAt).getTime() < 4000;
+                const recent = s?.lastOutputAt && now - new Date(s.lastOutputAt).getTime() < 4000;
                 return (
                   <button type="button" key={id} className={active === id ? 'is-on' : ''} onClick={() => setActive(id)}>
                     <span className={`sdock__dot ${s?.running ? (recent ? 'is-busy' : 'is-live') : ''}`} />

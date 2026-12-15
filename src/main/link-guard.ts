@@ -48,7 +48,7 @@ export function parseNetstat(text: string): TcpRow[] {
 }
 
 export function isLoopback(addr: string): boolean {
-  return /^127\./.test(addr) || addr === '::1' || addr === '0:0:0:0:0:0:0:1';
+  return addr.startsWith('127.') || addr === '::1' || addr === '0:0:0:0:0:0:0:1';
 }
 
 export interface PortView {
@@ -103,8 +103,8 @@ export function isTrusted(proc: ProcInfo, trustedPaths: readonly string[]): bool
 export function launchProblems(input: { argv: readonly string[]; flagOn: boolean; portSwitch: string; inspectorUrl: string | undefined; runAsNode: boolean }): string[] {
   const out: string[] = [];
   if (input.portSwitch && !input.flagOn) out.push(`запуск с открытым портом ${input.portSwitch}, хотя связь выключена`);
-  if (input.argv.some((a) => /^--remote-debugging-address=/.test(a) && !/=(127\.0\.0\.1|localhost|::1)$/.test(a))) out.push('порт попросили открыть в сеть (--remote-debugging-address)');
-  if (input.argv.some((a) => /^--remote-debugging-pipe/.test(a))) out.push('запуск с каналом отладки (--remote-debugging-pipe)');
+  if (input.argv.some((a) => a.startsWith('--remote-debugging-address=') && !/=(127\.0\.0\.1|localhost|::1)$/.test(a))) out.push('порт попросили открыть в сеть (--remote-debugging-address)');
+  if (input.argv.some((a) => a.startsWith('--remote-debugging-pipe'))) out.push('запуск с каналом отладки (--remote-debugging-pipe)');
   if (input.inspectorUrl) out.push('открыт отладчик Node (--inspect): полный доступ к программе');
   if (input.runAsNode) out.push('переменная ELECTRON_RUN_AS_NODE');
   return out;

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
@@ -6,6 +6,8 @@ import { cx } from '@renderer/lib/cx';
 import { pulseContract } from './contract';
 import type { ShipType, WorldBoard } from './world';
 import { createLiveMap, type InView, type LiveMapHandle, type MapItem, type MapMode } from './liveMap';
+import { useChanged } from '@renderer/lib/use-changed';
+import { useNow } from '@renderer/lib/use-now';
 
 const pulse = api(pulseContract);
 const t = ru.pulse.world.map;
@@ -58,6 +60,7 @@ const PLANE_KINDS = [
 
 /** «Карта»: the Earth from orbit with the ships, the aircraft and the night lights on it, live. */
 export function WorldMapView({ board }: { board: WorldBoard }) {
+  const now = useNow(30_000);
   const [mode, setMode] = useState<MapMode>('ships');
   const [side, setSide] = useState<'list' | 'view'>('list');
   const [sel, setSel] = useState<string | null>(null);
@@ -85,6 +88,7 @@ export function WorldMapView({ board }: { board: WorldBoard }) {
     try {
       m = createLiveMap(c, (src, z, x, y) => pulse.worldTile({ src, z, x, y }));
     } catch {
+      // oxlint-disable-next-line react/set-state-in-effect -- the GPU is an external system: only building the scene tells whether it works
       setFailed(true);
       return;
     }
@@ -143,36 +147,37 @@ export function WorldMapView({ board }: { board: WorldBoard }) {
     };
   }, []);
 
-  useEffect(() => {
-    map.current?.setMode(mode);
+  // another mode: the tip and the search of the old one go away
+  if (useChanged(mode)) {
     setTip(null);
     setFound([]);
     setQuery('');
+  }
+  useEffect(() => {
+    map.current?.setMode(mode);
   }, [mode]);
   useEffect(() => {
     map.current?.setMask('ships', masks.ships);
     map.current?.setMask('planes', masks.planes);
   }, [masks]);
 
-  const ships = board.ships.filter((s) => s.n !== null);
-  const maxAvg = Math.max(1, ...ships.map((s) => s.avgYear ?? s.avg ?? 0));
+  const ships = useMemo(() => board.ships.filter((s) => s.n !== null), [board]);
+  const maxAvg = useMemo(() => Math.max(1, ...ships.map((s) => s.avgYear ?? s.avg ?? 0)), [ships]);
   useEffect(() => {
     map.current?.setMarks(
       ships.map((s) => ({ id: s.id, lon: s.lon, lat: s.lat, tone: Math.max(-1, Math.min(1, ((s.pctYear ?? s.pct ?? 0) as number) / 30)), size: Math.sqrt((s.avgYear ?? s.avg ?? 0) / maxAvg) })),
       sel,
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board, sel]);
+  }, [ships, maxAvg, sel]);
 
-  const shown = mode === 'ships' ? [...ships].sort((a, b) => (b.avgYear ?? b.avg ?? 0) - (a.avgYear ?? a.avg ?? 0)).slice(0, 14) : [];
+  const shown = useMemo(() => (mode === 'ships' ? [...ships].sort((a, b) => (b.avgYear ?? b.avg ?? 0) - (a.avgYear ?? a.avg ?? 0)).slice(0, 14) : []), [mode, ships]);
   useLayoutEffect(() => {
     const items = shown.flatMap((s) => {
       const el = labelEls.current.get(s.id);
       return el ? [{ el, lon: s.lon, lat: s.lat }] : [];
     });
     map.current?.setLabels(items);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, board]);
+  }, [shown]);
 
   const fly = (lon: number, lat: number, z: number) => map.current?.flyTo(lon, lat, z);
   const pickShip = (id: string) => {
@@ -181,11 +186,13 @@ export function WorldMapView({ board }: { board: WorldBoard }) {
     setItem(null);
     setSel(id);
   };
-  useEffect(() => {
-    if (!sel) return;
-    const s = ships.find((x) => x.id === sel);
+  // a newly chosen ship is flown to once; fresh boards do not pull the camera back
+  const flyToShip = useEffectEvent((id: string) => {
+    const s = ships.find((x) => x.id === id);
     if (s) fly(s.lon, s.lat, 7.2);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  });
+  useEffect(() => {
+    if (sel) flyToShip(sel);
   }, [sel]);
   const goTo = (it: MapItem) => {
     setSel(null);
@@ -206,7 +213,7 @@ export function WorldMapView({ board }: { board: WorldBoard }) {
     setFound(text.trim().length >= 2 && map.current ? map.current.find(layer, text) : []);
   };
   const chosen = ships.find((s) => s.id === sel) ?? null;
-  const skyMin = counts?.skyAt ? Math.max(0, Math.round((Date.now() - counts.skyAt) / 60_000)) : null;
+  const skyMin = counts?.skyAt ? Math.max(0, Math.round((now - counts.skyAt) / 60_000)) : null;
   const kindName = (it: MapItem) => (it.layer === 'ships' ? t.vessel[SHIP_KINDS.find((k) => k.code === it.kind)?.key ?? 'other'] : t.plane[it.kind === 1 ? 'private' : 'airline']);
   const vc = view?.counts ?? [0, 0, 0, 0, 0];
   const moving = view?.items.filter((x) => (x.layer === 'ships' ? x.speed > 0.5 : x.speed > 40)).length ?? 0;

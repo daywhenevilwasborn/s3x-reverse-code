@@ -7,7 +7,7 @@ import { CALL_RULES, GUIDE, OBJECTIONS, SCRIPT } from './script';
 import type { DeskLead, LeadMark } from './desk-leads';
 
 /**
- * The caller's desk online (18.11). The friend in the US gets a link, not a program: a page on Cloudflare
+ * The caller's desk online. The friend in the US gets a link, not a program: a page on Cloudflare
  * (lab-showcase/call-desk) with whom to call, what to say and one tap per mark. REVERSE pushes the list there and takes
  * his marks back every few minutes, so his marks land in the front office and the general leads list as if he had
  * pressed them here. He sees only the call list: nothing of the rest of REVERSE leaves this computer.
@@ -208,7 +208,7 @@ export function deskPayload(prospects: FoProspect[], now: Date, leads: DeskLead[
 }
 
 export interface DeskMark {
-  /** «p12» / «l345»; marks made before 20.11 carry only the id of a front-office company */
+  /** «p12» / «l345»; marks made by older versions carry only the id of a front-office company */
   key?: string;
   id: number;
   mark: string;
@@ -275,7 +275,7 @@ export async function syncDesk(port: DeskSyncPort, http: HttpFetch, secret: stri
     const ack = await http(`${DESK_URL}/api/admin/marks`, { method: 'POST', headers: auth, body: JSON.stringify({ done }) });
     if (!ack.ok) throw new Error(`кабинет не принял подтверждение: ${ack.status}`);
   }
-  // four pieces with a turn of the event loop between them: built at once they held REVERSE for ~0.5 s every 3 minutes (13.12)
+  // four pieces with a turn of the event loop between them: built at once they held REVERSE for ~0.5 s every 3 minutes
   const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
   const prospects = port.prospects();
   const linked = prospects.map((p) => p.leadId).filter((x): x is number => !!x);

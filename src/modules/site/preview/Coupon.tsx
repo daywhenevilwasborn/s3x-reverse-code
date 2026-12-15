@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { passBars } from './bars'
+import { barStarts, passBars } from './bars'
 
 // A coupon is paper, not foil: a till receipt. That keeps it apart from the ticket (holographic, an event)
 // and from the pass (plastic, a person). Each coupon is printed on one of a few stocks, so a drawer of
@@ -55,7 +55,7 @@ export default function Coupon({
   const clip = `polygon(${edge('top', H).join(',')},${edge('bottom', H).reverse().join(',')})`
   const bars = passBars(code)
   const total = bars.reduce((a, b) => a + b + 1, 0)
-  let x = 0
+  const starts = barStarts(bars)
 
   return (
     <div className={className} style={{ width: W, filter: `drop-shadow(0 14px 18px ${s.shadow})`, fontFamily: MONO }}>
@@ -95,11 +95,9 @@ export default function Coupon({
           <p style={{ margin: 0, fontSize: 15, fontWeight: 700, letterSpacing: '0.2em', filter: peeled && !used ? 'none' : 'blur(5px)', transition: 'filter 0.35s' }}>{code}</p>
           <p style={{ margin: '3px 0 7px', fontSize: 6.5, letterSpacing: '0.3em', color: s.soft }}>{peeled ? 'SAY IT AT THE CHECKOUT' : 'TOUCH TO READ'}</p>
           <svg width="100%" height="16" viewBox={`0 0 ${total} 10`} preserveAspectRatio="none" aria-hidden>
-            {bars.map((w, i) => {
-              const r = <rect key={i} x={x} y="0" width={w} height="10" fill={s.ink} />
-              x += w + 1
-              return r
-            })}
+            {bars.map((w, i) => (
+              <rect key={i} x={starts[i]} y="0" width={w} height="10" fill={s.ink} />
+            ))}
           </svg>
         </div>
       </div>

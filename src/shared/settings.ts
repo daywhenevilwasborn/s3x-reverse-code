@@ -83,7 +83,7 @@ export const AppBehaviorSettingsSchema = z.object({
   linkAutoOffHours: z.number().int().min(0).max(168).default(12),
   reducedMotion: z.boolean().default(false),
   /**
-   * Look of the app (styles/chrome.css, from Lelouch's UI sheets): 'chrome' = the window is a chrome object on the
+   * Look of the app (styles/chrome.css, from the owner's UI sheets): 'chrome' = the window is a chrome object on the
    * desktop (transparent window, the frame's thorns over the desktop); 'chrome-thin' = the same chrome controls in an
    * ordinary window with a thin chrome edge and small corner thorns; 'classic' = the previous hairline look.
    */
@@ -110,12 +110,11 @@ export const FeedSettingsSchema = z.object({
 });
 
 export const ASSISTANT_PROVIDERS = ['mock', 'openai-compatible', 'office'] as const;
-export type AssistantProviderId = (typeof ASSISTANT_PROVIDERS)[number];
 
 export const ASSISTANT_VOICES = ['llivel', 'system'] as const;
 
 export const AssistantSettingsSchema = z.object({
-  /** llivel = Лливель, the working voice for now; system = the voice of S3X SYSTEM (kept for when it gets its own voice). */
+  /** llivel = Llivel, the working voice for now; system = the voice of S3X SYSTEM (kept for when it gets its own voice). */
   voice: z.enum(ASSISTANT_VOICES).default('llivel'),
   provider: z.enum(ASSISTANT_PROVIDERS).default('mock'),
   /** provider 'office': the engine slot the chat asks first (0 = the usual order; 6 = Claude · Глаз on the Pro subscription); the rest stay as fallback. */
@@ -148,8 +147,8 @@ export const ReverseSettingsSchema = z.object({
   /** Summary as a dense table instead of the scene. */
   listView: z.boolean().default(false),
   /**
-   * The Eye's second look at every new commit of REVERSE (agents/code-review.ts). Off by default: Lelouch 12.12 «пока
-   * что не играет никакой роли особо» — Llivel and the Eye already check each other. While off, new commits go into the
+   * The Eye's second look at every new commit of REVERSE (agents/run/code-review.ts). Off by default: Llivel and the Eye
+   * already check each other. While off, new commits go into the
    * journal as baseline, so switching it on does not send the backlog to Claude.
    */
   codeReview: z.boolean().default(false),
@@ -214,9 +213,6 @@ export const SettingsSchema = z.object({
 
 export type Settings = z.infer<typeof SettingsSchema>;
 export type SettingsSection = keyof Settings;
-export type OutreachSettings = Settings['outreach'];
-export type AssistantSettings = Settings['assistant'];
-export type ReverseSettings = Settings['reverse'];
 
 export const SETTINGS_SECTIONS = ['outreach', 'notifications', 'app', 'feeds', 'assistant', 'reverse', 'team'] as const satisfies readonly SettingsSection[];
 
@@ -241,10 +237,6 @@ export const SECTION_SCHEMAS = {
   reverse: ReverseSettingsSchema,
   team: TeamSettingsSchema,
 } as const satisfies Record<SettingsSection, z.ZodType>;
-
-export function defaultSettings(): Settings {
-  return SettingsSchema.parse({});
-}
 
 type PlainObject = Record<string, unknown>;
 const isPlainObject = (v: unknown): v is PlainObject => typeof v === 'object' && v !== null && !Array.isArray(v);

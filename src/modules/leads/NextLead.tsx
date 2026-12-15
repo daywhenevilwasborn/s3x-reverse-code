@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
 import { ChannelBadge } from './ChannelBadge';
 import { Badge, Button, Chip, Empty, Field, Input, Modal, Select, Textarea } from '@renderer/components/ui';
@@ -9,6 +9,7 @@ import { formatDay } from '@renderer/lib/format';
 import { notify } from '@renderer/store/ui';
 import { leadsContract, type ComposeResult, type Lead, type NextLeadResult } from './contract';
 import { statusTone } from './LeadDrawer';
+import { useChanged } from '@renderer/lib/use-changed';
 
 const leads = api(leadsContract);
 const shell = api(shellContract);
@@ -27,8 +28,11 @@ export function NextLeadModal({ open, onClose, leadId }: { open: boolean; onClos
   const [busy, setBusy] = useState(false);
   const [finding, setFinding] = useState(false);
 
-  const load = async (skipList: number[]) => {
+  const load = (skipList: number[]) => {
     setBusy(true);
+    return fetchNext(skipList);
+  };
+  const fetchNext = async (skipList: number[]) => {
     try {
       // opened from a lead's card: the message is for that lead, not for whoever is next in the queue
       const result: NextLeadResult =
@@ -68,10 +72,14 @@ export function NextLeadModal({ open, onClose, leadId }: { open: boolean; onClos
     }
   };
 
-  useEffect(() => {
-    if (!open) return;
+  // every opening (or another lead) starts a fresh walk through the queue
+  if (useChanged(open ? (leadId ?? 'queue') : null, true) && open) {
     setSkip([]);
-    void load([]);
+    setBusy(true);
+  }
+  const fetchOnOpen = useEffectEvent(() => void fetchNext([]));
+  useEffect(() => {
+    if (open) fetchOnOpen();
   }, [open, leadId]);
 
   if (!open) return null;

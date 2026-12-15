@@ -615,15 +615,15 @@
   min-height: 96px;
 }
 
-/* the voice line sits left of the orb in the corner; at rest only the mic shows, the modes open on hover (18.11:
+/* the voice line sits left of the orb in the corner; at rest only the mic shows, the modes open on hover (
    the full row hung over the middle of every screen) */
 .voicehud {
   right: 112px !important;
   bottom: calc(var(--statusbar-h) + 56px) !important;
-  /* the microphone stays in the corner; a voice line opens to its left (26.11: the line pushed the mic away) */
+  /* the microphone stays in the corner; a voice line opens to its left (the line pushed the mic away) */
   flex-direction: row !important;
 }
-/* the voice switches: a small panel standing over the corner microphone (26.11: as a row left of the voice line it
+/* the voice switches: a small panel standing over the corner microphone (as a row left of the voice line it
    slid off the screen when a line appeared, and lay over the lists unreadable). It stays put whatever the line does. */
 .voicehud > .pctl {
   position: absolute;
@@ -680,7 +680,7 @@
   }
 }
 
-/* On the Eye's own stage his living eyes replace the orb (23.11: the eyes over the orb did not look right). */
+/* On the Eye's own stage his living eyes replace the orb (the eyes over the orb did not look right). */
 .presence--eyes .presence__orb {
   opacity: 0;
   transition: opacity 600ms ease;
@@ -721,7 +721,7 @@
 
 /* A dialog, the command palette (Ctrl+K) or the pending drawer is open over the screen: the orb, the Eye's eyes, their
    cards and the voice line go under it with the rest of the screen. They floated over everything, so the eyes on the
-   Eye's stage sat on top of the palette (Lelouch, 26.11). The report wall has no overlay: there the orb stays on top. */
+   Eye's stage sat on top of the palette. The report wall has no overlay: there the orb stays on top. */
 .shell:has(.overlay) .presence,
 .shell:has(.overlay) .presence__cards,
 .shell:has(.overlay) .presence__veil,
@@ -732,7 +732,7 @@
 }
 
 /*
- * A small window (01.12, ui:check): the corner orb and the microphone lay over the right edge of the lists («Открыть»
+ * A small window (ui:check): the corner orb and the microphone lay over the right edge of the lists («Открыть»
  * on Сегодня, «↗» on Работы could not be clicked). There the microphone stands above the orb in one narrow column, and
  * the screens keep that column free.
  */

@@ -19,7 +19,6 @@ export interface ZoneConfig {
   system: string;
 }
 
-export const DEFAULT_SYSTEM_FOLDER = 'REVERSE';
 
 /** `\Foo\Bar/` → `Foo/Bar`; `.` and empty stay `.`/``. */
 export function normalizeFolder(value: string): string {

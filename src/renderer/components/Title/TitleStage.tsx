@@ -1,26 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import { createTitleStage, FLIGHT_S, HOLE_SCALES, type FlightTarget } from './stage';
 import { photoLogo, preloadPhotoLogo } from './logo';
+import { useLatest } from '../../lib/use-latest';
 
 /*
  * The title screen's picture on one full-screen canvas: the cosmos, the black hole up on the left, the Earth down on
  * the right, the chrome logo in the middle, all behind one curved glass that answers the cursor (stage.ts). Like the
  * cosmos, three draws on an OffscreenCanvas that is never in the page and hands each frame over as an ImageBitmap (a
  * WebGL canvas in the transparent window flashes white when made or removed). Every frame the screen shows, whether the
- * cursor moves or rests and whether REVERSE has the focus or not (30.11, Lelouch: the scene froze — it used to drop to
+ * cursor moves or rests and whether REVERSE has the focus or not (the scene froze — it used to drop to
  * 30 frames at rest and stop in the background, and the falling rocks jumped); still only when the window is hidden,
  * and one still picture with reduced motion. To hold that pace on any PC the black hole's tracing gets coarser when
  * frames come late and finer again when there is room (stage.ts, HOLE_SCALES).
  */
 export function TitleStage({ parallax = false, leaving = null, onGone }: { parallax?: boolean; leaving?: FlightTarget | null; onGone?: () => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const leavingRef = useRef(leaving);
-  leavingRef.current = leaving;
-  const goneRef = useRef(onGone);
-  goneRef.current = onGone;
+  const leavingRef = useLatest(leaving);
+  const goneRef = useLatest(onGone);
   const stageRef = useRef<ReturnType<typeof createTitleStage> | null>(null);
 
-  // 28.11 Lelouch, «можешь ставить в reverse»: the logo built from the logo photo is the title logo now. Its model is
+  // «можешь ставить в reverse»: the logo built from the logo photo is the title logo now. Its model is
   // loaded first (a few MB from the app's own files); if that fails the stage stands with the extruded SVG logo.
   const [modelReady, setModelReady] = useState(() => photoLogo() !== null);
   useEffect(() => {
@@ -87,7 +86,7 @@ export function TitleStage({ parallax = false, leaving = null, onGone }: { paral
 
     let clock = 0, prev = 0, last30 = 0, raf = 0, shown = false, flyT = 0, gone = false;
     /*
-     * The pace (30.11). The screen's own beat is the usual gap between animation frames (they keep coming at it even
+     * The pace. The screen's own beat is the usual gap between animation frames (they keep coming at it even
      * when a frame is skipped). A frame that misses the beat shows twice and the rocks jump, so when frames come late
      * for over half a second the stage gives way one step: the black hole a little coarser (down to 0.6 of the screen),
      * then a steady half beat (60 on a 120 Hz screen) at the finer size again, then coarser at that beat. Every 10 calm
@@ -196,7 +195,7 @@ export function TitleStage({ parallax = false, leaving = null, onGone }: { paral
       stage.dispose();
       stageRef.current = null;
     };
-  }, [modelReady]);
+  }, [modelReady, goneRef, leavingRef]);
 
   useEffect(() => {
     stageRef.current?.setParallax(parallax);

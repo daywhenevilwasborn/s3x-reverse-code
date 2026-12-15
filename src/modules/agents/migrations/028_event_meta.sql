@@ -1,4 +1,4 @@
--- 13.12.2026 (план CLOUDFIDE, пункт 2): журнал шагов агента. Каждое событие может нести разобранные данные шага —
--- какой инструмент, с какими аргументами, что вернул, сколько длилось, была ли ошибка; у ответа движка — модель,
--- токены и время. Раньше это жило только в одной обрезанной строке text.
+-- The step journal of an agent. Each event can carry the parsed data of its step: which tool, with which arguments,
+-- what it returned, how long it took and whether it failed; an engine's answer carries the model, tokens and time.
+-- Before, all of this lived only in one truncated text line.
 ALTER TABLE agent_events ADD COLUMN meta TEXT;

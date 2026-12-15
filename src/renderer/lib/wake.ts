@@ -68,7 +68,7 @@ const base64 = (bytes: Uint8Array): string => {
 export function useWake(enabled = true): void {
   const wake = useLlivel((s) => s.wake);
   const assist = useLlivel((s) => s.assist);
-  // the hint and translate modes listen to the conversation too (switched on by Lelouch, off with «Работа»)
+  // the hint and translate modes listen to the conversation too (switched on by the owner, off with «Работа»)
   const on = enabled && (wake || assist !== 'work');
   useEffect(() => {
     if (!on) return;

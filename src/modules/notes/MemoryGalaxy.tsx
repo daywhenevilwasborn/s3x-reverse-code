@@ -7,9 +7,10 @@ import { useQuery } from '@renderer/lib/use-query';
 import { notesContract } from './contract';
 import type { GalaxyNote, MemoryGalaxy } from './galaxy';
 import './galaxy.css';
+import { useNow } from '@renderer/lib/use-now';
 
 /**
- * The memory as a galaxy (18.11, Lelouch: «нужен именно такой результат», the «Second Brain» reference, in our own
+ * The memory as a galaxy (the «Second Brain» reference, in our own
  * Void Chrome). Every note is a star, every [[link]] a thread, the themes are clusters on the galactic disk, and in the
  * middle the Eye: a black hole with a silver accretion disk and its lensed ring. Clicking a cluster flies into it,
  * clicking a star opens the note; the threads of the picked note carry running light, like the wires of the site.
@@ -160,7 +161,7 @@ export function MemoryGalaxyView({ onOpenVault }: { onOpenVault: (path: string) 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    // see-through: the app's cosmos is the galaxy's sky too, one world (26.11)
+    // see-through: the app's cosmos is the galaxy's sky too, one world
     renderer.setClearColor(0x000000, 0);
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
@@ -245,7 +246,7 @@ export function MemoryGalaxyView({ onOpenVault }: { onOpenVault: (path: string) 
       const fresh = now - n.mtimeMs < WEEK;
       if (fresh) c.lerp(new THREE.Color('#ffffff'), 0.5);
       col.set([c.r, c.g, c.b], i * 3);
-      size[i] = 2.1 + Math.min(4, Math.sqrt(degree.get(id) ?? 0)) * 0.9 + (fresh ? 1.2 : 0) + (/^hub_/.test(n.path) ? 3 : 0);
+      size[i] = 2.1 + Math.min(4, Math.sqrt(degree.get(id) ?? 0)) * 0.9 + (fresh ? 1.2 : 0) + (n.path.startsWith('hub_') ? 3 : 0);
     });
     const starGeo = keep(new THREE.BufferGeometry());
     starGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -375,7 +376,7 @@ export function MemoryGalaxyView({ onOpenVault }: { onOpenVault: (path: string) 
       }
       const w = el.clientWidth;
       const h = el.clientHeight;
-      // the greeting text in the corner: a label that lands on it steps back (13.12: on a narrow window «Сайт бренда
+      // the greeting text in the corner: a label that lands on it steps back (on a narrow window «Сайт бренда
       // S3X» lay over the week's links and took their clicks)
       const sky = el.getBoundingClientRect();
       const hr = hello?.getBoundingClientRect();
@@ -409,12 +410,13 @@ export function MemoryGalaxyView({ onOpenVault }: { onOpenVault: (path: string) 
     };
   }, [data, byId, backlinks]);
 
+  const now = useNow(60_000);
   const text = useQuery(() => (picked ? gx.galaxyRead({ source: picked.source, path: picked.path }) : Promise.resolve(null)), [picked?.id], []);
-  const week = (data?.notes ?? []).filter((n) => Date.now() - n.mtimeMs < WEEK).sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const week = (data?.notes ?? []).filter((n) => now - n.mtimeMs < WEEK).sort((a, b) => b.mtimeMs - a.mtimeMs);
   const matches = find.trim().length >= 2 ? (data?.notes ?? []).filter((n) => `${n.title} ${n.description}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 8) : [];
   const clusterTitle = (id: string) => data?.clusters.find((c) => c.id === id)?.title ?? id;
   const connected = useMemo(() => [...(data?.notes ?? [])].map((n) => ({ n, d: n.links.length + (backlinks.get(n.id)?.length ?? 0) })).sort((a, b) => b.d - a.d).slice(0, 6), [data, backlinks]);
-  const day = new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+  const day = new Date(now).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
 
   const go = (id: string) => {
     const n = byId.get(id);

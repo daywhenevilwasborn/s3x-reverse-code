@@ -155,7 +155,7 @@
   .pulse-lab__trade > :last-child { grid-column: 2 / -1; }
 }
 
-/* ── «Мир» (30.11): the map in the void, the collectors above it, the world's numbers and what they mean ── */
+/* ── «Мир»: the map in the void, the collectors above it, the world's numbers and what they mean ── */
 .pulse-world { display: flex; flex-direction: column; gap: var(--space-3); }
 .pulse-world__map { position: relative; height: clamp(320px, 52vh, 560px); border: var(--border-width) solid var(--hair); border-radius: var(--radius); overflow: hidden; background: radial-gradient(120% 90% at 50% 45%, rgba(20, 22, 34, 0.35) 0%, rgba(0, 0, 0, 0.55) 75%); }
 .pulse-world__map canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -186,7 +186,7 @@
 @media (max-width: 1100px) { .pulse-world__ticks { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 720px) { .pulse-world__ticks { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pulse-world__cols { grid-template-columns: 1fr; } }
 
-/* ── «Мир» · Обзор / Карта (30.11 evening: the live map, as on the fund's screen in his video) ── */
+/* ── «Мир» · Обзор / Карта (the live map) ── */
 .pulse-world__views { margin: 0 0 var(--space-3); align-self: flex-start; width: max-content; }
 .pulse-world__pane { animation: pulse-world-in 0.42s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 @keyframes pulse-world-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
@@ -246,7 +246,7 @@
 @media (max-width: 1100px) { .pulse-world-map__body { grid-template-columns: 1fr; } .pulse-world-map__side { max-height: 260px; } }
 @media (prefers-reduced-motion: reduce) { .pulse-world__pane, .pulse-world-map__detail { animation: none; } }
 
-/* ── «Крипта» (30.11 evening): the lab of the big coins ── */
+/* ── «Крипта»: the lab of the big coins ── */
 .pulse-crypto { display: flex; flex-direction: column; gap: var(--space-2); animation: pulse-world-in 0.42s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 .pulse-crypto__ticks { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .pulse-crypto__pairs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px var(--space-3); }
@@ -261,7 +261,7 @@
 .pulse-crypto__badge.is-dropped { opacity: 0.6; }
 @media (max-width: 1100px) { .pulse-crypto__ticks { grid-template-columns: repeat(3, minmax(0, 1fr)); } .pulse-crypto__table > div { grid-template-columns: 1fr; } }
 
-/* ── the live map, functional (30.11 night): stats, filters, in-view list, hover, follow ring, zoom ── */
+/* ── the live map, functional: stats, filters, in-view list, hover, follow ring, zoom ── */
 .pulse-world-map__stats { display: inline-flex; gap: var(--space-3); padding: 4px 12px; border: var(--border-width) solid var(--hair); border-radius: 8px; background: rgba(8, 10, 16, 0.6); }
 .pulse-world-map__stats span { display: inline-flex; gap: 6px; align-items: baseline; }
 .pulse-world-map__stats em { font-style: normal; font-size: 11px; color: var(--text-muted, #99a2ad); text-transform: lowercase; letter-spacing: 0.03em; }
@@ -297,14 +297,14 @@
 .pulse-world-map__legend { bottom: 22px; }
 @media (prefers-reduced-motion: reduce) { .pulse-world-map__ring, .pulse-world-map__pane, .pulse-world-map__tip { animation: none; } }
 
-/* who moves together (30.11 night) */
+/* who moves together */
 .pulse-crypto__stars { display: block; width: min(100%, 560px); margin: 0 auto; }
 .pulse-crypto__stars path { fill: none; stroke: #b9c4dc; transition: opacity 0.3s ease; }
 .pulse-crypto__stars circle { fill: #e8ecf1; filter: drop-shadow(0 0 4px rgba(200, 210, 255, 0.7)); transition: r 0.25s ease; cursor: default; }
 .pulse-crypto__stars text { fill: var(--text-muted, #99a2ad); font-size: 11px; font-family: var(--font-mono, monospace); }
 .pulse-crypto__stars g.is-hot text { fill: var(--text, #e8ecf1); }
 
-/* ── «Кошельки» (30.11 night): learning copies of Solana wallets ── */
+/* ── «Кошельки»: learning copies of Solana wallets ── */
 .pulse-wallets__top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--space-3); align-items: end; }
 .pulse-wallets__key > div, .pulse-wallets__add { display: flex; gap: 6px; align-items: center; }
 .pulse-wallets__key p { margin: 0 0 6px; font-size: 12px; }

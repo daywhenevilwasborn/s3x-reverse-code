@@ -14,7 +14,7 @@ export const marketService = perContext(
     new MarketService(ctx, {
       api: () => {
         const key = ctx.secrets.get('etsy.key');
-        return key ? new EtsyApi(key) : null;
+        return key ? new EtsyApi(key, (u, i) => ctx.http(u, i)) : null;
       },
     }),
 );

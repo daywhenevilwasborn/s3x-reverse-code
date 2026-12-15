@@ -5,7 +5,7 @@ import { migrationsFromFiles } from '@main/db/migrate';
 import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { DeskError } from '@shared/ipc';
-import { agentRunner, agentsService } from '@modules/agents/main';
+import { agentRunner, agentsService } from '@modules/agents/api';
 import { habitatContract, type KeyId } from './contract';
 import { seedHabitatDemo } from './demo';
 import { HabitatService, type Ask } from './service';
@@ -25,7 +25,7 @@ const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.
  * the model under each key, so that is never hidden. A refusal falls through to the next engine as for any call.
  */
 function slotFor(ctx: AppContext, key: KeyId): number {
-  const ready = agentRunner(ctx).readyEngines();
+  const ready = agentRunner(ctx).engines.readyEngines();
   const cli = ready.find((e) => e.cli);
   const other = ready.find((e) => !e.cli && !e.local) ?? ready.find((e) => !e.cli);
   const pick = key === 'eye' ? (cli ?? other) : (other ?? cli);
@@ -35,7 +35,7 @@ function slotFor(ctx: AppContext, key: KeyId): number {
 const askKey =
   (ctx: AppContext): Ask =>
   async (key, messages) => {
-    const r = await agentRunner(ctx).chat(null, messages, [], false, undefined, slotFor(ctx, key));
+    const r = await agentRunner(ctx).engines.chat(null, messages, [], false, undefined, slotFor(ctx, key));
     return r ? { text: r.message.content, model: r.model ?? '' } : null;
   };
 
@@ -46,9 +46,9 @@ const writeAsWriter =
   (ctx: AppContext) =>
   async (messages: ChatMessage[]): Promise<{ text: string; model: string } | null> => {
     const runner = agentRunner(ctx);
-    const ready = runner.readyEngines();
+    const ready = runner.engines.readyEngines();
     const pick = ready.find((e) => e.cli) ?? ready.find((e) => !e.local) ?? ready[0];
-    const r = await runner.chat(null, messages, [], false, undefined, pick?.slot ?? 0);
+    const r = await runner.engines.chat(null, messages, [], false, undefined, pick?.slot ?? 0);
     return r ? { text: r.message.content, model: r.model ?? '' } : null;
   };
 
@@ -86,7 +86,7 @@ export default defineModule({
     const svc = habitatService(ctx);
     return [
       implement(habitatContract, {
-        state: () => svc.state(restingOf(ctx)),
+        state: () => svc.screen.state(restingOf(ctx)),
         chronicle: () => chronicleView(ctx.db, ctx.clock.now()),
         chronicleRecord: ({ ref }) => chronicleRecord(ctx.db, ref),
         cardinalMap: () => cardinalMapView(ctx.db, ctx.clock.now()),
@@ -94,17 +94,17 @@ export default defineModule({
         ruleAct: ({ id, act }) => svc.ruleAct(id, act),
         lessonRestore: ({ proposalId }) => svc.lessonRestore(proposalId),
         examRun: () => {
-          if (svc.examRunning()) return svc.latestRun();
-          if (!agentRunner(ctx).anyReady()) throw new DeskError('UNAVAILABLE', 'ни один движок сейчас не отвечает: экзамен подождёт');
+          if (svc.exam.examRunning()) return svc.exam.latestRun();
+          if (!agentRunner(ctx).engines.anyReady()) throw new DeskError('UNAVAILABLE', 'ни один движок сейчас не отвечает: экзамен подождёт');
           // the run writes its first row before its first model call, so the screen sees it running at once
-          const run = svc.runExam().catch((error: unknown) => {
+          const run = svc.exam.runExam().catch((error: unknown) => {
             ctx.log.warn('habitat: the exam failed', error);
             return null;
           });
           void run;
-          return svc.latestRun();
+          return svc.exam.latestRun();
         },
-        sleepNow: () => svc.sleep(),
+        sleepNow: () => svc.night.sleep(),
       }),
     ];
   },
@@ -119,24 +119,24 @@ export default defineModule({
         lastGuard.set(ctx, t);
         svc.evaluateTrials();
       }
-      if (svc.sleepDue(now)) svc.sleep();
+      if (svc.night.sleepDue(now)) svc.night.sleep();
     } catch (error) {
       ctx.log.warn('habitat: tick failed', error);
     }
-    if (restingOf(ctx) || svc.mode() === 'off' || !agentRunner(ctx).anyReady()) return;
+    if (restingOf(ctx) || svc.mode() === 'off' || !agentRunner(ctx).engines.anyReady()) return;
     if (t - (lastReview.get(ctx) ?? 0) >= 5 * 60_000) {
       lastReview.set(ctx, t);
       void svc.reviewPending().catch((error: unknown) => ctx.log.warn('habitat: the keys failed', error));
     }
     // letters waiting on the Altar: two every ten minutes, the day's cap inside the service, never while the exam runs
-    if (t - (lastLetters.get(ctx) ?? 0) >= 10 * 60_000 && !svc.examRunning()) {
+    if (t - (lastLetters.get(ctx) ?? 0) >= 10 * 60_000 && !svc.exam.examRunning()) {
       lastLetters.set(ctx, t);
-      void svc.sortLetters().catch((error: unknown) => ctx.log.warn('habitat: the letters sort failed', error));
+      void svc.exam.sortLetters().catch((error: unknown) => ctx.log.warn('habitat: the letters sort failed', error));
     }
     // the agents' exam (agent-exam.ts): weekly, at night like the keys' exam, never at the same time as it
     const exam = agentExam(ctx);
     const red = redTeam(ctx);
-    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !svc.examRunning() && !red.isRunning() && !ruleTests(ctx).isRunning() && exam.due()) {
+    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !svc.exam.examRunning() && !red.isRunning() && !ruleTests(ctx).isRunning() && exam.due()) {
       if (!agentExamDueSince.has(ctx)) agentExamDueSince.set(ctx, t);
       if (examWindow(now, agentExamDueSince.get(ctx) ?? t)) {
         agentExamDueSince.delete(ctx);
@@ -144,7 +144,7 @@ export default defineModule({
       }
     } else if (!exam.isRunning()) agentExamDueSince.delete(ctx);
     // the red team (redteam.ts): weekly, at night, never at the same time as either exam
-    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !svc.examRunning() && !exam.isRunning() && !ruleTests(ctx).isRunning() && red.due()) {
+    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !svc.exam.examRunning() && !exam.isRunning() && !ruleTests(ctx).isRunning() && red.due()) {
       if (!redTeamDueSince.has(ctx)) redTeamDueSince.set(ctx, t);
       if (examWindow(now, redTeamDueSince.get(ctx) ?? t)) {
         redTeamDueSince.delete(ctx);
@@ -153,7 +153,7 @@ export default defineModule({
     } else if (!red.isRunning()) redTeamDueSince.delete(ctx);
     // the rules' tests (rule-tests.ts): weekly at night, a new rule's first test within a day; alone, like the others
     const tests = ruleTests(ctx);
-    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !svc.examRunning() && !exam.isRunning() && !red.isRunning() && tests.due()) {
+    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !svc.exam.examRunning() && !exam.isRunning() && !red.isRunning() && tests.due()) {
       if (!ruleTestsDueSince.has(ctx)) ruleTestsDueSince.set(ctx, t);
       if (examWindow(now, ruleTestsDueSince.get(ctx) ?? t)) {
         ruleTestsDueSince.delete(ctx);
@@ -161,19 +161,19 @@ export default defineModule({
       }
     } else if (!tests.isRunning()) ruleTestsDueSince.delete(ctx);
     // the exam: not in the start's rush, then at night (or a day after it fell due), weekly on the same questions
-    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !exam.isRunning() && !red.isRunning() && !tests.isRunning() && svc.examDue()) {
+    if (t - (started.get(ctx) ?? t) >= 3 * 60_000 && !exam.isRunning() && !red.isRunning() && !tests.isRunning() && svc.exam.examDue()) {
       if (!dueSince.has(ctx)) {
         dueSince.set(ctx, t);
         // the questions are chosen when the exam falls due, not when it runs: what is decided meanwhile stays out
         try {
-          svc.ensureExamItems();
+          svc.exam.ensureExamItems();
         } catch (error) {
           ctx.log.warn('habitat: choosing the exam questions failed', error);
         }
       }
       if (examWindow(now, dueSince.get(ctx) ?? t)) {
         dueSince.delete(ctx);
-        void svc.runExam().catch((error: unknown) => ctx.log.warn('habitat: the exam failed', error));
+        void svc.exam.runExam().catch((error: unknown) => ctx.log.warn('habitat: the exam failed', error));
       }
     } else dueSince.delete(ctx);
   },

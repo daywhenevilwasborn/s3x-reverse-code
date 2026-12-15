@@ -12,7 +12,7 @@ afterEach(() => app?.close());
 const ANSWER = `For urgent carpet cleaning tonight in Tampa, Florida, here are some local companies:
 
 - **Same Day Carpet Cleaning Service** (Open 24 hours, offers same-day service)
-- **HydraMaxx Carpet Cleaning Tampa Bay** (24/7 emergency service)
+- **HydraGlow Carpet Cleaning Tampa Bay** (24/7 emergency service)
 - **General Facility Care (GFC Tampa Bay)** (24/7 rapid response)
 1. Bay Area Steam Pros – family owned
 **Note:** call ahead.`;
@@ -21,7 +21,7 @@ describe('front office: reading an AI answer', () => {
   it('takes the bold names and list heads, drops notes and duplicates', () => {
     const names = namesIn(ANSWER);
     expect(names).toContain('Same Day Carpet Cleaning Service');
-    expect(names).toContain('HydraMaxx Carpet Cleaning Tampa Bay');
+    expect(names).toContain('HydraGlow Carpet Cleaning Tampa Bay');
     expect(names).toContain('Bay Area Steam Pros');
     expect(names.some((n) => /^note/i.test(n))).toBe(false);
     expect(new Set(names).size).toBe(names.length);
@@ -29,32 +29,32 @@ describe('front office: reading an AI answer', () => {
 
   it('matches a company by its telling words or its domain, never by the city or the service alone', () => {
     const names = namesIn(ANSWER);
-    expect(mentioned({ name: 'HydraMaxx Carpet Cleaning', website: 'https://hydramaxxtampa.com/' }, names, ANSWER, [], 'Tampa')).toBe(true);
+    expect(mentioned({ name: 'HydraGlow Carpet Cleaning', website: 'https://hydraglowtampa.com/' }, names, ANSWER, [], 'Tampa')).toBe(true);
     expect(mentioned({ name: 'Zerosoil Tampa', website: 'https://zerosoil.com/' }, names, ANSWER, ['https://www.zerosoil.com/tampa'], 'Tampa')).toBe(true);
     expect(mentioned({ name: 'Trent Carpet Cleaning', website: 'https://tcc-fl.com/' }, names, ANSWER, [], 'Tampa')).toBe(false);
-    expect(mentioned({ name: 'Sunshine Rug Care', website: 'https://sunshinerug.com/' }, names, ANSWER, [], 'Tampa')).toBe(false);
-    expect(domainRoot('https://www.hydra-maxx.com/x')).toBe('hydramaxx');
+    expect(mentioned({ name: 'Sunbeam Rug Care', website: 'https://sunbeamrugs.com/' }, names, ANSWER, [], 'Tampa')).toBe(false);
+    expect(domainRoot('https://www.hydra-glow.com/x')).toBe('hydraglow');
   });
 
   it('keeps directories and chains out of the companies to call', () => {
     expect(isDirectory('https://www.yelp.com/biz/x')).toBe(true);
     expect(isDirectory('https://www.stanleysteemer.com/tampa')).toBe(true);
     expect(isDirectory('https://www.myflorida.gov/')).toBe(true);
-    expect(isDirectory('https://sunshinerug.com/')).toBe(false);
+    expect(isDirectory('https://sunbeamrugs.com/')).toBe(false);
   });
 });
 
-const PAGE = `<html><head><title>Carpet Cleaning Tampa | Sunshine Rug Care</title>
+const PAGE = `<html><head><title>Carpet Cleaning Tampa | Sunbeam Rug Care</title>
 <script type="application/ld+json">{"@type":"LocalBusiness"}</script></head>
-<body><a href="tel:+1 (813) 555-0142">Call</a> <a href="mailto:info@sunshinerug.com">mail</a>
+<body><a href="tel:+1 (813) 555-0142">Call</a> <a href="mailto:info@sunbeamrugs.com">mail</a>
 <p>Family owned since 2009. Frequently asked questions below.</p></body></html>`;
 
 describe('front office: a homepage', () => {
   it('reads the brand from the title, the phone, the e-mail and the signals', () => {
-    const h = readHomepage(PAGE, 'https://sunshinerug.com/');
-    expect(h.name).toBe('Sunshine Rug Care');
+    const h = readHomepage(PAGE, 'https://sunbeamrugs.com/');
+    expect(h.name).toBe('Sunbeam Rug Care');
     expect(h.phone).toBe('(813) 555-0142');
-    expect(h.email).toBe('info@sunshinerug.com');
+    expect(h.email).toBe('info@sunbeamrugs.com');
     expect(h.signals).toMatchObject({ h24: false, booking: false, chat: false, schema: true, faq: true, answering: false });
   });
 
@@ -81,7 +81,7 @@ describe('front office: a homepage', () => {
     expect(needScore(3, 0, { ...s, answering: true })).toBeLessThan(needScore(3, 0, s));
     const desk = offerOf(3, 0, s);
     expect(desk.main).toBe('frontdesk');
-    expect(pitchOf('Sunshine Rug Care', 'Tampa', 'carpet cleaning', ['A', 'B', 'C', 'D'], 0, 3, desk)).toMatch(/for a carpet cleaning company in Tampa\. It named A, B and C\. Sunshine Rug Care didn't come up\. Quick question: who picks up/);
+    expect(pitchOf('Sunbeam Rug Care', 'Tampa', 'carpet cleaning', ['A', 'B', 'C', 'D'], 0, 3, desk)).toMatch(/for a carpet cleaning company in Tampa\. It named A, B and C\. Sunbeam Rug Care didn't come up\. Quick question: who picks up/);
     expect(pitchOf('Pipe Pros', 'Orlando', 'plumber', ['A', 'B'], 0, 3, desk)).toMatch(/for a plumber in Orlando\. It named A and B\./);
     expect(pitchOf('Top Roof', 'Orlando', 'roofing company', ['A'], 1, 3, desk)).toMatch(/AI answers we checked for a roofing company in Orlando,/);
     expect(pitchOf('Fix Co', 'Orlando', 'auto repair shop', ['A'], 1, 3, desk)).toMatch(/checked for an auto repair shop in Orlando,/);
@@ -98,7 +98,7 @@ describe('front office: a homepage', () => {
     const answered = offerOf(3, 0, { ...s, answering: true, h24: true, booking: true, chat: true, mobile: true, https: true });
     expect(answered.main).toBe('visibility');
     expect(answered.backup).not.toBe('frontdesk');
-    // read before 13.11 (no site keys): unknown, not a gap
+    // read before (no site keys): unknown, not a gap
     expect(gapsOf({ ...s, h24: true, booking: true, chat: true, schema: true }).en).toEqual([]);
   });
 
@@ -120,18 +120,18 @@ describe('front office: the round', () => {
     app.http.handler = (url, init) => {
       if (url.includes('api.mistral.ai')) {
         asked.push(JSON.parse(String(init?.body)).inputs);
-        return Response.json({ outputs: [{ type: 'tool.execution' }, { type: 'message.output', content: [{ type: 'text', text: ANSWER }, { type: 'tool_reference', title: 'HydraMaxx', url: 'https://hydramaxxtampa.com/' }] }] });
+        return Response.json({ outputs: [{ type: 'tool.execution' }, { type: 'message.output', content: [{ type: 'text', text: ANSWER }, { type: 'tool_reference', title: 'HydraGlow', url: 'https://hydraglowtampa.com/' }] }] });
       }
       if (url.includes('duckduckgo.com') || url.includes('bing.com'))
         return new Response(
           `<div class="result"><a class="result__a" href="https://www.yelp.com/biz/a">Yelp</a></div>
-           <div class="result"><a class="result__a" href="https://sunshinerug.com/tampa-carpet">Sunshine</a></div>
-           <div class="result"><a class="result__a" href="https://hydramaxxtampa.com/">HydraMaxx</a></div>
+           <div class="result"><a class="result__a" href="https://sunbeamrugs.com/tampa-carpet">Sunbeam</a></div>
+           <div class="result"><a class="result__a" href="https://hydraglowtampa.com/">HydraGlow</a></div>
            <div class="result"><a class="result__a" href="https://nophone.com/">No phone</a></div>
            <div class="result"><a class="result__a" href="https://drugmaker.com/">Elsewhere</a></div>`,
         );
-      if (url.startsWith('https://sunshinerug.com')) return new Response(PAGE, { headers: { 'content-type': 'text/html' } });
-      if (url.startsWith('https://hydramaxxtampa.com')) return new Response('<title>HydraMaxx Carpet Cleaning Tampa Bay</title><a href="tel:8135550100">x</a> Open 24/7, book online', { headers: { 'content-type': 'text/html' } });
+      if (url.startsWith('https://sunbeamrugs.com')) return new Response(PAGE, { headers: { 'content-type': 'text/html' } });
+      if (url.startsWith('https://hydraglowtampa.com')) return new Response('<title>HydraGlow Carpet Cleaning Tampa Bay</title><a href="tel:8135550100">x</a> Open 24/7, book online', { headers: { 'content-type': 'text/html' } });
       if (url.startsWith('https://nophone.com')) return new Response('<title>No Phone Co</title>', { headers: { 'content-type': 'text/html' } });
       // a page the search engine gave by mistake: a phone, but not a word about the city
       if (url.startsWith('https://drugmaker.com')) return new Response('<title>Drug Maker Inc</title><a href="tel:8135550199">x</a>', { headers: { 'content-type': 'text/html' } });
@@ -143,8 +143,8 @@ describe('front office: the round', () => {
     expect(asked[0]).toMatch(/carpets cleaned.*Tampa, Florida/);
     expect(r.added).toBe(2);
     const b = svc.board();
-    const sun = b.prospects.find((p) => p.name === 'Sunshine Rug Care')!;
-    const hydra = b.prospects.find((p) => /HydraMaxx/.test(p.name))!;
+    const sun = b.prospects.find((p) => p.name === 'Sunbeam Rug Care')!;
+    const hydra = b.prospects.find((p) => /HydraGlow/.test(p.name))!;
     expect(sun).toMatchObject({ aiAsked: 3, aiMentioned: 0, phone: '(813) 555-0142', status: 'new' });
     expect(sun.competitors[0]).toBe('Same Day Carpet Cleaning Service');
     expect(hydra.aiMentioned).toBe(3);
@@ -157,10 +157,10 @@ describe('front office: the round', () => {
     expect(again.skipped).toBeGreaterThan(0);
 
     const sheet = callSheet([sun]);
-    expect(sheet).toMatch(/Sunshine Rug Care — carpet cleaning, Tampa, FL/);
+    expect(sheet).toMatch(/Sunbeam Rug Care — carpet cleaning, Tampa, FL/);
     expect(sheet).toMatch(/Phone: \(813\) 555-0142/);
     expect(sheet).toMatch(/AI recommends instead: Same Day Carpet Cleaning Service/);
-    expect(sheet).toContain('Their demo: https://ai-frontdesk-demo.pages.dev/?biz=Sunshine+Rug+Care&city=Tampa&niche=carpet');
+    expect(sheet).toContain('Their demo: https://ai-frontdesk-demo.pages.dev/?biz=Sunbeam+Rug+Care&city=Tampa&niche=carpet');
 
     const client = app.client(frontofficeContract);
     expect((await client.setStatus({ id: sun.id, status: 'call', note: 'Mon 10am' })).status).toBe('call');
@@ -179,7 +179,7 @@ describe('front office: the round', () => {
     };
     const svc = new FrontOfficeService(app.ctx, { pauseMs: 0 });
     await expect(svc.ask('carpet', 'Tampa')).rejects.toThrow(BUSY_TEXT);
-    // one question with its short retries, not all three questions (19.11: 3 × 4 calls every 4 minutes for a day)
+    // one question with its short retries, not all three questions (3 × 4 calls every 4 minutes for a day)
     expect(calls).toBe(4);
 
     // the background: a market waiting for its answers, the limit refuses, the next try is 15 minutes away
@@ -221,7 +221,7 @@ describe('front office: the round', () => {
       hosts.push(new URL(url).hostname);
       if (url.includes('generativelanguage.googleapis.com')) {
         expect(JSON.parse(String(init?.body)).tools).toEqual([{ google_search: {} }]);
-        return Response.json({ candidates: [{ content: { parts: [{ text: ANSWER }] }, groundingMetadata: { groundingChunks: [{ web: { uri: 'https://hydramaxxtampa.com/', title: 'hydramaxxtampa.com' } }] } }] });
+        return Response.json({ candidates: [{ content: { parts: [{ text: ANSWER }] }, groundingMetadata: { groundingChunks: [{ web: { uri: 'https://hydraglowtampa.com/', title: 'hydraglowtampa.com' } }] } }] });
       }
       return new Response('{"message":"You need a subscription to access this API."}', { status: 402 });
     };
@@ -255,10 +255,10 @@ describe('front office: the caller, the leads list and the coach', () => {
   it('a refusal at the caller closes the same company in the leads list and stops the letters; a lead closed there closes it here', async () => {
     app = createTestApp({ now: '2026-11-12T10:00:00', modules: ['leads', 'agents', 'frontoffice'] });
     const leads = app.client(leadsContract);
-    const a = await leads.create({ name: 'Sunshine Rug Care', channel: 'email', url: 'https://www.sunshinerug.com/', contact: 'info@sunshinerug.com', city: 'Tampa, FL', niche: 'carpet' });
-    const b = await leads.create({ name: 'Bay Steam', channel: 'email', url: 'https://baysteam.com/', contact: 'hi@baysteam.com', city: 'Tampa, FL', niche: 'carpet' });
-    const pa = seed(app, 'https://sunshinerug.com/', '(813) 555-0142', 'Sunshine Rug Care');
-    const pb = seed(app, 'https://baysteam.com/', '(813) 555-0199', 'Bay Steam');
+    const a = await leads.create({ name: 'Sunbeam Rug Care', channel: 'email', url: 'https://www.sunbeamrugs.com/', contact: 'info@sunbeamrugs.com', city: 'Tampa, FL', niche: 'carpet' });
+    const b = await leads.create({ name: 'Harbor Steam', channel: 'email', url: 'https://harborsteam.com/', contact: 'hi@harborsteam.com', city: 'Tampa, FL', niche: 'carpet' });
+    const pa = seed(app, 'https://sunbeamrugs.com/', '(813) 555-0142', 'Sunbeam Rug Care');
+    const pb = seed(app, 'https://harborsteam.com/', '(813) 555-0199', 'Harbor Steam');
     const svc = new FrontOfficeService(app.ctx, { pauseMs: 0 });
     const client = app.client(frontofficeContract);
 
@@ -296,17 +296,17 @@ describe('front office: the caller, the leads list and the coach', () => {
 describe('not a local company (2026-11-14)', () => {
   it('tells where a number is from', async () => {
     const { phoneRegion } = await import('./logic');
-    expect(phoneRegion('(950) 960-2403', 'Fort Lauderdale')).toBe('city');
+    expect(phoneRegion('(954) 555-0147', 'Fort Lauderdale')).toBe('city');
     expect(phoneRegion('(407) 555-0105', 'Fort Lauderdale')).toBe('florida');
-    expect(phoneRegion('(212) 555-0100', 'Fort Lauderdale')).toBe('far');
-    expect(phoneRegion('(859) 075-2043', 'Fort Lauderdale')).toBe('tollfree');
+    expect(phoneRegion('(212) 555-0180', 'Fort Lauderdale')).toBe('far');
+    expect(phoneRegion('(866) 555-0196', 'Fort Lauderdale')).toBe('tollfree');
     expect(phoneRegion('+1 813 555 0142', 'Tampa')).toBe('city');
   });
   it('flags directories and lead sellers, keeps real firms', async () => {
     const { notLocalReason, genericName } = await import('./logic');
-    expect(notLocalReason('Pool Service Scout', '(212) 555-0100', 'Fort Lauderdale')).toMatch(/не из Флориды/);
+    expect(notLocalReason('Pool Service Scout', '(212) 555-0180', 'Fort Lauderdale')).toMatch(/не из Флориды/);
     expect(notLocalReason('Pool Cleaning in Fort Lauderdale', '(407) 555-0105', 'Fort Lauderdale')).toMatch(/посредник/);
-    expect(notLocalReason('Paxton Pool & Spa', '(859) 075-2043', 'Fort Lauderdale')).toBe('');
+    expect(notLocalReason('Paxton Pool & Spa', '(866) 555-0196', 'Fort Lauderdale')).toBe('');
     expect(notLocalReason('Tampa Pest Control', '(813) 555-0142', 'Tampa')).toBe('');
     expect(notLocalReason('Blue Water Pools', '(407) 555-0105', 'Fort Lauderdale')).toBe('');
     expect(genericName('Hobb\'s Carpet Cleaning', 'Tampa')).toBe(false);

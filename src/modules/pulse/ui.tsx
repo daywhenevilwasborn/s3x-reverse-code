@@ -142,7 +142,7 @@ function TokenDrawer({ id, onClose, onChanged }: { id: number | null; onClose: (
                   const r = tok.checklist!.find((x) => x.id === def.id);
                   const state = r?.state ?? 'unknown';
                   return (
-                    // the «spider» of the crawler video: the rules light up one after another, as if read now
+                    // the rules light up one after another, as if read now
                     <tr key={def.id} className={`is-${state}`} style={{ animationDelay: `${i * 70}ms` }}>
                       <td>
                         <i className={`pulse__dot pulse__dot--${state}`} /> {t.rules[def.id]}
@@ -207,13 +207,14 @@ function PulseScreen() {
   const b = q.data;
 
   // the board is live: the collector writes every minute
+  const { reload } = q;
   useEffect(() => {
     const timer = window.setInterval(() => {
       setNow(Date.now());
-      q.reload();
+      reload();
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [q.reload]);
+  }, [reload]);
 
   const collect = async () => {
     setCollecting(true);

@@ -11,7 +11,7 @@ import { useApp } from '../../store/app';
 const win = api(windowContract);
 
 /*
- * The title screen of REVERSE (27.11, Lelouch: «главный экран как уровень в играх»; his sheet
+ * The title screen of REVERSE (his sheet
  * Downloads/Revise_space_scene_with_chrome…jpg). Over the living stage (the cosmos, the black hole, the Earth, the
  * chrome logo): the words of the sheet — «A different side of the same void · S3X://SYSTEM» above, «REVERSE ·
  * Connecting to the system» under the logo, «S3X» in the corner — and the loading bar: one of REVERSE's own live
@@ -45,7 +45,7 @@ export function TitleScreen({ progress, onEnter }: { progress: number; onEnter?:
 
   useEffect(() => {
     if (!ready || leaving) return;
-    // the way in (27.11, Lelouch): only space, Enter, the left or the right mouse button — not any key; always into
+    // the way in: only space, Enter, the left or the right mouse button — not any key; always into
     // REVERSE (the Earth leads nowhere else from inside the app)
     const key = (e: KeyboardEvent) => {
       if (e.code !== 'Space' && e.code !== 'Enter' && e.code !== 'NumpadEnter') return;
@@ -70,7 +70,7 @@ export function TitleScreen({ progress, onEnter }: { progress: number; onEnter?:
     <div
       className={`title-screen${ready ? ' is-ready' : ''}${leaving ? ' is-leaving' : ''}`}
       onContextMenu={(e) => e.preventDefault()}
-      // sizes come from the whole screen, not the window (27.11): the words and the bar keep their size in a small window
+      // sizes come from the whole screen, not the window: the words and the bar keep their size in a small window
       style={{ '--sw': `${screen.width}px`, '--sh': `${screen.height}px` } as React.CSSProperties}
     >
       <TitleWindowControls />
@@ -79,11 +79,11 @@ export function TitleScreen({ progress, onEnter }: { progress: number; onEnter?:
       </div>
       <SigilReadout progress={progress} />
       {/* the picture is laid out at the size of the whole screen and the window shows its middle: a small window crops
-          it, never shrinks it (27.11, Lelouch) */}
+          it, never shrinks it */}
       <div className="title-frame" style={{ width: screen.width, height: screen.height }}>
         <TitleStage leaving={leaving} onGone={() => leaving && onEnter?.(leaving)} />
       </div>
-      {/* under the logo, as on the S3X site's loader: the name in its «S3X://SYSTEM» voice, then the log (01.12) */}
+      {/* under the logo, as on the S3X site's loader: the name in its «S3X://SYSTEM» voice, then the log */}
       <div className="title-name">
         <div className="title-word">REVERSE</div>
         <BootLog progress={progress} />

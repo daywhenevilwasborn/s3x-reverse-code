@@ -8,12 +8,12 @@ import { createShards } from './shards';
 import { MOTES, motesAt, newRockFrame, ROCKS, rocksAt } from './rocks';
 
 /*
- * The title screen as one picture (27.11, Lelouch: «как на сайте, 3D-эффект, когда курсор водишь, и выгнутый экран»).
+ * The title screen as one picture.
  * Four layers are drawn into their own textures — the cosmos, the black hole (up on the left), the Earth (down on the
  * right), the chrome logo (in the middle) — and one last pass lays them over each other the way a curved glass screen
  * would show them: each layer shifts with the cursor by its own depth (the far cosmos barely, the planets more) and
  * the corners fall into the void. Nothing is bent: the first try bulged the picture like a curved screen and parted the
- * colours at the edges, and Lelouch said the hole and the planet must keep their shape. The 3D layers come out of three in linear light and are tone-mapped
+ * colours at the edges, and the owner said the hole and the planet must keep their shape. The 3D layers come out of three in linear light and are tone-mapped
  * here; the cosmos and the black hole are drawn ready for the eye. Over it all: bright starbursts and dust, a thread
  * of light from the Earth into the hole, a halo behind the logo, and a glow lifted from the bright parts.
  */
@@ -245,7 +245,7 @@ const COMPOSE_FS = /* glsl */ `
   }`;
 
 /*
- * The dust drawn into the hole (30.11, «чтобы она бесконечно что-то поглощала»): faint motes from half the screen on
+ * The dust drawn into the hole («чтобы она бесконечно что-то поглощала»): faint motes from half the screen on
  * spiral paths into the hole, slow and dim far out, faster, brighter and drawn into streaks near it. Each is one small
  * quad round its streak (heads and tails from rocks.ts, motesAt, once a frame), drawn into its own layer that the last
  * pass lays under the hole; done per pixel over half the screen it cost more than the rest of that pass.
@@ -287,7 +287,7 @@ const DUST_FS = /* glsl */ `
   }`;
 
 /*
- * The glow (27.11, «свечение»): the bright parts of the picture — the disk of the hole, the Earth's limb and lights,
+ * The glow («свечение»): the bright parts of the picture — the disk of the hole, the Earth's limb and lights,
  * the chrome's highlights, the stars — are lifted out, blurred wide at two sizes and laid back over it, so light spills
  * a little into the dark around it and the picture holds together as one frame.
  */
@@ -483,13 +483,13 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
   dust.frustumCulled = false;
   const cosmosQuad = quad(cosmosMat), holeQuad = quad(holeMat), composeQuad = quad(composeMat);
 
-  // One world for the fly-in (27.11): the logo in front (z 0), the Earth deeper, the black hole far behind; the
+  // One world for the fly-in: the logo in front (z 0), the Earth deeper, the black hole far behind; the
   // camera starts at z 8 as before, so the first picture is the same, and then follows the logo wherever it flies.
   const logo = createLogoLayer(renderer);
   const cam = logo.camera;
   const earth = createEarthLayer(renderer, undefined, { camera: cam, depth: EARTH_Z, eyeZ: EYE_Z });
   // chrome shards drifting round the logo
-  // with the photo logo the shards are the very pieces it breaks into (28.11, Lelouch)
+  // with the photo logo the shards are the very pieces it breaks into
   const shards = createShards(logo.scene, photoLogo() ? logo.pieces(12) : null);
   const BASE_FOV = cam.fov;
   const logoWidth = () => 0.3 * 2 * EYE_Z * Math.tan(THREE.MathUtils.degToRad(BASE_FOV / 2));
@@ -556,7 +556,7 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
   };
 
   /*
-   * No flight any more (27.11, Lelouch: the fly-in made the title screen look cheaper than it is standing still; he has
+   * No flight any more (the fly-in made the title screen look cheaper than it is standing still; he has
    * another idea for the way in). Entering only fades the picture to dark, until that idea is built.
    */
   const fly = () => {
@@ -613,7 +613,7 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
       holeMat.uniforms['res']!.value.set(hw, hh);
     },
     setParallax(on) {
-      // 27.11, Lelouch wants to compare the scene with and without the depth effect: off by default
+      // The owner wants to compare the scene with and without the depth effect: off by default
       composeMat.uniforms['depth']!.value.set(...(on ? PARALLAX : [0, 0, 0, 0]));
     },
     render(t, dt, cursor, flick) {
@@ -632,7 +632,7 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
         renderer.setRenderTarget(rtCosmos);
         renderer.render(cosmosQuad, flat);
       }
-      // the hole every frame: its rocks fly fast, and at half the frame rate they jumped (30.11, «фризит»)
+      // the hole every frame: its rocks fly fast, and at half the frame rate they jumped («фризит»)
       {
         holeMat.uniforms['time']!.value = t;
         rocksAt(t, rockFrame);
@@ -678,7 +678,7 @@ export function createTitleStage(canvas: OffscreenCanvas | HTMLCanvasElement): T
       blur(rtGlowB2, rtGlowB, 0, 3);
       renderer.setRenderTarget(null);
       renderer.render(copyQuad, flat);
-      // the liquid glass over the picture — PUT ASIDE 27.11 (Lelouch: not like the sheet yet; next try likely Blender,
+      // the liquid glass over the picture — PUT ASIDE (not like the sheet yet; next try likely Blender,
       // scripts/title-liquid/liquid_render.py); the layer stays in code, off
       if (LIQUID_ON) {
         liquid.update(shownAt < 0 ? 0 : t - shownAt);

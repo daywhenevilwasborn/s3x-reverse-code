@@ -103,7 +103,7 @@ export class SettingsStore {
       let value: Record<string, unknown> = raw.get(section) ?? {};
       if (local) {
         // the shared row never decides this computer's own keys, even if an old version wrote them there
-        value = { ...(dropDevice(section, value) ?? {}), ...(local[section] ?? {}) };
+        value = { ...dropDevice(section, value), ...local[section] };
       }
       const parsed = schema.safeParse(value);
       result[section] = parsed.success ? parsed.data : schema.parse({});

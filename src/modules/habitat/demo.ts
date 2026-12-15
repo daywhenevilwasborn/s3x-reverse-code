@@ -1,5 +1,5 @@
 import type { AppContext } from '@main/core/context';
-import { EXAM_SET } from './service';
+import { EXAM_SET } from './numbers';
 
 /**
  * Demo rows for the habitat (Settings → demo data, the web preview, ui-check): a week of the office's runs, lessons
@@ -47,7 +47,7 @@ export function seedHabitatDemo(ctx: AppContext): void {
     ctx.demo.track('agent_tasks', id);
   }
 
-  // one finished run with its steps, for the task journal (13.12): what the agent chose, called and got back
+  // one finished run with its steps, for the task journal: what the agent chose, called and got back
   const scout = idOf('hunter');
   if (scout !== null) {
     const steps: [string, string, Record<string, unknown> | null][] = [

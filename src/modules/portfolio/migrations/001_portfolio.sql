@@ -1,4 +1,4 @@
--- «Сайт с портфолио» (20.11.2026): visits of madetobetouched.pages.dev, collected from its own counter on Cloudflare.
+-- «Сайт с портфолио»: visits of madetobetouched.pages.dev, collected from its own counter on Cloudflare.
 -- No IP addresses: vid is a one-way daily hash made on the site; org is the network's name as Cloudflare reports it.
 
 CREATE TABLE portfolio_visits (
@@ -30,7 +30,7 @@ CREATE TABLE portfolio_visits (
 );
 CREATE INDEX portfolio_visits_at ON portfolio_visits (at);
 
--- companies to watch for: where Lelouch sent a CV or a letter that carries the portfolio link
+-- companies to watch for: where the owner sent a CV or a letter that carries the portfolio link
 CREATE TABLE portfolio_watch (
   id         INTEGER PRIMARY KEY,
   name       TEXT    NOT NULL,

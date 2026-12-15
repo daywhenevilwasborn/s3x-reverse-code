@@ -1,3 +1,4 @@
+import { backgroundJobs } from '@main/core/jobs';
 import { z } from 'zod';
 import { toDayKey } from '@shared/dates';
 import { ru } from '@renderer/i18n/ru';
@@ -46,7 +47,7 @@ export default defineModule({
     // an order the client closed becomes «отказ» on the second look that sees it closed (see BidsService.checkClosed)
     const label = 'проверка закрытых заказов по офертам';
     const look = () =>
-      void bidsService(ctx)
+      bidsService(ctx)
         .checkClosed('background')
         .then((r) => {
           if (r.suspicious) ctx.health.fail('bids.closed', label, { error: 'почти все заказы выглядят закрытыми сразу', hint: 'похоже, Useme поменял страницу заказа: ничего не отмечено, скажи Глазу', after: 1 });
@@ -61,11 +62,11 @@ export default defineModule({
           ctx.log.warn('bids: closed-order check failed', error);
           ctx.health.fail('bids.closed', label, { error: String(error instanceof Error ? error.message : error).slice(0, 160), hint: 'повторит через четыре часа сам; если держится, сообщи Глазу', after: 2 });
         });
-    closedTimers.add(setTimeout(look, 120_000));
-    closedTimers.add(setInterval(look, 4 * 3_600_000));
+    backgroundJobs.every({ id: 'bids.closed', label: 'Useme: закрытые заказы', firstMs: 120_000, everyMs: 4 * 3_600_000, run: look });
   },
 
   stop: () => {
+    backgroundJobs.cancel('bids.closed');
     for (const t of closedTimers) {
       clearTimeout(t as ReturnType<typeof setTimeout>);
       clearInterval(t as ReturnType<typeof setInterval>);

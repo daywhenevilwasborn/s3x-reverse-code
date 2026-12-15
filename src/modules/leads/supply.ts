@@ -1,10 +1,10 @@
 import type { Db } from '@main/db/connection';
 
 /**
- * How many leads can still get a FIRST letter (21.11: the US letters stood still 18–21.11 and nobody saw it; the base had
+ * How many leads can still get a FIRST letter (the US letters stood still for three days and nobody saw it; the base had
  * 1853 leads, 87 of them writable). One letter per lead: e-mail lead, not «do not contact», address not bad/blocked, never
  * contacted, a strong reason found on their site, and no letter of theirs sent, waiting or taken off at review.
- * Only the queue counts (11.12): a strong lead is queued the moment its site is screened, so a strong «new» one is a lead
+ * Only the queue counts: a strong lead is queued the moment its site is screened, so a strong «new» one is a lead
  * a writer took out (a builder site, not worth a letter, a writer's own «no»). Counting those showed 128 on the board
  * while the writers found nothing to write.
  */

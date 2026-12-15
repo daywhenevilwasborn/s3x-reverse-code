@@ -293,7 +293,7 @@ function AuditTab({ q }: { q: ReturnType<typeof useBoard> }) {
 const useBoard = () => useQuery(() => fo.board(), [], ['frontoffice', 'agents']);
 
 /**
- * The online caller's desk (18.11): the friend's link and the last exchange. REVERSE pushes the list and takes his marks
+ * The online caller's desk: the friend's link and the last exchange. REVERSE pushes the list and takes his marks
  * every 3 minutes by itself; the button only does it now.
  */
 function OnlineDesk({ onChange }: { onChange: () => void }) {
@@ -447,7 +447,7 @@ function NichesTab({ prospects }: { prospects: FoProspect[] }) {
 }
 
 /**
- * The guide for the owner (20.11): why the caller's desk holds two kinds of cards, what the filters are for, and how a
+ * The guide for the owner: why the caller's desk holds two kinds of cards, what the filters are for, and how a
  * mark travels. The friend's own guide (English) travels with the list: GUIDE in script.ts.
  */
 function GuideTab() {

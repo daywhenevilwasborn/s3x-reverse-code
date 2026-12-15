@@ -11,7 +11,7 @@ import { useLiveControl } from '../lib/use-live-control';
  * when its element mounts.
  */
 
-/** a crisp icon on the glass, so each button says what it does (26.11, Lelouch: the plates looked empty) */
+/** a crisp icon on the glass, so each button says what it does (the plates looked empty) */
 function Ico({ kind }: { kind: 'mic' | 'stop' | 'play' }) {
   return (
     <svg className={`scene-ico scene-ico--${kind}`} viewBox="0 0 24 24" aria-hidden="true">

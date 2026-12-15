@@ -13,6 +13,7 @@ import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
 import { systemContract, type ChatEntry } from './contract';
+import { useArrival } from '@renderer/lib/use-changed';
 
 const system = api(systemContract);
 const CITE = /\[(lead|task|project|note|post|signal|template|action|client):(\d+)\]/g;
@@ -263,9 +264,7 @@ function SystemScreen({ params }: ScreenProps) {
   const conversations = useQuery(() => system.conversations(), [], ['system']);
   const [conversation, setConversation] = useState<string>(() => newConversationId());
 
-  useEffect(() => {
-    if (params.tab === 'errors' || params.tab === 'tools' || params.tab === 'chat') setTab(params.tab);
-  }, [params.nonce, params.tab]);
+  if (useArrival(params) && (params.tab === 'errors' || params.tab === 'tools' || params.tab === 'chat')) setTab(params.tab);
 
   // the tab's content comes in from the side its tab lies on (lib/swap.ts)
   const swapRef = useRef<HTMLDivElement>(null);

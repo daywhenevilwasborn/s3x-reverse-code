@@ -193,7 +193,7 @@ describe('lead finder', () => {
 describe('lead finder: whose contacts these are', () => {
   it('ignores font-licence e-mails in styles and widget addresses, keeps structured data and the own Instagram/Facebook', async () => {
     const page = `<html><head><style>@font-face{font-family:Raleway}
-/* Copyright (c) 2010, Matt McInerney (matt@pixelspread.example), Pablo Impallari (sky@gmail.com) */</style>
+/* Copyright (c) 2010, Matt McInerney (matt@pixelspread.example), Pablo Impallari (type.designer@gmail.com) */</style>
 <script type="application/ld+json">{"@type":"LocalBusiness","email":"orders@oldink.test"}</script>
 <script>var cfg={support:"help@widget.example"}</script></head>
 <body>Copyright 2019 <a href="mailto:tracy@booksy.com">Booksy</a>
@@ -264,7 +264,7 @@ describe('finder keeps the US letter queue fed (2026-11-04)', () => {
     add.run('weak', 'w@x.test', 'new', 'weak', 'ok', null, at, at);
     add.run('bad', 'z@x.test', 'queued', 'strong', 'bad', null, at, at);
     add.run('written', 'y@x.test', 'sent', 'strong', 'ok', '2026-11-19', at, at);
-    // 11.12: strong but out of the queue = a writer took it out (a builder site, its own «no»): not stock
+    // strong but out of the queue = a writer took it out (a builder site, its own «no»): not stock
     add.run('taken out', 't@x.test', 'new', 'strong', 'ok', null, at, at);
     const { writableFirstLetters } = await import('../leads/supply');
     expect(writableFirstLetters(db, 'en')).toBe(2);

@@ -96,7 +96,7 @@ export class MarketService {
         `INSERT INTO market_snapshots (keyword_id, at, via, results, sampled, median_price, currency, shop_sales_yr, young_winners, favorites, views, score, detail)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(keywordId, at, s.via, s.results, s.sampled, s.medianPrice, s.currency, shopSalesYr, youngWinners, s.favorites ?? null, s.views ?? null, score, JSON.stringify({ shops: s.shops, medianUsd, youngSalesYr, giants, ...(s.extra ?? {}) }));
+      .run(keywordId, at, s.via, s.results, s.sampled, s.medianPrice, s.currency, shopSalesYr, youngWinners, s.favorites ?? null, s.views ?? null, score, JSON.stringify({ shops: s.shops, medianUsd, youngSalesYr, giants, ...s.extra }));
     this.db.prepare('UPDATE market_keywords SET last_checked_at = ? WHERE id = ? AND (last_checked_at IS NULL OR last_checked_at < ?)').run(at, keywordId, at);
   }
 

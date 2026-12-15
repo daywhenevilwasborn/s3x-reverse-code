@@ -4,7 +4,7 @@
  * (`:root[data-skin='chrome'] ...`) and a state (`:vertical`, `:hover`, `:start`), so these rules are written
  * bare and the app adds this sheet only while the chrome skin is on (renderer/lib/chrome-scrollbars.ts).
  */
-/* scrollbars, from the second sheets (26.11): a chrome rail with hooks at its ends, a glass capsule
+/* scrollbars, from the second sheets: a chrome rail with hooks at its ends, a glass capsule
    held by crescent claws riding in it (lit liquid glass under the pointer, white while dragged), the thorned arrows of
    the first scrollbar sheet at both ends */
 ::-webkit-scrollbar { width: 14px; height: 14px; background: transparent; }

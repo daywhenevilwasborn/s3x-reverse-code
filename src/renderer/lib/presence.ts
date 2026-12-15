@@ -1,6 +1,6 @@
 /**
- * The presence: Лливель and the Eye are ONE thing each, everywhere in the app — the same orb, the same voice, the same
- * Claude Code session, whether it sits in the corner, fills the screen or stands on the stage of the Лливель tab.
+ * The presence: Llivel and the Eye are ONE thing each, everywhere in the app — the same orb, the same voice, the same
+ * Claude Code session, whether it sits in the corner, fills the screen or stands on the stage of the Llivel tab.
  * This file holds the pure parts (what form the energy takes, where the orb goes) so they can be tested.
  */
 
@@ -118,8 +118,8 @@ export interface Rect {
 }
 
 /**
- * Where the orb goes: its home is the stage of the Лливель tab when that tab is open (so it is the same orb there),
- * else the corner. Awake away from that tab it grows in its corner (18.11: in the middle it covered tables and text);
+ * Where the orb goes: its home is the stage of the Llivel tab when that tab is open (so it is the same orb there),
+ * else the corner. Awake away from that tab it grows in its corner (in the middle it covered tables and text);
  * presenting it steps back to the small corner so the report has the screen.
  */
 export function placeOf(phase: Phase, view: { w: number; h: number }, anchor: Rect | null): Rect {
@@ -132,8 +132,8 @@ export function placeOf(phase: Phase, view: { w: number; h: number }, anchor: Re
   return anchor ?? corner;
 }
 
-/** «Лливель, …», «Эй, Глаз», «Ливель» (the start of a word is often clipped) — the name opens the phrase. */
-// how the recogniser writes the names: «Лливель», «Ливель», «Ливэль», «Левель», a clipped «ивель»; «Глаз», «Глаза»
+/** «Llivel, …», «Эй, Глаз», «Ливель» (the start of a word is often clipped) — the name opens the phrase. */
+// how the recogniser writes the names: «Llivel», «Ливель», «Ливэль», «Левель», a clipped «ивель»; «Глаз», «Глаза»
 export const NAME_RE = /^\s*(?:эй|слушай|hey|ну)?[\s,]*(л{0,2}[иеэь]?в[еэиа]л[ьяи]?|ли+вел[ьи]?|глаз[ау]?|око)(?=[\s,.:!?—-]|$)/i;
 
 /** Is this phrase meant for her / the Eye? Returns the phrase to act on, or null when it was not addressed. */
@@ -146,7 +146,7 @@ export function addressedPhrase(text: string): { text: string; bare: boolean } |
 }
 
 /**
- * «[[показать: Лиды]]» in what the session says: REVERSE opens that section so Lelouch sees what is being done.
+ * «[[показать: Лиды]]» in what the session says: REVERSE opens that section so the owner sees what is being done.
  * A few tokens instead of screenshots. The marks are taken out before the words are said or written.
  */
 export function showMarks(text: string): { clean: string; targets: string[]; links: string[] } {

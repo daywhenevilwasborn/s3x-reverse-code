@@ -88,7 +88,7 @@ function stripCode(body: string): string {
   return out.join('\n');
 }
 
-const WIKILINK = /!?\[\[([^\[\]|#\n]+?)(?:#([^\[\]|\n]*))?(?:\|([^\[\]\n]*))?\]\]/g;
+const WIKILINK = /!?\[\[([^[\]|#\n]+?)(?:#([^[\]|\n]*))?(?:\|([^[\]\n]*))?\]\]/g;
 const TAG = /(?:^|[\s(])#([\p{L}\p{N}_][\p{L}\p{N}_\-/]*)/gu;
 
 export function parseNote(path: string, source: string): ParsedNote {

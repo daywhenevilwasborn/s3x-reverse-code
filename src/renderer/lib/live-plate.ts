@@ -1,6 +1,5 @@
 /*
- * Live menu plates (chrome skin, Settings → «Плашки меню» → «Живые»). Prototyped in
- * Desktop/S3X_Работа/03_Сайты_и_дизайн/plates_code with Lelouch, who approved it on 26.11.
+ * Live menu plates (chrome skin, Settings → «Плашки меню» → «Живые»), ported from an approved standalone prototype.
  *
  * The chrome (rim, lip, thorns) is the sheet's own metal (live-nav.png, cut by scripts/chrome-skin/live/prep.py); code
  * moves it: the thorns stretch outward through a warp field (live-nav-warp.png), a glint runs over the metal after
@@ -271,7 +270,7 @@ export class PlateLayer {
   /**
    * Where each section lies on the canvas. Both scroll together, so this only changes with the menu's layout: it is
    * measured here (on a resize, a section coming or going) instead of every frame, where reading the page's layout
-   * while anything else moved made the browser lay it out again each frame (26.11).
+   * while anything else moved made the browser lay it out again each frame.
    */
   private measure(): void {
     const cr = this.canvas.getBoundingClientRect();

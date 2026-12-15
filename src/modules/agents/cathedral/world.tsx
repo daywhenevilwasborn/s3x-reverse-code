@@ -7,11 +7,13 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import type { Department } from '../contract';
-import { DEPARTMENT_INFO } from '../roster';
+import { DEPARTMENT_INFO } from '../run/roster';
 import { LOOP, STATUES, TREES, floorAt, resolveMove, stationXZ } from './layout';
 import { animateRig, buildEye, buildLlivel, buildPlayer, disposeRig, type Rig } from './figures';
 import { AISLE_WALL_X, archiveRacks, candleStands, carpet, chandelier, choir, lancetWindows, mist } from './props';
 import type { AvatarConfig } from './avatar';
+import { canvasTexture, rng, marbleTexture, labelSprite, bannerTexture, glowTexture, holoTexture } from './textures';
+import { C, chrome, stone, pier, pointedArch, roseWindow, statue, crimsonTree, armillary, station } from './architecture';
 
 /** stationXZ as a vector on the floor */
 export const stationAt = (dep: Department): THREE.Vector3 => {
@@ -20,8 +22,7 @@ export const stationAt = (dep: Department): THREE.Vector3 => {
 };
 
 /**
- * «Собор»: the agents' office as a chrome archive inside a gothic cathedral (Lelouch's reference picture,
- * 10.11.2026). Everything is built from code — no downloaded models — so it ships inside the app and stays light.
+ * «Собор»: the agents' office as a chrome archive inside a gothic cathedral (after a reference picture). Everything is built from code — no downloaded models — so it ships inside the app and stays light.
  * (.tsx although it has no JSX: in src/modules plain .ts files are type-checked as main-process code, without the DOM.)
  * The world is static; only the agents (chrome figures at their department's station) follow the data.
  */
@@ -39,432 +40,6 @@ export interface FigureState {
   department: Department;
   busy: boolean;
   waiting: boolean;
-}
-
-const C = {
-  void: 0x07060b,
-  stone: 0x16131c,
-  stoneLight: 0x2a2530,
-  violet: 0x3b1a52,
-  gold: 0xc9a46a,
-  warm: 0xffb26b,
-  red: 0xc2585f,
-  leaf: 0x8e1f33,
-  chrome: 0xe8ecf1,
-};
-
-// ---------- small helpers ----------
-
-function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const g = c.getContext('2d')!;
-  draw(g);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
-}
-
-/** Seeded random so the cathedral looks the same on every open. */
-function rng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
-
-const chrome = (roughness = 0.12, color = C.chrome): THREE.MeshPhysicalMaterial =>
-  new THREE.MeshPhysicalMaterial({ color, metalness: 1, roughness, clearcoat: 0.5, clearcoatRoughness: 0.1, envMapIntensity: 1.1 });
-
-const stone = (color = C.stone, roughness = 0.82): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.05 });
-
-/** Dark marble: smoky veins over near-black, and the square tile seams of the floor in faint gold. */
-function marbleTexture(): THREE.CanvasTexture {
-  const r = rng(7);
-  const t = canvasTexture(1024, 1024, (g) => {
-    g.fillStyle = '#1a1620';
-    g.fillRect(0, 0, 1024, 1024);
-    for (let i = 0; i < 140; i++) {
-      g.strokeStyle = `rgba(${150 + r() * 60},${140 + r() * 50},${170 + r() * 50},${0.03 + r() * 0.07})`;
-      g.lineWidth = 0.5 + r() * 2.2;
-      g.beginPath();
-      let x = r() * 1024;
-      let y = r() * 1024;
-      g.moveTo(x, y);
-      for (let k = 0; k < 9; k++) {
-        x += (r() - 0.5) * 180;
-        y += (r() - 0.3) * 140;
-        g.lineTo(x, y);
-      }
-      g.stroke();
-    }
-    g.strokeStyle = 'rgba(201,164,106,0.22)';
-    g.lineWidth = 2;
-    for (let i = 0; i <= 4; i++) {
-      g.beginPath();
-      g.moveTo(i * 256, 0);
-      g.lineTo(i * 256, 1024);
-      g.moveTo(0, i * 256);
-      g.lineTo(1024, i * 256);
-      g.stroke();
-    }
-  });
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(14, 14);
-  return t;
-}
-
-/** A label that floats above a station: the department name, spaced capitals, like the reference's HUD type. */
-export function labelSprite(text: string, sub?: string): THREE.Sprite {
-  const t = canvasTexture(1024, 192, (g) => {
-    g.textAlign = 'center';
-    g.fillStyle = 'rgba(232,236,241,0.92)';
-    g.font = '500 64px "Cormorant Garamond", Georgia, serif';
-    g.fillText(text.toUpperCase().split('').join(' '), 512, 86);
-    if (sub) {
-      g.fillStyle = 'rgba(153,162,173,0.85)';
-      g.font = '400 30px ui-monospace, Consolas, monospace';
-      g.fillText(sub, 512, 150);
-    }
-  });
-  const m = new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: true });
-  const s = new THREE.Sprite(m);
-  s.scale.set(12, 2.25, 1);
-  return s;
-}
-
-/** Banner cloth with a sigil, the violet velvet of the reference. */
-function bannerTexture(sigil: 'spade' | 'diamond' | 'lily'): THREE.CanvasTexture {
-  return canvasTexture(256, 768, (g) => {
-    const grd = g.createLinearGradient(0, 0, 256, 0);
-    grd.addColorStop(0, '#1d0b29');
-    grd.addColorStop(0.5, '#3d1a55');
-    grd.addColorStop(1, '#1d0b29');
-    g.fillStyle = grd;
-    g.fillRect(0, 0, 256, 768);
-    g.strokeStyle = 'rgba(201,164,106,0.7)';
-    g.lineWidth = 3;
-    g.strokeRect(14, 14, 228, 740);
-    g.fillStyle = 'rgba(214,180,120,0.9)';
-    g.strokeStyle = 'rgba(214,180,120,0.9)';
-    g.save();
-    g.translate(128, 300);
-    if (sigil === 'diamond') {
-      g.lineWidth = 6;
-      g.beginPath();
-      g.moveTo(0, -90);
-      g.lineTo(55, 0);
-      g.lineTo(0, 90);
-      g.lineTo(-55, 0);
-      g.closePath();
-      g.stroke();
-      g.beginPath();
-      g.moveTo(0, -40);
-      g.lineTo(22, 0);
-      g.lineTo(0, 40);
-      g.lineTo(-22, 0);
-      g.closePath();
-      g.fill();
-    } else {
-      g.font = '180px Georgia, serif';
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText(sigil === 'spade' ? '♠' : '⚜', 0, 0);
-    }
-    g.restore();
-    // the swallowtail end
-    g.globalCompositeOperation = 'destination-out';
-    g.beginPath();
-    g.moveTo(0, 768);
-    g.lineTo(128, 700);
-    g.lineTo(256, 768);
-    g.closePath();
-    g.fill();
-  });
-}
-
-/** Soft radial glow for light shafts, candle halos and the rose window. */
-function glowTexture(inner: string, outer: string): THREE.CanvasTexture {
-  return canvasTexture(256, 256, (g) => {
-    const grd = g.createRadialGradient(128, 128, 0, 128, 128, 128);
-    grd.addColorStop(0, inner);
-    grd.addColorStop(1, outer);
-    g.fillStyle = grd;
-    g.fillRect(0, 0, 256, 256);
-  });
-}
-
-// ---------- architecture ----------
-
-/** A clustered gothic pier: a core shaft ringed by thin colonnettes, a plinth and a capital. */
-function pier(height: number, mats: { stone: THREE.Material; trim: THREE.Material }): THREE.Group {
-  const g = new THREE.Group();
-  const core = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.35, height, 16), mats.stone);
-  core.position.y = height / 2;
-  g.add(core);
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, height, 10), mats.stone);
-    c.position.set(Math.cos(a) * 1.35, height / 2, Math.sin(a) * 1.35);
-    g.add(c);
-  }
-  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.5, 1.6, 8), mats.stone);
-  plinth.position.y = 0.8;
-  g.add(plinth);
-  const band = new THREE.Mesh(new THREE.TorusGeometry(2.0, 0.08, 6, 32), mats.trim);
-  band.rotation.x = Math.PI / 2;
-  band.position.y = 1.65;
-  g.add(band);
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 1.5, 1.2, 8), mats.stone);
-  cap.position.y = height * 0.62;
-  g.add(cap);
-  return g;
-}
-
-/** A pointed (two-centred) arch as a band, extruded. span = clear width, rise = how far the point climbs. */
-function pointedArch(span: number, rise: number, thick: number, depth: number, mat: THREE.Material): THREE.Mesh {
-  const outer = new THREE.Shape();
-  const s = span / 2 + thick;
-  outer.moveTo(-s, 0);
-  outer.quadraticCurveTo(-s, rise * 0.9, 0, rise + thick);
-  outer.quadraticCurveTo(s, rise * 0.9, s, 0);
-  // back along the inner curve: the arch is one U-shaped band, no hole touching the outline
-  const h = span / 2;
-  outer.lineTo(h, 0);
-  outer.quadraticCurveTo(h, rise * 0.9, 0, rise);
-  outer.quadraticCurveTo(-h, rise * 0.9, -h, 0);
-  outer.lineTo(-s, 0);
-  const geo = new THREE.ExtrudeGeometry(outer, { depth, bevelEnabled: false, curveSegments: 18 });
-  geo.translate(0, 0, -depth / 2);
-  return new THREE.Mesh(geo, mat);
-}
-
-/** The rose window at the far end: tracery in stone over a violet-red glow that the bloom picks up. */
-function roseWindow(radius: number): THREE.Group {
-  const g = new THREE.Group();
-  const glass = new THREE.Mesh(
-    new THREE.CircleGeometry(radius, 48),
-    new THREE.MeshBasicMaterial({ map: glowTexture('rgba(255,196,232,1)', 'rgba(70,18,96,1)'), color: 0xa58ab8, fog: false }),
-  );
-  g.add(glass);
-  const trace = stone(0x1a1620, 0.7);
-  const ring = (r: number, w: number) => {
-    const m = new THREE.Mesh(new THREE.TorusGeometry(r, w, 8, 64), trace);
-    m.position.z = 0.2;
-    g.add(m);
-  };
-  ring(radius, 0.55);
-  ring(radius * 0.62, 0.3);
-  ring(radius * 0.22, 0.28);
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2;
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.22, radius * 0.78, 0.3), trace);
-    bar.position.set(Math.cos(a) * radius * 0.6, Math.sin(a) * radius * 0.6, 0.2);
-    bar.rotation.z = a - Math.PI / 2;
-    g.add(bar);
-    const petal = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.13, 0.12, 6, 20), trace);
-    petal.position.set(Math.cos(a) * radius * 0.81, Math.sin(a) * radius * 0.81, 0.2);
-    g.add(petal);
-  }
-  return g;
-}
-
-/** A hooded statue holding a staff, the grey guardians of the reference. Kept simple: they live in the fog. */
-function statue(mat: THREE.Material): THREE.Group {
-  const g = new THREE.Group();
-  const robe = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.9, 7.5, 14, 1, true), mat);
-  robe.position.y = 3.75 + 3;
-  g.add(robe);
-  const shoulders = new THREE.Mesh(new THREE.SphereGeometry(1.0, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), mat);
-  shoulders.scale.set(1.15, 0.7, 0.95);
-  shoulders.position.y = 10.4;
-  g.add(shoulders);
-  const hood = new THREE.Mesh(new THREE.SphereGeometry(0.75, 16, 14), mat);
-  hood.scale.set(0.95, 1.2, 1);
-  hood.position.y = 11.3;
-  g.add(hood);
-  const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 9, 6), mat);
-  staff.position.set(1.15, 7.5, 0.6);
-  g.add(staff);
-  const ped = new THREE.Mesh(new THREE.BoxGeometry(4.4, 3, 4.4), stone(0x1b1822));
-  ped.position.y = 1.5;
-  g.add(ped);
-  return g;
-}
-
-/** A crimson tree in an octagonal planter: a twisting trunk and a crown of instanced leaves. */
-function crimsonTree(seed: number, leafMat: THREE.Material, barkMat: THREE.Material, planterMat: THREE.Material): THREE.Group {
-  const r = rng(seed);
-  const g = new THREE.Group();
-  const planter = new THREE.Mesh(new THREE.CylinderGeometry(3.3, 3, 1.8, 8), planterMat);
-  planter.position.y = 0.9;
-  g.add(planter);
-  const pts = [new THREE.Vector3(0, 1.6, 0)];
-  for (let i = 1; i <= 5; i++) pts.push(new THREE.Vector3((r() - 0.5) * 1.6, 1.6 + i * 1.1, (r() - 0.5) * 1.6));
-  const trunk = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.32, 8), barkMat);
-  g.add(trunk);
-  const top = pts[pts.length - 1]!;
-  const count = 700;
-  const leaves = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.22, 0), leafMat, count);
-  const m = new THREE.Matrix4();
-  const col = new THREE.Color();
-  for (let i = 0; i < count; i++) {
-    const blob = Math.floor(r() * 5);
-    const cx = top.x + Math.cos(blob * 1.3) * 1.8;
-    const cz = top.z + Math.sin(blob * 1.3) * 1.8;
-    const cy = top.y - 0.4 + (blob % 2) * 0.9;
-    const u = r() * Math.PI * 2;
-    const v = Math.acos(2 * r() - 1);
-    const rad = 1.4 * Math.cbrt(r());
-    m.makeRotationFromEuler(new THREE.Euler(r() * 3, r() * 3, r() * 3));
-    m.setPosition(cx + rad * Math.sin(v) * Math.cos(u), cy + rad * Math.cos(v) * 0.6, cz + rad * Math.sin(v) * Math.sin(u));
-    leaves.setMatrixAt(i, m);
-    leaves.setColorAt(i, col.setHSL(0.97 + r() * 0.03, 0.62, 0.22 + r() * 0.14));
-  }
-  g.add(leaves);
-  return g;
-}
-
-/** A glass lamp on a post: an emissive core (bloom does the halo) and a cheap halo sprite. */
-function lamp(halo: THREE.Texture): THREE.Group {
-  const g = new THREE.Group();
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 2.2, 8), chrome(0.3, 0x8d8a92));
-  post.position.y = 1.1;
-  g.add(post);
-  const core = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), new THREE.MeshBasicMaterial({ color: 0xffd7a0 }));
-  core.position.y = 2.55;
-  g.add(core);
-  const glass = new THREE.Mesh(
-    new THREE.SphereGeometry(0.42, 20, 16),
-    new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.05, metalness: 0, transmission: 0, transparent: true, opacity: 0.18, clearcoat: 1 }),
-  );
-  glass.position.y = 2.55;
-  g.add(glass);
-  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: halo, color: 0xffb26b, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
-  glow.scale.set(2.6, 2.6, 1);
-  glow.position.y = 2.55;
-  g.add(glow);
-  return g;
-}
-
-/** The armillary sphere in the centre: the Staff (Лливель, the Eye) work inside it. Rings turn slowly. */
-function armillary(): { group: THREE.Group; rings: THREE.Object3D[] } {
-  const g = new THREE.Group();
-  const base = new THREE.Group();
-  const tiers: Array<[number, number, number]> = [
-    [7.5, 0.5, 0],
-    [5.6, 0.5, 0.5],
-    [3.6, 0.6, 1.0],
-  ];
-  for (const [r, h, y] of tiers) {
-    const d = new THREE.Mesh(new THREE.CylinderGeometry(r, r + 0.15, h, 64), stone(0x15121a, 0.35));
-    d.position.y = y + h / 2;
-    base.add(d);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(r + 0.05, 0.06, 6, 96), chrome(0.2, C.gold));
-    rim.rotation.x = Math.PI / 2;
-    rim.position.y = y + h;
-    base.add(rim);
-  }
-  g.add(base);
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 6.4, 10), chrome(0.18, C.gold));
-  shaft.position.y = 1.6 + 3.2;
-  g.add(shaft);
-  const rings: THREE.Object3D[] = [];
-  const hub = new THREE.Group();
-  hub.position.y = 5.6;
-  const ringMat = chrome(0.14, 0xd8c39a);
-  const specs: Array<[number, number, THREE.Euler]> = [
-    [3.2, 0.09, new THREE.Euler(Math.PI / 2, 0, 0)],
-    [3.0, 0.07, new THREE.Euler(0.4, 0, 0.9)],
-    [2.7, 0.07, new THREE.Euler(-0.5, 0.6, 0)],
-    [2.35, 0.06, new THREE.Euler(0, 0, Math.PI / 2)],
-  ];
-  for (const [r, w, e] of specs) {
-    const holder = new THREE.Group();
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(r, w, 8, 128), ringMat);
-    ring.rotation.copy(e);
-    holder.add(ring);
-    hub.add(holder);
-    rings.push(holder);
-  }
-  const heart = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 18), new THREE.MeshBasicMaterial({ color: 0xffe2b8 }));
-  hub.add(heart);
-  const heartLight = new THREE.PointLight(0xffc98a, 60, 26, 2);
-  hub.add(heartLight);
-  g.add(hub);
-  return { group: g, rings };
-}
-
-/** A station: a raised octagonal dais with a chrome rim, a reading desk, lamps and (for some) a hologram panel. */
-function station(dep: Department, halo: THREE.Texture, holoTex: THREE.Texture): THREE.Group {
-  const g = new THREE.Group();
-  const dais = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.5, 0.5, 8), stone(0x141118, 0.4));
-  dais.position.y = 0.25;
-  dais.receiveShadow = true;
-  g.add(dais);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(5.25, 0.05, 6, 8), chrome(0.2, C.gold));
-  rim.rotation.x = Math.PI / 2;
-  rim.rotation.z = Math.PI / 8;
-  rim.position.y = 0.5;
-  g.add(rim);
-  const desk = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.1, 1.3), stone(0x1c1720, 0.5));
-  desk.position.set(0, 1.05, -2.6);
-  desk.castShadow = true;
-  g.add(desk);
-  const top = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.08, 1.5), chrome(0.25, 0x4a4450));
-  top.position.set(0, 1.64, -2.6);
-  g.add(top);
-  for (const x of [-3.6, 3.6]) {
-    const l = lamp(halo);
-    l.position.set(x, 0.5, -2.6);
-    g.add(l);
-  }
-  const light = new THREE.PointLight(C.warm, 34, 16, 2);
-  light.position.set(0, 3.2, -1.6);
-  g.add(light);
-  if (dep === 'build' || dep === 'analytics' || dep === 'research' || dep === 'guard') {
-    const holo = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.4, 2.1),
-      new THREE.MeshBasicMaterial({ map: holoTex, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
-    );
-    holo.position.set(0, 3.0, -2.5);
-    holo.rotation.x = -0.12;
-    g.add(holo);
-  }
-  return g;
-}
-
-/** The hologram the reference shows over a desk: a compass star in a thin frame. */
-function holoTexture(): THREE.CanvasTexture {
-  return canvasTexture(512, 320, (g) => {
-    g.strokeStyle = 'rgba(170,200,255,0.8)';
-    g.lineWidth = 2;
-    g.strokeRect(8, 8, 496, 304);
-    g.strokeStyle = 'rgba(170,200,255,0.35)';
-    for (let i = 0; i < 6; i++) {
-      g.beginPath();
-      g.moveTo(30, 40 + i * 12);
-      g.lineTo(160 - i * 14, 40 + i * 12);
-      g.stroke();
-    }
-    g.translate(300, 160);
-    g.strokeStyle = 'rgba(200,220,255,0.9)';
-    g.beginPath();
-    g.arc(0, 0, 70, 0, Math.PI * 2);
-    g.stroke();
-    g.fillStyle = 'rgba(220,235,255,0.95)';
-    g.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const rr = i % 2 ? 16 : 62;
-      g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
-    }
-    g.closePath();
-    g.fill();
-  });
 }
 
 // ---------- the figures ----------
@@ -536,7 +111,7 @@ export class CathedralWorld {
   private mists: THREE.Mesh[] = [];
   /** the front wall and portal: hidden while the overview camera stands outside the hall, looking in */
   private facade: THREE.Group | null = null;
-  // Lelouch's own figure and how it moves
+  // The owner's own figure and how it moves
   private player: Rig | null = null;
   private playerTag: THREE.Sprite | null = null;
   private playerPos = new THREE.Vector3(0, 0, 48);
@@ -892,7 +467,7 @@ export class CathedralWorld {
         }
         fig.state = st;
         if (dep === 'core') {
-          // the Staff stands round the armillary on its first tier: Лливель and the Eye in front, facing the hall
+          // the Staff stands round the armillary on its first tier: Llivel and the Eye in front, facing the hall
           const rest = members.filter((m) => m.slug !== 'llivel' && m.slug !== 'eye');
           const a =
             st.slug === 'llivel'
@@ -925,7 +500,7 @@ export class CathedralWorld {
     const root = new THREE.Group();
     const rig = st.slug === 'llivel' ? buildLlivel() : st.slug === 'eye' ? buildEye() : null;
     const body = rig ? rig.root : figure(this.figMat);
-    // Лливель and the Eye stand a head taller than the workers
+    // Llivel and the Eye stand a head taller than the workers
     if (rig) body.scale.setScalar(1.15);
     root.add(body);
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.62, 40), new THREE.MeshBasicMaterial({ color: RING_IDLE, transparent: true, opacity: 0.5, depthWrite: false }));
@@ -978,7 +553,7 @@ export class CathedralWorld {
     return (a + 360) % 360;
   }
 
-  /** Builds (or rebuilds) Lelouch's figure from his avatar settings, keeping where it stands. */
+  /** Builds (or rebuilds) the owner's figure from his avatar settings, keeping where it stands. */
   setAvatar(cfg: AvatarConfig): void {
     if (this.player) {
       this.scene.remove(this.player.root);
@@ -1002,7 +577,7 @@ export class CathedralWorld {
     this.keys = k;
   }
 
-  /** follow = the camera is tied to Lelouch's figure; free = the overview, his figure stays where it is. */
+  /** follow = the camera is tied to the owner's figure; free = the overview, his figure stays where it is. */
   setMode(m: CameraMode): void {
     if (m === this.mode) return;
     this.mode = m;
@@ -1026,7 +601,7 @@ export class CathedralWorld {
     this.onMode = cb;
   }
 
-  /** A close look at Lelouch's figure from the front, for the avatar editor. */
+  /** A close look at the owner's figure from the front, for the avatar editor. */
   focusPlayer(): void {
     const front = new THREE.Vector3(Math.sin(this.playerHeading), 0, Math.cos(this.playerHeading)).multiplyScalar(5.5);
     const target = this.playerPos.clone().setY(this.playerPos.y + 1.3);
@@ -1125,7 +700,7 @@ export class CathedralWorld {
         animateRig(fig.rig, t + fig.phase, 0);
         if (fig.rig.orbit) fig.rig.orbit.rotation.y = t * (busy ? 1.4 : 0.4);
         if (fig.rig.iris) {
-          // the Eye looks at Lelouch's figure when he walks, at the viewer otherwise
+          // the Eye looks at the owner's figure when he walks, at the viewer otherwise
           const head = fig.rig.iris.parent!;
           const look = this.mode === 'follow' ? this.playerPos.clone().setY(this.playerPos.y + 1.8) : this.camera.position;
           head.lookAt(look);

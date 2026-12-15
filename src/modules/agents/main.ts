@@ -1,3 +1,4 @@
+import { backgroundJobs } from '@main/core/jobs';
 import { sendsOutside } from '@main/core/team';
 import { twitchStatus } from './twitch';
 import { z } from 'zod';
@@ -10,32 +11,32 @@ import { perContext } from '@main/core/per-context';
 import { migrationsFromFiles } from '@main/db/migrate';
 import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
-import { vaultService } from '../notes/main';
+import { vaultService } from '@modules/notes/api';
 import { agentsContract } from './contract';
 import { BridgeClient, readTurn } from './bridge';
-import { webImage } from './web-research';
+import { webImage } from './run/web-research';
 import { join } from 'node:path';
 import { registerProvider } from '@main/system/factory';
-import { OfficeProvider } from './office-provider';
-import { AgentRunner } from './runner';
+import { OfficeProvider } from './run/office-provider';
+import { AgentRunner } from './run/runner';
 import { AgentsService } from './service';
 import { sharedListener, sharedVoice, stopSharedVoice, VoiceService } from './voice';
-import { InboxService } from './inbox';
-import { OutboxService, type MailboxId } from './outbox';
-import { mailboxOfWriter } from './outbox-types';
+import { InboxService } from './mail/inbox';
+import { OutboxService, type MailboxId } from './mail/outbox';
+import { mailboxOfWriter } from './mail/outbox-types';
 import { DeskError } from '@shared/ipc';
 import { isSilent } from '@main/core/silence';
-import { judgeSeries, type SeriesRun } from './stall';
-import { NOT_PLANNED, parsePlan } from './recipes';
-import { KIND_TITLE, ledger, WORK_KINDS, type WorkKind } from './dispatch';
-import { DEPARTMENT_INFO, ROSTER } from './roster';
-import { LAYER_TITLE, LAYERS, type Layer } from './archive';
-import { archiveOf, CARDINAL_SCOUT_TITLE, queueSieve, SCOUT_SLUG, scoutPick, selfdevOn } from './system-learning';
+import { judgeSeries, type SeriesRun } from './cardinal/stall';
+import { NOT_PLANNED, parsePlan } from './run/recipes';
+import { KIND_TITLE, ledger, WORK_KINDS, type WorkKind } from './run/dispatch';
+import { DEPARTMENT_INFO, ROSTER } from './run/roster';
+import { LAYER_TITLE, LAYERS, type Layer } from './cardinal/archive';
+import { archiveOf, CARDINAL_SCOUT_TITLE, queueSieve, SCOUT_SLUG, scoutPick, selfdevOn } from './cardinal/system-learning';
 import { ownerHour } from '@shared/dates';
-import { snapshotAreas } from './cardinal-map';
-import { codeReviewTick } from './code-review';
-import { agentTrust } from './trust';
-import { qualityReport } from './quality';
+import { snapshotAreas } from './cardinal/cardinal-map';
+import { codeReviewTick } from './run/code-review';
+import { agentTrust } from './cardinal/trust';
+import { qualityReport } from './cardinal/quality';
 import { zHttpUrl } from '@shared/schemas';
 import { toDayKey } from '@shared/dates';
 import type { Department } from './contract';
@@ -63,7 +64,7 @@ const boxOf = (x: { id?: MailboxId | undefined; region?: 'us' | 'pl' | undefined
   return id;
 };
 
-export const voiceService = perContext((ctx: AppContext) => new VoiceService(ctx, agentsService(ctx), undefined, sharedVoice(ctx.log), undefined, process.env['VITEST'] ? null : sharedListener(ctx.log)));
+export const voiceService = perContext((ctx: AppContext) => new VoiceService(ctx, agentsService(ctx), undefined, sharedVoice(ctx.log), undefined, null));
 
 export const agentRunner = perContext((ctx: AppContext) => new AgentRunner(agentsService(ctx), ctx, reader(ctx)));
 
@@ -90,7 +91,7 @@ export default defineModule({
   ipc: (ctx) => {
     const svc = agentsService(ctx);
     const runner = agentRunner(ctx);
-    const engines = () => svc.engines((slot) => runner.hasKey(slot));
+    const engines = () => svc.engineBook.engines((slot) => runner.engines.hasKey(slot));
     return [
       implement(agentsContract, {
         bridgeInfo: () => bridgeOf(ctx).info(),
@@ -126,45 +127,45 @@ export default defineModule({
         outboxRelease: ({ id }) => outboxService(ctx).release(id),
         outboxReleaseClean: () => outboxService(ctx).releaseClean(),
         feedbackAdd: ({ agentId, taskId, verdict, note }) => svc.addFeedback(agentId, taskId, verdict, note),
-        decisions: ({ limit }) => svc.decisions(limit),
+        decisions: ({ limit }) => svc.ownerDesk.decisions(limit),
         agentTune: ({ id, goal, rules, reset }) => svc.tune(id, goal, rules, reset),
         agentPrefer: ({ id, slot }) => svc.setPrefer(id, slot),
-        proposals: () => svc.proposals(),
-        routines: () => svc.routines(),
+        proposals: () => svc.ownerDesk.proposals(),
+        routines: () => svc.ownerDesk.routines(),
         routineOff: ({ id }) => {
-          svc.routineOff(id);
+          svc.ownerDesk.routineOff(id);
           return { ok: true as const };
         },
         proposalAct: ({ id, approve }) => {
-          svc.proposalAct(id, approve);
+          svc.ownerDesk.proposalAct(id, approve);
           return { ok: true as const };
         },
         proposalAnswer: ({ id, choice }) => {
-          svc.answerQuestion(id, choice);
+          svc.ownerDesk.answerQuestion(id, choice);
           return { ok: true as const };
         },
         taskNote: ({ id, text }) => ({ ok: true as const, ...svc.steer(id, text) }),
-        leash: () => ({ ...svc.leash(), parallel: svc.parallel() }),
+        leash: () => ({ ...svc.engineBook.leash(), parallel: svc.engineBook.parallel() }),
         leashSet: ({ cap, parallel }) => {
           if (cap !== undefined) svc.setMeta('beats_cap', String(cap));
           if (parallel !== undefined) svc.setMeta('parallel', String(parallel));
-          return { ...svc.leash(), parallel: svc.parallel() };
+          return { ...svc.engineBook.leash(), parallel: svc.engineBook.parallel() };
         },
         brief: ({ agentId, taskId }) => svc.brief(agentId, taskId, reader(ctx)),
         engines,
         engineSave: ({ apiKey, ...engine }) => {
-          svc.saveEngine(engine);
+          svc.engineBook.saveEngine(engine);
           if (apiKey) ctx.secrets.set(keyOf(engine.slot), apiKey);
           // a key just put in, or an address just changed, is tried at once (its card shows whether the provider answers)
-          if (apiKey || runner.hasKey(engine.slot)) void runner.probe(engine.slot).then(() => ctx.events.emit({ type: 'data:changed', namespace: 'agents' }));
+          if (apiKey || runner.engines.hasKey(engine.slot)) void runner.engines.probe(engine.slot).then(() => ctx.events.emit({ type: 'data:changed', namespace: 'agents' }));
           return engines();
         },
         engineRemove: ({ slot }) => {
-          svc.removeEngine(slot);
+          svc.engineBook.removeEngine(slot);
           ctx.secrets.clear(keyOf(slot));
           return engines();
         },
-        engineModels: ({ slot }) => runner.models(slot),
+        engineModels: ({ slot }) => runner.engines.models(slot),
         run: ({ id }) => runner.run(id),
         pipelines: () => svc.pipelines(),
         pipelineStart: ({ slug, input }) => ({ runId: svc.startPipeline(slug, input) }),
@@ -177,7 +178,7 @@ export default defineModule({
         voiceHear: ({ audio, mime }) => voiceService(ctx).hear(audio, mime),
         voiceHearAny: ({ audio, mime }) => voiceService(ctx).hearAny(audio, mime),
         quickCard: ({ text, lang, kind }) => voiceService(ctx).quickCard(text, lang, kind),
-        mediaFetch: async ({ url }) => ({ dataUrl: await webImage((u, i) => fetch(u, i), url) }),
+        mediaFetch: async ({ url }) => ({ dataUrl: await webImage((u, i) => ctx.http(u, i), url) }),
         presenceOverlay: ({ on }) => {
           ctx.platform.presence?.setOverlay(on);
           return { on: ctx.platform.presence?.overlayOn() ?? false };
@@ -213,10 +214,10 @@ export default defineModule({
           ctx.platform.presence?.showMain();
           return null;
         },
-        away: () => svc.away(ctx.health.broken()),
+        away: () => svc.officeDay.away(ctx.health.broken()),
         twitch: () => twitchStatus(),
         awaySeen: () => {
-          svc.markSeen();
+          svc.officeDay.markSeen();
           return null;
         },
         paused: () => ({ paused: svc.paused() }),
@@ -422,7 +423,7 @@ export default defineModule({
         module: 'agents',
         outbound: false,
         assistant: true,
-        // the owner's admin switch over self-development (plan 04 «Стоп саморазвитию»): stopping runs at once, starting
+        // the owner's admin switch over self-development: stopping runs at once, starting
         // again waits for his click, so a terminal can never switch the learning back on by itself
         schema: z.object({ on: z.boolean().describe('true: the scout, the sieve and the quests work; false: «стоп саморазвитию», the rest of the office works on') }),
         describe: (p) => ({ title: p.on ? 'Включить саморазвитие S3X://SYSTEM' : 'Стоп саморазвитию S3X://SYSTEM', preview: 'Разведчик, сито и квесты. Остальной Офис не меняется.' }),
@@ -454,7 +455,7 @@ export default defineModule({
         const engines = t.db.all<{ name: string; model: string; enabled: number; day_req: number; req_cap: number; day_tokens: number; token_cap: number; cooldown_until: string | null }>(
           'SELECT name, model, enabled, day_req, req_cap, day_tokens, token_cap, cooldown_until FROM agent_engines ORDER BY priority',
         );
-        // a rest that has ended is history (09.12: «resting_until 03.12» made working engines look asleep)
+        // a rest that has ended is history («resting_until 03.12» made working engines look asleep)
         const paused = t.db.get<{ value: string }>("SELECT value FROM agent_meta WHERE key = 'paused'")?.value === '1';
         return {
           paused,
@@ -680,30 +681,34 @@ export default defineModule({
       description:
         "What happened in REVERSE since the owner last looked: the office's tasks, the friend's call marks, leads that replied, letters sent and held, offers that moved, portfolio visits, orders worth a look, new leads, the Altar, broken background jobs. Plain text; every number is a count of real rows.",
       args: z.object({}),
-      run: () => ({ report: agentsService(ctx).away(ctx.health.broken())?.text ?? 'Нового нет.' }),
+      run: () => ({ report: agentsService(ctx).officeDay.away(ctx.health.broken())?.text ?? 'Нового нет.' }),
     }),
     defineTool({
       name: 'reverse_health',
       recordType: 'task',
-      description: 'The pulse of REVERSE right now: background jobs that are broken (label, error, hint, failing since) and whether «Тишина» (everything the app does by itself held) is on.',
+      description: 'The pulse of REVERSE right now: background jobs that are broken (label, error, hint, failing since), the scheduled background jobs (every N min, running now, last pass ms, passes skipped while one was still going) and whether «Тишина» (everything the app does by itself held) is on.',
       args: z.object({}),
       run: () => ({
         silence: isSilent(ctx),
         broken: ctx.health.broken().map((b) => ({ label: b.label, error: b.lastError, hint: b.hint, since: b.failingSince })),
+        // what the app does by itself: how often, whether it is running now, how long the last pass took (core/jobs.ts)
+        jobs: backgroundJobs.list(),
       }),
     }),
   ],
 
   start: (ctx) => {
     ctx.log.info('agents: office ready');
+    // the local speech recogniser is a child process: only the running app has one
+    voiceService(ctx).listenWith(sharedListener(ctx.log));
     voiceService(ctx).warm();
     // the quality ledger learns once who answered in the two weeks before it existed: the dispatcher does not start blind
     try {
-      agentsService(ctx).ledger(1);
+      agentsService(ctx).engineBook.ledger(1);
     } catch (error) {
       ctx.log.warn('agents: quality ledger backfill failed', error);
     }
-    // since 10.12 a find in the archive is its address and title (archive.ts): the rows from before get the new key once
+    // a find in the archive is its address and title (archive.ts): the rows from before get the new key once
     try {
       const svc = agentsService(ctx);
       if (svc.meta('archive_fp') !== '2') {
@@ -714,19 +719,17 @@ export default defineModule({
     } catch (error) {
       ctx.log.warn('agents: archive refingerprint failed', error);
     }
-    // engines with a key that never answered yet check themselves a little after the start (30.11 night)
-    if (!process.env['VITEST']) {
-      const t = setTimeout(() => {
-        const runner = agentRunner(ctx);
-        const fresh = agentsService(ctx)
-          .engineRows()
-          .filter((e) => e.enabled === 1 && e.ok_count === 0 && (e.fail_count === 0 || e.last_error.startsWith('проверка:') || e.base_url.includes('ID_АККАУНТА')) && runner.hasKey(e.slot));
-        void (async () => {
-          for (const e of fresh) await runner.probe(e.slot).catch(() => undefined);
-        })();
-      }, 20_000);
-      t.unref?.();
-    }
+    // engines with a key that never answered yet check themselves a little after the start
+    const t = setTimeout(() => {
+      const runner = agentRunner(ctx);
+      const fresh = agentsService(ctx)
+        .engineBook.engineRows()
+        .filter((e) => e.enabled === 1 && e.ok_count === 0 && (e.fail_count === 0 || e.last_error.startsWith('проверка:') || e.base_url.includes('ID_АККАУНТА')) && runner.engines.hasKey(e.slot));
+      void (async () => {
+        for (const e of fresh) await runner.engines.probe(e.slot).catch(() => undefined);
+      })();
+    }, 20_000);
+    t.unref?.();
   },
 
   stop: () => stopSharedVoice(),
@@ -767,7 +770,7 @@ export default defineModule({
     // two computers doing it would write every letter twice
     if (sendsOutside(ctx.team)) {
       // «Тишина»: no new routine tasks and no letter leaves; replies are still read
-      if (!silent) svc.dailyRoutines();
+      if (!silent) svc.officeDay.dailyRoutines();
       if (!silent) {
         try {
           scoutRhythm(ctx, svc, now);
@@ -802,7 +805,7 @@ export default defineModule({
   },
 });
 
-/** How often the scout looks into the Cardinal's map, and in which hours of the owner's day (14.12). */
+/** How often the scout looks into the Cardinal's map, and in which hours of the owner's day. */
 export const SCOUT_EVERY_HOURS = 3;
 const SCOUT_HOURS: [number, number] = [8, 23];
 
@@ -851,10 +854,10 @@ export function stallCheck(ctx: AppContext, now: Date): { stalls: number } {
   const { stalls, fine, live } = judgeSeries(runs, now);
   const svc = agentsService(ctx);
   for (const s of stalls) {
-    // a writer whose mailbox cannot send from this computer is held by the balance on purpose (09.12): it is not run, so
-    // its last runs never change and the old «stall» stood on the board for days (US 2 on the travel computer, 09–11.12)
+    // a writer whose mailbox cannot send from this computer is held by the balance on purpose: it is not run, so
+    // its last runs never change and the old «stall» stood on the board for days (a mailbox whose password lives on another computer)
     const box = mailboxOfWriter(s.agent);
-    if (box && !svc.mailboxReady(box)) {
+    if (box && !svc.officeDay.mailboxReady(box)) {
       if (ctx.health.broken().some((b) => b.job === s.job)) ctx.health.retire(s.job, 'автор стоит по балансу: его ящик не отправляет с этого компьютера');
       continue;
     }
@@ -867,7 +870,7 @@ export function stallCheck(ctx: AppContext, now: Date): { stalls: number } {
   // a stall whose work is no longer run (nothing in three days, or its runs deleted) is history: it leaves the board
   const current = new Set([...live, ...stalls.map((s) => s.job)]);
   for (const b of ctx.health.broken()) if (b.job.startsWith('agents.stall.') && !current.has(b.job)) ctx.health.retire(b.job, 'этой работы больше нет: за три дня ни одного запуска');
-  // an engine switched off is not broken any more: its old «ключ не принят» leaves the pulse (Mistral 402, 29.11–09.12)
+  // an engine switched off is not broken any more: its old «ключ не принят» leaves the pulse (an engine that answered 402 for ten days)
   const off = new Set((ctx.db.prepare('SELECT slot FROM agent_engines WHERE enabled = 0').all() as { slot: number }[]).map((r) => `engine.${r.slot}`));
   for (const b of ctx.health.broken()) if (off.has(b.job)) ctx.health.retire(b.job, 'движок выключен');
   return { stalls: stalls.length };
@@ -878,9 +881,9 @@ const IDLE_MARK_S = 30 * 60;
 const AWAY_MS = 2 * 3_600_000;
 
 /**
- * Notices that the owner was away and came back (22.11): the system idle time says when he left, a long gap between ticks
+ * Notices that the owner was away and came back: the system idle time says when he left, a long gap between ticks
  * says the app or the computer was off. On his return after two hours or more the report starts at the moment he left
- * (until now it started at his last «понятно», which was 03.11), and one toast says the gist wherever he is in the app.
+ * (until now it started at his last «понятно», which was), and one toast says the gist wherever he is in the app.
  */
 export function presenceTick(ctx: AppContext, svc: AgentsService, now: Date): void {
   const t = now.getTime();
@@ -898,7 +901,7 @@ export function presenceTick(ctx: AppContext, svc: AgentsService, now: Date): vo
   svc.setMeta('away_began', '');
   if (t - Date.parse(began) < AWAY_MS) return;
   svc.setMeta('last_seen', began);
-  const report = svc.away(ctx.health.broken());
+  const report = svc.officeDay.away(ctx.health.broken());
   // a toast only for news: what already waited before he left (held letters, the Altar, a broken job) is on the card, not a signal
   if (!report || report.done + report.failed + report.sections.reduce((n, x) => n + x.fresh, 0) === 0) return;
   const gist = report.text.split('\n').slice(1, 5).map((l) => l.replace(/^[·\s–-]+/, '')).join(' · ');

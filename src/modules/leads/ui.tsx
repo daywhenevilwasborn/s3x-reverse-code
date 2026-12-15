@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { LEAD_CHANNELS, LEAD_STATUSES, type LeadChannel, type LeadStatus } from '@shared/domain';
 import { leadArchetype } from '@shared/graph';
 import { ChannelBadge } from './ChannelBadge';
@@ -21,6 +21,7 @@ import { ImportWizard } from './ImportWizard';
 import { LeadDrawer } from './LeadDrawer';
 import { NextLeadModal } from './NextLead';
 import { OutcomesModal } from './Outcomes';
+import { useArrival } from '@renderer/lib/use-changed';
 
 const leads = api(leadsContract);
 
@@ -42,12 +43,12 @@ function LeadsScreen({ params }: ScreenProps) {
   const [siteChecking, setSiteChecking] = useState(false);
   const [outcomesOpen, setOutcomesOpen] = useState(false);
 
-  useEffect(() => {
+  if (useArrival(params)) {
     if (params.tab === 'next' || params.action === 'next') setNextOpen(true);
     if (params.tab === 'due') setDueOnly(true);
     if (params.action === 'create') setOpenId('new');
     if (params.id !== undefined) setOpenId(params.id);
-  }, [params.nonce, params.tab, params.action, params.id]);
+  }
 
   const query = {
     ...(q.trim() ? { q: q.trim() } : {}),
@@ -136,7 +137,7 @@ function LeadsScreen({ params }: ScreenProps) {
         meta={list.data ? ru.leads.shown(items.length, list.data.total) : undefined}
         actions={
           <>
-            {/* the rare data work lives behind «Ещё»; the title row keeps what is used every day (18.11) */}
+            {/* the rare data work lives behind «Ещё»; the title row keeps what is used every day */}
             <MoreMenu
               items={[
                 !!linked.data && { label: ru.leads.refresh(linked.data.file), onClick: () => void refreshFromFile() },

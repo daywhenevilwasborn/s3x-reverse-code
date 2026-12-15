@@ -10,8 +10,8 @@ import { LAB, labAdmitted, labText } from './lab';
 import { liveCoin, liveSignal } from './live';
 
 /**
- * The Pulse department of the agents' office (28.11, Lelouch: «отдельный раздел с агентами … сильно обучить агентов»).
- * The office's own way: code gathers the facts, the model is asked once to judge them (agents/recipes.ts), and what the
+ * The Pulse department of the agents' office.
+ * The office's own way: code gathers the facts, the model is asked once to judge them (agents/run/recipes.ts), and what the
  * model decides is checked by code before it touches anything. Four roles:
  *   pulse-news      Новостник — what moves the market today, from the news and the market numbers;
  *   pulse-scout     Скаут — the best-checked coins of the day, and what became of yesterday's picks (it checks itself);

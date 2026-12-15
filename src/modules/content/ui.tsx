@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { addMonths, monthGrid, startOfMonth } from '@shared/dates';
 import { CONTENT_PLATFORMS, CONTENT_STATUSES, type ContentPlatform, type ContentStatus } from '@shared/domain';
 import { Badge, Button, Chip, ConfirmButton, DateInput, Drawer, Empty, Field, Input, NumberInput, ScreenHeader, Select, Tabs, Textarea, TimeInput } from '@renderer/components/ui';
@@ -15,6 +15,7 @@ import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
 import { contentContract, type ContentPost } from './contract';
+import { useArrival, useChanged } from '@renderer/lib/use-changed';
 
 const content = api(contentContract);
 
@@ -38,11 +39,13 @@ function PostDrawer({ open, onClose }: { open: { id: number } | { date: string |
   const form = useForm<PostForm>({ title: '', platform: 'telegram', status: 'idea', plannedOn: null, plannedTime: null, signalNumber: null, notes: '' });
   const post = detail.data;
 
-  useEffect(() => {
+  // a new post for a day, or a fresh copy of the saved one, fills the form (from the first render on)
+  const openChanged = useChanged(open, true);
+  const postChanged = useChanged(post?.updatedAt);
+  if (openChanged || postChanged) {
     if (open && 'date' in open) form.reset({ title: '', platform: 'telegram', status: 'idea', plannedOn: open.date, plannedTime: null, signalNumber: null, notes: '' });
     else if (post && post.id === id) form.reset({ title: post.title, platform: post.platform, status: post.status, plannedOn: post.plannedOn, plannedTime: post.plannedTime, signalNumber: post.signalNumber, notes: post.notes });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, post?.updatedAt]);
+  }
 
   if (!open) return null;
   const v = form.values;
@@ -169,11 +172,10 @@ function ContentScreen({ params }: ScreenProps) {
   const list = useQuery(() => content.list({ ...range, ...(platforms.length ? { platforms } : {}), unscheduled: true }), [mode, month, platforms.join()], ['content']);
   const today = todayKey();
 
-  useEffect(() => {
+  if (useArrival(params)) {
     if (params.id !== undefined) setOpen({ id: params.id });
     if (params.action === 'create') setOpen({ date: today });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params.nonce]);
+  }
 
   const posts = list.data ?? [];
   const byDay = new Map<string, ContentPost[]>();

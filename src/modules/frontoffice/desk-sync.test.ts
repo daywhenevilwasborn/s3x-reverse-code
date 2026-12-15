@@ -12,7 +12,7 @@ afterEach(() => app?.close());
 const SECRET = 'a-long-desk-secret-for-tests-0123456789';
 
 const seed = (a: TestApp, name: string, phone: string, extra = '') =>
-  a.ctx.db.prepare(`INSERT INTO fo_prospects (niche, city, name, website, phone, created_at, updated_at, need${extra ? ', flag' : ''}) VALUES ('carpet', 'Tampa', ?, ?, ?, '2026-11-12T10:00:00', '2026-11-12T10:00:00', 8${extra ? ', ?' : ''})`).run(...[name, `https://${name.toLowerCase().replace(/\W/g, '')}.com/`, phone, ...(extra ? [extra] : [])]).lastInsertRowid as number;
+  a.ctx.db.prepare(`INSERT INTO fo_prospects (niche, city, name, website, phone, created_at, updated_at, need${extra ? ', flag' : ''}) VALUES ('carpet', 'Tampa', ?, ?, ?, '2026-11-12T10:00:00', '2026-11-12T10:00:00', 8${extra ? ', ?' : ''})`).run(name, `https://${name.toLowerCase().replace(/\W/g, '')}.com/`, phone, ...(extra ? [extra] : [])).lastInsertRowid as number;
 
 /** the desk on Cloudflare, as far as REVERSE talks to it */
 function fakeDesk(a: TestApp, marks: { id: number; mark: string; note: string; at: string }[], status = 200) {
@@ -76,7 +76,7 @@ describe('the online caller desk', () => {
     app = createTestApp({ now: '2026-11-18T10:00:00', modules: ['agents', 'frontoffice'] });
     const svc = new FrontOfficeService(app.ctx);
     const a = seed(app, 'Sunshine Rug', '(813) 555-0142');
-    const b = seed(app, 'Bay Steam', '(813) 555-0143');
+    const b = seed(app, 'Harbor Steam', '(813) 555-0143');
     const desk = fakeDesk(app, [
       { id: a, mark: 'interested', note: 'owner Mike, call Fri', at: '2026-11-18T09:00:00.000Z' },
       { id: b, mark: 'dnc', note: '', at: '2026-11-18T09:05:00.000Z' },
@@ -116,7 +116,7 @@ describe('the online caller desk', () => {
     app.ctx.secrets.set('calldesk.secret', SECRET);
     const fo = app.client(frontofficeContract);
     const a = seed(app, 'Sunshine Rug', '(813) 555-0142');
-    const b = seed(app, 'Bay Steam', '(813) 555-0143');
+    const b = seed(app, 'Harbor Steam', '(813) 555-0143');
     fakeDesk(app, [
       { id: a, mark: 'interested', note: 'owner Mike, call Fri', at: '2026-11-18T09:00:00.000Z' },
       { id: b, mark: 'callback', note: '', at: '2026-11-18T09:05:00.000Z' },
@@ -155,7 +155,7 @@ describe('the general US leads on the desk (2026-11-20)', () => {
     app = createTestApp({ now: '2026-11-20T10:00:00', modules: ['agents', 'leads', 'frontoffice'] });
     const desk = fakeDesk(app, []);
     app.ctx.secrets.set('calldesk.secret', SECRET);
-    const slow = lead(app, 'Bean There', 'Denver, CO', 'hi@beanthere.com  +1-301-899-3844', { screen_state: 'strong', screen_score: 4, screen_detail: '{"problems":["slow","no_booking"]}', status: 'sent' });
+    const slow = lead(app, 'Bean There', 'Denver, CO', 'hi@beanthere.com  +1-303-555-0190', { screen_state: 'strong', screen_score: 4, screen_detail: '{"problems":["slow","no_booking"]}', status: 'sent' });
     app.ctx.db.prepare("INSERT INTO outreach_log (lead_id, channel, kind, sent_at, day) VALUES (?, 'email', 'initial', '2026-11-12T15:00:00.000Z', '2026-11-12')").run(slow);
     lead(app, 'No Phone Cafe', 'Austin, TX', 'hi@nophone.com');
     lead(app, 'Maple Cafe', 'Toronto, ON', '+1 416 555 0199');
@@ -169,7 +169,7 @@ describe('the general US leads on the desk (2026-11-20)', () => {
 
   it('his mark on a lead comes back into the leads list: a talk takes it out of the letters, a no closes it for good', async () => {
     app = createTestApp({ now: '2026-11-20T10:00:00', modules: ['agents', 'leads', 'frontoffice'] });
-    const id = lead(app, 'Bean There', 'Denver, CO', '+1-301-899-3844', { status: 'queued' });
+    const id = lead(app, 'Bean There', 'Denver, CO', '+1-303-555-0190', { status: 'queued' });
     const no = lead(app, 'Grumpy Bakery', 'Denver, CO', '(303) 555-0101', { status: 'queued' });
     const desk = fakeDesk(app, [
       { key: `l${id}`, id, mark: 'interested', note: 'owner Sam, call Fri', at: '2026-11-20T09:00:00.000Z' },

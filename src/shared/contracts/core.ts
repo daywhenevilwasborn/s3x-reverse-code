@@ -23,7 +23,7 @@ export type WindowBounds = z.infer<typeof zWindowBounds>;
 export const windowContract = defineContract('window', {
   minimize: command(NoInput).returns<void>(),
   toggleMaximize: command(NoInput).returns<boolean>(),
-  /** F11 (27.11, Lelouch: «как в программах и играх»): the whole screen, no taskbar; returns whether it is on now. */
+  /** F11: the whole screen, no taskbar; returns whether it is on now. */
   toggleFullScreen: command(NoInput).returns<boolean>(),
   close: command(NoInput).returns<void>(),
   state: query(NoInput).returns<{ maximized: boolean }>(),

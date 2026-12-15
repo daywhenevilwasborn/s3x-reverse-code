@@ -46,14 +46,19 @@ function EntryDrawer({ entry, onClose }: { entry: SignalLogEntry | 'new'; onClos
     void signals.logSuggest({ platform: 'telegram', thread: '' }).then((s) => setDraft({ platform: 'telegram', thread: '', model: s.model, sign: MODEL_SIGN[s.model], text: '', photoPath: '', status: 'draft' }));
   }, [existing]);
 
+  // the checks depend on these four fields only, not on the text being typed
+  const platform = draft?.platform;
+  const thread = draft?.thread;
+  const model = draft?.model;
+  const sign = draft?.sign;
   useEffect(() => {
-    if (!draft) return;
+    if (platform === undefined || thread === undefined || model === undefined || sign === undefined) return;
     let live = true;
-    void signals.logLint({ ...(existing ? { number: existing.number } : {}), platform: draft.platform, thread: draft.thread, model: draft.model, sign: draft.sign }).then((r) => live && setIssues(r));
+    void signals.logLint({ ...(existing ? { number: existing.number } : {}), platform, thread, model, sign }).then((r) => live && setIssues(r));
     return () => {
       live = false;
     };
-  }, [draft?.platform, draft?.thread, draft?.model, draft?.sign, existing]);
+  }, [platform, thread, model, sign, existing]);
 
   if (!draft) return null;
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft({ ...draft, [key]: value });

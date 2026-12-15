@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
 import { SIGNAL_SOURCES, type SignalSource } from '@shared/domain';
 import { clearFinishedActions, PendingList } from '@renderer/components/PendingList';
@@ -16,6 +16,7 @@ import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
 import { signalsContract } from './contract';
 import { SignalLog } from './SignalLog';
+import { useArrival } from '@renderer/lib/use-changed';
 
 const signals = api(signalsContract);
 const shell = api(shellContract);
@@ -200,9 +201,7 @@ function SignalsScreen({ params }: ScreenProps) {
   const pending = useApp((s) => s.pending);
   const unread = useApp((s) => s.unread);
 
-  useEffect(() => {
-    if (params.tab && (TABS as string[]).includes(params.tab)) setTab(params.tab as Tab);
-  }, [params.nonce, params.tab]);
+  if (useArrival(params) && params.tab && (TABS as string[]).includes(params.tab)) setTab(params.tab as Tab);
 
   // the tab's content comes in from the side its tab lies on (lib/swap.ts)
   const swapRef = useRef<HTMLDivElement>(null);

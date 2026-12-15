@@ -34,6 +34,6 @@ function Demo() {
   return <TitleScreen key={round} progress={progress} onEnter={(target) => setInside(target)} />;
 }
 
-// ?logo=photo: the logo built from the logo photo (27.11, on trial) in place of the extruded SVG
+// ?logo=photo: the logo built from the logo photo (on trial) in place of the extruded SVG
 const photo = new URLSearchParams(location.search).get('logo') === 'photo';
 void (photo ? preloadPhotoLogo() : Promise.resolve()).then(() => createRoot(document.getElementById('root')!).render(<Demo />));

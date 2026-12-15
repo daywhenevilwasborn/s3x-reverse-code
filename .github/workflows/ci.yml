@@ -29,6 +29,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run lint
       - run: npx vitest run
         env:
           DESK_DB_DRIVER: ${{ matrix.driver }}

@@ -37,6 +37,7 @@ export function BrainView({ board, onPick }: { board: PulseBoard; onPick: (id: n
     try {
       brain = createBrain(off);
     } catch {
+      // oxlint-disable-next-line react/set-state-in-effect -- the GPU is an external system: only building the scene tells whether it works
       setFailed(true);
       return;
     }

@@ -20,7 +20,7 @@
   isolation: isolate;
 }
 
-/* the whole app breathes: a slow vignette (the scanlines went on 18.11: Lelouch finds them ugly) */
+/* the whole app breathes: a slow vignette (the scanlines went: the owner finds them ugly) */
 .main::after {
   content: '';
   position: absolute;
@@ -141,7 +141,7 @@ select:focus {
   background: transparent;
 }
 
-/* «Сегодня» → tasks: one line to add (18.11) */
+/* «Сегодня» → tasks: one line to add */
 .today__taskadd {
   width: 100%;
   margin: 0 0 8px;

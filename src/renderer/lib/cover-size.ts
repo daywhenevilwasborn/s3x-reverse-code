@@ -10,7 +10,7 @@ export interface CoverBox {
  *
  * The canvas sits inside the box, so it counts towards the box's own scroll size. Read with the canvas in place, the
  * size could only keep whatever the canvas already had: a fresh canvas is 300 px wide by default, and the 211 px menu
- * got a sideways scrollbar from it (26.11). So the canvas is folded away while the box is read.
+ * got a sideways scrollbar from it. So the canvas is folded away while the box is read.
  */
 export function coverSize(box: CoverBox, canvas: { style: { width: string; height: string } }): { w: number; h: number } {
   canvas.style.width = '0px';

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { LANGUAGES, LEAD_CHANNELS, TEMPLATE_PURPOSES, type Language, type LeadChannel, type TemplatePurpose } from '@shared/domain';
 import { Badge, Button, Chip, ConfirmButton, Empty, Field, Input, ScreenHeader, Select, Textarea } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
@@ -13,6 +13,7 @@ import { notify } from '@renderer/store/ui';
 import { leadsContract } from '@modules/leads/contract';
 import { templatesContract, type Template } from './contract';
 import { PLACEHOLDERS, renderTemplate } from './render';
+import { useArrival, useChanged } from '@renderer/lib/use-changed';
 
 const templates = api(templatesContract);
 const leads = api(leadsContract);
@@ -53,12 +54,12 @@ function TemplateEditor({ id, onSaved, onDeleted }: { id: number | 'new'; onSave
   const hasLeads = useApp((s) => s.modules.includes('leads'));
   const sampleLeads = useQuery(() => (hasLeads ? leads.list({ limit: 50, sort: 'updated' }) : Promise.resolve({ items: [], total: 0 })), [hasLeads], ['leads']);
 
-  useEffect(() => {
+  // a new template or a fresh copy of the saved one fills the form, from the first render on
+  if (useChanged(`${id}|${detail.data?.updatedAt ?? ''}`, true)) {
     if (id === 'new') form.reset(EMPTY);
     else if (detail.data) form.reset(toDraft(detail.data));
     setFocused(0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, detail.data?.updatedAt]);
+  }
 
   const v = form.values;
   const setVariant = (index: number, patch: Partial<VariantDraft>) =>
@@ -201,20 +202,17 @@ function TemplateEditor({ id, onSaved, onDeleted }: { id: number | 'new'; onSave
 
 function TemplatesScreen({ params }: ScreenProps) {
   const list = useQuery(() => templates.list(), [], ['templates']);
-  const [selected, setSelected] = useState<number | 'new' | null>(null);
+  const [chosen, setSelected] = useState<number | 'new' | null>(null);
 
-  useEffect(() => {
+  if (useArrival(params)) {
     if (params.id !== undefined) setSelected(params.id);
     if (params.action === 'create') setSelected('new');
-  }, [params.nonce, params.id, params.action]);
+  }
 
   const items = list.data ?? [];
-  // open the first template of the list rather than an empty pane
-  useEffect(() => {
-    if (selected !== null || params.action === 'create') return;
-    const first = TEMPLATE_PURPOSES.map((purpose) => items.find((t) => t.purpose === purpose)).find(Boolean);
-    if (first) setSelected(first.id);
-  }, [list.data]);
+  // nothing chosen yet: show the first template of the list rather than an empty pane
+  const first = TEMPLATE_PURPOSES.map((purpose) => items.find((t) => t.purpose === purpose)).find(Boolean);
+  const selected = chosen ?? (params.action === 'create' ? null : (first?.id ?? null));
   return (
     <div className="screen">
       <ScreenHeader title={ru.templates.title} actions={<Button onClick={() => setSelected('new')}>+ {ru.templates.add}</Button>} />

@@ -5,6 +5,7 @@
  * for the home folder), and the cursor stands on «No, exit». A voice request typed into it with Enter picked
  * «No, exit» and the session closed with code 1. So nothing is typed while that question is on the screen.
  */
+// oxlint-disable-next-line eslint/no-control-regex -- matches terminal escape sequences on purpose
 const ANSI = /\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1b[@-_]/g;
 
 export const plainScreen = (raw: string): string => raw.replace(ANSI, ' ').replace(/[ \t]+/g, ' ');

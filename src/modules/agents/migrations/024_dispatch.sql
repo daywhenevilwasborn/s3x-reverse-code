@@ -1,4 +1,4 @@
--- S3X://SYSTEM's dispatcher (09.12.2026): what kind of work a task is, which engine and model gave its answer, and where
+-- S3X://SYSTEM's dispatcher: what kind of work a task is, which engine and model gave its answer, and where
 -- the task came from (REVERSE itself, or Llivel's / the Eye's terminal through the MCP door). The kind decides the order
 -- of engines and the Claude model; the engine and the outcome make the quality ledger the next choice reads.
 ALTER TABLE agent_tasks ADD COLUMN kind TEXT NOT NULL DEFAULT '';

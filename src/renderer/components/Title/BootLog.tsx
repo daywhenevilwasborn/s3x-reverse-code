@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 /**
- * The boot log of the title screen, after the loader of the S3X site (01.12, Lelouch: «у нас же сайт бренда… когда
- * запускается, то идут логи… вот эту штуку нужно сделать»; s3x-website/components/SiteLoader.tsx). The same voice and
+ * The boot log of the title screen, after the loader of the brand site (its SiteLoader component). The same voice and
  * the same look: centred under the name, «> » lines in a quiet grey sliding in one by one, a block cursor blinking
  * after the last. The order of the stages is fixed, the wording is picked inside each stage on every start, so the
  * screen never says the same thing twice. Each stage waits for its share of the bar.

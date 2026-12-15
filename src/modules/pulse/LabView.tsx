@@ -7,7 +7,8 @@ import { errorText } from '@renderer/lib/errors';
 import { formatDateTime, formatTime } from '@renderer/lib/format';
 import { useQuery } from '@renderer/lib/use-query';
 import { pulseContract } from './contract';
-import type { Family, LabBoard, LabStatus, LabStrategyRow } from './lab';
+import type { LabBoard, LabStatus, LabStrategyRow } from './lab';
+import type { Family } from './lab-genome';
 
 const pulse = api(pulseContract);
 const t = ru.pulse.lab;

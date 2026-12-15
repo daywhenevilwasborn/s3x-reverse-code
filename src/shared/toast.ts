@@ -5,10 +5,10 @@ import type { NavTarget } from './types';
  * Notification cards (the S3X Notify skin). A toast has a tone (the status dot), a kind (the label
  * `S3X://SIGNAL · <kind>`), a title and a mono meta line.
  *
- * In the chrome skin each card is a chrome capsule from Lelouch's notification sheets (26.11), and the four
+ * In the chrome skin each card is a chrome capsule from the owner's notification sheets, and the four
  * families are not shuffled: the ornament says who speaks, the colour what it means.
  *   gold   champagne glass, filigree   signals: the outside world (new orders, visits to the portfolio)
- *   blue   blue glass, claws           agents: Лливель and the Eye (done, waiting for you)
+ *   blue   blue glass, claws           agents: Llivel and the Eye (done, waiting for you)
  *   flame  molten silver tendrils      follow-ups, deadlines, tasks: what is to be done
  *   swirl  silver double swirls        system: the program itself
  * and red glass for an alarm (something broke, a stranger on the debug port), in the family of whoever raises it.
@@ -115,7 +115,7 @@ export function cardBox(look: ToastLook): CardBox {
 /**
  * Window rectangles of a stack of toasts, oldest at the bottom. Chrome cards (those with `capR`) are lined up by their
  * capsules, so the ornaments of every family hang around one straight column; plain cards keep to the right edge.
- * The column keeps only as far from the edge as the widest ornament among the cards on screen needs (26.11: lined up
+ * The column keeps only as far from the edge as the widest ornament among the cards on screen needs (lined up
  * for the widest of all families, a lone card stood a hand's width from the edge). The transparent room around
  * neighbouring chrome cards overlaps.
  */

@@ -16,6 +16,7 @@ import { MARK_CLOSE, MARK_OPEN } from './fts';
 import { VaultGraphView } from './VaultGraph';
 import { MemoryGalaxyView } from './MemoryGalaxy';
 import { useSwapIn } from '@renderer/lib/swap';
+import { useArrival, useChanged } from '@renderer/lib/use-changed';
 
 const notes = api(notesContract);
 
@@ -71,11 +72,11 @@ function NoteEditor({ id, onSaved, onDeleted }: { id: number | 'new'; onSaved: (
   const [mode, setMode] = useState<Mode>('split');
   const note = detail.data;
 
-  useEffect(() => {
+  // a new note, or a fresh copy of the saved one, fills the form (from the first render on)
+  if (useChanged(`${id}|${note?.updatedAt ?? ''}`, true)) {
     if (id === 'new') form.reset(EMPTY);
     else if (note && note.id === id) form.reset({ title: note.title, body: note.body, tags: note.tags.join(' '), private: note.private, pinned: note.pinned });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, note?.updatedAt]);
+  }
 
   const v = form.values;
   const save = async () => {
@@ -158,10 +159,10 @@ function DeskNotes({ params }: ScreenProps) {
   const list = useQuery(() => notes.list({ ...(q.trim() ? { q: q.trim() } : {}), ...(tag ? { tag } : {}) }), [q, tag], ['notes']);
   const tags = useQuery(() => notes.tags(), [], ['notes']);
 
-  useEffect(() => {
+  if (useArrival(params)) {
     if (params.id !== undefined) setSelected(params.id);
     if (params.action === 'create') setSelected('new');
-  }, [params.nonce, params.id, params.action]);
+  }
 
   return (
     <div className="memory__pane">
@@ -217,13 +218,13 @@ function DeskNotes({ params }: ScreenProps) {
 }
 
 function NotesScreen({ params }: ScreenProps) {
-  // the galaxy is the face of the memory (18.11); the vault graph stays for editing the Obsidian notes
+  // the galaxy is the face of the memory; the vault graph stays for editing the Obsidian notes
   const [tab, setTab] = useState<'galaxy' | 'graph' | 'desk'>('galaxy');
   const [vaultPath, setVaultPath] = useState<string | null>(null);
-  useEffect(() => {
+  if (useArrival(params)) {
     if (params.id !== undefined || params.action === 'create') setTab('desk');
     if (params.path) setTab('graph');
-  }, [params.nonce, params.id, params.action]);
+  }
   const swapRef = useRef<HTMLDivElement>(null);
   useSwapIn(swapRef, tab, ['galaxy', 'graph', 'desk']);
   return (

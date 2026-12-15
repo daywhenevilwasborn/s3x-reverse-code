@@ -27,7 +27,7 @@ export const FO_NICHES: FoNiche[] = [
   { id: 'cleaning', ru: 'Уборка домов', search: 'house cleaning service', urgent: 'I need a house cleaning service this week' },
   { id: 'electrician', ru: 'Электрики', search: 'electrician', urgent: 'Half of my house has no power and I need an electrician' },
   { id: 'moving', ru: 'Переезды', search: 'moving company', urgent: 'I need movers for this weekend' },
-  // 18.11: more trades where the owner is on a job when the phone rings (the demo knows each one)
+  // more trades where the owner is on a job when the phone rings (the demo knows each one)
   { id: 'appliance', ru: 'Ремонт техники', search: 'appliance repair', urgent: 'My refrigerator stopped cooling and I need appliance repair' },
   { id: 'tree', ru: 'Деревья (шторм)', search: 'tree service', urgent: 'A tree fell on my fence after the storm and I need a tree service' },
   { id: 'towing', ru: 'Эвакуаторы', search: 'towing company', urgent: 'My car broke down on the road and I need a tow truck now' },
@@ -141,7 +141,7 @@ export function compactName(name: string, city: string): string {
     .join('');
 }
 
-/** The root of a domain without www and the zone: hydramaxx.com → hydramaxx. */
+/** The root of a domain without www and the zone: hydraglow.com → hydraglow. */
 export function domainRoot(url: string): string {
   try {
     const h = new URL(url).hostname.replace(/^www\./, '');
@@ -208,7 +208,7 @@ export interface SiteSignals {
   /** structured data for a local business (what search engines and assistants read) */
   schema: boolean;
   faq: boolean;
-  // the site's own health (absent on companies read before 13.11: unknown, not a gap)
+  // the site's own health (absent on companies read before the check existed: unknown, not a gap)
   /** served over https (browsers mark plain http "Not secure") */
   https?: boolean;
   /** built for phones (a viewport tag) */
@@ -254,7 +254,7 @@ export function offerOf(aiAsked: number, aiMentioned: number, s: SiteSignals): F
   const issues = siteIssues(s);
   const site = issues.reduce((a, x) => a + x.w, 0);
   const vis = (aiAsked > 0 ? (aiMentioned === 0 ? 4 : aiMentioned < aiAsked ? 2 : 0) : 0) + (s.schema ? 0 : 1);
-  // the front desk is what we sell first (18.11): to everyone who does not answer every call already; the rest is the backup
+  // the front desk is what we sell first: to everyone who does not answer every call already; the rest is the backup
   const desk = s.answering ? -5 : 100 + (s.h24 ? 0 : 2) + (s.booking ? 0 : 1) + (s.chat ? 0 : 1);
   const ranked = (
     [
@@ -365,7 +365,7 @@ export function genericName(name: string, city: string): boolean {
 /**
  * Why a found «company» is probably not a local firm the friend should call: a number from another state, or a
  * trade-and-city name with a number that is not the city's own. Empty = looks like a real local company.
- * 14.11: «Pool Service Scout» came with a New York number, «Pool Cleaning in Fort Lauderdale» with an Orlando one.
+ * «Pool Service Scout» came with a New York number, «Pool Cleaning in Fort Lauderdale» with an Orlando one.
  */
 export function notLocalReason(name: string, phone: string, city: string): string {
   const region = phoneRegion(phone, city);
@@ -404,7 +404,7 @@ export function readHomepage(html: string, url: string, finalUrl = url, ms?: num
   // the title often reads "Carpet Cleaning Tampa | Brand Name": the part that is not just the service and city wins
   const parts = fromTitle.filter((p) => !/^(home|home page|welcome)$/i.test(p));
   const brandish = parts.find((p) => !/(cleaning|repair|service|services|company|contractor|near me|in [A-Z])/i.test(p)) ?? parts[0] ?? '';
-  const junk = (x: string | undefined): boolean => !x || x.length < 2 || /slider|untitled|coming soon|just another|wordpress|^home( page)?$|^index|^page\b|404|not found/i.test(x) || /\?$/.test(x.trim()) || x.trim().split(/\s+/).length > 9;
+  const junk = (x: string | undefined): boolean => !x || x.length < 2 || /slider|untitled|coming soon|just another|wordpress|^home( page)?$|^index|^page\b|404|not found/i.test(x) || x.trim().endsWith('?') || x.trim().split(/\s+/).length > 9;
   const picked = [ld, og, brandish]
     .map((x) => (x ? brandPart(decodeEntities(x)).replace(/’/g, "'").replace(/^(home|welcome)\s*[-–—|:]\s*/i, '').replace(/\s*[-–—|:]\s*(home|welcome)$/i, '').trim() : x))
     .find((x) => !junk(x));

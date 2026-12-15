@@ -9,7 +9,7 @@ import { moduleTools, PROPOSE_ACTION, proposeActionSpec, ProposeArgsSchema, tool
 import type { ToolSpec } from './system/provider';
 
 /**
- * The door for Claude Code (22.11; StarNet mcp/serve.js): Llivel's and the Eye's sessions read REVERSE through the same
+ * The door for Claude Code (StarNet mcp/serve.js): Llivel's and the Eye's sessions read REVERSE through the same
  * read-only tools the assistant has, instead of reading desk.db with scripts and changing it by hand. Writes do not exist
  * here: `propose_action` only puts a proposal in the pending list, and it runs after the owner's click, as everything else.
  *

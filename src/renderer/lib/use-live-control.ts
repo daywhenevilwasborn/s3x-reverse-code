@@ -1,6 +1,7 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { useApp } from '../store/app';
 import { liveControls, type LiveHandle, type LivePart } from './live-controls';
+import { useLatest } from './use-latest';
 
 /** Controls are drawn live in the chrome skin with Settings → «Кнопки, чипы, переключатели» → «Живые». */
 export function useLiveControlsOn(): boolean {
@@ -25,8 +26,7 @@ export function useLiveControl(ref: RefObject<HTMLElement | null>, part: LivePar
   const live = useLiveControlsOn();
   const handle = useRef<LiveHandle | null>(null);
   const hovered = useRef(false);
-  const st = useRef(state);
-  st.current = state;
+  const st = useLatest(state);
 
   useEffect(() => {
     const el = ref.current;
@@ -70,8 +70,7 @@ export function useLiveControl(ref: RefObject<HTMLElement | null>, part: LivePar
       hovered.current = false;
     };
     // the element and its part are fixed for the control's life; state changes go through the effect below
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live, part]);
+  }, [live, part, ref, hoverRef, st]);
 
   useEffect(() => {
     const h = handle.current;

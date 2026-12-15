@@ -4,7 +4,7 @@ import { loadStoriesSoft, reportSteps, type BacktestReport, type Friction, type 
 import { CoreHistory } from './core-backtest';
 
 /**
- * One copy of the coins' history for the replay and the lab (13.12, the speedometer: the hourly replay loaded the whole
+ * One copy of the coins' history for the replay and the lab (the speedometer: the hourly replay loaded the whole
  * history and the lab's look back loaded it again a moment later, each time ~0.4 s of a frozen REVERSE). The stories are
  * sorted by launch; the core holds the same stories in the same order, so a part is a range [from, to).
  */
@@ -39,12 +39,6 @@ export async function sharedHistory(db: Db, now: number, maxAgeMs: number, air: 
   } finally {
     loading.delete(db);
   }
-}
-
-/** forget the held history (tests, or after the history changed a lot) */
-export function forgetHistory(db: Db): void {
-  held.get(db)?.core?.release();
-  held.delete(db);
 }
 
 /** The hourly replay on a fresh history, with turns for the event loop and the idea's numbers on the core. */

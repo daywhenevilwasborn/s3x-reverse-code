@@ -1,5 +1,5 @@
 /*
- * The falls of the rocks the black hole eats and the dust drawn into it (30.11, worked out once a frame here instead
+ * The falls of the rocks the black hole eats and the dust drawn into it (worked out once a frame here instead
  * of in every pixel of the shaders: the first try did it per pixel and the title screen stuttered on his PC).
  *
  * Rocks (blackhole.ts): in the hole's own units (its radius is 1, the disk in the xz-plane). Each falls for 24–40 s

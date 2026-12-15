@@ -2,10 +2,11 @@ import { useEffect, useRef } from 'react';
 import frag from './eyeOrb.frag.glsl?raw';
 import { FORMS, formOf, settledForm, springForm, stillForm, type FormTarget, type OfficeMood, type OrbForm } from '../lib/presence';
 import { useLlivel, type Persona } from '../store/llivel';
+import { useLatest } from '../lib/use-latest';
 
 const VERT = 'attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }';
 
-/** The light inside each one's glass: the Eye white on black, Лливель the violet of her eyes (as the Eye made them). */
+/** The light inside each one's glass: the Eye white on black, Llivel the violet of her eyes (as the Eye made them). */
 const TINT: Record<Persona, { rgb: [number, number, number]; amt: number }> = {
   eye: { rgb: [1, 1, 1], amt: 0 },
   llivel: { rgb: [0.63, 0.44, 0.885], amt: 0.925 },
@@ -22,8 +23,7 @@ const UNIFORMS = ['uRes', 'uTime', 'uSwirl', 'uRayPhase', 'uSparkPhase', 'uLevel
  */
 export function PresenceOrb({ mood = 'idle', className }: { mood?: OfficeMood; className?: string }) {
   const host = useRef<HTMLDivElement>(null);
-  const moodRef = useRef(mood);
-  moodRef.current = mood;
+  const moodRef = useLatest(mood);
 
   useEffect(() => {
     const el = host.current;
@@ -114,7 +114,7 @@ export function PresenceOrb({ mood = 'idle', className }: { mood?: OfficeMood; c
       rayPhase += pace * (0.6 + cur.spin * 0.5);
       sparkPhase += pace * (1.4 + cur.spin);
       // drawn 60 times a second (30 asleep), not at the screen's 120: every picture of the orb made the whole
-      // transparent window composite again (26.11, measured); the motion itself is computed every frame above
+      // transparent window composite again (measured); the motion itself is computed every frame above
       // in the background (REVERSE not focused, nothing said or heard) 20 times a second is enough
       const away = s.mode === 'idle' && document.documentElement.dataset['focus'] === 'off';
       if (now - drawnAt < (away ? 1000 / 20 : s.phase === 'sleep' && s.mode === 'idle' ? 1000 / 30 : 1000 / 60) - 1) {
@@ -154,7 +154,7 @@ export function PresenceOrb({ mood = 'idle', className }: { mood?: OfficeMood; c
       gl.getExtension('WEBGL_lose_context')?.loseContext();
       canvas.remove();
     };
-  }, []);
+  }, [moodRef]);
 
   return <div ref={host} className={className ?? 'presenceorb'} />;
 }

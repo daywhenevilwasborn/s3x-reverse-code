@@ -1,8 +1,8 @@
 import type { SiteProblem, SiteReport, SiteSpeed } from './site-check';
 
 /**
- * The last look before a letter goes (14.11). A letter waits in the queue for days, and in that time a site can change:
- * on 14.11 two of ten queued US letters were wrong — one domain had become a slot-casino page, one barber had Square
+ * The last look before a letter goes. A letter waits in the queue for days, and in that time a site can change:
+ * two of ten queued US letters were wrong — one domain had become a slot-casino page, one barber had Square
  * booking that the first check missed. So right before sending, the site is read again and every fact the letter states
  * is checked against what the page shows now. A letter whose fact no longer holds is not sent: it is held with the reason.
  */
@@ -19,18 +19,18 @@ const CLAIMS: [Claim, RegExp][] = [
   ['broken_links', /Page not found|broken links?|dead end|links? [^.!?\n]{0,40}(?:lead|go)s? to (?:an? )?(?:error|404)|błąd 404|nie działają linki/i],
   [
     'no_booking',
-    // only as something missing: «I can set up online booking» and «your online booking button» are the offer, not a fact (11.12, #172)
+    // only as something missing: «I can set up online booking» and «your online booking button» are the offer, not a fact (#172)
     /(?:no|couldn'?t find (?:a|any)|could not find (?:a|any)|did not find (?:a|any)|didn'?t find (?:a|any)|without (?:a|any)) (?:way|option|button|place)[^.!?\n]{0,40}\b(?:book|order|reserve|schedule)|(?:could ?n[o']t|can'?t|cannot|did ?n[o']t) (?:find )?(?:any |an? )?(?:online )?(?:booking|ordering|reservations?)\b|\bno (?:online )?(?:booking|ordering|reservations?)\b|without (?:any )?online (?:booking|ordering)|(?:can'?t|cannot|could ?n[o']t) (?:book|order) (?:a \w+ )?online|brak (?:zapisów|zamówień|rezerwacji) online|nie (?:da się|można) (?:zapisać|zamówić|zarezerwować) online/i,
   ],
   ['slow', /PageSpeed|seconds? to (?:show|load|appear)|takes about [\d.,]+ s|ładuje się [\d.,]+ s|sekund/i],
-  // «doesn't fit a phone screen» (11.12: the writers' usual words were not read as a claim at all)
+  // «doesn't fit a phone screen» (the writers' usual words were not read as a claim at all)
   ['no_mobile', /not (?:set up|built|made) for (?:phones|mobile)|(?:doesn'?t|does not|don'?t) fit (?:a small screen|a phone(?: screen)?|the screen|phones|on phones)|no mobile (?:layout|version)|shrunken desktop|nie mieści się na telefonie|nie jest dostosowana do telefonów/i],
   ['dated', /copyright year|old ©|© ?\d{4}|stary rok w stopce/i],
   ['no_tel', /tap(?:-| )to(?:-| )call|can'?t be tapped|cannot be tapped|nie da się kliknąć/i],
-  // every way the writers' check knew to say «the site is down» (11.12: the two readers are one now)
+  // every way the writers' check knew to say «the site is down» (the two readers are one now)
   ['unreachable', /does ?n[o']t load|did ?n[o']t load|won'?t load|isn'?t loading|not loading|can'?t be reached|inaccessible|(?:site|website) (?:is|was|went|goes) down\b|(?:domain )?parking page|parked domain|nie działa|nie otwiera się/i],
   ['flash', /\bFlash\b/],
-  // «older versions with publicly known security holes», «an outdated piece of software» (11.12: half the letters said it so)
+  // «older versions with publicly known security holes», «an outdated piece of software» (half the letters said it so)
   ['outdated_cms', /outdated (?:version|software|piece of software)|known (?:security )?holes|security holes|przestarzał|znan(?:e|ymi) luk/i],
 ];
 
@@ -42,7 +42,7 @@ const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?])\s+|\n+/);
 
 /**
  * What the letter says does not load, sentence by sentence: the site itself, or a part of the page named before «does not
- * load» (11.12: «an image on the paxtonshop2.com homepage doesn't load» was read as «the site does not load» — the writers'
+ * load» («an image on the hardwoodhue.com homepage doesn't load» was read as «the site does not load» — the writers'
  * check held six honest letters about a broken image as a lie, and this last look would have held them again).
  */
 export function notLoading(text: string): { site: boolean; part: boolean } {
@@ -61,7 +61,7 @@ export const claimsSiteDown = (text: string): boolean => notLoading(text).site;
 
 /**
  * The letter without its signature, footer and opt-out line: they say nothing about the site. The footer is the signature
- * («Lulu, madetobetouched», «Lulu» alone, «Pozdrawiam»), not any paragraph that starts with the name: on 16.11 «Lulu here,
+ * («Lulu, madetobetouched», «Lulu» alone, «Pozdrawiam»), not any paragraph that starts with the name: «Lulu here,
  * I build…» in the middle of a letter cut off everything after it, and a true template-text letter was held as «no fact».
  */
 export const aboveSignature = (body: string): string => body.split(/\n\s*\n(?=Lulu(?:\s*[,·]\s*madetobetouched|[ \t]*(?:\n|$))|Pozdrawiam|—\s*Lulu)/)[0] ?? body;
@@ -85,7 +85,7 @@ export function claimsOf(body: string): Claim[] {
 }
 
 /**
- * Each fact the letter states with the first sentence that states it (11.12). Every check that reads a letter reads it
+ * Each fact the letter states with the first sentence that states it. Every check that reads a letter reads it
  * here, and every remark quotes the sentence it stands on: a remark that misread the letter («an image … doesn't load»
  * taken for «the site is down») is then seen at once by whoever reads it, instead of being believed.
  */

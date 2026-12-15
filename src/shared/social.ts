@@ -75,7 +75,10 @@ export function pickSocial(html: string, kind: SocialKind, ctx: { name: string; 
   for (const h of socialHandles(html, kind)) {
     const s = handleMatch(h, ctx);
     if (s === 0) unsure.push(h);
-    else if (s > score) (best = h), (score = s);
+    else if (s > score) {
+      best = h;
+      score = s;
+    }
   }
   return { handle: best, unsure: best ? [] : unsure.slice(0, 3) };
 }

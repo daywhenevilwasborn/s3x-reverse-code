@@ -1,6 +1,6 @@
 /**
  * What is left in the hand after Useme, for a freelancer without a company who transfers the copyright.
- * Reverse-engineered from Useme's own calculator (20.10.2026): 1100 PLN → commission 107.80, PIT 60, net 932.20.
+ * Reverse-engineered from Useme's own calculator: 1100 PLN → commission 107.80, PIT 60, net 932.20.
  * An estimate: Useme changes its rates, and a different copyright option changes the tax.
  */
 export const USEME_COMMISSION = 0.098;

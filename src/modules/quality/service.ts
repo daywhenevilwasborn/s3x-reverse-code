@@ -11,6 +11,7 @@ import type { Finding, QualityChange, QualityReport } from './contract';
 import { crossPage, pageMeta, psiFindings, psiUrl, sitemapLocs, sitemapProblems, type PageMeta } from './crawl';
 import { buildPitch, type PitchLanguage } from './pitch';
 import { RULE_BY_ID } from './rules';
+import type { Logger } from '@main/core/logger';
 
 type Deps = Pick<AppContext, 'db' | 'http' | 'clock' | 'log' | 'platform'>;
 
@@ -261,7 +262,6 @@ export class QualityService {
 
   /** Google PageSpeed Insights for the main page (mobile). Free without a key; a refusal or a timeout only skips it. */
   private async pageSpeed(url: string): Promise<Finding[]> {
-    if (process.env['VITEST']) return [];
     try {
       const r = await this.deps.http(psiUrl(url), { signal: AbortSignal.timeout(90_000) });
       if (!r.ok) {
@@ -325,19 +325,15 @@ export class QualityService {
     return broken;
   }
 
-  /** `npm audit` for the dependencies of a project (needs the network; skipped in tests). */
+  /** `npm audit` (a child process that needs the network): connected by the module's start(), none before. */
+  private audit: NpmAudit | null = null;
+
+  auditWith(audit: NpmAudit): void {
+    this.audit = audit;
+  }
+
   private async npmAudit(root: string): Promise<Finding[]> {
-    if (process.env['VITEST']) return [];
-    return new Promise((resolve) => {
-      execFile('npm', ['audit', '--json', '--omit=dev'], { cwd: root, timeout: 90_000, maxBuffer: 20 * 1024 * 1024, windowsHide: true, shell: true }, (_error, stdout) => {
-        try {
-          resolve(auditNpm(JSON.parse(stdout), 'package-lock.json'));
-        } catch {
-          this.deps.log.warn('quality: npm audit gave no usable answer');
-          resolve([]);
-        }
-      });
-    });
+    return this.audit ? this.audit(root, this.deps.log) : [];
   }
 
   private async runFolder(target: string): Promise<{ findings: Finding[]; pages: number; files: number; rendered: boolean }> {
@@ -369,7 +365,7 @@ export class QualityService {
         }
         const ext = path.extname(entry.name).toLowerCase();
         const kind = ['.html', '.htm'].includes(ext) ? 'html' : ['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx'].includes(ext) ? 'js' : ext === '.php' ? 'php' : '';
-        if (!kind || /\.min\./i.test(entry.name) || /\.d\.ts$/.test(entry.name)) continue;
+        if (!kind || /\.min\./i.test(entry.name) || entry.name.endsWith('.d.ts')) continue;
         let text: string;
         try {
           const info = await fs.stat(full);
@@ -493,3 +489,18 @@ export function certFindings(host: string, where: string, now = Date.now()): Pro
     sock.on('error', done);
   });
 }
+
+export type NpmAudit = (root: string, log: Pick<Logger, 'warn'>) => Promise<Finding[]>;
+
+/** `npm audit --json` for the production dependencies of a project. */
+export const runNpmAudit: NpmAudit = (root, log) =>
+  new Promise((resolve) => {
+    execFile('npm', ['audit', '--json', '--omit=dev'], { cwd: root, timeout: 90_000, maxBuffer: 20 * 1024 * 1024, windowsHide: true, shell: true }, (_error, stdout) => {
+      try {
+        resolve(auditNpm(JSON.parse(stdout), 'package-lock.json'));
+      } catch {
+        log.warn('quality: npm audit gave no usable answer');
+        resolve([]);
+      }
+    });
+  });

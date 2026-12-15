@@ -4,10 +4,10 @@ import type { AppContext } from '@main/core/context';
 import { hasTable } from '@main/db/util';
 import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
-import { bidsService } from '@modules/bids/main';
-import { gigsService } from '@modules/gigs/main';
-import { offerLine, secondChannelMessage } from '@modules/agents/autoreply';
-import { leadsService } from '@modules/leads/main';
+import { bidsService } from '@modules/bids/api';
+import { gigsService } from '@modules/gigs/api';
+import { offerLine, secondChannelMessage } from '@modules/agents/api';
+import { leadsService } from '@modules/leads/api';
 import { todayContract, type TodayData } from './contract';
 
 const daysBetween = (from: DayKey, to: DayKey): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);

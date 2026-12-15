@@ -96,4 +96,3 @@ export const useApp = create<AppState>((set, get) => ({
   requireRestart: () => set({ restartRequired: true }),
 }));
 
-export const hasModule = (id: string): boolean => useApp.getState().modules.includes(id);

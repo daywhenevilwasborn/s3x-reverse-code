@@ -2,14 +2,13 @@ import type { AppContext } from '@main/core/context';
 import { CHOKEPOINTS } from './world';
 
 /**
- * The live map of «Мир» (30.11 evening, Lelouch: «мир не такой как на видео, нужно лучше… и остальная карта вот эта
- * с суднами»). What the fund's screen showed, from what is open to anyone:
+ * The live map of «Мир», with the ships. What the fund's screen showed, from what is open to anyone:
  *
  * - the picture of the Earth: Sentinel-2 cloudless (EOX, the 2016 mosaic, CC BY 4.0) by day and NASA's Black Marble
  *   (VIIRS, the night lights) — tiles fetched here, in the main process (the window's policy lets no page reach out),
  *   kept in memory while REVERSE runs;
  * - ships right now: the Finnish open AIS (Digitraffic, the Baltic, no key), and the whole world's straits through
- *   aisstream.io once Lelouch puts in its free key (a WebSocket, open only while the map is looked at);
+ *   aisstream.io once the owner puts in its free key (a WebSocket, open only while the map is looked at);
  * - aircraft: every airborne one of the last OpenSky snapshot (every 16 minutes; the map moves each along its heading
  *   at its speed between snapshots, so the sky is alive, and says how old the snapshot is).
  */
@@ -277,7 +276,7 @@ function watchStream(ctx: AppContext): void {
 }
 
 /**
- * The key checks itself (30.11 night, Lelouch: «вставил, проверь»): a little after the start, when a key is there, the
+ * The key checks itself: a little after the start, when a key is there, the
  * stream is opened for 40 seconds; what came is written to the log and kept (state 'pulse.ais.check') for a look.
  */
 export function aisSelfCheck(ctx: AppContext): void {

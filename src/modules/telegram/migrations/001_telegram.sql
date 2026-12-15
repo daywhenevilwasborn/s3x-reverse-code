@@ -1,4 +1,4 @@
--- «Телефон» (22.11.2026): the Eye's Telegram bot for its owner only.
+-- «Телефон»: the Eye's Telegram bot for its owner only.
 -- tg_meta: the owner's chat id (after pairing), the pairing code's salted digest and expiry, the updates offset, the bot's name.
 -- tg_sent: cards already sent to the phone (a held letter, an Altar item), so each one is sent once per version.
 

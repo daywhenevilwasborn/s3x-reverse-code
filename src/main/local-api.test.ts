@@ -30,7 +30,7 @@ describe('the door for Claude Code (22.11)', () => {
     const names = (list.body as { tools: { name: string }[] }).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(['find_leads', 'away_report', 'reverse_health', 'propose_action']));
     const report = await handleLocal(ctx, TOKEN, good('/call'), JSON.stringify({ name: 'reverse_health', arguments: {} }));
-    expect(report.body).toEqual({ result: { silence: false, broken: [] }, isError: false });
+    expect(report.body).toEqual({ result: { silence: false, broken: [], jobs: [] }, isError: false });
     const unknown = await handleLocal(ctx, TOKEN, good('/call'), JSON.stringify({ name: 'drop_table', arguments: {} }));
     expect((unknown.body as { isError: boolean }).isError).toBe(true);
     // with the autonomy at zero every proposal waits for the owner's click
@@ -93,6 +93,6 @@ describe('the door for Claude Code (22.11)', () => {
     rmSync(appData, { recursive: true, force: true });
     expect(replies[1]!.result!.serverInfo!.name).toBe('reverse');
     expect(replies[2]!.result!.tools!.map((t) => t.name)).toEqual(expect.arrayContaining(['away_report', 'reverse_health']));
-    expect(JSON.parse(replies[3]!.result!.content![0]!.text)).toEqual({ silence: false, broken: [] });
+    expect(JSON.parse(replies[3]!.result!.content![0]!.text)).toEqual({ silence: false, broken: [], jobs: [] });
   }, 30_000);
 });

@@ -5,9 +5,10 @@ import logoUrl from '../../assets/brand/s3x-logo.png';
 import { TitleWindowControls } from './TitleScreen';
 import { Decode } from './decode';
 import './pass.css';
+import { useLatest } from '../../lib/use-latest';
 
 /*
- * The way into REVERSE after the title screen (14.12, Lelouch: «вход… моя карточка S.3.X., провожу ей — и вход»;
+ * The way into REVERSE after the title screen (
  * his reference: recent.design «Boarding Pass Scanner»). The reader is his picture (assets/title/pass-reader.webp,
  * Nano Banana, «chrome monolith»); its display, lamp, light and the pass are drawn here over it. The pass is the S3X
  * pass of the brand site (s3x-website components/PassCard.tsx). Dragged along the slot it is read: too fast, too slow
@@ -59,15 +60,15 @@ export function PassGate({ onDone }: { onDone: () => void }) {
   const stage = useRef<HTMLDivElement>(null);
   const x = useMotionValue(X_MIN);
   const y = useMotionValue(LIFT);
-  const [phase, setPhase] = useState<Phase>('arrive');
+  const reduced = useMemo(() => matchMedia('(prefers-reduced-motion: reduce)').matches, []);
+  // with reduced motion the pass is already in its slot
+  const [phase, setPhase] = useState<Phase>(reduced ? 'idle' : 'arrive');
   const [fault, setFault] = useState<Fault | null>(null);
   const [read, setRead] = useState(0);
-  const phaseRef = useRef(phase);
-  phaseRef.current = phase;
+  const phaseRef = useLatest(phase);
   const drag = useRef<{ id: number; grab: number; scale: number; t0: number | null } | null>(null);
   const anim = useRef<AnimationPlaybackControlsWithThen | null>(null);
   const timers = useRef<number[]>([]);
-  const reduced = useMemo(() => matchMedia('(prefers-reduced-motion: reduce)').matches, []);
   const transform = useTransform([x, y], ([a, b]) => `translate(${u(a as number)}, ${u(b as number)})`);
   const foil = useTransform(x, [X_MIN, X_MAX], ['100%', '0%']);
   const bars = useMemo(() => passBars(DESIGNATION), []);
@@ -75,10 +76,8 @@ export function PassGate({ onDone }: { onDone: () => void }) {
 
   useEffect(() => {
     // out of the dark of the hole: the reader first, then the pass drops into its slot
-    if (reduced) {
-      y.set(0);
-      setPhase('idle');
-    } else
+    if (reduced) y.set(0);
+    else
       later(650, () => {
         anim.current = animate(y, 0, { duration: 0.95, ease: [0.2, 0.8, 0.2, 1] });
         void anim.current.then(() => phaseRef.current === 'arrive' && setPhase('idle'));
@@ -88,9 +87,8 @@ export function PassGate({ onDone }: { onDone: () => void }) {
       all.forEach((t) => window.clearTimeout(t));
       anim.current?.stop();
     };
-    // once
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    // reduced, y and phaseRef never change: this runs once, when the gate appears
+  }, [reduced, y, phaseRef]);
 
   const fail = (f: Fault) => {
     drag.current = null;
@@ -129,8 +127,7 @@ export function PassGate({ onDone }: { onDone: () => void }) {
     });
     void anim.current.then(() => phaseRef.current === 'reading' && grant());
   };
-  const autoRef = useRef(auto);
-  autoRef.current = auto;
+  const autoRef = useLatest(auto);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -140,7 +137,7 @@ export function PassGate({ onDone }: { onDone: () => void }) {
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, []);
+  }, [phaseRef, autoRef]);
 
   const down = (e: React.PointerEvent) => {
     if (e.button !== 0 || (phase !== 'idle' && phase !== 'error')) return;

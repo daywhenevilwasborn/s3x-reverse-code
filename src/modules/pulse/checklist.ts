@@ -1,7 +1,7 @@
 import type { SafetyReport } from './sources';
 
 /**
- * The memecoin checklist, exactly as the Axiom trader in the video Lelouch sent (28.11) reads a coin, with his limits.
+ * The memecoin checklist, the way an experienced trader reads a coin, with their limits.
  * Every rule says what it measured and against what, so the screen can show it and the office can later test, on our
  * own history, whether each rule actually tells the winners from the rest. Rules without data stay "unknown" — never
  * guessed: snipers and bundlers need the trade stream, which comes later.
@@ -36,9 +36,9 @@ export const RULES: RuleDef[] = [
   { id: 'authority', limit: 'mint и freeze отключены', weight: 3 },
   { id: 'dexPaid', limit: 'оплачен — хороший знак', weight: 1 },
   { id: 'flow', limit: 'покупателей больше, чем продавцов', weight: 1 },
-  // 30.11 night (a video on rug pulls): many buys from few wallets, the same small sums every few seconds — bots
+  // many buys from few wallets, the same small sums every few seconds — bots
   { id: 'bots', limit: '≤ 3 покупки на одного покупателя за час', weight: 1 },
-  // 05.12 (werksiz, «мемкоин стратегия ч.2»: «смотри статистику дева»): the coins this wallet launched before, as
+  // (check the developer's record): the coins this wallet launched before, as
   // Pulse saw them. A dev who rugged before, or launched three and more with none migrated, launches the next one alike
   { id: 'devHistory', limit: 'без рагов; не 3+ монеты без миграции', weight: 2 },
 ];

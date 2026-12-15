@@ -5,7 +5,7 @@ import type { Notifier } from './context';
 import type { EventBus } from './events';
 
 /**
- * The pulse of background jobs (05.11: the PageSpeed key could stop working and REVERSE would just stop measuring,
+ * The pulse of background jobs (the PageSpeed key could stop working and REVERSE would just stop measuring,
  * with nobody knowing). Every background job reports «worked» or «broke»; a break becomes a toast with what broke
  * and how to fix it, once, then a reminder every 12 hours while it stays broken, and «снова работает» when it heals.
  * Short blips do not shout: a job may ask for several fails in a row before it counts as broken.
@@ -80,7 +80,7 @@ export class JobHealth {
 
   /**
    * The job is not expected to work any more (an engine switched off by hand): its broken mark goes away quietly. `ok()`
-   * would say «Снова работает», which would not be true (09.12: Mistral's «402» hung in the pulse after it was off).
+   * would say «Снова работает», which would not be true (Mistral's «402» hung in the pulse after it was off).
    */
   retire(job: string, why: string): void {
     const prev = this.row(job);

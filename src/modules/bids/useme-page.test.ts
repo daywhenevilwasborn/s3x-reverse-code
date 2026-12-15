@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readUsemeJobPage, usemeJobId } from './useme-page';
 
-// trimmed from the real pages REVERSE saw on 19.11.2026 (not logged in): the open audit order 147734 and the
+// trimmed from the real pages REVERSE saw on (not logged in): the open audit order 147734 and the
 // plumber's site order 147689, closed by its client a day after it was posted
 // every normal page also carries Cloudflare's own script (not a sign of a block)
 const head = (until: string) =>

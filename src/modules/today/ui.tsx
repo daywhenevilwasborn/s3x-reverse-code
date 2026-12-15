@@ -18,7 +18,7 @@ const shell = api(shellContract);
 const leads = api(leadsContract);
 const tasks = api(tasksContract);
 
-/** Tasks live here now (18.11): the separate screen left the menu; one line adds «позвонить завтра 14:00 !1 #проект». */
+/** Tasks live here now: the separate screen left the menu; one line adds «позвонить завтра 14:00 !1 #проект». */
 function TaskAdd({ onAdded }: { onAdded: () => void }) {
   const [text, setText] = useState('');
   const add = () => {

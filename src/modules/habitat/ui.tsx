@@ -16,8 +16,7 @@ import { World, type Picked } from './World';
 import './habitat.css';
 
 /**
- * «Среда» (11.12, Lelouch: «нужна панелька визуальная для этого всего, где будет среда обитания… чтобы выглядело так,
- * мол, мы в будущем, но в нашем стиле»). The habitat of S3X://SYSTEM: the world of units on top with the window of
+ * «Среда», a visual panel for all of this that looks like the future in the app's own style. The habitat of S3X://SYSTEM: the world of units on top with the window of
  * the one picked, the learning loop of the week under it, then the two keys and their exam, the codex of rules and
  * the stream of what the loop did. Watching it needs no action; the controls are the owner's hand on the loop
  * (who decides, take a rule out, bring a lesson back), never on anything that leaves the system.

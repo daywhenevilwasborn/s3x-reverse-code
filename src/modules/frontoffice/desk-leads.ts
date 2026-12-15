@@ -1,9 +1,9 @@
 import type { Db } from '@main/db/connection';
 import { FixPricesSchema, type FixPrices } from '@shared/settings';
-import { fixOffers } from '../agents/letter-style';
+import { fixOffers } from '@modules/agents/api';
 
 /**
- * The general US leads on the caller's desk (20.11, Lelouch): not only the front-office trades, every US lead with a
+ * The general US leads on the caller's desk: not only the front-office trades, every US lead with a
  * phone. The small jobs (a site fix, a booking page) are where the friend learns to call without burning the big
  * front-desk prospects; the letters already went to some of them, and the card says so, so the call can lean on it.
  * His marks come back into the leads list itself (status, notes, «don't contact»).
@@ -17,7 +17,7 @@ export function usState(city: string): string {
   return m && US_STATES.has(m[1]!) ? m[1]! : '';
 }
 
-/** The first US phone number in a lead's contacts: «+13018993844» and «(365) 285-9120», or null. */
+/** The first US phone number in a lead's contacts: «+13035550190» and «(303) 555-0190», or null. */
 export function usPhone(text: string): { tel: string; pretty: string } | null {
   const m = /(?:\+?1[\s.-]?)?\(?([2-9]\d{2})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})\b/.exec(text);
   if (!m) return null;

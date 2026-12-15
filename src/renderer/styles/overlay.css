@@ -205,7 +205,7 @@ html.is-overlay #root {
   transform: none;
 }
 
-/* the voice switches in the floating window wear the same chrome plates as in the main window (26.11: they were
+/* the voice switches in the floating window wear the same chrome plates as in the main window (they were
    another kind of plate); lit when on */
 .ovl .pctl--compact { gap: 9px; padding-right: 18px; }
 .ovl .pctl__modes { border: 0; background: none; gap: 9px; }
@@ -222,7 +222,7 @@ html.is-overlay #root {
   border-image-outset: 2.8px 16px 2.8px 16.3px;
   border-image-repeat: stretch;
 }
-/* the modes are chips there too, «ухо» / «поверх» full plates (26.11) */
+/* the modes are chips there too, «ухо» / «поверх» full plates */
 .ovl .pctl__mode {
   padding: 3px 10px;
   border-image-source: url('../assets/chrome/chip.png');

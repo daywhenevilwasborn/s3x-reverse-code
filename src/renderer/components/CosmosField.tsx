@@ -2,8 +2,7 @@ import { useEffect, useRef } from 'react';
 import { isScrolling } from '../lib/scrolling';
 
 /*
- * The living cosmos behind every screen in the chrome skin (26.11, Lelouch, after his «space scene» sheet: «что если
- * задний фон сделать именно космосом… живой космос кодом»). Deep blue-black space, faint blue-violet nebula clouds that
+ * The living cosmos behind every screen in the chrome skin, drawn in code after a «space scene» design sheet. Deep blue-black space, faint blue-violet nebula clouds that
  * drift very slowly, three depths of stars that twinkle, and a few four-pointed bright stars with long rays, as on the
  * sheet. Drawn by a shader on an OffscreenCanvas that is never in the page (a WebGL canvas in the transparent window
  * flashed white, see live-plate.ts) and handed to the page's canvas as an ImageBitmap. At most 15 frames a second,
@@ -72,8 +71,8 @@ export const COSMOS_FS = `#version 300 es
   void main() {
     vec2 P = uv * res / scale;                       // css px
     vec2 Q = P / max(res.x, res.y) * scale;          // 0..1 of the long side
-    // deep space, cool and dark, a little lighter towards the middle (26.11, Lelouch: first «не синенький», then «почти
-    // чёрно-белый, хочу цветнее» — the colours of his sheet: navy night, blue-violet nebula, a breath of magenta and teal)
+    // deep space, cool and dark, a little lighter towards the middle; the colours of the design sheet: navy night,
+    // blue-violet nebula, a breath of magenta and teal
     vec3 col = mix(vec3(0.008, 0.009, 0.016), vec3(0.03, 0.033, 0.055), smoothstep(1.1, 0.1, length(uv - vec2(0.55, 0.5))));
     // nebula: faint silver-white clouds with a breath of violet, drifting
     vec2 np = Q * 3.2 + vec2(time * 0.004, -time * 0.002);
@@ -150,7 +149,7 @@ export function CosmosField() {
     const ro = new ResizeObserver(size);
     ro.observe(canvas);
     // the sky's own clock: it runs only while the sky moves, so after a pause (a scroll, REVERSE in the background) it
-    // goes on from where it stood instead of jumping ahead to where it would have been (26.11, Lelouch saw the jump)
+    // goes on from where it stood instead of jumping ahead to where it would have been (the owner saw the jump)
     let clock = 0;
     let prev = 0;
     let last = 0;

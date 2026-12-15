@@ -1,8 +1,8 @@
 /*
- * «Среда» — the habitat of S3X://SYSTEM (11.12). Lelouch's reference: a holographic system window over an object, with
+ * «Среда» — the habitat of S3X://SYSTEM. The owner's reference: a holographic system window over an object, with
  * cut corners, bundles of circuit traces, dot fields and tiles split blue/violet. Here it is made of REVERSE's own
  * tokens: the blue and violet are the archetype colours --frame and --glitch, the frames are the approved chrome
- * hairlines, the readouts mono. No grain, no scan lines, no photo backgrounds (rejected 18.11). Every animation is cut
+ * hairlines, the readouts mono. No grain, no scan lines, no photo backgrounds (rejected). Every animation is cut
  * by reduced motion.
  */
 .habitat {
@@ -1399,7 +1399,7 @@
   }
 }
 
-/* ---------- the chronicle (13.12): the system's weeks on one silver line ---------- */
+/* ---------- the chronicle: the system's weeks on one silver line ---------- */
 .hab-chron__kinds {
   margin-left: auto;
   display: flex;
@@ -1886,7 +1886,7 @@
   animation: none !important;
   transition: none !important;
 }
-/* ---------- the Cardinal's map (14.12): the parts of REVERSE on one orbit ---------- */
+/* ---------- the Cardinal's map: the parts of REVERSE on one orbit ---------- */
 .hab-cmap {
   --c: var(--hab-none);
 }

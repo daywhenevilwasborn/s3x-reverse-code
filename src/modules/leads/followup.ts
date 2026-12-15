@@ -1,5 +1,6 @@
-import { addDays, diffDays, type DayKey } from '@shared/dates';
+import { addDays, type DayKey } from '@shared/dates';
 import type { LeadStatus } from '@shared/domain';
+import type { Lead } from './contract';
 
 /**
  * Follow-up scheduler — pure functions over a lead's outreach state.
@@ -89,7 +90,11 @@ export function isCooldownOver(state: OutreachState, today: DayKey): boolean {
   return state.status === 'paused' && state.cooldownUntil !== null && state.cooldownUntil <= today;
 }
 
-/** Days until the next follow-up (negative = overdue), null when none is scheduled. */
-export function daysUntilFollowUp(state: OutreachState, today: DayKey): number | null {
-  return state.nextFollowUpOn ? diffDays(today, state.nextFollowUpOn) : null;
-}
+/** A lead's outreach state, as the scheduler reads it. */
+export const stateOf = (l: Lead): OutreachState => ({
+  status: l.status,
+  followUpsSent: l.followUpsSent,
+  lastContactOn: l.lastContactOn,
+  nextFollowUpOn: l.nextFollowUpOn,
+  cooldownUntil: l.cooldownUntil,
+});

@@ -3,7 +3,7 @@ import { basename, join } from 'node:path';
 import { parseFrontmatter, type ParsedNote } from '@shared/vault';
 
 /**
- * The memory as a galaxy (18.11, from the «Second Brain» reference): every note a star, every link a thread, the themes
+ * The memory as a galaxy (from the «Second Brain» reference): every note a star, every link a thread, the themes
  * clusters around the Eye. Two sources: the shared memory of the Eye and Llivel (a folder of .md notes that link each
  * other with [[name]] and (file.md)), read only; and the open zones of the Obsidian vault, as the vault already allows.
  */
@@ -57,7 +57,7 @@ export function buildGalaxy(memory: { file: string; text: string; mtimeMs: numbe
   // the index and the shelves name the notes better than their file names
   for (const m of memory) for (const [, t, f] of m.text.matchAll(MD_LINK)) if (!titles.has(norm(f!))) titles.set(norm(f!), t!.replace(/\*+/g, '').trim());
   // a shelf is named by the index's «shelves» list, which comes after the reminders that also point at it
-  for (const [, t, f] of index?.text.matchAll(MD_LINK) ?? []) if (/^hub_/.test(f!)) titles.set(norm(f!), t!.replace(/\*+/g, '').trim());
+  for (const [, t, f] of index?.text.matchAll(MD_LINK) ?? []) if (f!.startsWith('hub_')) titles.set(norm(f!), t!.replace(/\*+/g, '').trim());
   // the theme shelves (hub_*.md) are the clusters; their titles come from the index
   const hubs = memory.filter((m) => /^hub_.*\.md$/.test(m.file));
   const clusterOf = new Map<string, string>();
@@ -113,7 +113,7 @@ export function buildGalaxy(memory: { file: string; text: string; mtimeMs: numbe
   }
   for (const n of notes) clusters.get(n.cluster)!.count += 1;
   // a theme of one or two notes is not a cluster: they join the reference shelf
-  for (const c of [...clusters.values()]) {
+  for (const c of Array.from(clusters.values())) { // a copy: the loop may add the refs cluster
     if (c.count >= 3 || c.id === 'refs') continue;
     if (!clusters.has('refs')) clusters.set('refs', { id: 'refs', title: 'Справка', count: 0 });
     for (const n of notes) if (n.cluster === c.id) n.cluster = 'refs';

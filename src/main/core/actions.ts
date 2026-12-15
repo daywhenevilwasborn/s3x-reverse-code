@@ -60,12 +60,12 @@ export interface ProposeInput {
   payload: unknown;
   source: ActionSource;
   note?: string;
-  /** the office agent that proposes it (13.12): its own trust, not the owner's level alone, decides the autopilot */
+  /** the office agent that proposes it: its own trust, not the owner's level alone, decides the autopilot */
   agentId?: number;
 }
 
 /**
- * The trust ladder (modules/agents/trust.ts): the level an office agent earned for a kind of action, and the break that
+ * The trust ladder (modules/agents/cardinal/trust.ts): the level an office agent earned for a kind of action, and the break that
  * takes it away. The owner's autonomy level stays the ceiling; outbound kinds never reach the autopilot at all.
  */
 export interface AgentTrust {
@@ -209,7 +209,7 @@ export class ActionQueue {
    */
   private tryAutopilot(id: number, def: ActionKind, payload: unknown, agentId?: number): void {
     const auto = def.autonomy;
-    // an office agent gets the level it earned, never above the owner's (13.12, the trust ladder)
+    // an office agent gets the level it earned, never above the owner's (the trust ladder)
     const owner = this.autonomy();
     const level = agentId !== undefined && this.trust ? Math.min(owner, this.trust.level(agentId, def.kind)) : owner;
     if (!auto || def.outbound || level < auto.level || level <= 0) return;

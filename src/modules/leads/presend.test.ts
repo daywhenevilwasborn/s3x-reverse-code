@@ -57,18 +57,18 @@ describe('the last look before sending: the letter’s facts against the site no
   it('reads the facts a letter states, and the speed numbers it quotes', () => {
     expect(claimsOf(SLOW)).toEqual(['slow']);
     expect(claimsOf(BOOK)).toEqual(['no_booking']);
-    // «Not secure» is what browsers say without HTTPS or with a bad certificate: either supports it (11.12)
+    // «Not secure» is what browsers say without HTTPS or with a bad certificate: either supports it
     expect(claimsOf(CERT)).toEqual(['cert', 'no_https', 'no_mobile']);
     expect(claimsOf('Hi. x.com now shows a domain parking page, so people cannot find you.')).toEqual(['unreachable']);
     expect(quotedSpeed(SLOW)).toEqual({ lcp: 13.8, score: 13 });
   });
 
   it('reads a broken image as a broken image, also with its file name, and never as a site that is down (11.12)', () => {
-    // the six letters of 01–08.12 the writers' check called a lie: the last look would have held them again
-    expect(claimsOf('Hi,\n\nAn image on the paxtonshop2.com homepage doesn\'t load: "image-1.png".\n\nA visitor gets an empty spot.')).toEqual(['broken_media']);
-    expect(claimsOf('Hi,\n\nOn the homepage of maddoxlane.com, an image called "image-asset.jpeg" doesn\'t load.')).toEqual(['broken_media']);
-    expect(claimsOf('Hi,\n\nOn the underhillco.com homepage, the image "blue-model.png" does not load.')).toEqual(['broken_media']);
-    expect(claimsOf('Hi,\n\nOn the homepage of sheldonworks.com, an image file called "logo.svg" does not load.')).toEqual(['broken_media']);
+    // six letters the writers' check called a lie: the last look would have held them again
+    expect(claimsOf('Hi,\n\nAn image on the hardwoodhue.com homepage doesn\'t load: "image-1.png".\n\nA visitor gets an empty spot.')).toEqual(['broken_media']);
+    expect(claimsOf('Hi,\n\nOn the homepage of theglitterdolls.com, an image called "image-asset.jpeg" doesn\'t load.')).toEqual(['broken_media']);
+    expect(claimsOf('Hi,\n\nOn the encoreshirts.com homepage, the image "blue-model.png" does not load.')).toEqual(['broken_media']);
+    expect(claimsOf('Hi,\n\nOn the homepage of lumenry.com, an image file called "logo.svg" does not load.')).toEqual(['broken_media']);
     // the site itself is still the site
     expect(claimsOf('Hi,\n\npowerswellness.com doesn\'t load right now.')).toEqual(['unreachable']);
     expect(claimsOf('Hi,\n\nYour website doesn\'t load, so nobody sees the photos.')).toEqual(['unreachable']);
@@ -119,16 +119,16 @@ describe('recheckBeforeSend writes what it saw to the lead', () => {
       return { url, problems, builder: null, year: null, finding: '', nameSeen: true };
     });
     const lead = svc.create({ name: 'Bellamy City Barber', channel: 'email', url: 'https://bellamy.example', contact: 'a@bellamy.example' });
-    expect(await svc.recheckBeforeSend(lead.id, BOOK)).toMatchObject({ ok: true });
+    expect(await svc.site.recheckBeforeSend(lead.id, BOOK)).toMatchObject({ ok: true });
     expect(seen).toEqual(['Bellamy City Barber']);
     problems = [];
-    const held = await svc.recheckBeforeSend(lead.id, BOOK);
+    const held = await svc.site.recheckBeforeSend(lead.id, BOOK);
     expect(held.ok).toBe(false);
     const notes = svc.get(lead.id).notes.split('\n').filter((l) => l.startsWith('presend'));
     expect(notes).toHaveLength(1);
     expect(notes[0]).toMatch(/НЕ ОТПРАВЛЕНО/);
     const noSite = svc.create({ name: 'Insta Only', channel: 'email', url: '', contact: 'b@x.example' });
-    expect((await svc.recheckBeforeSend(noSite.id, BOOK)).ok).toBe(true);
+    expect((await svc.site.recheckBeforeSend(noSite.id, BOOK)).ok).toBe(true);
   });
 
   it('a check that fails on the network holds the letter instead of guessing', async () => {
@@ -137,6 +137,6 @@ describe('recheckBeforeSend writes what it saw to the lead', () => {
       throw new Error('ECONNRESET');
     });
     const lead = svc.create({ name: 'Cafe', channel: 'email', url: 'https://cafe.example', contact: 'c@cafe.example' });
-    expect(await svc.recheckBeforeSend(lead.id, BOOK)).toMatchObject({ ok: false, reason: expect.stringMatching(/не удалось перепроверить/) });
+    expect(await svc.site.recheckBeforeSend(lead.id, BOOK)).toMatchObject({ ok: false, reason: expect.stringMatching(/не удалось перепроверить/) });
   });
 });

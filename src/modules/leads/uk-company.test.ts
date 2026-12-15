@@ -12,7 +12,7 @@ describe('UK: only limited companies get a letter (2026-11-05)', () => {
   it('asks Companies House with the key as the user name and accepts only an active Ltd/PLC/LLP', async () => {
     let auth = '';
     const http = async (url: string, init?: RequestInit) => {
-      auth = String((init?.headers as Record<string, string>)['Authorization']);
+      auth = String((init?.headers as Record<string, string> | undefined)?.['Authorization']);
       if (url.endsWith('/00000000')) return new Response('', { status: 404 });
       return Response.json({ company_number: '01234567', company_name: 'SMITH BARBERS LTD', type: 'ltd', company_status: 'active' });
     };

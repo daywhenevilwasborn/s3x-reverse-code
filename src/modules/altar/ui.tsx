@@ -13,6 +13,7 @@ import { notify } from '@renderer/store/ui';
 import { agentsContract } from '@modules/agents/contract';
 import { altarContract, type AltarEntry, type AltarItem } from './contract';
 import './altar.css';
+import { useChanged } from '@renderer/lib/use-changed';
 
 const altar = api(altarContract);
 const agents = api(agentsContract);
@@ -42,10 +43,11 @@ function Detail({ entry, onDone }: { entry: AltarEntry; onDone: () => void }) {
   const item = full.data;
   const canRedo = entry.source === 'altar';
 
-  useEffect(() => {
+  // another entry: start without a redo note
+  if (useChanged(`${entry.source}:${entry.id}`)) {
     setRedo(false);
     setNote('');
-  }, [entry.source, entry.id]);
+  }
 
   const act = async (v: Verdict) => {
     if (v === 'redo' && !redo) return setRedo(true);
@@ -156,7 +158,7 @@ function WaitTab() {
   const [source, setSource] = useState<Source>('all');
   const [niche, setNiche] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(null);
-  const all = q.data?.entries ?? [];
+  const all = useMemo(() => q.data?.entries ?? [], [q.data]);
   const niches = useMemo(() => [...new Set(all.map((e) => e.niche).filter(Boolean))].sort(), [all]);
   const shown = all.filter((e) => (source === 'all' || e.source === source) && (niche === null || e.niche === niche));
   const current = shown.find((e) => keyOf(e) === sel) ?? shown[0] ?? null;

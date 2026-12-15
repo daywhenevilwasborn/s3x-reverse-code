@@ -90,7 +90,7 @@ describe('providers', () => {
     expect(response.message.toolCalls).toEqual([{ id: 'c1', name: 'find_leads', arguments: '{"limit":3}' }]);
     expect(response.usage).toEqual({ promptTokens: 120, completionTokens: 9 });
     expect(calls[0]?.url).toBe('https://llm.example/v1/chat/completions');
-    expect((calls[0]?.init?.headers as Record<string, string>)['authorization']).toBe('Bearer sk-test');
+    expect((calls[0]?.init?.headers as Record<string, string> | undefined)?.['authorization']).toBe('Bearer sk-test');
     const body = JSON.parse(String(calls[0]?.init?.body)) as { tools: unknown[]; tool_choice: string; messages: Record<string, unknown>[] };
     expect(body.tool_choice).toBe('auto');
     expect(body.messages[2]).toMatchObject({ role: 'assistant', tool_calls: [{ id: 'c0', type: 'function' }] });

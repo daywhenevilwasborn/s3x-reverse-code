@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { cx } from '../../lib/cx';
 import { EYE_FRAME_URLS } from './assets';
@@ -6,6 +6,7 @@ import type { Gaze } from './attention';
 import { eyeDriver, localMachine, prefersReducedMotion } from './driver';
 import { EYE_FRAMES, fadeRate, stepWeights, weightsOf, type EyeFrame, type EyeMachine, type EyeState, type FrameWeights } from './eye-machine';
 import { createEyeMesh, webglAvailable } from './eye-mesh';
+import { useLatest } from '../../lib/use-latest';
 
 export type EyeSize = 'hero' | 'header' | 'toast';
 
@@ -29,12 +30,14 @@ export interface EyeProps {
 export function Eye({ state, gaze, size = 'header', glow = false, className, title }: EyeProps) {
   const [gl, setGl] = useState(() => size === 'hero' && webglAvailable() && !prefersReducedMotion());
   const followsGaze = gaze !== undefined;
+  const gx = gaze?.x;
+  const gy = gaze?.y;
 
   useEffect(() => {
     if (!followsGaze) return;
-    eyeDriver.focus(gaze);
+    eyeDriver.focus(gx === undefined || gy === undefined ? null : { x: gx, y: gy });
     return () => eyeDriver.focus(null);
-  }, [followsGaze, gaze?.x, gaze?.y]);
+  }, [followsGaze, gx, gy]);
 
   const classes = cx('eye', `eye--${size}`, glow && 'eye--glow', className);
   return gl ? <EyeGL state={state} glow={glow} className={classes} title={title} onFail={() => setGl(false)} /> : <EyeDom state={state} size={size} className={classes} title={title} />;
@@ -42,22 +45,22 @@ export function Eye({ state, gaze, size = 'header', glow = false, className, tit
 
 /** Follows the app's Eye, or a private machine when `state` is given. */
 function useFrames(state: EyeState | undefined, apply: (frame: EyeFrame, ms: number) => void): void {
-  const applyRef = useRef(apply);
-  applyRef.current = apply;
+  const applyRef = useLatest(apply);
   const machine = useRef<EyeMachine | null>(null);
   const local = useRef(state !== undefined);
+  // the private machine starts from the first state; later states reach it through the effect below
+  const initial = useRef(state);
 
   useEffect(() => {
     const onFrame = (frame: EyeFrame, ms: number) => applyRef.current(frame, ms);
     if (local.current) {
-      machine.current = localMachine(state ?? 'idle', onFrame);
+      machine.current = localMachine(initial.current ?? 'idle', onFrame);
       onFrame(machine.current.frame, 0);
       return () => machine.current?.stop();
     }
     onFrame(eyeDriver.frame, 0);
     return eyeDriver.onFrame(onFrame);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [applyRef]);
 
   useEffect(() => {
     if (state !== undefined) machine.current?.set(state);
@@ -104,10 +107,10 @@ function EyeDom({ state, size, className, title }: { state: EyeState | undefined
 }
 
 function EyeGL({ state, glow, className, title, onFail }: { state: EyeState | undefined; glow: boolean; className: string; title: string | undefined; onFail: () => void }) {
+  const fail = useEffectEvent(onFail);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const target = useRef<{ weights: FrameWeights; rate: number }>({ weights: weightsOf('closed'), rate: 20 });
-  const glowRef = useRef(glow);
-  glowRef.current = glow;
+  const glowRef = useLatest(glow);
 
   useFrames(state, (frame, ms) => {
     target.current = { weights: weightsOf(frame), rate: fadeRate(ms) };
@@ -120,7 +123,7 @@ function EyeGL({ state, glow, className, title, onFail }: { state: EyeState | un
     try {
       renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     } catch {
-      onFail();
+      fail();
       return;
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -150,7 +153,7 @@ function EyeGL({ state, glow, className, title, onFail }: { state: EyeState | un
     observer.observe(canvas);
     const lost = (event: Event) => {
       event.preventDefault();
-      onFail();
+      fail();
     };
     canvas.addEventListener('webglcontextlost', lost);
 
@@ -168,8 +171,7 @@ function EyeGL({ state, glow, className, title, onFail }: { state: EyeState | un
       eye.dispose();
       renderer.dispose();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [glowRef]);
 
   return (
     <span className={className} title={title} role={title ? 'img' : undefined} aria-label={title} aria-hidden={title ? undefined : true}>

@@ -4,6 +4,7 @@ import type { SearchHit } from '@shared/types';
 import { ru } from '../i18n/ru';
 import { api } from '../lib/api';
 import { cx } from '../lib/cx';
+import { useChanged } from '../lib/use-changed';
 import type { PaletteCommand } from '../module-types';
 import { uiModules } from '../modules';
 import { useApp } from '../store/app';
@@ -15,6 +16,10 @@ const app = api(appContract);
 
 type Item = { kind: 'command'; command: PaletteCommand } | { kind: 'hit'; hit: SearchHit };
 
+/** Module search answers, tagged with the query they answer. */
+type Found = { q: string; hits: SearchHit[] };
+const NOTHING: Found = { q: '', hits: [] };
+
 /** Ctrl+K: go to a screen, run a command, or search across every module. */
 export function CommandPalette() {
   const open = useUi((s) => s.palette);
@@ -22,8 +27,7 @@ export function CommandPalette() {
   const go = useNav((s) => s.go);
   const modules = useApp((s) => s.modules);
   const [query, setQuery] = useState('');
-  const [hits, setHits] = useState<SearchHit[]>([]);
-  const [searching, setSearching] = useState(false);
+  const [found, setFound] = useState<Found>(NOTHING);
   const [index, setIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -37,30 +41,31 @@ export function CommandPalette() {
     return [...uiModules.flatMap((m) => (modules.includes(m.id) ? (m.commands?.() ?? []) : [])), ...global, ...nav];
   }, [go, modules]);
 
-  useEffect(() => {
-    if (!open) return;
+  // every opening starts clean
+  if (useChanged(open) && open) {
     setQuery('');
-    setHits([]);
+    setFound(NOTHING);
     setIndex(0);
-    setTimeout(() => inputRef.current?.focus(), 0);
+  }
+  useEffect(() => {
+    if (open) setTimeout(() => inputRef.current?.focus(), 0);
   }, [open]);
 
+  // modules are searched from two letters on; the last answer stays on screen until the next one comes
+  const wanted = open && query.trim().length >= 2 ? query.trim() : '';
+  if (useChanged(wanted) && !wanted && found.hits.length > 0) setFound(NOTHING);
+  const hits = wanted ? found.hits : [];
+  const searching = wanted !== '' && found.q !== wanted;
   useEffect(() => {
-    const q = query.trim();
-    if (!open || q.length < 2) {
-      setHits([]);
-      return;
-    }
-    setSearching(true);
+    if (!wanted) return;
     const t = setTimeout(() => {
-      app
-        .search({ q, limit: 12 })
-        .then(setHits)
-        .catch(() => setHits([]))
-        .finally(() => setSearching(false));
+      app.search({ q: wanted, limit: 12 }).then(
+        (list) => setFound({ q: wanted, hits: list }),
+        () => setFound({ q: wanted, hits: [] }),
+      );
     }, 150);
     return () => clearTimeout(t);
-  }, [query, open]);
+  }, [wanted]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLocaleLowerCase('ru-RU');
@@ -70,7 +75,9 @@ export function CommandPalette() {
 
   const items: Item[] = [...filtered.map((command) => ({ kind: 'command' as const, command })), ...hits.map((hit) => ({ kind: 'hit' as const, hit }))];
 
-  useEffect(() => setIndex(0), [query, hits.length]);
+  const queryChanged = useChanged(query);
+  const hitsChanged = useChanged(hits.length);
+  if (queryChanged || hitsChanged) setIndex(0);
 
   if (!open) return null;
 

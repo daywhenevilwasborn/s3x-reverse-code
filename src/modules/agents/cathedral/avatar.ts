@@ -1,5 +1,5 @@
 /**
- * Lelouch's own figure in the cathedral: what he can change about it, the defaults, and a strict reader for the
+ * The owner's own figure in the cathedral: what he can change about it, the defaults, and a strict reader for the
  * stored copy (anything unknown or broken falls back to the default, so a bad save can never break the scene).
  */
 
@@ -80,6 +80,7 @@ export function readAvatar(raw: string | null | undefined): AvatarConfig {
   }
   const d = DEFAULT_AVATAR;
   const h = typeof o.height === 'number' && Number.isFinite(o.height) ? Math.min(1.15, Math.max(0.9, o.height)) : d.height;
+  // oxlint-disable-next-line eslint/no-control-regex -- strips control characters from a user-given name
   const name = typeof o.name === 'string' ? o.name.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 24) : d.name;
   return {
     build: pick(AVATAR_OPTIONS.build, o.build, d.build),

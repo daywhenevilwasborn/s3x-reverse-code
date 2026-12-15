@@ -4,12 +4,12 @@ import { isSilent } from '@main/core/silence';
 import { hasTable } from '@main/db/util';
 import { DeskError } from '@shared/ipc';
 import type { ToastInput } from '@shared/toast';
-import { agentsService, outboxService } from '../agents/main';
-import { AltarService } from '../altar/service';
-import { SUPPLY_FLOOR, writableFirstLetters } from '../leads/supply';
+import { agentsService, outboxService } from '@modules/agents/api';
+import { AltarService } from '@modules/altar/api';
+import { SUPPLY_FLOOR, writableFirstLetters } from '@modules/leads/api';
 
 /**
- * The Eye on the phone (22.11; StarNet channels/telegram + owner-pairing + remote/approvals). A bot of the owner's own:
+ * The Eye on the phone (StarNet channels/telegram + owner-pairing + remote/approvals). A bot of the owner's own:
  *  - it listens to ONE chat, paired by a one-time code shown in REVERSE (10 minutes, only a salted digest is kept): a bot's
  *    name is easy to find, so «the first one to write owns it» is no identity check; strangers get no answer at all;
  *  - from the phone the owner lets a held letter go or takes it off, and says yes or no to the Altar's work. The Eye's
@@ -161,7 +161,7 @@ export class TelegramService {
     if (chat !== owner) return;
     const text = m.text.trim().toLowerCase();
     if (/^\/?(away|пока|что нового)/.test(text)) {
-      const report = agentsService(this.ctx).away(this.ctx.health.broken());
+      const report = agentsService(this.ctx).officeDay.away(this.ctx.health.broken());
       await this.send(report ? report.text : 'Нового нет.');
     } else if (/^\/?(altar|алтарь|жд[её]т)/.test(text)) {
       const n = await this.cards(now, { all: true });
@@ -208,7 +208,7 @@ export class TelegramService {
           const choice = asked[2] === 'x' ? 'реши сама, как считаешь лучше, и в итоге коротко объясни почему' : opts[Number(asked[2])];
           if (!choice) said = 'нет такого варианта';
           else {
-            agentsService(this.ctx).answerQuestion(id, choice);
+            agentsService(this.ctx).ownerDesk.answerQuestion(id, choice);
             said = asked[2] === 'x' ? 'пусть решает сама' : `ответ: ${clip(choice, 60)}`;
             this.ctx.activity.add('telegram', 'answer', { id, choice: clip(choice, 80) });
           }

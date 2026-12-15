@@ -28,7 +28,7 @@ try {
 }
 
 cpSync(join(srcDir, 'host.mjs'), join(dest, 'host.mjs'));
-// the MCP door for Claude Code (22.11): reads <userData>/mcp.json written by the running REVERSE
+// the MCP door for Claude Code: reads <userData>/mcp.json written by the running REVERSE
 cpSync(join(srcDir, 'reverse-mcp.mjs'), join(dest, 'reverse-mcp.mjs'));
 cpSync(join(srcDir, 'package.json'), join(dest, 'package.json'));
 try {

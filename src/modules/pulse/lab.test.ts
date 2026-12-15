@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { cleanCandles, exitOf, mulberry32, signalOf, type Story, type Strategy } from './backtest';
-import { cross, genomeId, LAB, labAdmitted, labBoard, labForward, labStep, luckBar, mutate, P, pctStats, randomGenome, toStrategy, type Genome } from './lab';
+import { LAB, labAdmitted, labBoard, labForward, labStep, luckBar, pctStats } from './lab';
+import { cross, genomeId, mutate, P, randomGenome, toStrategy, type Genome } from './lab-genome';
 import { liveSignal, type LiveCoin } from './live';
 import { liquidityPulled, markShadow, openShadow, shadowExit } from './shadow';
 import type { Candle } from './sources';
@@ -160,13 +161,13 @@ describe('the learning trades', () => {
     expect(shadowExit(t, 1.1, T0 + 3_600_000, false, false)).toEqual({ mult: 1.1, reason: 'время' });
     expect(shadowExit(t, 1.1, T0 + 3_600_000, true, false)?.reason).toBe('торги затихли');
     expect(shadowExit(t, 1.1, T0, false, true)?.reason).toContain('обвал');
-    // 04.12: a rug sells for nothing, as on the demo account; a drained pool is a rug even with a price still showing
+    // a rug sells for nothing, as on the demo account; a drained pool is a rug even with a price still showing
     expect(shadowExit(t, 1.4, T0, false, true)?.mult).toBe(0);
     expect(liquidityPulled(60_000, 2.58)).toBe(true);
     expect(liquidityPulled(60_000, 2_000)).toBe(true);
     expect(liquidityPulled(60_000, 40_000)).toBe(false);
     expect(liquidityPulled(null, null)).toBe(false);
-    // a refused print at the end: the last trusted price, never zero (13 trades were counted −100% on 29.11)
+    // a refused print at the end: the last trusted price, never zero (13 trades were counted −100% on)
     expect(shadowExit({ ...t, last: 1.4 }, null, T0 + 3_600_000, false, false)).toEqual({ mult: 1.4, reason: 'время' });
     expect(shadowExit({ ...t, last: 1.4 }, null, T0 + 3_600_000, true, false)).toEqual({ mult: 0.7, reason: 'торги затихли' });
   });

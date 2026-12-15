@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useEffectEvent } from 'react';
 import type { DeskEvent } from '@shared/events';
 import { bridgeAvailable } from './api';
 
@@ -22,7 +22,6 @@ export function onDeskEvent(listener: Listener): () => void {
 
 /** Subscribes to main-process events for the lifetime of the component. */
 export function useDeskEvent(listener: Listener): void {
-  const ref = useRef(listener);
-  ref.current = listener;
-  useEffect(() => onDeskEvent((event) => ref.current(event)), []);
+  const onEvent = useEffectEvent(listener);
+  useEffect(() => onDeskEvent((event) => onEvent(event)), []);
 }

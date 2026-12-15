@@ -1,12 +1,12 @@
+import { backgroundJobs } from '@main/core/jobs';
 import type { AppContext } from '@main/core/context';
 import { perContext } from '@main/core/per-context';
 import { migrationsFromFiles } from '@main/db/migrate';
 import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
-import { leadsService } from '../leads/main';
+import { leadsService, SUPPLY_FLOOR, writableFirstLetters } from '@modules/leads/api';
 import { finderContract } from './contract';
 import { FinderService } from './service';
-import { SUPPLY_FLOOR, writableFirstLetters } from '../leads/supply';
 import { isSilent } from '@main/core/silence';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
@@ -38,7 +38,7 @@ export default defineModule({
       } catch (error) {
         ctx.log.warn('finder auto-fill failed', error);
       }
-      // 21.11: the stock of US first letters runs low → a toast (and every 12 h while it stays low), «снова работает» when it refills;
+      // the stock of US first letters runs low → a toast (and every 12 h while it stays low), «снова работает» when it refills;
       // three low checks in a row (an hour) before it shouts, so one quiet afternoon does not
       try {
         const n = writableFirstLetters(ctx.db, 'en');
@@ -53,11 +53,11 @@ export default defineModule({
         ctx.log.warn('lead supply check failed', error);
       }
     };
-    timers.add(setTimeout(tick, 3 * 60_000));
-    timers.add(setInterval(tick, 20 * 60_000));
+    backgroundJobs.every({ id: 'finder.autofill', label: 'поиск лидов (автозаполнение)', firstMs: 3 * 60_000, everyMs: 20 * 60_000, run: tick });
   },
 
   stop: () => {
+    backgroundJobs.cancel('finder.autofill');
     for (const t of timers) clearTimeout(t);
     timers.clear();
   },

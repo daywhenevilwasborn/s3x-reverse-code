@@ -31,7 +31,6 @@ export function createUpdater(log: Logger, onChange: (s: UpdateStatus) => void):
   const load = (): AU | null => {
     if (!app.isPackaged) return null;
     if (au) return au;
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
     au = (require('electron-updater') as typeof import('electron-updater')).autoUpdater;
     au.autoDownload = true;
     au.autoInstallOnAppQuit = true;

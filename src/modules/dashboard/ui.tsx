@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { toDayKey } from '@shared/dates';
 import type { ViewNode } from '@shared/graph';
 import type { DashboardCounter, DeadlineItem } from '@shared/types';
@@ -18,6 +18,7 @@ import { useApp } from '@renderer/store/app';
 import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
 import { dashboardContract } from './contract';
+import { useChanged } from '@renderer/lib/use-changed';
 
 const dashboard = api(dashboardContract);
 const settingsApi = api(settingsContract);
@@ -62,7 +63,7 @@ function openNode(node: ViewNode): void {
 function ListView({ api: u }: { api: UniverseApi }) {
   const [cursor, setCursor] = useState(0);
   const nodes = u.view.nodes;
-  useEffect(() => setCursor(0), [nodes.length]);
+  if (useChanged(nodes.length)) setCursor(0);
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -115,7 +116,7 @@ function DashboardScreen() {
   const sceneOk = webglAvailable() && !reduced && !glFailed;
   const asList = listSetting || !sceneOk;
 
-  useEffect(() => setDraft(direction), [direction]);
+  if (useChanged(direction)) setDraft(direction);
   useUniverseKeys(u, u.graph, hot, setHot, !asList);
 
   const saveDirection = useCallback(async () => {

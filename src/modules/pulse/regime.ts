@@ -1,8 +1,8 @@
 import type { Db } from '@main/db/connection';
 
 /**
- * The state of the world a memecoin trade is made in (30.11, Lelouch: «чем лучше мы научимся анализировать данные… и
- * тут же спохватываться и торговать»). Two things that can be checked on the history as well as live, so the lab can
+ * The state of the world a memecoin trade is made in: the better the data is read, the sooner a trade can follow. Two
+ * things that can be checked on the history as well as live, so the lab can
  * learn whether they matter instead of us guessing: which part of the world is awake (the trading sessions, by the
  * UTC hour) and which way SOL itself went over the last hours (the tide that lifts or sinks every Solana coin).
  */

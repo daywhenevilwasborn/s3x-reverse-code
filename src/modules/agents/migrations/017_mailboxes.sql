@@ -1,4 +1,4 @@
--- Several mailboxes per region (05.11): each free mailbox is a separate platform with its own small daily limit
+-- Several mailboxes per region: each free mailbox is a separate platform with its own small daily limit
 -- (GMX, AOL for the USA; Interia, WP, Onet for Poland), so the region's day is the sum of its mailboxes.
 -- The first mailbox of a region keeps the region as its id ('us', 'pl'): its password slot (mail.pass.us) and its
 -- history stay as they were; extra ones are 'us.2'…'us.4', 'pl.2'…'pl.4'.

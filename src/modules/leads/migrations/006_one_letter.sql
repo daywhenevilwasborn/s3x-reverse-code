@@ -1,4 +1,4 @@
--- One letter per lead (14.11): a lead we already wrote to and that did not answer was cooled down to «paused» after a
+-- One letter per lead: a lead we already wrote to and that did not answer was cooled down to «paused» after a
 -- week and became open for a new first letter a month later. Such leads go back to «sent» (written, no answer) and stay
 -- there; bounced or opted-out ones keep «paused». The count of «sent» leads now matches the letters actually sent.
 UPDATE leads

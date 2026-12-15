@@ -2,8 +2,7 @@ import * as THREE from 'three';
 import type { Stage } from './sources';
 
 /*
- * The Pulse «brain» (28.11, Lelouch: «визуально обыграть сбор данных … более 3д — круто»), after the crawler video he
- * sent: the sources on the left feed their lines into one star — the collector — and from it a fan of lines runs into
+ * The Pulse «brain»: the sources on the left feed their lines into one star — the collector — and from it a fan of lines runs into
  * three slowly turning clouds, one per stage of a coin's life (as Axiom splits them). Every token is a point: its size
  * is its trading, its colour is the checklist's verdict. Each new line of the collector's log sends a spark along its
  * source's line, and a spark from the star to the token it found. Drawn in the REVERSE look: void, chrome, the
@@ -250,7 +249,7 @@ export function createBrain(canvas: OffscreenCanvas | HTMLCanvasElement): Brain 
     t: number;
     speed: number;
     color: THREE.Color;
-    then?: Spark;
+    followUp?: Spark;
   }
   let sparks: Spark[] = [];
   const sparkGeo = new THREE.BufferGeometry();
@@ -288,7 +287,7 @@ export function createBrain(canvas: OffscreenCanvas | HTMLCanvasElement): Brain 
       const tint = STAGE_TINT[t.stage];
       const k = 0.35 + Math.min(1, Math.log10(1 + (t.volH1 ?? 0)) / 6) * 0.65;
       for (let j = before; j < p.length; j += 3) {
-        // brighter towards the token, as the video's fan
+        // brighter towards the token
         const f = (j - before) / Math.max(3, p.length - before);
         c.push(tint.r * k * (0.3 + f), tint.g * k * (0.3 + f), tint.b * k * (0.3 + f));
       }
@@ -334,7 +333,7 @@ export function createBrain(canvas: OffscreenCanvas | HTMLCanvasElement): Brain 
         const color = e.kind === 'error' ? PULSE : e.kind === 'check' ? CHROME : e.kind === 'news' ? GLITCH : FRAME;
         const s: Spark = { a, b: STAR, bend: srcBend(a), t: -Math.random() * 0.6, speed: 0.55 + Math.random() * 0.25, color };
         const ti = e.tokenId === null ? -1 : tokens.findIndex((t) => t.id === e.tokenId);
-        if (ti >= 0) s.then = { a: STAR, b: () => world[ti] ?? STAR, bend: new THREE.Vector3(), t: 0, speed: 0.8, color: STAGE_TINT[tokens[ti]!.stage] };
+        if (ti >= 0) s.followUp = { a: STAR, b: () => world[ti] ?? STAR, bend: new THREE.Vector3(), t: 0, speed: 0.8, color: STAGE_TINT[tokens[ti]!.stage] };
         sparks.push(s);
       }
     },
@@ -372,10 +371,10 @@ export function createBrain(canvas: OffscreenCanvas | HTMLCanvasElement): Brain 
         s.t += dt * s.speed;
         if (s.t >= 1) {
           if (s.b === STAR) flare.t = Math.min(1, flare.t + 0.35);
-          if (s.then) {
-            const b = typeof s.then.b === 'function' ? s.then.b() : s.then.b;
-            s.then.bend = fanBend(b);
-            next.push(s.then);
+          if (s.followUp) {
+            const b = typeof s.followUp.b === 'function' ? s.followUp.b() : s.followUp.b;
+            s.followUp.bend = fanBend(b);
+            next.push(s.followUp);
           }
           continue;
         }

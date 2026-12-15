@@ -1,4 +1,4 @@
-"""Cut the chrome-and-glass UI parts out of Lelouch's three generated sheets (D:\\S3X_Branding\\reverse_ui).
+"""Cut the chrome-and-glass UI parts out of the owner's three generated sheets (D:\\S3X_Branding\\reverse_ui).
 
 The sheets are drawn on pure black, so each part is "unpremultiplied" from black: alpha = the brightest channel,
 colour = rgb / alpha. Over a black UI that gives back exactly the sheet, and over anything else the dark glass turns

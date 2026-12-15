@@ -8,11 +8,11 @@ import type { Strategy } from './backtest';
 import { labAdmitted } from './lab';
 
 /**
- * The proven strategies trade the demo account by themselves (28.11, Lelouch: «научиться торговать очень быстро»).
+ * The proven strategies trade the demo account by themselves.
  * A memecoin's moment lasts minutes, a model asked every hour sees it gone; so the code checks every minute whether a
  * strategy the history admitted (backtest.ts verdictOf) fires on a live coin, and enters under the risk rules.
  * Nothing is admitted → nothing is entered here: the learning goes on in the lab (lab.ts) and its learning trades
- * (shadow.ts); the demo account is the exam, spent only on what the forward test proved (29.11).
+ * (shadow.ts); the demo account is the exam, spent only on what the forward test proved.
  */
 
 export interface LiveCoin {
@@ -170,7 +170,7 @@ export function liveCoin(ctx: AppContext, id: number): LiveCoin | null {
 }
 
 /** at most this many code entries a minute, and never more open positions than this */
-// 04.12: more admitted strategies, more positions; the money is still capped by the risk rules (≤ 10% of the account open)
+// more admitted strategies, more positions; the money is still capped by the risk rules (≤ 10% of the account open)
 export const AUTO = { perTick: 3, maxOpen: 10, minSizeSol: 0.05 };
 
 /** One minute of the proven strategies on the live coins. Returns what was entered. */

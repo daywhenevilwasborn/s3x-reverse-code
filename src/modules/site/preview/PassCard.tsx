@@ -6,7 +6,7 @@ import '@fontsource/cormorant-garamond/latin-600-italic.css';
 import '@fontsource/cormorant-garamond/cyrillic-600-italic.css';
 import '@fontsource/special-elite/latin-400.css';
 import '@fontsource/reenie-beanie/latin-400.css';
-import { passBars } from './bars';
+import { barStarts, passBars } from './bars';
 import ProfileQR from './ProfileQR';
 
 /**
@@ -57,7 +57,9 @@ export default function PassCard({
   const [over, setOver] = useState(false);
   const bars = useMemo(() => passBars(designation), [designation]);
   const total = bars.reduce((a, b) => a + b + 1, 0);
-  const date = issued ?? new Date().toLocaleDateString('en-GB').replace(/\//g, '.');
+  // a pass without an issue date shows the day it was opened on
+  const [today] = useState(() => new Date().toLocaleDateString('en-GB').replace(/\//g, '.'));
+  const date = issued ?? today;
 
   const onMove = (e: React.PointerEvent) => {
     const r = ref.current?.getBoundingClientRect();
@@ -67,7 +69,7 @@ export default function PassCard({
   const rotY = (pos.x - 0.5) * 28 + (flipped ? 180 : 0);
   const rotX = (0.5 - pos.y) * 20;
   const foilX = `${(1 - pos.x) * 100}%`;
-  let bx = 0;
+  const starts = useMemo(() => barStarts(bars), [bars]);
 
   return (
     <div style={{ perspective: 900 }}>
@@ -147,11 +149,9 @@ export default function PassCard({
                 <p style={{ margin: 0 }}>SACRUM EXO XIRATH</p>
               </div>
               <svg width="92" height="22" viewBox={`0 0 ${total} 10`} preserveAspectRatio="none" aria-hidden>
-                {bars.map((w, i) => {
-                  const rect = <rect key={i} x={bx} y="0" width={w} height="10" fill="#aab3be" opacity={0.85} />;
-                  bx += w + 1;
-                  return rect;
-                })}
+                {bars.map((w, i) => (
+                  <rect key={i} x={starts[i]} y="0" width={w} height="10" fill="#aab3be" opacity={0.85} />
+                ))}
               </svg>
             </div>
             <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', backgroundImage: `radial-gradient(circle at ${pos.x * 100}% ${pos.y * 100}%, rgba(255,255,255,0.16), transparent 46%)` }} />

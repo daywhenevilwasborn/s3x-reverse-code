@@ -1,8 +1,8 @@
 import type { Db } from '@main/db/connection';
 
 /**
- * Money management (28.11, Lelouch: «нужно меньше проигрывать — не в процентах, а по объёму: если одна ставка на весь
- * баланс, 99 выигрышей по 1 SOL её не перекроют»). A position's size comes from what the account can afford to lose on
+ * Money management: lose less by size, not by percentage (one bet of the whole balance is not covered by 99 wins of
+ * 1 SOL). A position's size comes from what the account can afford to lose on
  * it, never from how sure anyone feels:
  *  - a memecoin can go to zero within a block (rug), so the whole position is at risk: one coin at most 2% of the account;
  *  - the planned loss at the stop (the stop plus the friction of getting in and out) at most 1% of the account;
@@ -44,7 +44,7 @@ export function dayStart(now: Date): string {
 /** The day's result in SOL: closed trades since midnight plus how the positions opened since are doing now. */
 export function dayPnl(db: Db, sinceIso: string): number {
   const closed = db.prepare("SELECT COALESCE(SUM(pnl_sol), 0) AS s FROM pulse_paper_trades WHERE status = 'closed' AND closed_at >= ?").get(sinceIso) as { s: number };
-  // an open trade that sold its half is worth what it holds plus that half (05.12)
+  // an open trade that sold its half is worth what it holds plus that half
   const open = db
     .prepare("SELECT COALESCE(SUM(COALESCE(value_sol, cost_sol) + COALESCE(half_sol, 0) - cost_sol), 0) AS s FROM pulse_paper_trades WHERE status = 'open'")
     .get() as { s: number };

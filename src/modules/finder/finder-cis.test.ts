@@ -9,7 +9,7 @@ let app: TestApp;
 afterEach(() => app?.close());
 
 /*
- * 01.12 (Lelouch): if the Americans stay silent, write to people who speak Russian (by e-mail, Telegram, WhatsApp, by
+ * if the Americans stay silent, write to people who speak Russian (by e-mail, Telegram, WhatsApp, by
  * hand for now), and look for brands and shops that really use their site.
  */
 describe('Russian-speaking countries and brands (01.12)', () => {

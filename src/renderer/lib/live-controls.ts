@@ -1,6 +1,6 @@
 /*
  * Live controls (chrome skin, Settings → «Кнопки, чипы, переключатели» → «Живые»): buttons, chips and toggles drawn
- * the way the live menu plates are (lib/live-plate.ts, approved by Lelouch on 26.11): the chrome is the sheet's own
+ * the way the live menu plates are (lib/live-plate.ts, approved by the owner on): the chrome is the sheet's own
  * metal (live-<part>.png, cut by scripts/chrome-skin/live/prep-parts.py), its thorns stretch out under the cursor, a
  * glint follows the cursor along the metal; the glass inside is code — a smoky tablet that clears under the cursor,
  * and, switched on, a full body of glowing liquid glass with sparkles that pours in from the centre. A press lights a
@@ -35,7 +35,7 @@ import SCENE from '../assets/chrome/live-scene.json';
 import { plateLayout, type PartMeta, type PlateLayout } from './live-geometry';
 import { isScrolling } from './scrolling';
 
-/** the Office stage buttons (live/prep-scene.py, 26.11) are parts too: the microphone, stop, «запустить», the switch */
+/** the Office stage buttons (live/prep-scene.py) are parts too: the microphone, stop, «запустить», the switch */
 export type LivePart = 'btn' | 'btn-thin' | 'chip' | 'toggle' | 'mic' | 'stop' | 'play' | 'persona';
 
 const URLS: Record<LivePart, [string, string]> = {
@@ -51,10 +51,10 @@ const URLS: Record<LivePart, [string, string]> = {
 const META: Record<LivePart, PartMeta> = { ...PARTS, ...SCENE };
 
 /**
- * How each part's glass looks (Lelouch's picks from the scene sheets): its lit colour (a multiplier of the white
+ * How each part's glass looks (the owner's picks from the scene sheets): its lit colour (a multiplier of the white
  * liquid glass, 1 1 1 = white), how dark its glass is at rest, how far it clears under the cursor. The microphone
  * listening is blue glass with rings of light, stop is red glass while something runs, «запустить» pours white liquid
- * glass from the centre, the switch flows from Лливель's violet into the Eye's cold white.
+ * glass from the centre, the switch flows from Llivel's violet into the Eye's cold white.
  */
 type Look = { tint: readonly [number, number, number]; tone: number; clear: number };
 const WHITE = [1, 1, 1] as const;
@@ -431,7 +431,7 @@ const EPS = 0.002;
 /** lit glass standing still only twinkles: that is drawn this many times a second, not at the screen's 120 */
 const LIT_FPS = 30;
 /** new pictures drawn in one frame at most: a screen with a thousand buttons fills in over a few frames, not at once */
-// (24 made scrolling into a long list stutter: each one is a GPU draw handed over in the same frame, 26.11)
+// (24 made scrolling into a long list stutter: each one is a GPU draw handed over in the same frame)
 const NEW_PER_FRAME = 8;
 /** past this many canvases, the ones of controls off screen are given back (their picture returns when they do) */
 const MAX_CANVASES = 160;
@@ -455,7 +455,7 @@ class LiveControls {
   /*
    * Sizes come from the resize observer, never from reading the page while drawing: reading a size after a canvas was
    * added makes the browser lay the whole screen out again, and with a thousand buttons that was half a minute of a
-   * frozen app (26.11, «Рынок»). The observer reports right after layout, when the borders are cheap to read too.
+   * frozen app («Рынок»). The observer reports right after layout, when the borders are cheap to read too.
    */
   private readonly ro = new ResizeObserver((entries) => {
     for (const e of entries) {
@@ -478,7 +478,7 @@ class LiveControls {
         const it = this.byEl.get(e.target as HTMLElement);
         if (!it) continue;
         it.visible = e.isIntersecting;
-        // a control that comes back into view still holds its picture: it is drawn again only if it has none (26.11:
+        // a control that comes back into view still holds its picture: it is drawn again only if it has none (
         // redrawing every control that scrolled back in made the long lists stutter)
         if (it.visible && !it.shown) it.dirty = true;
       }
@@ -490,14 +490,14 @@ class LiveControls {
   private readonly byEl = new Map<HTMLElement, Item>();
   /*
    * React writes a control's whole class list when its state changes (the microphone gets «mic--on», a row
-   * «is-active»): that wiped «is-live» / «is-glass», and the old pictures came back over the live drawing (26.11,
-   * Lelouch: pressing the microphone showed the old lit photo). The mark is put back before the page is painted.
+   * «is-active»): that wiped «is-live» / «is-glass», and the old pictures came back over the live drawing (
+   * pressing the microphone showed the old lit photo). The mark is put back before the page is painted.
    */
   private readonly marks = new MutationObserver((records) => {
     for (const r of records) {
       const it = this.byEl.get(r.target as HTMLElement);
       if (!it) continue;
-      // React set the element's text and threw its canvas out with the old children («ухо» → «ухо ●», 26.11):
+      // React set the element's text and threw its canvas out with the old children («ухо» → «ухо ●»):
       // a new canvas is made on the next frame
       if (it.canvas && !it.canvas.isConnected) {
         it.canvas = null;
@@ -749,7 +749,7 @@ class LiveControls {
     /*
      * The canvas is sized in steps (128 × 64 device px) and the picture drawn into its top-left corner, the rest left
      * clear: the one shared canvas then changes its size only now and then. Resizing it for every control (each a
-     * different width) reallocated its GPU buffer per picture — most of the drawing time while a list scrolled (26.11).
+     * different width) reallocated its GPU buffer per picture — most of the drawing time while a list scrolled.
      */
     const W = Math.max(1, Math.round(l.width * dpr)), H = Math.max(1, Math.round(l.height * dpr));
     const BW = Math.ceil(W / 128) * 128, BH = Math.ceil(H / 64) * 64;
@@ -814,7 +814,7 @@ class LiveControls {
       // held still only for the scroll: keep the loop alive so the light moves again when it ends
       else if (!instant && isScrolling() && (it.fill > 0.001 || it.part === 'persona')) busy = true;
       if (!it.visible) continue;
-      // while a list scrolls nothing is drawn (26.11, «Оферты»): the controls passing under the still cursor each
+      // while a list scrolls nothing is drawn («Оферты»): the controls passing under the still cursor each
       // started a hover animation, and each control coming into view made a canvas, a layout and a GPU draw in the
       // middle of the scroll. Meanwhile a new one shows its chrome picture, an old one keeps its live picture; they
       // catch up a moment after the scroll stops.
@@ -848,7 +848,7 @@ class LiveControls {
       if (it.glass) this.drawGlass(gl, it, l, it.pw, time);
       else this.draw(gl, u, tex.get(it.part)!, it, l, it.pw, time);
       // handed over, not copied: copying the shared picture into the control's own canvas made the CPU wait for the
-      // GPU each time, a second for a hundred buttons on «Оферты» (26.11)
+      // GPU each time, a second for a hundred buttons on «Оферты»
       ctx.transferFromImageBitmap(this.off.transferToImageBitmap());
       if (!it.shown) it.el.classList.add(it.glass ? 'is-glass' : 'is-live');
       it.shown = true;
@@ -908,7 +908,7 @@ class LiveControls {
     gl.uniform1f(u.pxs, sheetW / Math.max(1, pw));
     gl.uniform1f(u.hover, it.hover);
     // the switch's glass is lit at both ends, only its colour changes; the microphone's glass is always blue and stop's
-    // always red, as on the sheet (26.11, Lelouch), their state only makes them burn brighter (and rings the microphone)
+    // always red, as on the sheet, their state only makes them burn brighter (and rings the microphone)
     const always = it.part === 'persona' || it.part === 'mic' || it.part === 'stop';
     const f = always ? 1 : it.fill;
     const st = it.fill * it.fill * (3 - 2 * it.fill);

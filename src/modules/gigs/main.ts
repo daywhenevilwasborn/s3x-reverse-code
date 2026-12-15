@@ -1,3 +1,4 @@
+import { backgroundJobs } from '@main/core/jobs';
 import { z } from 'zod';
 import { ru } from '@renderer/i18n/ru';
 import type { AppContext } from '@main/core/context';
@@ -7,7 +8,7 @@ import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { defineTool } from '@main/system/tool-types';
 import { hasTable } from '@main/db/util';
-import { bidsService } from '@modules/bids/main';
+import { bidsService } from '@modules/bids/api';
 import { gigsContract } from './contract';
 import { draftOffer } from './offer';
 import { intentToAltar } from './intent';
@@ -92,7 +93,7 @@ export default defineModule({
   start: (ctx) => {
     const svc = gigsService(ctx);
     const run = () =>
-      void svc
+      svc
         .refresh()
         .then(() => {
           ctx.events.emit({ type: 'data:changed', namespace: 'gigs' });
@@ -101,16 +102,17 @@ export default defineModule({
         })
         .catch((error: unknown) => ctx.log.warn('gig refresh failed', error));
     const runUseme = () =>
-      void svc
+      svc
         .refresh('useme')
         .then(() => ctx.events.emit({ type: 'data:changed', namespace: 'gigs' }))
         .catch((error: unknown) => ctx.log.warn('useme refresh failed', error));
-    setTimeout(run, 45_000);
-    timers.add(setInterval(run, POLL_MS));
-    timers.add(setInterval(runUseme, USEME_POLL_MS));
+    backgroundJobs.every({ id: 'gigs.refresh', label: 'заказы: все источники', firstMs: 45_000, everyMs: POLL_MS, run });
+    backgroundJobs.every({ id: 'gigs.useme', label: 'заказы: Useme', firstMs: USEME_POLL_MS, everyMs: USEME_POLL_MS, run: runUseme });
   },
 
   stop: () => {
+    backgroundJobs.cancel('gigs.refresh');
+    backgroundJobs.cancel('gigs.useme');
     for (const t of timers) clearInterval(t);
     timers.clear();
   },

@@ -13,7 +13,7 @@ const leads = api(leadsContract);
 const t = ru.leads.seo;
 
 /**
- * «Сигналы и SEO» on a lead (20.11.2026): the buying signals the site check reads by itself, and a deeper claude-seo
+ * «Сигналы и SEO» on a lead: the buying signals the site check reads by itself, and a deeper claude-seo
  * look on demand. Everything here is something the owner can check on the site in a few seconds.
  */
 export function SeoPanel({ lead }: { lead: Lead }) {

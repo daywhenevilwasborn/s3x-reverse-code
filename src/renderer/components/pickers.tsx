@@ -1,12 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useEffectEvent, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { cx } from '../lib/cx';
 import { swapIn } from '../lib/swap';
+import { useChanged } from '../lib/use-changed';
 
 /**
- * The app's own dropdowns and pickers (26.11). The native ones open a list, a calendar or a colour box drawn by
+ * The app's own dropdowns and pickers. The native ones open a list, a calendar or a colour box drawn by
  * Windows, the one thing in REVERSE outside its look. These open a panel of the app's own (in the chrome skin cut from
- * Lelouch's sheets: the list with thorns and stars, the calendar, the time list and the colour rings with crescent
+ * The owner's sheets: the list with thorns and stars, the calendar, the time list and the colour rings with crescent
  * claws) under the field, or over it when there is no room below.
  *
  * Focus stays on the field: arrows move through the list or the days, Enter takes, Esc closes; a click elsewhere or
@@ -26,8 +27,7 @@ const stop = (e: { target: EventTarget; preventDefault(): void }) => {
 
 function Popover({ anchor, onClose, className, children, minWidth = 0 }: { anchor: RefObject<HTMLElement | null>; onClose: () => void; className: string; children: ReactNode; minWidth?: number }) {
   const box = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
+  const close = useEffectEvent(onClose);
   const [pos, setPos] = useState<{ left: number; top: number; width: number; maxH: number; up: boolean } | null>(null);
   useLayoutEffect(() => {
     const place = () => {
@@ -48,7 +48,7 @@ function Popover({ anchor, onClose, className, children, minWidth = 0 }: { ancho
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node;
       if (box.current?.contains(t) || anchor.current?.contains(t)) return;
-      close.current();
+      close();
     };
     let frame = 0;
     const onScroll = (e: Event) => {
@@ -56,11 +56,11 @@ function Popover({ anchor, onClose, className, children, minWidth = 0 }: { ancho
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const a = anchor.current?.getBoundingClientRect();
-        if (!a || a.bottom < 0 || a.top > window.innerHeight) close.current();
+        if (!a || a.bottom < 0 || a.top > window.innerHeight) close();
         else place();
       });
     };
-    const onResize = () => close.current();
+    const onResize = () => close();
     document.addEventListener('pointerdown', onDown, true);
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', onResize);
@@ -444,7 +444,7 @@ export function ColorInput({ value, onChange, className }: { value: string; onCh
   const btn = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
+  if (useChanged(value)) setText(value);
   const close = (focus = true) => {
     setOpen(false);
     if (focus) btn.current?.focus();

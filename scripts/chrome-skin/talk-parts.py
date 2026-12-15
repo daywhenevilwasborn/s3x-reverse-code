@@ -1,4 +1,4 @@
-"""Cut the conversation parts and the pickers out of Lelouch's sheets of 26.11 (D:\\S3X_Branding\\reverse_ui), the
+"""Cut the conversation parts and the pickers out of the owner's sheets (D:\\S3X_Branding\\reverse_ui), the
 three he chose as the best:
   sheet_talk.jpg         sound-wave ornament: the side panel (the Eye's dock, the session window), her and my
                          message bubbles, the "thinking" bubble, the question card, yes/no capsules, the voice

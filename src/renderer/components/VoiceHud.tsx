@@ -35,7 +35,7 @@ export function VoiceHud() {
   const mode = useLlivel((s) => s.mode);
   const hud = useLlivel((s) => s.hud);
   const problem = useLlivel((s) => s.problem);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -74,7 +74,7 @@ export function VoiceHud() {
           ■
         </StopButton>
       )}
-      {/* floating over the screen, the small window has these switches: two sets in one corner were confusing (26.11) */}
+      {/* floating over the screen, the small window has these switches: two sets in one corner were confusing */}
       {!overlay && <PresenceControls />}
       <MicButton on={mode === 'listening'} onClick={() => (useLlivel.getState().overlay ? post({ t: 'talk' }) : void toggleVoice())} title="Голос: Ctrl+Пробел" label="Говорить с Лливель" />
     </div>

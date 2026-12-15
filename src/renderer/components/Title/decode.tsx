@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '../../lib/use-changed';
 
 /** The glyphs a word passes through before it settles (a system screen, not a slot machine: thin, technical). */
 const GLYPHS = '░▒▓/\\|<>_-=+*:#01';
@@ -6,18 +7,17 @@ const GLYPHS = '░▒▓/\\|<>_-=+*:#01';
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
- * Text that «decodes» into place (01.12, Lelouch: the words of the title screen were plain, make them system lines):
+ * Text that «decodes» into place (the words of the title screen were plain, make them system lines):
  * every letter runs through glyphs, the letters settle left to right over `ms`, after `delay`. Spaces stay spaces, so
  * the word keeps its shape while it settles. A new text decodes again from the old one; reduced motion shows it at once.
  */
 export function useDecode(text: string, { delay = 0, ms = 700 }: { delay?: number; ms?: number } = {}): string {
   const [shown, setShown] = useState(() => (reduced() ? text : text.replace(/\S/g, ' ')));
+  // with reduced motion a new text shows at once; otherwise the effect below decodes it
+  if (useChanged(text) && reduced()) setShown(text);
   const frame = useRef(0);
   useEffect(() => {
-    if (reduced()) {
-      setShown(text);
-      return;
-    }
+    if (reduced()) return;
     let start = 0;
     const tick = (now: number) => {
       if (!start) start = now + delay;

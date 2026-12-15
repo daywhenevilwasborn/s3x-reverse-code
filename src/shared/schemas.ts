@@ -13,5 +13,4 @@ export const zHttpUrl = z.string().trim().max(2000).refine(isHttpUrl, { message:
 /** Optional URL field in forms: empty string or a valid http(s) URL. */
 export const zUrlOrEmpty = z.union([z.literal(''), zHttpUrl]);
 export const zTitle = z.string().trim().min(1, { message: 'required' }).max(200);
-export const zText = (max: number) => z.string().max(max);
 export const zSearch = z.string().trim().max(200);

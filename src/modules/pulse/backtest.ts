@@ -6,7 +6,7 @@ import { applyRisk, RISK, type RiskRules } from './risk';
 import type { Candle } from './sources';
 
 /**
- * The replay (28.11, Lelouch: «можем ускорить обучение… меньше проигрывать по объёму»). The paper trader makes a couple
+ * The replay. The paper trader makes a couple
  * of trades in three hours; at that pace a strategy needs months to say anything. Here every coin whose price story was
  * kept is a test case, and each strategy is played over all of them at once:
  *  - the entry is decided only by what was known at that moment (the first safety check, the candles so far);
@@ -38,17 +38,17 @@ export interface Strategy {
     /** market cap window, USD */
     mcap?: { from: number; to: number };
     /**
-     * the pool's liquidity at the decision, USD (30.11: in 1 933 learning trades the liquidity at entry told winners
+     * the pool's liquidity at the decision, USD (in 1 933 learning trades the liquidity at entry told winners
      * from losers more than anything — under $10k −20 % on average, $25–50k +16 %, $50–100k +40 %)
      */
     liq?: { from: number; to: number };
     /**
-     * anti-rug (30.11 night, a video on rug pulls: «dev 0 % is no guarantee — look at how much the top 10 hold»): the
+     * anti-rug (a dev share of 0 % is no guarantee; look at how much the top 10 hold): the
      * first safety check's top-10 share at most this, and if asked the insiders' share and the linked wallets too
      */
     guard?: { top10Max: number; insidersMax?: number; linkedMax?: number };
     /**
-     * the holders are not smeared (13.12): in 855 coins of the learning trades the ones that looked safest were drained
+     * the holders are not smeared: in 855 coins of the learning trades the ones that looked safest were drained
      * most often — 85+ points of the check 18 %, 70–84 points 31 %, under 50 points 8 %; top 10 under 15 % 21–37 %, from 30 %
      * 10 %. A scam spreads its supply to pass the checkers. The top-10 share at least `top10Min`, the check's score at
      * most `scoreMax` (an unknown value does not pass). A gene, not a rule: the history, which now sees the drains, decides
@@ -57,20 +57,19 @@ export interface Strategy {
     /** the price is this far below the highest price of the coin so far, % (buying the dip after the first pump) */
     dip?: { fromPct: number; toPct: number };
     /**
-     * «the second wave» (05.12, a TikTok of a memecoin trader: «не торопился… дождался, пока интерес розницы пропадёт,
-     * останутся те, кто готов холдить»): the coin fell at least `ddMin`% from its peak, and over the last `min` minutes its
+     * «the second wave» (wait until retail interest is gone and only the holders are left): the coin fell at least `ddMin`% from its peak, and over the last `min` minutes its
      * price stayed within `rangePct`% (high over low) — the dump is over, the coin still trades, nobody chases it
      */
     base?: { min: number; rangePct: number; ddMin: number };
     /**
-     * the volume traded since the launch at least this, USD (05.12, Axiom filters of a trader: «global fees paid ≥ 1.5 SOL
+     * the volume traded since the launch at least this, USD (Axiom filters of a trader: «global fees paid ≥ 1.5 SOL
      * filters out 99% of the rug coins»). The fees every trader paid grow with the volume (~1% of it on the launchpads), so
      * the volume since the launch is the free, honest stand-in for them
      */
     cumVolUsd?: number;
     /**
-     * the developer's past is not a red flag (05.12): no rug before, not a serial launcher. Read from the first check, so
-     * the entry waits for it; a check without the rule (before 05.12, or no developer named) passes
+     * the developer's past is not a red flag: no rug before, not a serial launcher. Read from the first check, so
+     * the entry waits for it; a check without the rule (an older check, or no developer named) passes
      */
     devClean?: boolean;
     /** only while this part of the world is awake (UTC hours [fromH, toH), wrapping past midnight) — regime.ts */
@@ -88,7 +87,7 @@ export interface Strategy {
   trail?: number;
   trailArm?: number;
   /**
-   * sell half once the price is `half`% up, and from then the stop of the other half is the entry price (05.12, the same
+   * sell half once the price is `half`% up, and from then the stop of the other half is the entry price (the same
    * trader: «вторая часть продалась после миграции» — the body back first, the rest runs for free)
    */
   half?: number;
@@ -166,7 +165,7 @@ export const STRATEGIES: Strategy[] = [
 ];
 
 /**
- * Many versions of the ideas at once (28.11, Lelouch: «научиться торговать очень быстро»): the same history answers for
+ * Many versions of the ideas at once: the same history answers for
  * every combination of move, take and stop. Many tries also find luck, so a variant counts only when it holds on the
  * newest coins it was not chosen on (see verdictOf).
  */
@@ -234,7 +233,7 @@ export interface Story {
   /** SOL's change over the hours before a moment, % (regime.ts); absent = unknown */
   solTrend?: (t: number) => number | null;
   /**
-   * the pool was drained (fate.ts, 13.12): a position still open when the trading stopped sells for nothing — no route,
+   * the pool was drained (fate.ts): a position still open when the trading stopped sells for nothing — no route,
    * as the demo account found on 27 of its 63 trades. Absent = the fate is not known yet (or the pool lives)
    */
   pulled?: boolean;
@@ -654,7 +653,7 @@ export function unpackCandles(data: string, born: number, p0: number | null): Ca
 }
 
 /**
- * Drops the price prints nobody could trade at (29.11): a dead or drained pool sometimes prints one candle hundreds or
+ * Drops the price prints nobody could trade at: a dead or drained pool sometimes prints one candle hundreds or
  * millions of times above the last price, on dust volume — it made «buy and hold» look like +3000% a trade. The story
  * ends before the first such candle: a jump of more than 50× in five minutes, or 10× on less than $2k of volume.
  * A fall is kept: a drained pool's crash is real for whoever holds the coin.
@@ -690,7 +689,7 @@ export function nearestLiq(points: { t: number; v: number }[], t: number, fallba
 }
 
 /**
- * The history, in steps (13.12, the speedometer: loading it in one go held REVERSE for ~0.4 s every hour, and then the
+ * The history, in steps (the speedometer: loading it in one go held REVERSE for ~0.4 s every hour, and then the
  * lab loaded it again). Each `yield` is a place where a caller may give the event loop a turn.
  */
 function* storySteps(db: Db): Generator<void, Story[]> {

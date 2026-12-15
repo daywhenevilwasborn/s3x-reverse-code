@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 /**
- * The living background of the whole app (18.11): the far field of the memory galaxy — fine silver dust that barely
+ * The living background of the whole app: the far field of the memory galaxy — fine silver dust that barely
  * twinkles and drifts, behind every screen. It replaced the drifting glass discs, which floated over tables and text.
  * A 2D canvas at ~12 fps; it stops when the window is hidden and stands still for reduced motion.
  */

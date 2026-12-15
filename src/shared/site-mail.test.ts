@@ -3,8 +3,8 @@ import { contactPages, DEAD_ADDRESS, mailsOnPage, mailTier, rankMails, spareLine
 
 describe('addresses a site shows (14.12)', () => {
   it('reads an address out of JSON text without the «n» of «\\n» (ninfo@ bounced three times in November)', () => {
-    const html = '<script type="application/ld+json">{"description":"Call us\\ninfo@elmwoodworks.com","email":"hello\\u0040anthosbakery.com"}</script>';
-    expect(mailsOnPage(html)).toEqual(['info@elmwoodworks.com', 'hello@elmwoodworks.com']);
+    const html = '<script type="application/ld+json">{"description":"Call us\\ninfo@crumbcrustbakery.com","email":"hello\\u0040crumbcrustbakery.com"}</script>';
+    expect(mailsOnPage(html)).toEqual(['info@crumbcrustbakery.com', 'hello@crumbcrustbakery.com']);
     expect(unescapeMail('a\\/b \\ninfo@x.com')).toBe('a/b  info@x.com');
   });
 

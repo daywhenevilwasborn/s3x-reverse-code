@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { SessionId } from '@modules/agents/contract';
 
-/** The session window (Лливель / the Eye in real Claude Code terminals): open or not, and whose. */
+/** The session window (Llivel / the Eye in real Claude Code terminals): open or not, and whose. */
 interface SessionsState {
   open: boolean;
   active: SessionId;

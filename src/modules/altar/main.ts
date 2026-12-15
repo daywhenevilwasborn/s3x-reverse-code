@@ -4,7 +4,7 @@ import { migrationsFromFiles } from '@main/db/migrate';
 import { hasTable } from '@main/db/util';
 import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
-import { agentsService } from '@modules/agents/main';
+import { agentsService } from '@modules/agents/api';
 import { altarContract } from './contract';
 import { AltarService } from './service';
 

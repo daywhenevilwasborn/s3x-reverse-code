@@ -9,7 +9,7 @@ let app: TestApp;
 afterEach(() => app?.close());
 
 /*
- * 01.12 (Lelouch): «нужны те, кому сайт реально нужен и кто сайтом пользуется». 90 US letters went to cafés and bakeries
+ * «нужны те, кому сайт реально нужен и кто сайтом пользуется». 90 US letters went to cafés and bakeries
  * with 0 replies; the queue now puts first the businesses that use their site: real traffic (Google CrUX), paid ads,
  * a shop or ordering on the site, upkeep.
  */
@@ -76,9 +76,9 @@ describe('the activity pass and the letter queue', () => {
       return new Response('', { status: 404 });
     };
     const svc = new LeadsService(app.ctx);
-    expect(await svc.activityBatch(5, async () => signalsOf(SHOP, null))).toBe(1);
+    expect(await svc.site.activityBatch(5, async () => signalsOf(SHOP, null))).toBe(1);
     // once: the next pass has nothing left
-    expect(await svc.activityBatch(5, async () => signalsOf(SHOP, null))).toBe(0);
+    expect(await svc.site.activityBatch(5, async () => signalsOf(SHOP, null))).toBe(0);
     const got = (await leads.get({ id: lead.id })).lead;
     expect(got.signals?.traffic).toBe('yes');
     expect(got.signals?.products).toBe(25);
@@ -100,7 +100,7 @@ describe('the activity pass and the letter queue', () => {
       return new Response('', { status: 404 });
     };
     const svc = new LeadsService(app.ctx);
-    expect(await svc.activityBatch(5, async () => signalsOf(SHOP, null))).toBe(2);
+    expect(await svc.site.activityBatch(5, async () => signalsOf(SHOP, null))).toBe(2);
     expect(crux).toBe(1);
     for (const id of [a.id, b.id]) expect((await leads.get({ id })).lead.signals?.traffic).toBeUndefined();
   });
@@ -126,7 +126,7 @@ describe('the activity pass and the letter queue', () => {
     const signals = { ...signalsOf(SHOP, null), traffic: 'yes', fresh: '2026-11-28', products: 30, activityAt: '2026-12-01' };
     app.ctx.db.prepare("UPDATE leads SET screen_state = 'strong', screen_score = 5, screen_detail = ? WHERE id = ?").run(JSON.stringify({ ...JSON.parse(detail), signals }), lead.id);
     const svc = new LeadsService(app.ctx, undefined, async (url) => ({ url, problems: ['broken_links'], builder: null, year: null, finding: 'a link opens «Page not found»', signals: signalsOf(SHOP, null) }));
-    await svc.analyzeSite(lead.id);
+    await svc.site.analyzeSite(lead.id);
     const got = (await leads.get({ id: lead.id })).lead.signals;
     expect(got?.traffic).toBe('yes');
     expect(got?.products).toBe(30);
@@ -148,7 +148,7 @@ describe('the activity pass and the letter queue', () => {
       return new Response('', { status: 404 });
     };
     const svc = new LeadsService(app.ctx);
-    expect(await svc.activityBatch(5, async () => signalsOf(SHOP, null))).toBe(3);
+    expect(await svc.site.activityBatch(5, async () => signalsOf(SHOP, null))).toBe(3);
     expect(crux).toBe(1);
     expect(psi).toBe(2);
     const got = async (id: number) => (await leads.get({ id })).lead;
@@ -156,7 +156,7 @@ describe('the activity pass and the letter queue', () => {
     expect((await got(ids[1]!)).signals?.traffic).toBe('no');
     expect((await got(ids[2]!)).signals?.traffic).toBeUndefined();
     // the next pass: CrUX is still resting, PageSpeed fills the one left; its «активность» line is replaced, not doubled
-    expect(await svc.activityBatch(5, async () => signalsOf(SHOP, null))).toBe(1);
+    expect(await svc.site.activityBatch(5, async () => signalsOf(SHOP, null))).toBe(1);
     expect(crux).toBe(1);
     const c = await got(ids[2]!);
     expect(c.signals?.traffic).toBe('no');
@@ -164,7 +164,7 @@ describe('the activity pass and the letter queue', () => {
     // six hours later CrUX is asked again
     app.clock.advanceMinutes(6 * 60 + 1);
     app.ctx.db.prepare("UPDATE leads SET screen_detail = ? WHERE id = ?").run(detail, ids[0]!);
-    await svc.activityBatch(5, async () => signalsOf(SHOP, null));
+    await svc.site.activityBatch(5, async () => signalsOf(SHOP, null));
     expect(crux).toBe(2);
   });
 });

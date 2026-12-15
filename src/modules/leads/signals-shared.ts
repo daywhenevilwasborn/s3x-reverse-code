@@ -17,11 +17,11 @@ export interface SiteSignals {
   words: number;
   /** the page has a visible main heading */
   h1: boolean;
-  /** old software the page shows to everyone («WordPress 5.8», «jQuery 1.12.4»): a security reason to write (26.11) */
+  /** old software the page shows to everyone («WordPress 5.8», «jQuery 1.12.4»): a security reason to write */
   outdated?: string[];
 
   /*
-   * How much the business USES its site (01.12, Lelouch: «нужны те, кому сайт реально нужен и кто сайтом пользуется»;
+   * How much the business USES its site (
    * 90 US letters to cafés and bakeries, 0 replies). Read from the home page: a shop with a cart, online ordering,
    * analytics, a newsletter form, a live chat. The ones below that need another request come from trafficBatch.
    */
@@ -60,27 +60,54 @@ const DAY = 86_400_000;
 export function activityOf(s: SiteSignals | null | undefined, today = new Date()): { score: number; why: string[] } {
   if (!s) return { score: 0, why: [] };
   // the home page did not answer us (words -1): its traces say nothing, but Google's traffic and the sitemap still do
-  // (01.12: Vesper Physical Therapy refuses our reader, Google sees real visits)
+  // (Vesper Physical Therapy refuses our reader, Google sees real visits)
   const page = s.words >= 0;
   let score = 0;
   const why: string[] = [];
-  if (s.traffic === 'yes') (score += 4), why.push('живой трафик (у Google есть данные о посещениях)');
-  if (page && s.googleAds && s.metaAds) (score += 4), why.push('платит за рекламу в Google и Meta');
-  else if (page && s.googleAds) (score += 3), why.push('платит за рекламу в Google');
-  else if (page && s.metaAds) (score += 2), why.push('пиксель Meta (реклама/ретаргет)');
+  if (s.traffic === 'yes') {
+    score += 4;
+    why.push('живой трафик (у Google есть данные о посещениях)');
+  }
+  if (page && s.googleAds && s.metaAds) {
+    score += 4;
+    why.push('платит за рекламу в Google и Meta');
+  } else if (page && s.googleAds) {
+    score += 3;
+    why.push('платит за рекламу в Google');
+  } else if (page && s.metaAds) {
+    score += 2;
+    why.push('пиксель Meta (реклама/ретаргет)');
+  }
   if (page && s.store) {
     score += 2;
     why.push(`продаёт через сайт (${s.store}${s.products ? `, товаров ${s.products}` : ''})`);
     if ((s.products ?? 0) >= 20) score += 1;
   }
-  if (page && s.ordering) (score += 2), why.push(`заказы онлайн (${s.ordering})`);
-  if (page && s.newsletter) (score += 1), why.push('собирает почты (рассылка)');
-  if (page && s.analytics) (score += 1), why.push('смотрит аналитику');
-  if (page && s.chat) (score += 1), why.push('живой чат');
+  if (page && s.ordering) {
+    score += 2;
+    why.push(`заказы онлайн (${s.ordering})`);
+  }
+  if (page && s.newsletter) {
+    score += 1;
+    why.push('собирает почты (рассылка)');
+  }
+  if (page && s.analytics) {
+    score += 1;
+    why.push('смотрит аналитику');
+  }
+  if (page && s.chat) {
+    score += 1;
+    why.push('живой чат');
+  }
   if (s.fresh) {
     const age = (today.getTime() - Date.parse(`${s.fresh}T00:00:00Z`)) / DAY;
-    if (age >= 0 && age <= 120) (score += 2), why.push(`сайт обновляли ${s.fresh}`);
-    else if (age >= 0 && age <= 365) (score += 1), why.push(`сайт обновляли ${s.fresh}`);
+    if (age >= 0 && age <= 120) {
+      score += 2;
+      why.push(`сайт обновляли ${s.fresh}`);
+    } else if (age >= 0 && age <= 365) {
+      score += 1;
+      why.push(`сайт обновляли ${s.fresh}`);
+    }
   }
   return { score, why };
 }
@@ -91,7 +118,7 @@ const NOT_THEIR_SITE = /(?:^|\.)(?:thenearest\.org|yelp\.com|yellowpages\.com|ma
 const CHAIN_PAGE = /\/(?:locations?|shops|stores|branches|clinics|offices)\/[^/]+/i;
 
 /**
- * Why a lead is not worth a letter even though it may be contacted (01.12, the held letters of the night: a directory
+ * Why a lead is not worth a letter even though it may be contacted (the held letters of the night: a directory
  * page, a chain's location page, a global brand's shop page, and a stack of «no online booking» letters to sites
  * nobody visits — 90 such letters, 0 replies). Null = write. `problems` are the site check's codes.
  */

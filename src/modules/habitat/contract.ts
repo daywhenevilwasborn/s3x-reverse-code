@@ -3,7 +3,7 @@ import { defineContract, mutation, NoInput, query } from '@shared/ipc';
 import { zId } from '@shared/schemas';
 
 /**
- * The habitat of S3X://SYSTEM: the screen where the system's learning loop lives and can be watched (11.12). Types
+ * The habitat of S3X://SYSTEM: the screen where the system's learning loop lives and can be watched. Types
  * only and the little the screen and the main process share: the keys' prompts and the loop itself are main-process
  * code (keys.ts, service.ts).
  */
@@ -60,7 +60,7 @@ export interface HabitatRule {
   decidedBy: string;
   note: string;
   createdAt: string;
-  /** new lessons that repeated this rule's mistake while it was active (13.12): two mean it did not work */
+  /** new lessons that repeated this rule's mistake while it was active: two mean it did not work */
   repeats: number;
   words: KeyWordView[];
 }
@@ -200,7 +200,7 @@ export interface HabitatState {
   resting: string | null;
 }
 
-// ---- the chronicle (13.12): the system's weeks told from the records ----
+// ---- the chronicle: the system's weeks told from the records ----
 
 export const CHRONICLE_KINDS = ['week', 'exam', 'rule', 'owner', 'knowledge', 'quest', 'question', 'trust', 'letter'] as const;
 export type ChronicleKind = (typeof CHRONICLE_KINDS)[number];
@@ -238,7 +238,7 @@ export interface ChronicleRecord {
   url: string | null;
 }
 
-// ---- the Cardinal's map (14.12): the parts of REVERSE, their numbers and the progress by day ----
+// ---- the Cardinal's map: the parts of REVERSE, their numbers and the progress by day ----
 
 export interface CardinalMapArea {
   key: string;

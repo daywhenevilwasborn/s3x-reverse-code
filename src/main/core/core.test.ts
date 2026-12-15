@@ -15,6 +15,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { silentLogger } from './logger';
+import { ManualClock } from '@main/core/clock';
 
 describe('migrations', () => {
   it('applies per-module migrations once and records schema_version', () => {
@@ -134,7 +135,7 @@ describe('settings store', () => {
     app.ctx.settings.update('reverse', { vaultPath: 'D:\\Vault', direction: 'x' });
     app.ctx.settings.update('outreach', { limits: { email: 20 } });
     const dir = mkdtempSync(join(tmpdir(), 'dev-'));
-    const clock = { now: () => new Date('2026-11-04T10:00:00Z') };
+    const clock = new ManualClock('2026-11-04T10:00:00Z');
     const first = new SettingsStore(db, new EventBus(), clock, { file: join(dir, 'first.json'), inherit: true });
     const second = new SettingsStore(db, new EventBus(), clock, { file: join(dir, 'second.json'), inherit: false });
     expect(first.section('reverse').vaultPath).toBe('D:\\Vault');

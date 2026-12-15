@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useState, type KeyboardEvent } from 'react';
 
 /** Next cursor position for a key press in a list of `count` rows, or null when the key is not handled. */
 export function moveCursor(current: number, count: number, key: string): number | null {
@@ -29,7 +29,9 @@ export function moveCursor(current: number, count: number, key: string): number 
  */
 export function useRowCursor(count: number, handlers: { onOpen?: (index: number) => void; onToggle?: (index: number) => void } = {}) {
   const [cursor, setCursor] = useState(0);
-  useEffect(() => setCursor((c) => Math.min(c, Math.max(0, count - 1))), [count]);
+  // A shorter list pulls the cursor back onto its last row, during this render rather than after it.
+  const last = Math.max(0, count - 1);
+  if (cursor > last) setCursor(last);
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     const target = e.target as HTMLElement;
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) && target.getAttribute('type') !== 'checkbox') return;

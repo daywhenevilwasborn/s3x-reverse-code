@@ -3,14 +3,14 @@ import { createLogoLayer, loadPhotoGeometry, preloadPhotoLogo, PHOTO_CHROME, typ
 import nowUrl from '../assets/title/logo-mesh.bin?url';
 import likedUrl from '../assets/title/logo-mesh-v3.bin?url';
 
-// The logo alone, large (27.11, the photo model on trial): ?logo=photo for the model from the photo; drag nothing,
+// The logo alone, large (the photo model on trial): ?logo=photo for the model from the photo; drag nothing,
 // the cursor turns it as on the title screen.
 const params = new URLSearchParams(location.search);
 const photo = params.get('logo') === 'photo';
 // ?still: held whole, for a look at the shape (no fly-in, no break-ups)
 const still = params.has('still');
 const spin = params.has('spin');
-// ?logo=photo&compare shows two side by side (27.11, Lelouch): left the one he liked (46c577c), right the current one
+// ?logo=photo&compare shows two side by side: left the one he liked (46c577c), right the current one
 const label = (text: string, left: string) => {
   const d = document.createElement('div');
   d.textContent = text;
@@ -18,7 +18,7 @@ const label = (text: string, left: string) => {
   document.body.appendChild(d);
 };
 
-// ?tune: sliders for the metal (28.11, Lelouch: «дай ползунки, я покручу и скажу значения»)
+// ?tune: sliders for the metal
 function tunePanel(renderer: THREE.WebGLRenderer, layers: LogoLayer[]) {
   const box = document.createElement('div');
   box.style.cssText = 'position:fixed;top:16px;right:16px;width:280px;padding:14px 16px;background:rgba(10,11,13,.82);border:1px solid #2a2d33;border-radius:10px;color:#e8ecf1;font:12px/1.4 monospace;z-index:9;backdrop-filter:blur(6px)';

@@ -2,18 +2,19 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { leadsContract } from '@modules/leads/contract';
 import { agentsContract } from './contract';
-import { clientOnlyEngine, cooldownMinutes, flattenToolHistory, needsPayOrKey, pinLead, retryAfterSeconds, stripThinking, unsupportedLinks } from './runner';
-import { setMailerFactory } from './outbox';
+import { pinLead, unsupportedLinks } from './run/runner';
+import { clientOnlyEngine, cooldownMinutes, flattenToolHistory, needsPayOrKey, retryAfterSeconds, stripThinking } from './run/runner-engines';
+import { setMailerFactory } from './mail/mailer';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codeMetrics, DEMO_MAP, parseRecentInterface } from './recipes';
+import { codeMetrics, DEMO_MAP, parseRecentInterface } from './run/recipes';
 import { agentRunner, agentsService } from './main';
 import { createProvider, providerProblem } from '@main/system/factory';
 import { runTool } from '@main/testing/tools';
 import { voiceText } from '@main/system/assistant';
-import { allowedPath, resolveCode } from './tools';
-import { FOLLOW_UP_TASKS, INITIAL_TASKS, ROSTER } from './roster';
+import { allowedPath, resolveCode } from './run/tools';
+import { FOLLOW_UP_TASKS, INITIAL_TASKS, ROSTER } from './run/roster';
 
 let app: TestApp;
 const api0 = (a: TestApp) => a.client(agentsContract);
@@ -34,7 +35,7 @@ describe('agents module', () => {
   it('seeds the roster once, one department per agent', async () => {
     app = createTestApp({ modules: ['agents'] });
     const list = await app.client(agentsContract).overview();
-    // the writers of extra mailboxes are hired only with their mailbox (05.11)
+    // the writers of extra mailboxes are hired only with their mailbox
     const stock = ROSTER.filter((a) => !a.mailbox || a.mailbox === 'us' || a.mailbox === 'pl').length;
     expect(list).toHaveLength(stock);
     expect(new Set(list.map((a) => a.slug)).size).toBe(stock);
@@ -244,7 +245,7 @@ describe('agents module', () => {
     const t2 = await api.taskCreate({ agentId: llivel.id, title: 'Утренняя сводка', brief: '' });
     const done2 = await api.run({ id: t2.id });
     expect(done2.status).toBe('done');
-    expect(done2.result).toContain('Сводка Лливель'); // since 11.12 the day told from the records, the counters below it
+    expect(done2.result).toContain('Сводка Лливель'); // the day told from the records, the counters below it
     expect(done2.result).toContain('Офис: в очереди');
     expect(app.http.calls).toHaveLength(0);
   });
@@ -329,15 +330,15 @@ describe('agents module', () => {
     await api.taskCreate({ agentId: b.id, title: 'Третья', brief: '' });
 
     // two different agents at once, the same agent never twice
-    expect(svc.parallel()).toBe(4);
+    expect(svc.engineBook.parallel()).toBe(4);
     svc.setMeta('parallel', '2');
-    expect(svc.parallel()).toBe(2);
+    expect(svc.engineBook.parallel()).toBe(2);
     expect(await runner.runWave()).toBe(2);
     expect(calls).toBeGreaterThanOrEqual(2);
     expect((await api.tasks({ status: 'queued' })).map((t) => t.title)).toEqual(['Вторая того же агента']);
 
     // the leash: one start allowed per day, the next is put off and says why
-    await api.leashSet({ cap: svc.leash().used + 1 });
+    await api.leashSet({ cap: svc.engineBook.leash().used + 1 });
     expect(await runner.runWave()).toBe(1);
     await api.taskCreate({ agentId: b.id, title: 'Четвёртая', brief: '' });
     expect(await runner.runWave()).toBe(0);
@@ -350,7 +351,7 @@ describe('agents module', () => {
     expect((await api.decisions({ limit: 50 })).filter((d) => d.source === 'leash').length).toBe(1);
 
     // the next local day starts a fresh allowance
-    expect(svc.leash().used).toBeGreaterThan(0);
+    expect(svc.engineBook.leash().used).toBeGreaterThan(0);
   });
 
   it('scout stages ideas from what the person liked or what failed, with the reason, and never repeats a dismissed one', async () => {
@@ -364,8 +365,8 @@ describe('agents module', () => {
     await api.feedbackAdd({ agentId: hunter.id, taskId: liked.id, verdict: 'good', note: 'вот так и надо' });
     const broke = await api.taskCreate({ agentId: hunter.id, title: 'Сломанная', brief: 'б' });
     await api.taskSet({ id: broke.id, status: 'failed' });
-    expect(svc.scout()).toBe(2);
-    expect(svc.scout()).toBe(0); // once
+    expect(svc.officeDay.scout()).toBe(2);
+    expect(svc.officeDay.scout()).toBe(0); // once
     const list = await api.proposals();
     expect(list.map((p) => p.title).sort()).toEqual(['Ещё раз: Сломанная', 'Развить: Подборка заказов']);
     expect(list.every((p) => p.why.length > 10)).toBe(true);
@@ -374,7 +375,7 @@ describe('agents module', () => {
     const other = list.find((p) => p.title.startsWith('Ещё раз'))!;
     await api.proposalAct({ id: other.id, approve: false });
     expect((await api.tasks({ status: 'queued' })).some((t) => t.title === 'Развить: Подборка заказов')).toBe(true);
-    expect(svc.scout()).toBe(0); // the dismissed one is not proposed again
+    expect(svc.officeDay.scout()).toBe(0); // the dismissed one is not proposed again
     expect(await api.proposals()).toHaveLength(0);
   });
 
@@ -392,9 +393,9 @@ describe('agents module', () => {
     const lesson = await api.taskCreate({ agentId: hunter.id, title: 'Разовый разбор', brief: '' });
     await api.taskSet({ id: lesson.id, status: 'done', result: 'ок' });
     await api.feedbackAdd({ agentId: hunter.id, taskId: lesson.id, verdict: 'good', note: '[урок] пиши короче' });
-    expect(svc.scout()).toBe(0);
+    expect(svc.officeDay.scout()).toBe(0);
     app.ctx.db.prepare("INSERT INTO agent_proposals (fingerprint, agent_id, title, brief, why, created_at) VALUES ('old', ?, 'Развить: старое', '', 'давно', '2026-10-01T00:00:00Z')").run(hunter.id);
-    svc.scout();
+    svc.officeDay.scout();
     expect((await api.proposals()).map((p) => p.title)).toEqual(['Развить: старое']);
   });
 
@@ -411,16 +412,16 @@ describe('agents module', () => {
       await api.taskSet({ id: t.id, status: 'done', result: 'ок' });
       const l = await api.taskCreate({ agentId: letters.id, title: 'Письмо лиду', brief: 'б' });
       await api.taskSet({ id: l.id, status: 'waiting', result: 'ок' });
-      // a job a schedule already runs (the Pulse's rhythm, 11.12): the copies made before the mark go with it
+      // a job a schedule already runs (the Pulse's rhythm): the copies made before the mark go with it
       const s = svc.createTask(memory.id, 'Сводка новостей рынка', 'б', i === 0 ? { origin: 'rhythm:pulse' } : {});
       await api.taskSet({ id: s.id, status: 'done', result: 'ок' });
     }
-    svc.scout();
+    svc.officeDay.scout();
     const offers = (await api.proposals()).filter((p) => p.title.startsWith('Сделать рутиной'));
     expect(offers.map((p) => p.title)).toEqual(['Сделать рутиной: Разобрать входящие заметки']);
     await api.proposalAct({ id: offers[0]!.id, approve: true });
     expect(await api.routines()).toHaveLength(1);
-    expect(svc.scout()).toBe(0); // already a routine
+    expect(svc.officeDay.scout()).toBe(0); // already a routine
     await api.routineOff({ id: (await api.routines())[0]!.id });
     expect(await api.routines()).toHaveLength(0);
   });
@@ -469,8 +470,8 @@ describe('agents module', () => {
     app.ctx.db.prepare('INSERT INTO agent_routines (agent_id, title, brief, on_, created_at) VALUES (?, ?, ?, 1, ?)').run(writer.id, 'Письма следующим лидам США · утро', '', '2026-10-15T09:00:00Z');
     await api.autorunSet({ on: true });
     // the same Thursday as below gives 10 with a mailbox that can send: here neither the conveyor nor the writer's routine starts
-    // (since 10.12 the scout of S3X://SYSTEM is one of the morning's jobs)
-    expect(svc.dailyRoutines()).toBe(8);
+    // (the scout of S3X://SYSTEM is one of the morning's jobs)
+    expect(svc.officeDay.dailyRoutines()).toBe(8);
     const titles = (await api.tasks({})).map((t) => t.title);
     expect(titles.some((t) => t.startsWith('Письма следующим лидам США'))).toBe(false);
     expect(app.ctx.db.prepare("SELECT COUNT(*) AS n FROM agent_runs r JOIN agent_pipelines p ON p.id = r.pipeline_id WHERE p.slug = 'letters'").get()).toEqual({ n: 0 });
@@ -481,14 +482,14 @@ describe('agents module', () => {
     const api = app.client(agentsContract);
     const svc = agentsService(app.ctx);
     const before = (await api.tasks({})).length;
-    expect(svc.dailyRoutines()).toBe(0); // autorun is off
+    expect(svc.officeDay.dailyRoutines()).toBe(0); // autorun is off
     // the US mailbox is on and checked, the Polish one is not: only the US letters conveyor starts
     app.ctx.db.prepare("INSERT INTO agent_mailboxes (id, region, preset, host, port, secure, per_day, enabled, verified_at) VALUES ('us', 'us', 'proton', '127.0.0.1', 1025, 0, 5, 1, '2026-10-15T09:00:00Z')").run();
-    // since 09.12 a mailbox can send only with a password this computer can read (mail-reach.ts)
+    // a mailbox can send only with a password this computer can read (mail-reach.ts)
     app.ctx.secrets.set('mail.pass.us', 'p');
     await api.autorunSet({ on: true });
-    expect(svc.dailyRoutines()).toBe(9); // a Thursday: the security audit is weekly (Thursday), the demo review Sunday; no Polish mailbox, so no Polish letters task; the system's scout runs by the Cardinal's map since 14.12, not in the morning circle
-    expect(svc.dailyRoutines()).toBe(0); // once per day
+    expect(svc.officeDay.dailyRoutines()).toBe(9); // a Thursday: the security audit is weekly (Thursday), the demo review Sunday; no Polish mailbox, so no Polish letters task; the system's scout runs by the Cardinal's map, not in the morning circle
+    expect(svc.officeDay.dailyRoutines()).toBe(0); // once per day
     expect((await api.tasks({})).length).toBe(before + 9);
     expect((await api.tasks({})).some((t) => t.title.startsWith('Аудит кода REVERSE'))).toBe(true);
     expect((await api.tasks({})).some((t) => t.title.includes('Польши'))).toBe(false);
@@ -713,7 +714,7 @@ describe('agents module', () => {
     expect(kinds).toContain('agent.task');
     const proposed = app.ctx.actions.propose({ kind: 'agent.task', payload: { agent: 'scout', title: 'Найти конкурентов', brief: '' }, source: 'assistant', note: 'test' });
     expect(['pending', 'done']).toContain(proposed.status);
-    // 30.11: a proposal named the agent as people see it, not by its slug — that is the same agent
+    // a proposal named the agent as people see it, not by its slug — that is the same agent
     const def = app.ctx.actions.definition('agent.task')!;
     expect(String(await def.execute({ agent: 'Разведчик', title: 'По имени', brief: '' } as never))).toContain('«Разведчик»');
 
@@ -742,7 +743,7 @@ describe('agents module', () => {
     expect(away?.done).toBeGreaterThan(0);
     expect(away?.top.some((x) => x.title === 'Отчёт по движкам')).toBe(true);
     await api.awaySeen();
-    expect(svc.away()).toBeNull();
+    expect(svc.officeDay.away()).toBeNull();
   });
 
   it('the tester and the janitor report on the office itself, without a model', async () => {
@@ -862,7 +863,7 @@ describe('agents module', () => {
   it('engines that may train on requests are client-only', () => {
     expect(clientOnlyEngine('https://api.mistral.ai/v1')).toBe(true);
     expect(clientOnlyEngine('https://api.groq.com/openai/v1')).toBe(false);
-    expect(clientOnlyEngine('claude-cli://local?config=D:\claude-eye')).toBe(false);
+    expect(clientOnlyEngine('claude-cli://local?config=D:\\claude-eye')).toBe(false);
     expect(clientOnlyEngine('nonsense')).toBe(false);
   });
 });

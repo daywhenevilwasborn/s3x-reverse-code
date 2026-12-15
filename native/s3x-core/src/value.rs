@@ -1,4 +1,4 @@
-//! The lead value model (13.12.2026): a logistic regression that learns which leads answer a letter. Plain batch
+//! The lead value model: a logistic regression that learns which leads answer a letter. Plain batch
 //! gradient descent with an L2 penalty and a weight for the rare positive class, deterministic, no dependencies.
 //! A line-by-line twin of src/modules/agents/lead-value.ts (`fitTs`, `scoreTs`): the same arithmetic in the same order.
 

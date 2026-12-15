@@ -52,24 +52,24 @@ describe('the pulse of background jobs (2026-11-05: nothing breaks silently)', (
     const svc = new LeadsService(app.ctx, undefined, weak);
     const dead = svc.create({ name: 'Dead', channel: 'email', url: 'https://dead.example', contact: 'a@dead.example', niche: 'hair salon' });
     const ok = svc.create({ name: 'Ok', channel: 'email', url: 'https://ok.example', contact: 'a@ok.example', niche: 'hair salon' });
-    await svc.analyzeSite(dead.id);
-    await svc.analyzeSite(ok.id);
+    await svc.site.analyzeSite(dead.id);
+    await svc.site.analyzeSite(ok.id);
     app.ctx.secrets.set('pagespeed.key', 'bad');
     app.http.handler = () => Response.json({ error: { code: 400, message: 'API key not valid' } }, { status: 400 });
-    expect(await svc.speedBatch()).toEqual({ checked: 0, slow: 0 });
+    expect(await svc.site.speedBatch()).toEqual({ checked: 0, slow: 0 });
     expect(app.notifier.shown.at(-1)?.title).toBe('Не работает: замер скорости сайтов (PageSpeed)');
     expect(app.notifier.shown.at(-1)?.body).toContain('Google не принял ключ (400): API key not valid');
-    // 05.11 live: Google says 400 also when it cannot open the lead's page; that is not a broken key
+    // seen live: Google says 400 also when it cannot open the lead's page; that is not a broken key
     app.http.handler = () => Response.json({ error: { code: 400, message: 'Lighthouse returned error: ERRORED_DOCUMENT_REQUEST. Lighthouse was unable to reliably load the page you requested.' } }, { status: 400 });
     const shown = app.notifier.shown.length;
-    expect(await svc.speedBatch(1)).toEqual({ checked: 1, slow: 0 });
+    expect(await svc.site.speedBatch(1)).toEqual({ checked: 1, slow: 0 });
     expect(app.notifier.shown.at(-1)?.title).toBe('Снова работает: замер скорости сайтов (PageSpeed)');
     expect(app.notifier.shown.length).toBe(shown + 1);
     app.http.handler = (url) =>
       url.includes('dead.example')
         ? Response.json({ error: { code: 500, message: 'Lighthouse returned error: FAILED_DOCUMENT_REQUEST' } }, { status: 500 })
         : Response.json({ lighthouseResult: { categories: { performance: { score: 0.9 } }, audits: { 'largest-contentful-paint': { numericValue: 1500 } } } });
-    expect(await svc.speedBatch()).toEqual({ checked: 1, slow: 0 });
-    expect(await svc.speedBatch()).toEqual({ checked: 0, slow: 0 }); // the dead page is remembered, not asked again
+    expect(await svc.site.speedBatch()).toEqual({ checked: 1, slow: 0 });
+    expect(await svc.site.speedBatch()).toEqual({ checked: 0, slow: 0 }); // the dead page is remembered, not asked again
   });
 });

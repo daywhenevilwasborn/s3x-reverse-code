@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { buildVaultGraph, colorGroup, constellation, localGraph, searchVault, type ColorMode, type VaultGraph as Graph } from '@shared/vault';
 import { Markdown } from '@renderer/components/Markdown';
 import { VaultCanvas, type CanvasEdge, type CanvasNode } from '@renderer/components/VaultCanvas';
@@ -7,6 +7,7 @@ import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
 import { errorText } from '@renderer/lib/errors';
+import { useChanged } from '@renderer/lib/use-changed';
 import { useQuery } from '@renderer/lib/use-query';
 import { useRowCursor } from '@renderer/lib/use-row-cursor';
 import { useNav } from '@renderer/store/nav';
@@ -36,25 +37,18 @@ const readable = (md: string): string => md.replace(/!?\[\[([^\]|#]+)(?:#([^\]|]
 function NotePanel({ meta, graph, onOpen, noteByPath }: { meta: VaultNoteMeta; graph: Graph; onOpen: (id: string) => void; noteByPath: Map<string, VaultNoteMeta> }) {
   const file = useQuery(() => notes.vaultRead({ path: meta.path }), [meta.path, meta.mtimeMs], []);
   const [mode, setMode] = useState<'view' | 'edit'>('view');
-  const [draft, setDraft] = useState('');
-  const [dirty, setDirty] = useState(false);
+  // the text being edited; null = untouched, so the file's own text shows (and follows reloads)
+  const [edited, setEdited] = useState<string | null>(null);
+  const draft = edited ?? file.data?.content ?? '';
+  const dirty = edited !== null;
   const [stale, setStale] = useState(false);
   const go = useNav((s) => s.go);
-
-  useEffect(() => {
-    if (file.data && !dirty) setDraft(file.data.content);
-  }, [file.data, dirty]);
-  useEffect(() => {
-    setMode('view');
-    setDirty(false);
-    setStale(false);
-  }, [meta.path]);
 
   const save = useCallback(async () => {
     if (!file.data || !dirty) return;
     try {
       const result = await notes.vaultWrite({ path: meta.path, content: draft, baseMtimeMs: file.data.mtimeMs });
-      setDirty(false);
+      setEdited(null);
       setStale(false);
       file.reload();
       notify(ru.vault.saved(result.backup), 'ok');
@@ -121,13 +115,13 @@ function NotePanel({ meta, graph, onOpen, noteByPath }: { meta: VaultNoteMeta; g
           <Markdown source={readable(file.data?.content ?? '')} />
         ) : (
           <>
-            <Textarea className="vault__editor" mono value={draft} onChange={(e) => { setDraft(e.target.value); setDirty(true); }} />
+            <Textarea className="vault__editor" mono value={draft} onChange={(e) => setEdited(e.target.value)} />
             <div className="row">
               <Button variant="primary" small disabled={!dirty} onClick={() => void save()}>
                 {ru.vault.save}
               </Button>
               {stale && (
-                <Button small onClick={() => { setDirty(false); setStale(false); file.reload(); }}>
+                <Button small onClick={() => { setEdited(null); setStale(false); file.reload(); }}>
                   {ru.vault.reload}
                 </Button>
               )}
@@ -159,11 +153,12 @@ function NotePanel({ meta, graph, onOpen, noteByPath }: { meta: VaultNoteMeta; g
 export function VaultGraphView({ focus }: { focus: string | null }) {
   const status = useQuery(() => notes.vaultStatus(), [], ['settings']);
   const scan = useQuery(() => notes.vaultScan(), [status.data?.path], ['vault', 'notes', 'settings']);
-  const metas = scan.data?.notes ?? [];
+  const metas = useMemo(() => scan.data?.notes ?? [], [scan.data]);
   const graph = useMemo(() => buildVaultGraph(metas), [metas]);
   const noteByPath = useMemo(() => new Map(metas.map((n) => [n.path, n])), [metas]);
 
-  const [selected, setSelected] = useState<string | null>(null);
+  // the note asked for; when it is gone (or none was asked) the best-connected note is shown
+  const [picked, setSelected] = useState<string | null>(focus);
   const [depth, setDepth] = useState(1);
   const [global, setGlobal] = useState(false);
   const [color, setColor] = useState<ColorMode>('folder');
@@ -176,21 +171,15 @@ export function VaultGraphView({ focus }: { focus: string | null }) {
   const [hover, setHover] = useState<{ id: string; x: number; y: number } | null>(null);
   const canvasEl = useRef<HTMLCanvasElement>(null);
   const canvas = useRef<VaultCanvas | null>(null);
-  const selectRef = useRef<(id: string) => void>(() => undefined);
 
-  useEffect(() => {
-    if (focus) {
-      setSelected(focus);
-      setGlobal(false);
-    }
-  }, [focus]);
+  if (useChanged(focus) && focus) {
+    setSelected(focus);
+    setGlobal(false);
+  }
 
   // the best-connected note is where the picture starts
-  useEffect(() => {
-    if (selected && (noteByPath.has(selected) || selected.startsWith('ghost:'))) return;
-    const best = [...graph.nodes].filter((n) => n.type === 'note').sort((a, b) => b.degree - a.degree || a.id.localeCompare(b.id))[0];
-    setSelected(best?.id ?? null);
-  }, [graph, noteByPath, selected]);
+  const best = useMemo(() => [...graph.nodes].filter((n) => n.type === 'note').sort((a, b) => b.degree - a.degree || a.id.localeCompare(b.id))[0]?.id ?? null, [graph]);
+  const selected = picked && (noteByPath.has(picked) || picked.startsWith('ghost:')) ? picked : best;
 
   const hits = useMemo(() => searchVault(metas, q), [metas, q]);
   const folders = useMemo(() => [...new Set(metas.map((n) => n.folder.split('/')[0] ?? ''))].sort(), [metas]);
@@ -212,7 +201,8 @@ export function VaultGraphView({ focus }: { focus: string | null }) {
     };
   }, [graph, global, selected, depth, ghosts, folder, color, hits]);
 
-  selectRef.current = (id: string) => {
+  const empty = metas.length === 0;
+  const select = useEffectEvent((id: string) => {
     if (global) {
       // a star: continue with the best-connected note of that folder
       const best = metas.filter((n) => (n.folder || '/') === id).map((n) => ({ n, d: graph.nodes.find((x) => x.id === n.path)?.degree ?? 0 })).sort((a, b) => b.d - a.d)[0];
@@ -221,14 +211,14 @@ export function VaultGraphView({ focus }: { focus: string | null }) {
       return;
     }
     setSelected(id);
-  };
+  });
 
   useEffect(() => {
     const el = canvasEl.current;
-    if (!el || asList || metas.length === 0) return;
+    if (!el || asList || empty) return;
     const c = new VaultCanvas(el, readPalette(), {
       onHover: (id, at) => setHover(id && at ? { id, x: at.x, y: at.y } : null),
-      onSelect: (id) => selectRef.current(id),
+      onSelect: (id) => select(id),
     });
     c.setReduced(document.documentElement.dataset['motion'] === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches);
     canvas.current = c;
@@ -240,7 +230,7 @@ export function VaultGraphView({ focus }: { focus: string | null }) {
       c.dispose();
       canvas.current = null;
     };
-  }, [asList, metas.length === 0]);
+  }, [asList, empty]);
 
   useEffect(() => {
     canvas.current?.setGraph(shown.nodes, shown.edges, global ? 'global' : (selected ?? 'none'));
@@ -406,7 +396,7 @@ export function VaultGraphView({ focus }: { focus: string | null }) {
         </div>
         <aside className="vault__side">
           {chosen ? (
-            <NotePanel meta={chosen} graph={graph} noteByPath={noteByPath} onOpen={(id) => setSelected(id)} />
+            <NotePanel key={chosen.path} meta={chosen} graph={graph} noteByPath={noteByPath} onOpen={(id) => setSelected(id)} />
           ) : selected?.startsWith('ghost:') ? (
             <div className="vault__panel">
               <div className="vault__ptitle">{selected.replace('ghost:', '')}</div>

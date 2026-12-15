@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { leadsContract } from '@modules/leads/contract';
-import { detectChannel } from '@modules/leads/csv';
+import { detectChannel } from '@modules/leads/ui-api';
 import { notesContract } from '@modules/notes/contract';
 import { tasksContract } from '@modules/tasks/contract';
-import { parseQuickTask } from '@modules/tasks/quick-add';
+import { parseQuickTask } from '@modules/tasks/ui-api';
 import { isHttpUrl } from '@shared/text';
 import { ru } from '../i18n/ru';
 import { api } from '../lib/api';
@@ -14,6 +14,7 @@ import { useUi, type QuickAddKind } from '../store/ui';
 import { Badge, Button, Field, Input, Modal, Tabs, Textarea } from './ui';
 import { swapIn } from '../lib/swap';
 import { transitionDirection } from '../lib/transition';
+import { useChanged } from '../lib/use-changed';
 
 const tasks = api(tasksContract);
 const leads = api(leadsContract);
@@ -41,12 +42,14 @@ export function QuickAdd() {
     if (prev && kind && prev !== kind && fieldsRef.current) swapIn([fieldsRef.current], transitionDirection(['task', 'lead', 'note'], prev, kind));
   }, [kind]);
 
-  useEffect(() => {
-    if (!kind) return;
+  // each kind opens with empty fields and the first one focused
+  if (useChanged(kind) && kind) {
     setText('');
     setUrl('');
     setBody('');
-    setTimeout(() => firstRef.current?.focus(), 0);
+  }
+  useEffect(() => {
+    if (kind) setTimeout(() => firstRef.current?.focus(), 0);
   }, [kind]);
 
   if (!kind) return null;

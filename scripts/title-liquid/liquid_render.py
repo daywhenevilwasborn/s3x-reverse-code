@@ -1,4 +1,4 @@
-# The liquid glass of the title screen, rendered in Blender (27.11, Lelouch chose this after the live shader glass
+# The liquid glass of the title screen, rendered in Blender (the owner chose this after the live shader glass
 # fell short of his sheet). The streams follow the sheet (mirrored like the scene, the same points as
 # src/renderer/components/Title/liquid.ts), built of metaballs so they merge and swell like a real liquid, of real
 # glass in Cycles, lit by a dark studio with a few softbox strips (the chrome-white streaks). Rendered with a

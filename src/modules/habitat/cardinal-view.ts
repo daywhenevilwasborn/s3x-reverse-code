@@ -1,12 +1,10 @@
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
-import { areaHistory, areaStates, CARDINAL_AREAS, pickArea } from '@modules/agents/cardinal-map';
-import { SCOUT_EVERY_HOURS } from '@modules/agents/main';
-import { CARDINAL_SCOUT_TITLE, SCOUT_SLUG } from '@modules/agents/system-learning';
+import { areaHistory, areaStates, CARDINAL_AREAS, CARDINAL_SCOUT_TITLE, pickArea, SCOUT_EVERY_HOURS, SCOUT_SLUG } from '@modules/agents/api';
 import type { CardinalMapView } from './contract';
 
 /**
- * The Cardinal's map as «Среда» draws it (14.12): every part of REVERSE with its number, its gap, the scout's visits and
+ * The Cardinal's map as «Среда» draws it: every part of REVERSE with its number, its gap, the scout's visits and
  * finds, and the readiness by day from cardinal_area_days. Read only: the rows are written by the office's tick.
  */
 const meta = (db: Db, key: string): string | null => (db.prepare('SELECT value FROM agent_meta WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? null;

@@ -1,4 +1,4 @@
-"""Prepare the live controls (buttons, chips, toggles) for lib/live-controls.ts from Lelouch's UI sheets.
+"""Prepare the live controls (buttons, chips, toggles) for lib/live-controls.ts from the owner's UI sheets.
 
 For every part, like prep.py does for the menu plate:
   live-<part>.png       the sheet's chrome (rim, lip and thorns) with its alpha, the glass window cut out: the glass

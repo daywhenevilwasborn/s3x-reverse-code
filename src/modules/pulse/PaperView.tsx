@@ -155,10 +155,11 @@ function OpenRow({ tr, onChanged, onOpenToken }: { tr: PaperTrade; onChanged: ()
 export function PaperView({ onOpenToken }: { onOpenToken: (id: number) => void }) {
   const q = useQuery(() => pulse.paper(), [], ['pulse']);
   const [start, setStart] = useState<number | null>(10);
+  const { reload } = q;
   useEffect(() => {
-    const timer = window.setInterval(() => q.reload(), 20_000);
+    const timer = window.setInterval(reload, 20_000);
     return () => window.clearInterval(timer);
-  }, [q.reload]);
+  }, [reload]);
   const b = q.data;
   if (!b) return <Empty>{ru.common.loading}</Empty>;
   const total = b.equitySol - b.account.startSol;

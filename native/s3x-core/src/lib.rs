@@ -1,10 +1,10 @@
-//! S3X://REVERSE computing core (13.12.2026, Lelouch: «вычисления — на Rust»).
+//! S3X://REVERSE computing core: the heavy number work, in Rust.
 //!
 //! Loaded by the main process as WebAssembly (src/main/core). No dependencies, a plain C ABI: the host asks for a
 //! buffer with `alloc`, writes numbers into it, hands it over, and reads results back out of linear memory.
 //! The first piece is the pulse lab's backtest (`pulse`), a line-by-line port of src/modules/pulse/backtest.ts:
 //! the same arithmetic in the same order, so both give the very same numbers (checked by the parity tests).
-//! The second (13.12) is the lead value model (`value`): a logistic regression over the leads that answered.
+//! The second is the lead value model (`value`): a logistic regression over the leads that answered.
 
 pub mod pulse;
 pub mod value;

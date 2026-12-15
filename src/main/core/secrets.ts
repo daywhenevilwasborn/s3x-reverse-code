@@ -93,7 +93,7 @@ export class SecretStore {
       this.log.registerSecret(value);
       return value;
     } catch (error) {
-      // one line per key and stored value: on another computer every module asks again each round (09.12, the second
+      // one line per key and stored value: on another computer every module asks again each round (the second
       // PC: ~460 lines an hour of the same «could not be decrypted»); a new value saved for the key is tried afresh
       const seen = `${key}\u0000${encoded}`;
       if (!this.warned.has(seen)) {

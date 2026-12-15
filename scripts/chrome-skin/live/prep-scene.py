@@ -1,4 +1,4 @@
-"""The Office stage buttons as live parts (26.11, Lelouch through the Eye: «чтобы всё живое было»): the microphone,
+"""The Office stage buttons as live parts: the microphone,
 stop, «запустить» and the Лливель / Eye switch, for lib/live-controls.ts, the way prep-parts.py prepares the buttons.
 
 Source: the approved scene pictures cut by ../scene-parts.py at twice their size (SCENE_SCALE=2) — the idle picture
@@ -47,8 +47,8 @@ for name, (pic, glass, body_box) in PARTS.items():
     lum = rgb.max(2)
     bg = ndimage.median_filter(lum, size=31)
     if name == 'persona':
-        # the spade and the two eyes must read over any glass, the white lit one too (26.11, Lelouch: «глаза стерты,
-        # пики не видно»): brighter silver lines with a dark halo round them
+        # the spade and the two eyes must read over any glass, the white lit one too (they looked
+        # rubbed out): brighter silver lines with a dark halo round them
         decor = ndimage.gaussian_filter(np.clip((lum - bg - 0.03) / 0.14, 0, 1), 0.5)
         # only what lies well inside the glass: the lip's own light along the edge is not drawing
         decor *= np.clip((-sd - 12) / 6, 0, 1)

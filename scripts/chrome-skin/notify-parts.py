@@ -1,4 +1,4 @@
-"""Cut the notification cards and the scrollbar out of Lelouch's second set of sheets (26.11, D:\\S3X_Branding\\reverse_ui).
+"""Cut the notification cards and the scrollbar out of the owner's second set of sheets (D:\\S3X_Branding\\reverse_ui).
 
 Four card families, one per kind of news, each in three states that cross-fade (dark smoky glass, lit, red):
   swirl  sheet_notify_swirl.jpg  system      silver double swirls

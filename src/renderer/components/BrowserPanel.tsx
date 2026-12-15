@@ -7,6 +7,7 @@ import { cx } from '../lib/cx';
 import { useDeskEvent } from '../lib/events';
 import { useStage } from '../store/stage';
 import '../styles/browser.css';
+import { useChanged } from '../lib/use-changed';
 
 const agents = api(agentsContract);
 
@@ -38,7 +39,7 @@ export function BrowserPanel() {
     if (e.type === 'browser:state') useBrowser.getState().set(e.state);
   });
   useEffect(() => onPresenceMsg((m) => m.t === 'browser' && void openBrowser(m.url)), []);
-  useEffect(() => setAddress(state.url), [state.url]);
+  if (useChanged(state.url)) setAddress(state.url);
 
   // keep the native page exactly over the panel (the window and the layout may change at any time)
   const show = state.open && !stageOpen;

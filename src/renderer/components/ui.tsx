@@ -2,6 +2,7 @@ import {
   forwardRef,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -12,6 +13,7 @@ import {
 } from 'react';
 import { ru } from '../i18n/ru';
 import { cx } from '../lib/cx';
+import { useChanged } from '../lib/use-changed';
 import { ModuleSigil } from '../lib/module-context';
 import { useLiveControl } from '../lib/use-live-control';
 import { Sigil } from './glyphs';
@@ -44,7 +46,7 @@ export function Button({ variant = 'default', small, shortcut, busy, className, 
 }
 
 /**
- * «Ещё ▾»: the rare actions of a screen behind one button, so its title row keeps only what is used every day (18.11).
+ * «Ещё ▾»: the rare actions of a screen behind one button, so its title row keeps only what is used every day.
  * Closes on a pick, on Escape and on a click outside. A busy action shows on the button itself.
  */
 export function MoreMenu({ label = ru.common.moreMenu, items }: { label?: string; items: ({ label: ReactNode; onClick: () => void; busy?: boolean } | null | false)[] }) {
@@ -139,7 +141,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
 });
 
 // the dropdown is the app's own (pickers.tsx): the native one opened a list drawn by Windows
-export { ColorInput, DateInput, Select, TimeInput, type Option } from './pickers';
+export { ColorInput, DateInput, Select, TimeInput } from './pickers';
 
 export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (value: boolean) => void; label: ReactNode; disabled?: boolean }) {
   const row = useRef<HTMLLabelElement>(null);
@@ -175,10 +177,8 @@ export function NumberInput({
   placeholder?: string;
 }) {
   const [text, setText] = useState(value === null ? '' : String(value));
-  useEffect(() => {
-    if (Number(text.replace(',', '.')) !== value) setText(value === null ? '' : String(value));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
+  // A new value from outside replaces the text, unless the text already says the same number ("1,50" vs 1.5).
+  if (useChanged(value) && Number(text.replace(',', '.')) !== value) setText(value === null ? '' : String(value));
   return (
     <Input
       mono
@@ -216,7 +216,7 @@ export function Chip({ active, onClick, children, count }: { active?: boolean; o
 
 /**
  * Tabs. In the chrome skin the open tab's light is one piece of lit glass (.tabs__glow) that flows along the tube to
- * the tab you pick (Lelouch, 26.11: a switch is animated, as the menu's sections are); its place is measured here and
+ * the tab you pick (a switch is animated, as the menu's sections are); its place is measured here and
  * the motion is css (chrome.css). Outside the chrome skin the light is not shown.
  */
 export function Tabs<T extends string>({ tabs, value, onChange, className }: { tabs: readonly { id: T; label: string; count?: number }[]; value: T; onChange: (id: T) => void; className?: string }) {
@@ -285,7 +285,6 @@ export function Badge({ tone = 'default', children, title }: { tone?: 'default' 
   );
 }
 
-export const Kbd = ({ children }: { children: ReactNode }) => <span className="kbd">{children}</span>;
 
 /* ------------------------------- log-style output ------------------------------ */
 
@@ -332,14 +331,13 @@ export function Panel({ title, actions, children, bodyClass }: { title?: ReactNo
 /* ---------------------------------- overlays ---------------------------------- */
 
 function useEscape(active: boolean, onClose: () => void): void {
-  const ref = useRef(onClose);
-  ref.current = onClose;
+  const close = useEffectEvent(onClose);
   useEffect(() => {
     if (!active) return;
     const handler = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        ref.current();
+        close();
       }
     };
     window.addEventListener('keydown', handler);

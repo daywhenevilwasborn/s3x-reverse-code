@@ -8,7 +8,7 @@ import nightUrl from '@renderer/assets/earth/earth-nightmap-4k.webp';
 import type { WorldBoard } from './world';
 
 /**
- * The world map of «Мир» (30.11, from the fund screen Lelouch liked: a tilted map of dotted continents floating in the
+ * The world map of «Мир» (from the fund screen the owner liked: a tilted map of dotted continents floating in the
  * void, satellites above it beaming down to where their data comes from). Ours, in Void Chrome: silver dots for the
  * land (read from the Earth texture of the title screen: no new files), golden city lights on the night side (the real
  * terminator, from the clock), the sea chokepoints as pings — red where traffic fell, blue where it rose — aircraft
@@ -184,7 +184,7 @@ interface Sat {
 }
 
 export function createWorldScene(canvas: HTMLCanvasElement): WorldScene {
-  // 30.11 night (Lelouch: «обзор всё ещё не достаточно качественный»): its own deep space behind it and a glow over
+  // its own deep space behind it and a glow over
   // the bright parts (bloom), as on the fund's screen — the lights, the satellites, the beams and the spots shine
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));

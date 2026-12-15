@@ -152,7 +152,7 @@ describe('gigs service', () => {
     expect(sources.find((s) => s.id === 'wwr-programming')).toMatchObject({ count: 1, lastError: null });
     expect(sources.find((s) => s.id === 'jobicy')?.lastError).toBe('HTTP 503');
   });
-  // changed 20.11.2026: the Reddit boards used to wait for a key; the owner cannot get one (Reddit asks for an
+  // the Reddit boards used to wait for a key; the owner cannot get one (Reddit asks for an
   // application), so they are switched off and not listed at all
   it('reads no Reddit board and does not list them: they are off without an API key the owner can get', async () => {
     app = createTestApp({ modules: ['gigs'] });
@@ -172,6 +172,9 @@ describe('gigs service', () => {
     const client = app.client(gigsContract);
     expect((await client.refresh()).added).toBe(1);
     offers = 12;
+    expect((await client.refresh()).added).toBe(0); // within 15 minutes Useme is not read again: the old count stays
+    expect((await client.list({ source: 'useme' }))[0]).toMatchObject({ offers: 5 });
+    app.clock.advanceMinutes(16);
     expect((await client.refresh()).added).toBe(0);
     const [gig] = await client.list({ source: 'useme' });
     expect(gig).toMatchObject({ offers: 12, source: 'useme', status: 'new' });

@@ -1,4 +1,4 @@
--- The paper account (28.11, Lelouch: «натренироваться на демо валюте»): virtual SOL, every fill priced by a real
+-- The paper account: virtual SOL, every fill priced by a real
 -- Jupiter quote against real liquidity, with fees, so the paper numbers do not flatter us. No wallet behind it.
 
 CREATE TABLE pulse_paper_account (

@@ -1,13 +1,18 @@
-import { toDayKey, type DayKey } from '@shared/dates';
-
 export interface Clock {
   now(): Date;
+  /**
+   * Waits `ms` (a polite pause between requests to someone else's site). The app's clock waits for real; a ManualClock
+   * moves its own time forward and returns at once, so tests and evals never sleep.
+   */
+  wait(ms: number): Promise<void>;
 }
 
-export const systemClock: Clock = { now: () => new Date() };
+export const systemClock: Clock = {
+  now: () => new Date(),
+  wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
 
 export const nowIso = (clock: Clock): string => clock.now().toISOString();
-export const today = (clock: Clock): DayKey => toDayKey(clock.now());
 
 /** Controllable clock for tests and evals. */
 export class ManualClock implements Clock {
@@ -23,6 +28,11 @@ export class ManualClock implements Clock {
 
   set(value: Date | string): void {
     this.current = new Date(value);
+  }
+
+  wait(ms: number): Promise<void> {
+    this.current = new Date(this.current.getTime() + ms);
+    return Promise.resolve();
   }
 
   advanceMinutes(minutes: number): void {

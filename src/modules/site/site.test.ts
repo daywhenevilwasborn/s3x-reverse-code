@@ -32,7 +32,7 @@ describe('site module', () => {
     expect(users).toEqual([{ nickname: 'noticedyou', designation: 'S3X-000006', createdAt: '2026-10-18T00:00:00.000Z' }]);
     const call = app.http.calls.at(-1)!;
     expect(call.url).toContain('/api/admin/new-users?since=');
-    expect((call.init?.headers as Record<string, string>)['x-notify-secret']).toBe(SECRET);
+    expect((call.init?.headers as Record<string, string> | undefined)?.['x-notify-secret']).toBe(SECRET);
 
     app.http.handler = () => Response.json({ error: 'unauthorized' }, { status: 401 });
     await expect(site.newUsers({ sinceHours: 24 })).rejects.toMatchObject({ code: 'FORBIDDEN' });

@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 /**
- * A deeper SEO / AI-readiness look at one site through claude-seo (20.11.2026, github.com/AgriciDaniel/claude-seo,
+ * A deeper SEO / AI-readiness look at one site through claude-seo (github.com/AgriciDaniel/claude-seo,
  * MIT), the Claude Code skill installed for Llivel in ~/.claude/skills/seo with its own Python. REVERSE runs only its
  * deterministic scripts, no model: page_checks.py (47 on-page checks: title, H1, canonical, links, images, JSON-LD…) and
  * agentic_check.py (what AI agents meet: text without JavaScript, robots.txt groups for AI crawlers, llms.txt…).

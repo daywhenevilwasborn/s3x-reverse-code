@@ -4,9 +4,9 @@ import { instagramHandle, pickSocial } from '@shared/social';
 import type { AppContext } from '@main/core/context';
 import type { LeadCreate } from '../leads/contract';
 import { cityBox, cityKey, countryOf, countryOfCity, findCity, languageOf, NICHES, nicheWord, STATES, type Country, type FinderNiche } from './catalog';
-import { activityOf, signalsOf } from '../leads/signals';
+import { activityOf, signalsOf } from '@modules/leads/api';
 import type { FinderJob, FinderStart } from './contract';
-import { engineResting, politeTurn, restEngine } from '../agents/web-research';
+import { engineResting, politeTurn, restEngine } from '@modules/agents/api';
 import { contactPages, mailsOnPage, mailTier, ownMail as ownSiteMail, rankMails, spareLine } from '@shared/site-mail';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'events'>;
@@ -21,7 +21,7 @@ const PARALLEL = 6;
 const PAUSE_MS = 2_000;
 /** most web-search look-ups per (city, niche) and the pause after each */
 const SEARCH_CAP = 25;
-const SEARCH_PAUSE_MS = process.env['VITEST'] ? 0 : 2_500;
+const SEARCH_PAUSE_MS = 2_500;
 const SEARCH_OFF_MS = 30 * 60_000;
 /** below this many strong US e-mail leads in the queue, the finder searches on its own (10 letters a day = 3 days) */
 export const AUTO_FLOOR = 30;
@@ -29,7 +29,7 @@ export const AUTO_FLOOR = 30;
 /** big local markets first (the catalog is ordered like the tile map, Alaska first) */
 const AUTO_STATES = ['TX', 'CA', 'FL', 'NY', 'IL', 'GA', 'AZ', 'CO', 'WA', 'NC', 'TN', 'OR', 'MN', 'MA', 'PA', 'OH', 'MI', 'NV', 'UT', 'MO', 'VA', 'NJ', 'MD', 'WI'];
 /**
- * 01.12 (Lelouch): brands and shops that sell through their site and businesses that live on bookings from it come
+ * brands and shops that sell through their site and businesses that live on bookings from it come
  * first; cafés and bakeries (670 of the base, 0 replies) are no longer searched by themselves.
  */
 export const AUTO_NICHES = ['boutique', 'jewelry', 'cosmetics', 'furniture', 'gift', 'bicycle', 'guesthouse', 'fitness', 'dentist', 'chiro', 'physio', 'beauty', 'salon', 'tattoo', 'yoga', 'martial', 'dance', 'grooming', 'florist', 'wine', 'chocolate', 'roaster', 'petshop', 'optician', 'escape', 'music'];
@@ -114,12 +114,12 @@ function looksLikeOwnSite(url: string, name: string): boolean {
 }
 
 /** Looks for the business's own website with a plain web search (public results page, one polite request). */
-export async function searchSite(http: Deps['http'], name: string, city: string, country: Country = 'US'): Promise<string> {
+export async function searchSite(http: Deps['http'], clock: Deps['clock'], name: string, city: string, country: Country = 'US'): Promise<string> {
   const q = new URLSearchParams(country === 'PL' ? { q: `${name} ${city}`, kl: 'pl-pl' } : country === 'GB' ? { q: `${name} ${city}`, kl: 'uk-en' } : country === 'CIS' ? { q: `${name} ${city}`, kl: 'ru-ru' } : { q: `${name} ${city}` }).toString();
   const lang = country === 'PL' ? 'pl-PL,pl;q=0.9,en;q=0.5' : country === 'GB' ? 'en-GB,en;q=0.9' : country === 'CIS' ? 'ru-RU,ru;q=0.9,en;q=0.5' : 'en-US,en;q=0.9';
   // the same polite pace as the agents' search (web-research.ts): one request at a time with a pause, and a rest after a refusal
   if (engineResting('ddg')) throw new Error('search is resting after a refusal');
-  await politeTurn('ddg');
+  await politeTurn('ddg', clock);
   const response = await http(`https://html.duckduckgo.com/html/?${q}`, { headers: { 'user-agent': UA_BROWSER, 'accept-language': lang }, signal: AbortSignal.timeout(8_000) });
   if (!response.ok || response.status === 202) {
     if ([202, 403, 429].includes(response.status)) restEngine('ddg');
@@ -158,7 +158,7 @@ interface Place {
   instagram: string;
   /** Facebook page name from the business's own site (facebook.com/<this>) */
   facebook?: string;
-  /** Telegram username (t.me/<this>) and WhatsApp number: how the Russian-speaking countries are reached (01.12) */
+  /** Telegram username (t.me/<this>) and WhatsApp number: how the Russian-speaking countries are reached */
   telegram?: string;
   whatsapp?: string;
   /** the site speaks Russian (null = no site to read) */
@@ -168,7 +168,7 @@ interface Place {
   activityWhy?: string[];
   /** social links on the site that do not look like this business: kept in the notes to check, never a contact */
   unsure?: string[];
-  /** the site's other addresses, best first: tried when the chosen one turns out dead (14.12) */
+  /** the site's other addresses, best first: tried when the chosen one turns out dead */
   spares?: string[];
   address: string;
   /** the website was not in the map data: it is a guess from the e-mail domain */
@@ -227,15 +227,15 @@ const decode = (s: string): string =>
   });
 
 /**
- * Which address the letter goes to (14.12). The site's own best address wins: the map's tag is often years old or another
- * business of the owner (Maple Street Coffee → contact@harrowplace.com bounced). The map's address is kept when the site
+ * Which address the letter goes to. The site's own best address wins: the map's tag is often years old or another
+ * business of the owner (Maple Street Coffee → contact@oldmilltavern.com bounced). The map's address is kept when the site
  * shows it too or shows none; the rest of the site's addresses stay as spares.
  */
 export function chooseMail(mapMail: string, siteMails: readonly string[], site: string): { email: string; spares: string[] } {
   const map = mapMail.trim().toLowerCase();
   if (siteMails.length === 0) return { email: map, spares: [] };
   if (map && siteMails.includes(map) && mailTier(map) <= mailTier(siteMails[0]!)) return { email: map, spares: siteMails.filter((m) => m !== map) };
-  const spares = [...siteMails.slice(1)];
+  const spares = siteMails.slice(1);
   if (map && !siteMails.includes(map) && ownSiteMail(map, site)) spares.push(map);
   return { email: siteMails[0]!, spares };
 }
@@ -303,7 +303,7 @@ async function analyze(http: Deps['http'], url: string, name = ''): Promise<Sign
   const builder = BUILDERS.find(([, re]) => re.test(html))?.[0] ?? 'custom/unknown';
   const years = [...html.matchAll(/(?:©|&copy;|copyright)[^0-9<]{0,30}((?:19|20)\d{2})/gi)].map((m) => Number(m[1]));
   // what a visitor can read: styles, scripts and comments go first. Site builders inline web fonts whose licence
-  // comment names the font authors with their e-mails (impallari@…, team@juniperhouse.com): those are never the business
+  // comment names the font authors with their e-mails (type.designer@…, team@fontfoundry.com): those are never the business
   const visible = html
     .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
     // structured data (ld+json) stays: it often holds the business's real address
@@ -311,7 +311,7 @@ async function analyze(http: Deps['http'], url: string, name = ''): Promise<Sign
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/\/\*[\s\S]*?\*\//g, ' ');
   const text = decode(visible.replace(/<[^>]+>/g, ' '));
-  // 14.12: escape-safe («\ninfo@» was read as «ninfo@»), and the contact page too when the home page shows no address a
+  // escape-safe («\ninfo@» was read as «ninfo@»), and the contact page too when the home page shows no address a
   // person reads (Harborlight: home had only webmaster@, the contact page info@ and sales@)
   let found = mailsOnPage(html).filter((m) => !JUNK_MAIL.test(m) && ownSiteMail(m, final));
   if (!found.some((m) => mailTier(m) === 0)) {
@@ -359,17 +359,49 @@ function pitchScore(sig: Signals, niche: FinderNiche): { score: number; why: str
   const why: string[] = [];
   if (sig.unreadable) return { score: 4, why: ['сайт не открывается (ошибка сертификата), проверить вручную'] };
   // they ask for offers themselves: first in the queue, whatever the state of the site
-  if (sig.invites) (score += 10), why.push('САМИ ПРИГЛАШАЮТ предложения/сотрудничество (на сайте): писать первым');
-  if (sig.dead) (score += 6), why.push('сайт-заглушка: домен припаркован, просрочен или пустая страница хостинга');
-  if (sig.certBroken) (score += 3), why.push('сертификат HTTPS не работает');
-  if (!sig.viewport) (score += 3), why.push('нет мобильной версии');
-  if (!sig.https && !sig.certBroken) (score += 2), why.push('нет HTTPS');
-  if (sig.legacy) (score += 2), why.push('вёрстка 90-х (старый конструктор или таблицы)');
-  if (sig.copyrightYear && sig.copyrightYear <= 2022) (score += 2), why.push(`© ${sig.copyrightYear}`);
-  if (['wix', 'weebly', 'godaddy', 'duda'].includes(sig.builder)) (score += 2), why.push(`шаблонный конструктор (${sig.builder})`);
-  else if (sig.builder === 'squarespace') (score += 1), why.push('Squarespace-шаблон');
-  if (!sig.booking && niche.booking) (score += 1), why.push('нет онлайн-записи');
-  if (sig.bytes < 6000) (score += 1), why.push('почти пустая страница');
+  if (sig.invites) {
+    score += 10;
+    why.push('САМИ ПРИГЛАШАЮТ предложения/сотрудничество (на сайте): писать первым');
+  }
+  if (sig.dead) {
+    score += 6;
+    why.push('сайт-заглушка: домен припаркован, просрочен или пустая страница хостинга');
+  }
+  if (sig.certBroken) {
+    score += 3;
+    why.push('сертификат HTTPS не работает');
+  }
+  if (!sig.viewport) {
+    score += 3;
+    why.push('нет мобильной версии');
+  }
+  if (!sig.https && !sig.certBroken) {
+    score += 2;
+    why.push('нет HTTPS');
+  }
+  if (sig.legacy) {
+    score += 2;
+    why.push('вёрстка 90-х (старый конструктор или таблицы)');
+  }
+  if (sig.copyrightYear && sig.copyrightYear <= 2022) {
+    score += 2;
+    why.push(`© ${sig.copyrightYear}`);
+  }
+  if (['wix', 'weebly', 'godaddy', 'duda'].includes(sig.builder)) {
+    score += 2;
+    why.push(`шаблонный конструктор (${sig.builder})`);
+  } else if (sig.builder === 'squarespace') {
+    score += 1;
+    why.push('Squarespace-шаблон');
+  }
+  if (!sig.booking && niche.booking) {
+    score += 1;
+    why.push('нет онлайн-записи');
+  }
+  if (sig.bytes < 6000) {
+    score += 1;
+    why.push('почти пустая страница');
+  }
   return { score, why };
 }
 
@@ -445,7 +477,7 @@ export class FinderService {
   autoFill(): FinderJob | null {
     if (this.jobs.some((j) => j.status === 'queued' || j.status === 'running')) return null;
     // only leads that can still get a first letter: a lead whose letter went out, waits in the outbox or was taken off at
-    // review stays «queued» but feeds nobody (21.11: 44 such «waiting» leads kept the finder asleep from 04.11, the writer starved)
+    // review stays «queued» but feeds nobody (44 such «waiting» leads kept the finder asleep, the writer starved)
     const outbox = !!this.deps.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_outbox'").get();
     const waiting = (this.deps.db
       .prepare(
@@ -628,7 +660,10 @@ export class FinderService {
     // map data often lists an own-domain e-mail but no website: look at that domain before calling the place "without a site"
     for (const p of all) {
       const guess = !p.website && p.email ? siteFromMail(p.email) : '';
-      if (guess) (p.website = guess), (p.guessed = true);
+      if (guess) {
+        p.website = guess;
+        p.guessed = true;
+      }
     }
     // places with no site and no own-domain mail: ask a web search (a few at a time, politely)
     const lookups = all.filter((p) => !p.website && (p.email || p.instagram || p.telegram || p.whatsapp)).slice(0, SEARCH_CAP);
@@ -636,8 +671,11 @@ export class FinderService {
       // after a few failures the search engine is blocking us: stop asking for a while instead of waiting on every place
       if (Date.now() < this.searchOffUntil) return;
       try {
-        const found = await searchSite(this.deps.http, p.name, findCity(key)!.city.name, country);
-        if (found) (p.website = found), (p.guessed = true);
+        const found = await searchSite(this.deps.http, this.deps.clock, p.name, findCity(key)!.city.name, country);
+        if (found) {
+          p.website = found;
+          p.guessed = true;
+        }
         p.searched = true;
         this.searchFails = 0;
       } catch (error) {
@@ -648,7 +686,7 @@ export class FinderService {
         }
         // the place stays "no site, not verified"
       }
-      await sleep(SEARCH_PAUSE_MS);
+      await this.deps.clock.wait(SEARCH_PAUSE_MS);
     });
     const withSite = all.filter((p) => p.website).slice(0, SITE_CAP);
     const scored = await inPool(withSite, PARALLEL, async (p): Promise<Scored | null> => {
@@ -671,7 +709,7 @@ export class FinderService {
       .filter((r) => r.score >= 1 && reachable(r))
       // the Russian-speaking countries: a site that shows no Russian at all is not for a Russian letter
       .filter((r) => country !== 'CIS' || r.russian !== false)
-      // 01.12: a business that uses its site (a shop, ordering, ads, analytics) before one whose site nobody looks after
+      // a business that uses its site (a shop, ordering, ads, analytics) before one whose site nobody looks after
       .sort((a, b) => b.score + (b.activity ?? 0) - (a.score + (a.activity ?? 0)) || a.name.localeCompare(b.name))
       .slice(0, perCell);
   }
@@ -695,7 +733,7 @@ export class FinderService {
       if (url) urls.add(siteKey(url));
       this.addLead({
         name: p.name.slice(0, 200),
-        // a lead reached only by Telegram or WhatsApp is «other»: written to by hand (01.12)
+        // a lead reached only by Telegram or WhatsApp is «other»: written to by hand
         channel: p.email ? 'email' : p.instagram ? 'instagram' : 'other',
         url,
         contact: [p.email, p.instagram ? `instagram.com/${p.instagram}` : '', p.telegram ? `t.me/${p.telegram}` : '', p.whatsapp ? `wa.me/${p.whatsapp}` : '', p.facebook ? `facebook.com/${p.facebook}` : '', p.phone].filter(Boolean).join('  '),

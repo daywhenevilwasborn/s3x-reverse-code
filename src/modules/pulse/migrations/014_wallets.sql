@@ -1,4 +1,4 @@
--- 30.11.2026 night (Lelouch: «можешь реально построить копирование чужих кошельков?» — «строй»): wallets watched on
+-- 30.11.2026 night: wallets watched on
 -- Solana, their swaps, and the learning copies — what a copy would really get, entering a few seconds after them.
 -- Demo only: no keys, no real orders.
 

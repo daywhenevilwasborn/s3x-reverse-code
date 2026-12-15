@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
 import { usemePayout } from '@shared/payout';
 import { Badge, Button, Chip, DateInput, Empty, Field, Input, Modal, NumberInput, ScreenHeader, Select, Textarea } from '@renderer/components/ui';
@@ -10,6 +10,7 @@ import { useQuery } from '@renderer/lib/use-query';
 import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
 import { BID_CURRENCIES, BID_PLATFORMS, BID_STATUSES, SILENT_AFTER_DAYS, bidsContract, type Bid, type BidCurrency, type BidPlatform, type BidStatus } from './contract';
+import { useArrival, useChanged } from '@renderer/lib/use-changed';
 
 const bids = api(bidsContract);
 const shell = api(shellContract);
@@ -34,10 +35,10 @@ const tone = (s: BidStatus): 'ok' | 'warn' | 'accent' | 'default' => (s === 'won
 
 function BidModal({ open, bid, onClose }: { open: boolean; bid: Bid | null; onClose: () => void }) {
   const [f, setF] = useState<Form>(blank());
-  useEffect(() => {
-    if (!open) return;
+  // opening the modal (or switching to another bid) fills the form from that bid, or blank for a new one
+  if (useChanged(open ? (bid ?? 'new') : null, true) && open) {
     setF(bid ? { title: bid.title, platform: bid.platform, client: bid.client, url: bid.url, price: bid.price, currency: bid.currency, days: bid.days, sentOn: bid.sentOn, notes: bid.notes } : blank());
-  }, [open, bid]);
+  }
   if (!open) return null;
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((p) => ({ ...p, [k]: v }));
   const payout = f.platform === 'useme' && f.currency === 'PLN' && f.price > 0 ? usemePayout(f.price) : null;
@@ -114,10 +115,16 @@ function BidsScreen({ params }: ScreenProps) {
       .finally(() => setChecking(false));
   };
 
-  useEffect(() => {
+  // a bid asked for by navigation opens once the list is there (and only once, not on every reload)
+  const [wantedId, setWantedId] = useState<number | null>(null);
+  if (useArrival(params)) {
     if (params.action === 'create') setAdding(true);
-    if (params.id !== undefined && list.data) setEditing(list.data.find((b) => b.id === params.id) ?? null);
-  }, [params.nonce, params.action, params.id, list.data?.length]);
+    setWantedId(params.id ?? null);
+  }
+  if (wantedId !== null && list.data) {
+    setEditing(list.data.find((b) => b.id === wantedId) ?? null);
+    setWantedId(null);
+  }
 
   const setStatus = (bid: Bid, status: BidStatus) => void bids.update({ id: bid.id, patch: { status } }).catch((e: unknown) => notify(errorText(e), 'warn'));
   const remove = (bid: Bid) => void bids.remove({ id: bid.id }).then(() => notify(ru.common.deleted)).catch((e: unknown) => notify(errorText(e), 'warn'));

@@ -5,8 +5,7 @@ import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
 import type { AppContext } from '@main/core/context';
 import { defined } from '@main/db/util';
-import { qualityService } from '../quality/main';
-import { RULE_BY_ID } from '../quality/rules';
+import { qualityService, RULE_BY_ID } from '@modules/quality/api';
 import { GATE_MIN_SCORE, USEME_DESC_MAX, USEME_TITLE_MAX, type CoverState, type GateResult, type UsemeSync, type Work, type WorkCreate, type WorkPatch } from './contract';
 import { SEED } from './seed';
 

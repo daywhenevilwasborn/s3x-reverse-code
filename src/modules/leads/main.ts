@@ -1,3 +1,4 @@
+import { backgroundJobs } from '@main/core/jobs';
 import { checkEmail } from './email-check';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -71,9 +72,9 @@ function stagedImport(ctx: AppContext, token: string): StagedImport {
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
-/** 14.12: tests never talk SMTP to real mail servers (the address is checked before every letter now): «unknown» there. */
-const offlineCheck: typeof checkEmail = async () => ({ state: 'unknown', detail: 'test: not checked' });
-export const leadsService = perContext((ctx: AppContext) => new LeadsService(ctx, process.env['VITEST'] ? offlineCheck : checkEmail));
+/** Until start() connects the real check (DNS and SMTP to the address's mail server), an address stays «unknown». */
+const offlineCheck: typeof checkEmail = async () => ({ state: 'unknown', detail: 'not checked: offline' });
+export const leadsService = perContext((ctx: AppContext) => new LeadsService(ctx, offlineCheck));
 
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 const screeningTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -99,15 +100,15 @@ export default defineModule({
         compose: ({ leadId, kind, templateId, variantId }) => svc.compose(leadId, kind, templateId, variantId),
         markSent: ({ leadId, kind, templateId, variantId }) => svc.markSent(leadId, kind, templateId, variantId),
         outreach: () => svc.snapshot(),
-        verifyEmail: ({ id }) => svc.verifyEmail(id),
-        verifyQueue: () => svc.verifyQueue(),
-        bounce: ({ text, leadId, reason }) => svc.bounce({ text, leadId, reason }),
-        optOut: ({ id }) => svc.optOut(id),
+        verifyEmail: ({ id }) => svc.addresses.verifyEmail(id),
+        verifyQueue: () => svc.addresses.verifyQueue(),
+        bounce: ({ text, leadId, reason }) => svc.addresses.bounce({ text, leadId, reason }),
+        optOut: ({ id }) => svc.addresses.optOut(id),
         secondSent: ({ id }) => svc.secondSent(id),
         analyzeSite: ({ id, force }) => svc.checkOne(id, force === true),
-        seoAudit: ({ id }) => svc.seoAudit(id),
-        seoReport: ({ id }) => svc.seoReport(id),
-        analyzeBatch: () => svc.analyzeBatch(),
+        seoAudit: ({ id }) => svc.site.seoAudit(id),
+        seoReport: ({ id }) => svc.site.seoReport(id),
+        analyzeBatch: () => svc.site.analyzeBatch(),
         screenStats: () => svc.screenStats(),
         activity: () => svc.activity(),
         outcomes: () => svc.outcomes(),
@@ -116,7 +117,7 @@ export default defineModule({
           if (!file) return null;
           if (statSync(file).size > MAX_IMPORT_BYTES) throw new DeskError('VALIDATION', 'file is larger than 5 MB');
           safetyCopy();
-          return svc.importParsed(leadsFromCsv(decodeTextFile(readFileSync(file))), basename(file));
+          return svc.importer.importParsed(leadsFromCsv(decodeTextFile(readFileSync(file))), basename(file));
         },
         importOpen: async () => {
           const [file] = await ctx.platform.pickOpenFiles({ title: ru.leadsMain.importTitle, filters: [{ name: 'CSV / JSON / XLSX', extensions: ['csv', 'txt', 'json', 'xlsx'] }] });
@@ -133,12 +134,12 @@ export default defineModule({
         },
         importPreview: ({ token, mapping }) => {
           const staged = stagedImport(ctx, token);
-          return svc.previewParsed(leadsFromRecords(staged.source.records, staged.source.columns, mapping));
+          return svc.importer.previewParsed(leadsFromRecords(staged.source.records, staged.source.columns, mapping));
         },
         importCommit: ({ token, mapping }) => {
           const staged = stagedImport(ctx, token);
           safetyCopy();
-          const report = svc.importParsed(leadsFromRecords(staged.source.records, staged.source.columns, mapping), staged.file);
+          const report = svc.importer.importParsed(leadsFromRecords(staged.source.records, staged.source.columns, mapping), staged.file);
           imports.get(ctx)?.delete(token);
           writeFileSync(linkedFile(ctx), JSON.stringify({ path: staged.path, mapping } satisfies LinkedSource), 'utf8');
           return report;
@@ -159,7 +160,7 @@ export default defineModule({
             throw new DeskError('VALIDATION', error instanceof Error ? error.message : 'unreadable file');
           }
           safetyCopy();
-          return svc.importParsed(leadsFromRecords(source.records, source.columns, linked.mapping), basename(linked.path));
+          return svc.importer.importParsed(leadsFromRecords(source.records, source.columns, linked.mapping), basename(linked.path));
         },
         exportCsv: async (query) => {
           const { items } = svc.list({ ...query, limit: 5000, offset: 0 });
@@ -314,7 +315,7 @@ export default defineModule({
         if (!(LANGUAGES as readonly string[]).includes(language)) return { error: 'language is required: "en" for the USA, "pl" for Poland', count: 0, leads: [] };
         const n = Math.round(Number(raw.limit ?? 3));
         const args = { language, limit: Number.isFinite(n) ? Math.min(10, Math.max(1, n)) : 3 };
-        // 01.12: a lead with a letter already decided (waiting to go, sent, or taken off by the reviewer) is not offered
+        // a lead with a letter already decided (waiting to go, sent, or taken off by the reviewer) is not offered
         // again: the writers spent their turns on them and the office reported a stall. The outbox is the agents' table,
         // so it is asked only where it exists (the leads module alone has none).
         const outbox = !!t.db.get<{ n: number }>("SELECT 1 AS n FROM sqlite_master WHERE type = 'table' AND name = 'agent_outbox'", []);
@@ -330,7 +331,7 @@ export default defineModule({
           [args.language, Math.min(120, args.limit * 12)],
         );
         // the signals separately: the notes are cut at 700 characters and the «сигналы:» line sits near their end.
-        // 01.12: the busiest sites first (traffic, ads, a shop) inside the same queue state, then the fault's weight
+        // the busiest sites first (traffic, ads, a shop) inside the same queue state, then the fault's weight
         const leads = rows
           .map(({ screen_detail, ...r }) => {
             const d = parseDetail(String(screen_detail ?? ''));
@@ -339,7 +340,7 @@ export default defineModule({
             const skip = r.screen_state === 'nosite' ? null : whyNotWrite(String(r.url ?? ''), d?.problems ?? [], a.score, args.language);
             return { ...r, signals: s && s.words >= 0 ? signalsLine(s).replace(/^сигналы:\s*/, '') : '', activity: a.score ? `${a.score}: ${a.why.join('; ')}` : '', rank: a.score, skip };
           })
-          // 01.12: not their own site, a chain's branch page, or only «no booking» on a site nobody uses: not offered at all
+          // not their own site, a chain's branch page, or only «no booking» on a site nobody uses: not offered at all
           .filter((r) => !r.skip)
           .sort((x, y) => Number(y.status === 'queued') - Number(x.status === 'queued') || y.rank - x.rank || y.screen_score - x.screen_score)
           .slice(0, args.limit)
@@ -393,7 +394,7 @@ export default defineModule({
     return [
       { id: 'leads.toContact', module: 'leads', value: snap.contactable, tone: 'default', target: { screen: 'leads', tab: 'next' } },
       { id: 'leads.followUpsDue', module: 'leads', value: snap.followUpsDue, tone: snap.followUpsDue > 0 ? 'warn' : 'default', target: { screen: 'leads', tab: 'due' } },
-      // 21.11: the US letters stood still for days unseen; the stock of first letters is always in sight, red when low
+      // the US letters stood still for days unseen; the stock of first letters is always in sight, red when low
       (() => {
         const n = writableFirstLetters(ctx.db, 'en');
         return { id: 'leads.writableUs', module: 'leads', value: n, tone: n < SUPPLY_FLOOR ? ('warn' as const) : ('default' as const), target: { screen: 'leads' } };
@@ -475,6 +476,8 @@ export default defineModule({
 
   /** Every lead gets looked at in the background (a few at a time, politely), until none is left waiting; new finder leads join in. */
   start: (ctx) => {
+    // the address check talks to real mail servers: only the running app does that
+    leadsService(ctx).addresses.checkWith(checkEmail);
     // the Companies House key is used only when UK letters start: try it once now, so a wrong key shows today, not then
     screeningTimers.add(
       setTimeout(() => {
@@ -493,35 +496,30 @@ export default defineModule({
       }, 15_000),
     );
     const svc = leadsService(ctx);
-    let running = false;
     const pass = async () => {
-      if (running) return;
-      running = true;
       try {
-        const result = await svc.analyzeBatch(24);
-        const speed = await svc.speedBatch(3);
+        const result = await svc.site.analyzeBatch(24);
+        const speed = await svc.site.speedBatch(3);
         if (speed.slow > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
-        // the buying signals for leads looked at before 20.11 (ads, AI readiness, who made the site)
-        if ((await svc.signalsBatch(4)) > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
-        // how much each lead uses its site (01.12): traffic, ads, a shop, upkeep; the letter queue puts the busiest first
-        if ((await svc.activityBatch(5)) > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
-        const lookup = await svc.searchNoSite(3);
+        // the buying signals for leads looked at before (ads, AI readiness, who made the site)
+        if ((await svc.site.signalsBatch(4)) > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
+        // how much each lead uses its site: traffic, ads, a shop, upkeep; the letter queue puts the busiest first
+        if ((await svc.site.activityBatch(5)) > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
+        const lookup = await svc.site.searchNoSite(3);
         if (lookup.found > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
-        // 14.12: every pass, not only after new sites were looked at (most sent letters went to never-checked addresses)
-        if (result.checked > 0 || (await svc.verifyQueue(4)).checked > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
+        // every pass, not only after new sites were looked at (most sent letters went to never-checked addresses)
+        if (result.checked > 0 || (await svc.addresses.verifyQueue(4)).checked > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
         ctx.health.ok('screening', 'проверка сайтов лидов');
       } catch (error) {
         ctx.log.warn('lead screening pass failed', error);
         ctx.health.fail('screening', 'проверка сайтов лидов', { error: String(error instanceof Error ? error.message : error).slice(0, 160), hint: 'подробности в журнале desk.log; сообщи Глазу', after: 3 });
-      } finally {
-        running = false;
       }
     };
-    screeningTimers.add(setTimeout(() => void pass(), 40_000));
-    screeningTimers.add(setInterval(() => void pass(), 60_000));
+    backgroundJobs.every({ id: 'leads.screening', label: 'проверка сайтов лидов', firstMs: 40_000, everyMs: 60_000, run: pass });
   },
 
   stop: () => {
+    backgroundJobs.cancel('leads.screening');
     for (const t of screeningTimers) clearTimeout(t);
     screeningTimers.clear();
   },

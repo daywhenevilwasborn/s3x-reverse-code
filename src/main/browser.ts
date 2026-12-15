@@ -16,7 +16,7 @@ const PARTITION = 'persist:s3x-browser';
 
 /**
  * The browser inside REVERSE (Rose's pages and links): a real Chromium page in a WebContentsView laid over the panel
- * the renderer draws, so she can open a source and Lelouch sees it right there. Its own cookie jar (not the app's),
+ * the renderer draws, so she can open a source and the owner sees it right there. Its own cookie jar (not the app's),
  * sandboxed, no preload, http(s) only; new windows open in the same view; every permission (camera, notifications…)
  * is refused. The renderer tells where the panel is; nothing here can reach the app's IPC.
  */

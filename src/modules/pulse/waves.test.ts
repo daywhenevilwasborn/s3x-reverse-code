@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { baseHolds, exitOf, mulberry32, signalOf, type Story, type Strategy } from './backtest';
-import { cross, mutate, P, randomGenome, toStrategy, type Genome } from './lab';
+import { cross, mutate, P, randomGenome, toStrategy, type Genome } from './lab-genome';
 import { liveSignal, type LiveCoin } from './live';
 import { shadowExit, shadowHalf } from './shadow';
 import type { Candle } from './sources';
 
 /**
- * 05.12, six TikToks of Lelouch on memecoins: «вторая волна» (wait for the dump to end and the coin to stand), the volume
+ * The second wave (wait for the dump to end and the coin to stand), the volume
  * since the launch as the stand-in for Axiom's «global fees paid», and «половина на +X%» with the rest's stop at the entry.
  */
 

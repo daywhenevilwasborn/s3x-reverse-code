@@ -8,7 +8,7 @@ import { useQuery } from '@renderer/lib/use-query';
 import { CHRONICLE_KINDS, habitatContract, type ChronicleChapter, type ChronicleKind } from './contract';
 
 /**
- * «Летопись» (13.12): the system's weeks on one silver line, newest first. A week is a chapter with its main event as
+ * «Летопись»: the system's weeks on one silver line, newest first. A week is a chapter with its main event as
  * the headline; its events hang on the line with the mark of their kind; a click opens the record the line stands on.
  * Above the line two thin curves: what the system's memory gives the writer (the agents' exam) and its biggest deficit.
  */

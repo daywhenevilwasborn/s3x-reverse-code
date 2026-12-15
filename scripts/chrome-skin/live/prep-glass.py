@@ -1,4 +1,4 @@
-"""The glass inside the conversation panels and the pickers, for lib/live-glass.ts (26.11, the Eye's step 2: «стекло
+"""The glass inside the conversation panels and the pickers, for lib/live-glass.ts (the Eye's step 2: «стекло
 внутри тоже кодом, как у плашек меню»). The frames stay the pictures of talk-parts.py (border-image); code draws the
 glass over their own glass, so for each frame this reads, in the picture's pixels:
   glass   the glass window x0 y0 x1 y1 (the smooth region round the centre, inside the lip's sharp inner edge)

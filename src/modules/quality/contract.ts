@@ -65,7 +65,6 @@ export const QualityRunSchema = z.object({
   /** the whole site: sitemap + links of every page (up to 40), duplicates across pages, Google PageSpeed */
   deep: z.boolean().default(false),
 });
-export type QualityRun = z.output<typeof QualityRunSchema>;
 
 export const PitchSchema = z.object({ id: z.number().int().positive(), language: z.enum(['pl', 'en']) });
 export interface QualityPitch {

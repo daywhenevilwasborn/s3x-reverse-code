@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { flatPcts, mulberry32, STRATEGIES, VARIANTS, type Story } from './backtest';
 import { CoreHistory, encodeStrategy } from './core-backtest';
-import { randomGenome, toStrategy } from './lab';
+import { randomGenome, toStrategy } from './lab-genome';
 import type { RuleResult } from './checklist';
 
 const STEP = 5 * 60_000;

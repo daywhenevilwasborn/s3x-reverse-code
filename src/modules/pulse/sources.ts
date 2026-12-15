@@ -1,5 +1,5 @@
 /**
- * Pulse sources: public, keyless market data on Solana memecoins (checked 28.11.2026). Each parser reads defensively —
+ * Pulse sources: public, keyless market data on Solana memecoins (checked). Each parser reads defensively —
  * a field that is missing or of the wrong type becomes null — because these feeds change shape without notice.
  * Only reading; nothing here signs, sends or trades.
  */
@@ -228,14 +228,6 @@ export function parseRugcheck(json: unknown): SafetyReport | null {
   };
 }
 
-export interface MacroReading {
-  fearGreed: number | null;
-  fgLabel: string;
-  totalCap: number | null;
-  capChg24h: number | null;
-  btcDom: number | null;
-  solUsd: number | null;
-}
 
 export function parseFng(json: unknown): { value: number | null; label: string } {
   const d = rows(obj(json)['data'])[0] ?? {};

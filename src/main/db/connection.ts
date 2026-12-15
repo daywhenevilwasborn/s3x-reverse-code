@@ -149,4 +149,3 @@ export function openMemoryDatabase(): Db {
 /** Converts a JS boolean to SQLite's 0/1 (better-sqlite3 refuses to bind booleans). */
 export const bool = (value: boolean): 0 | 1 => (value ? 1 : 0);
 
-export const lastId = (info: Database.RunResult): number => Number(info.lastInsertRowid);

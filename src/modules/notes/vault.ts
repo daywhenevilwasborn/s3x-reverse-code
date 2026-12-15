@@ -173,6 +173,7 @@ export class VaultService {
     const folder = this.zones().system;
     if (!folder || folder === '.') throw new DeskError('FORBIDDEN', 'the system folder is not set: the system may not write to the vault');
     if (Buffer.byteLength(content, 'utf8') > MAX_NOTE_BYTES) throw new DeskError('VALIDATION', 'note is larger than 2 MB');
+    // oxlint-disable-next-line eslint/no-control-regex -- control characters are not allowed in file names
     const stem = name.replace(/\.md$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').slice(0, 100);
     if (!stem) throw new DeskError('VALIDATION', 'empty note name');
     mkdirSync(join(root, ...folder.split('/')), { recursive: true });

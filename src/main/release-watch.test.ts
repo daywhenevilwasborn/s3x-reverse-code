@@ -18,7 +18,7 @@ function setup(opts: { env?: string | null; mainCount?: number; feed?: string | 
     stateFile: join(dir, 'state.json'),
     logFile: join(dir, 'build.log'),
     now: () => now,
-    fetch: async (url) => {
+    http: async (url) => {
       if (url.endsWith('/latest.yml')) return opts.feed === null ? new Response('', { status: 404 }) : new Response(`version: ${opts.feed ?? '0.2.10'}\n`);
       return Response.json({ success: true, result: { payloadSize: String(opts.usageBytes ?? 125_000_000), metadataSize: '0', objectCount: '3' } });
     },

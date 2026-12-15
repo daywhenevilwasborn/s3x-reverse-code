@@ -147,7 +147,7 @@ export class ElectronPlatform implements Platform {
   }
 
   /**
-   * Full screen like a browser's F11 (27.11, Lelouch): the window covers the whole monitor, over the taskbar, and
+   * Full screen like a browser's F11: the window covers the whole monitor, over the taskbar, and
    * comes back to where it was. Done by hand: Windows' own full screen does not take a transparent frameless window
    * well (it did not cover everything, and did not come back).
    */

@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { alignFunding, atrOf, cName, collectCandles, collectFunding, correlations, crossC, cryptoBoard, cryptoForward, cryptoLabStep, dayZ, ema, forgetCryptoCache, judgeC, parseKlines, PAIRS, rsi, simulate, toSeries, type Candle, type CGenome } from './crypto';
+import { correlations, cryptoBoard, cryptoForward, cryptoLabStep } from './crypto';
+import { atrOf, dayZ, ema, judgeC, rsi, simulate } from './crypto-sim';
+import { cName, crossC, type CGenome } from './crypto-genome';
+import { alignFunding, collectCandles, collectFunding, forgetCryptoCache, parseKlines, toSeries, type Candle } from './crypto-data';
+import { PAIRS } from './crypto-config';
 
 let app: TestApp;
 afterEach(() => {
@@ -51,7 +55,8 @@ describe('the big coins', () => {
     expect(again.ret).toBeCloseTo(-3 - 0.3, 5);
   });
 
-  it('finds, fixes and trades forward: the same candles give the same learning trades after a restart', async () => {
+  // 2400 bars per coin, learnt twice: ~3 s alone, past the default 5 s when the whole suite runs on libsql
+  it('finds, fixes and trades forward: the same candles give the same learning trades after a restart', { timeout: 20_000 }, async () => {
     app = createTestApp({ now: '2026-11-30T12:00:00Z', modules: ['pulse'] });
     const db = app.ctx.db;
     const now = app.ctx.clock.now().getTime();

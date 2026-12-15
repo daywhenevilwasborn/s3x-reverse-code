@@ -78,7 +78,7 @@ describe('looking at the screen (2026-11-14)', () => {
   it('opens the new sections by voice', () => {
     expect(parseIntent('открой фронт-офис')).toMatchObject({ kind: 'open', module: 'frontoffice' });
     expect(parseIntent('открой деньги')).toMatchObject({ kind: 'open', module: 'money' });
-    // «работы» never matched until 11.12: a JS word boundary does not hold after a Cyrillic letter
+    // «работы» never matched: a JS word boundary does not hold after a Cyrillic letter
     expect(parseIntent('открой работы')).toMatchObject({ kind: 'open', module: 'works' });
   });
 });

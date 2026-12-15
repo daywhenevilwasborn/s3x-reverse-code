@@ -2,8 +2,7 @@ import { DeskError } from '@shared/ipc';
 import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
 import type { Db } from '@main/db/connection';
-import { resolveKey } from '../agents/keypool';
-import { assertPublicUrl, webSearch } from '../agents/web-research';
+import { assertPublicUrl, resolveKey, webSearch } from '@modules/agents/api';
 import { FO_STATUSES, type FoActor, type FoAnswer, type FoBoard, type FoBriefState, type FoCoachTrust, type FoProspect, type FoRunResult, type FoStatus } from './contract';
 import { searchText } from '@main/db/util';
 import { deskLeads, setLeadMark, type DeskLead, type LeadMark } from './desk-leads';
@@ -85,7 +84,7 @@ interface ProspectRow {
 const TRUST_WINDOW = 10;
 
 /**
- * A company with no lead found is looked for again only after a while (13.12, the speedometer): the flagged ones never
+ * A company with no lead found is looked for again only after a while (the speedometer): the flagged ones never
  * get a lead of their own, and each was looked for with two LIKE '%…%' scans of every lead on every round of the caller's
  * desk (every 3 minutes) and every open of the screen — ~0.4 s each time. Keyed by the database, the company and its
  * site and phone, so an edited company is looked for at once.
@@ -142,7 +141,7 @@ export class FrontOfficeService {
   }
 
   private wait(ms: number): Promise<void> {
-    return ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
+    return ms > 0 ? this.ctx.clock.wait(ms) : Promise.resolve();
   }
 
   /** The first key of an office engine whose address matches (only engines that are switched on). */
@@ -158,7 +157,7 @@ export class FrontOfficeService {
   }
 
   /**
-   * The assistants with a web search that have a key, in order. 30.11: Mistral took the API off its free plan (HTTP 402
+   * The assistants with a web search that have a key, in order. Mistral took the API off its free plan (HTTP 402
    * «you need a subscription»), so Gemini grounded in Google Search asks first; Mistral stays as a second voice if paid.
    */
   private assistants(): Assistant[] {
@@ -278,7 +277,7 @@ export class FrontOfficeService {
         for (const n of names) if (!all.includes(n)) all.push(n);
       } catch (e) {
         // over the limit: the other questions of the round would only be refused too (and the key is the office's),
-        // so the round stops here. 19.11 the rest kept going: 958 refusals in a day for the same three questions
+        // so the round stops here. Once the rest kept going: 958 refusals in a day for the same three questions
         if (e instanceof AssistantBusyError) {
           busy = e;
           this.ctx.log.warn(`frontoffice: the assistant is over its limit, the round for ${nicheId} / ${city} stops (${asked} answered)`);
@@ -287,7 +286,7 @@ export class FrontOfficeService {
         this.ctx.log.warn(`frontoffice: the assistant did not answer «${prompt.slice(0, 60)}»`, e);
       }
     }
-    // the quota the service named is told (13.12: «упёрся в лимит» three rounds running said nothing about which one)
+    // the quota the service named is told («упёрся в лимит» three rounds running said nothing about which one)
     if (!asked) throw new DeskError('UNAVAILABLE', busy ? `${BUSY_TEXT}${busy.detail ? ` (${busy.detail})` : ''}` : 'ассистент не ответил ни на один вопрос (сеть или сбой ассистента) — попробуй через минуту');
     this.reaudit(nicheId, city);
     return { asked, recommended: all };
@@ -379,7 +378,7 @@ export class FrontOfficeService {
     for (const [i, q] of queries.entries()) {
       if (i) await this.wait(this.pause);
       try {
-        for (const h of await webSearch(this.ctx.http, q, 'en', 10)) {
+        for (const h of await webSearch(this.ctx.http, this.ctx.clock, q, 'en', 10)) {
           if (isDirectory(h.url)) continue;
           const u = new URL(h.url);
           const host = u.hostname.replace(/^www\./, '');
@@ -433,7 +432,7 @@ export class FrontOfficeService {
     const set = this.db.prepare('UPDATE fo_prospects SET flag = ?, updated_at = ? WHERE id = ?');
     let n = 0;
     for (const r of rows) {
-      const why = isDirectory(r.website) ? 'сайт-каталог или биржа заявок, не сама фирма' : /\?$/.test(r.name.trim()) ? 'название не прочиталось (на его месте вопрос с сайта): проверь вручную' : notLocalReason(r.name, r.phone, r.city);
+      const why = isDirectory(r.website) ? 'сайт-каталог или биржа заявок, не сама фирма' : r.name.trim().endsWith('?') ? 'название не прочиталось (на его месте вопрос с сайта): проверь вручную' : notLocalReason(r.name, r.phone, r.city);
       if (why) n += set.run(why, this.now(), r.id).changes;
     }
     return n;
@@ -455,7 +454,7 @@ export class FrontOfficeService {
     return { markets: markets.length };
   }
 
-  /** Companies read before the site check existed (13.11): read their homepage again for https, phone layout, the ©
+  /** Companies read before the site check existed: read their homepage again for https, phone layout, the ©
    *  year and speed, then compare again. A few per call, in the background tick; returns how many were updated. */
   async recheckSites(limit = 4): Promise<number> {
     const rows = (this.db.prepare("SELECT * FROM fo_prospects WHERE signals NOT LIKE '%\"mobile\"%' ORDER BY id LIMIT ?").all(limit) as ProspectRow[]);
@@ -597,7 +596,7 @@ export class FrontOfficeService {
   }
 
   /**
-   * One base (20.11, Lelouch): a front-office company that is not a general lead yet becomes one, so the leads list holds
+   * One base: a front-office company that is not a general lead yet becomes one, so the leads list holds
    * every US company we work with. Channel «other» (a phone, not a mailbox): the letter writers take only e-mail leads, so
    * nothing is written to it by itself; its status follows the caller's marks both ways. Flagged ones (franchises, lead
    * sellers) are not companies to keep.

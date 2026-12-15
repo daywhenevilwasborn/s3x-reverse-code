@@ -4,7 +4,7 @@ import { usemePayout } from '@shared/payout';
 import { nowIso } from '@main/core/clock';
 import type { AppContext } from '@main/core/context';
 import { defined, hasTable } from '@main/db/util';
-import { offerKindOf } from '@modules/gigs/offer';
+import { offerKindOf } from '@modules/gigs/api';
 import { SILENT_AFTER_DAYS, type ClosedCheck, type ClosedReason, type BidOutcomeRow, type BidOutcomes, type Bid, type BidCreate, type BidPatch, type BidStatus, type BidSummary } from './contract';
 import { readUsemeJobPage, usemeJobId } from './useme-page';
 
@@ -233,7 +233,7 @@ export class BidsService {
    *   moderation for a while, and one odd page must not end an offer;
    * - Useme/Cloudflare refusing a page stops the look at once (knocking on would only prolong the block);
    * - nearly every order closed at once means Useme more likely changed its page: nothing is marked then.
-   * Pages are opened one by one with a pause (several seconds; a burst of requests got this computer blocked on 19.11).
+   * Pages are opened one by one with a pause (several seconds; a burst of requests got this computer blocked on).
    * A look already running is shared instead of starting a second one.
    */
   checkClosed(pace: 'background' | 'manual' = 'background'): Promise<ClosedCheck> {
@@ -262,7 +262,7 @@ export class BidsService {
     const pause = () => (pace === 'manual' ? 3_000 : 6_000) + Math.floor(Math.random() * 1_500);
 
     for (const [index, row] of rows.entries()) {
-      if (index > 0 && !process.env['VITEST']) await new Promise((resolve) => setTimeout(resolve, pause()));
+      if (index > 0) await this.deps.clock.wait(pause());
       let status: number;
       let html = '';
       try {

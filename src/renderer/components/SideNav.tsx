@@ -22,19 +22,19 @@ function SysLog() {
   );
 }
 
-/** The side menu in meaning, not in registry order: Лливель first, then work, clients, knowledge, checks, system. */
+/** The side menu in meaning, not in registry order: Llivel first, then work, clients, knowledge, checks, system. */
 /**
- * Screens taken out of the menu on 18.11 (Lelouch): the Summary (decoration, its numbers live in «Сегодня»), Tasks (now
+ * Screens taken out of the menu: the Summary (decoration, its numbers live in «Сегодня»), Tasks (now
  * a panel in «Сегодня»), Templates (the agents write the letters) and System (the Eye and Llivel talk in the office).
  * They still open from Ctrl+K; docs/archived-screens.md says what each was and how it could come back.
  */
 export const ARCHIVED_SCREENS = ['dashboard', 'tasks', 'templates', 'system'];
 
 const GROUPS: { title: string; ids: string[] }[] = [
-  // 11.12: the habitat of S3X://SYSTEM, where the learning loop lives and is watched, beside the office it learns from
+  // the habitat of S3X://SYSTEM, where the learning loop lives and is watched, beside the office it learns from
   { title: 'Лливель', ids: ['agents', 'habitat'] },
   { title: 'Работа', ids: ['dashboard', 'today', 'altar', 'market', 'tasks', 'projects'] },
-  // 28.11 Lelouch: the memecoin market, its own section (agents of its own come with it)
+  // the memecoin market, its own section (agents of its own come with it)
   { title: 'Пульс', ids: ['pulse'] },
   { title: 'Клиенты', ids: ['leads', 'finder', 'frontoffice', 'templates', 'bids', 'gigs'] },
   { title: 'Знания и показ', ids: ['notes', 'signals', 'content', 'works', 'site', 'portfolio'] },
@@ -48,7 +48,7 @@ const GROUPS: { title: string; ids: string[] }[] = [
  */
 function NavGlow({ scrollRef, screen, count }: { scrollRef: React.RefObject<HTMLDivElement | null>; screen: string; count: number }) {
   const [y, setY] = useState<number | null>(null);
-  const first = useRef(true);
+  const [still, setStill] = useState(true);
   useLayoutEffect(() => {
     const box = scrollRef.current;
     if (!box) return;
@@ -63,13 +63,15 @@ function NavGlow({ scrollRef, screen, count }: { scrollRef: React.RefObject<HTML
     return () => ro.disconnect();
   }, [scrollRef, screen, count]);
   useLayoutEffect(() => {
-    if (y !== null) requestAnimationFrame(() => (first.current = false));
-  }, [y]);
+    if (y === null || !still) return;
+    const id = requestAnimationFrame(() => setStill(false));
+    return () => cancelAnimationFrame(id);
+  }, [y, still]);
   return (
     <span
       className={cx('navglow', y === null && 'navglow--off')}
       aria-hidden="true"
-      data-still={first.current ? '' : undefined}
+      data-still={still ? '' : undefined}
       style={{ '--glow-y': `${y ?? 0}px` } as CSSProperties}
     >
       <span key={screen} className="navglow__stars" />

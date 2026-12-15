@@ -2,7 +2,7 @@ import type { Db } from '@main/db/connection';
 import type { RuleId, RuleResult } from './checklist';
 
 /**
- * What the history says (28.11): for every checked token, how its price moved after the check — one hour and six hours
+ * What the history says: for every checked token, how its price moved after the check — one hour and six hours
  * later, by the nearest snapshot — grouped by the checklist's score and by each rule's verdict. This is the honest test
  * of the Axiom checklist on our own data: if «clean» coins do not do better than «dirty» ones, the rule is noise and the
  * office must stop trusting it. Only facts from the database; nothing is estimated.

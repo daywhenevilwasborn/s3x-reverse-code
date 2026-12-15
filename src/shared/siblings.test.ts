@@ -39,8 +39,8 @@ describe('siblings: one business, one letter', () => {
 
   it('two leads on one website are one business, whatever their names or trades (a chain\'s location pages)', () => {
     const sa = (id: number, name: string, url: string, niche: string) => ({ id, name, url, city: 'San Antonio, TX', niche });
-    const contacted = [sa(1849, 'Coburn Dental & Braces', 'https://www.coburndental.com/locations/texas/commerce-san-antonio/', 'dentist')];
-    expect(siblingOf(sa(1852, 'Coburn Dental & Braces - San Antonio San Pellam2', 'https://www.coburndental.com/locations/texas/san-pellam2-san-antonio/', 'orthodontist'), contacted)?.id).toBe(1849);
+    const contacted = [sa(1849, 'Brightsmile Dental & Braces', 'https://www.brightsmiledental.com/locations/texas/commerce-san-antonio/', 'dentist')];
+    expect(siblingOf(sa(1852, 'Brightsmile Dental & Braces - San Antonio San Pedro', 'https://www.brightsmiledental.com/locations/texas/san-pedro-san-antonio/', 'orthodontist'), contacted)?.id).toBe(1849);
     // a page on a platform is nobody's own website
     expect(siblingOf(sa(5, 'Studio One', 'https://instagram.com/studio.one', 'yoga'), [sa(6, 'Other Place', 'https://instagram.com/other.place', 'yoga')])).toBeNull();
   });

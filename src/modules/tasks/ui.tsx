@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { TASK_REPEATS, type TaskPriority, type TaskRepeat } from '@shared/domain';
 import { Badge, Button, ConfirmButton, DateInput, Drawer, Empty, Field, Input, ScreenHeader, Select, Tabs, Textarea, TimeInput } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
@@ -16,6 +16,7 @@ import { notify, useUi } from '@renderer/store/ui';
 import { projectsContract } from '@modules/projects/contract';
 import { TASK_VIEWS, tasksContract, type Task, type TaskView } from './contract';
 import { parseQuickTask } from './quick-add';
+import { useArrival, useChanged } from '@renderer/lib/use-changed';
 
 const tasks = api(tasksContract);
 const projects = api(projectsContract);
@@ -41,11 +42,11 @@ function TaskDrawer({ id, onClose }: { id: number | 'new' | null; onClose: () =>
   const form = useForm<TaskForm>(EMPTY);
   const task = detail.data;
 
-  useEffect(() => {
+  // a new task (due today), or a fresh copy of the saved one, fills the form (from the first render on)
+  if (useChanged(`${id}|${task?.updatedAt ?? ''}`, true)) {
     if (id === 'new') form.reset({ ...EMPTY, dueOn: todayKey() });
     else if (task && task.id === id) form.reset(toForm(task));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, task?.updatedAt]);
+  }
 
   if (id === null) return null;
   const v = form.values;
@@ -165,20 +166,19 @@ function TasksScreen({ params }: ScreenProps) {
   const [openId, setOpenId] = useState<number | 'new' | null>(null);
   const list = useQuery(() => tasks.list({ view }), [view], ['tasks', 'projects']);
   const counts = useQuery(() => tasks.counts(), [], ['tasks']);
-  const chosen = useRef(false);
+  const [landed, setLanded] = useState(false);
 
-  // nothing due today but open tasks exist: land on all of them instead of an empty screen
-  useEffect(() => {
-    if (chosen.current || !counts.data) return;
-    chosen.current = true;
+  // nothing due today but open tasks exist: land on all of them instead of an empty screen (once)
+  if (!landed && counts.data) {
+    setLanded(true);
     if (view === 'today' && !params.tab && counts.data.today === 0 && counts.data.all > 0) setView('all');
-  }, [counts.data]);
+  }
 
-  useEffect(() => {
+  if (useArrival(params)) {
     if (params.tab && (TASK_VIEWS as readonly string[]).includes(params.tab)) setView(params.tab as TaskView);
     if (params.action === 'create') setOpenId('new');
     if (params.id !== undefined) setOpenId(params.id);
-  }, [params.nonce, params.tab, params.action, params.id]);
+  }
 
   const parsed = text.trim() ? parseQuickTask(text, todayKey()) : null;
   const add = async () => {

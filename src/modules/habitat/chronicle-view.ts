@@ -1,5 +1,5 @@
 /**
- * The chronicle as the habitat shows it (13.12, Lelouch: «делай, посмотрим как будет»): chapters by week with the
+ * The chronicle as the habitat shows it: chapters by week with the
  * week's main event as the headline, the agents' exam («память ±п.п.») and the biggest deficit of the week, and the
  * whole record behind any line on a click. Read only: nothing here writes.
  */
@@ -7,8 +7,7 @@ import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
 import { DeskError } from '@shared/ipc';
 import { truncate } from '@shared/text';
-import { chronicle } from '@modules/agents/chronicle';
-import { examDecisions, memoryGain } from '@modules/agents/exam-score';
+import { chronicle, examDecisions, memoryGain } from '@modules/agents/api';
 import { CHRONICLE_KINDS, type ChronicleChapter, type ChronicleKind, type ChronicleRecord, type ChronicleView } from './contract';
 import { VERDICT_WORDS } from './rule-tests';
 

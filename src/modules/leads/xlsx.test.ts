@@ -13,7 +13,7 @@ const book = (): Uint8Array =>
       '<worksheet><sheetData>' +
         '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="E1" t="s"><v>5</v></c></row>' +
         '<row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2" t="s"><v>4</v></c><c r="C2"><v>46023</v></c><c r="E2" t="inlineStr"><is><t>hello@kawiarnia.pl</t></is></c></row>' +
-        '<row r="3"><c r="A3" t="inlineStr"><is><t>Bez daty</t></is></c><c r="B3"/><c r="E3"><v>523682317</v></c></row>' +
+        '<row r="3"><c r="A3" t="inlineStr"><is><t>Bez daty</t></is></c><c r="B3"/><c r="E3"><v>600300400</v></c></row>' +
         '<row r="4"></row>' +
         '</sheetData></worksheet>',
     ),
@@ -26,7 +26,7 @@ describe('xlsx import', () => {
     expect(src.columns).toEqual(['Nazwa', 'Miasto', 'Ostatni kontakt', 'Kontakt']);
     expect(src.records).toEqual([
       { Nazwa: 'Kawiarnia & Ciastka', Miasto: 'Wrocław', 'Ostatni kontakt': '2026-01-01', Kontakt: 'hello@kawiarnia.pl' },
-      { Nazwa: 'Bez daty', Miasto: '', 'Ostatni kontakt': '', Kontakt: '523682317' },
+      { Nazwa: 'Bez daty', Miasto: '', 'Ostatni kontakt': '', Kontakt: '600300400' },
     ]);
   });
 

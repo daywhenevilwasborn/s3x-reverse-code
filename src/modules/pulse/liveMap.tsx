@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 
 /*
- * The live map of «Мир» (30.11 evening; the fund's screen in Lelouch's video had a dark satellite map with every ship
+ * The live map of «Мир» (after a fund's data screen: a dark satellite map with every ship
  * and jet on it). Our own small map on three — the window's policy lets no map library start its workers, and we
  * need little: Web Mercator tiles (fetched by the main process, worldLive.ts), the ships and aircraft as glyphs that
  * keep moving along their course at their speed every frame (so the picture is alive between data), the chokepoints
  * as pulsing marks, zoom to the cursor, drag, and a smooth flight to a place.
  *
- * 30.11 night (Lelouch: «карты не функциональные»): as on the fund's screen — hover a vessel or an aircraft to see
+ * as on the fund's screen — hover a vessel or an aircraft to see
  * who it is, click to follow it (a ring stays on it), filter by kind, the counts and the list of what is in view,
  * zoom buttons and the zoom shown; the glyphs outlined dark so they read on any ground.
  *

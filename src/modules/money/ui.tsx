@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Badge, Button, ConfirmButton, Empty, Field, Input, Meter, Modal, NumberInput, Panel, ScreenHeader, Select, Textarea } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
@@ -7,6 +7,7 @@ import { useQuery } from '@renderer/lib/use-query';
 import { defineUi } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
 import { CATEGORIES, moneyContract, type Category, type MoneyItem, type MoneyItemInput, type MonthTotal } from './contract';
+import { useChanged } from '@renderer/lib/use-changed';
 
 const money = api(moneyContract);
 
@@ -22,9 +23,10 @@ const toInput = (i: MoneyItem): MoneyItemInput => ({ kind: i.kind, name: i.name,
 
 function ItemModal({ open, item, today, onClose }: { open: boolean; item: MoneyItem | null; today: string; onClose: () => void }) {
   const [f, setF] = useState<MoneyItemInput>(blank(today));
-  useEffect(() => {
-    if (open) setF(item ? toInput(item) : blank(today));
-  }, [open, item, today]);
+  // opening the modal (or another item, or a new day) fills the form again
+  const opened = useChanged(open ? (item ?? 'new') : null, true);
+  const dayChanged = useChanged(today);
+  if ((opened || dayChanged) && open) setF(item ? toInput(item) : blank(today));
   if (!open) return null;
   const set = <K extends keyof MoneyItemInput>(k: K, v: MoneyItemInput[K]) => setF((p) => ({ ...p, [k]: v }));
   const save = () =>

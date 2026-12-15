@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { viewOf, type Graph, type GraphView } from '@shared/graph';
 import { ru } from '../../i18n/ru';
 import { cx } from '../../lib/cx';
@@ -7,6 +7,7 @@ import { eyeDriver } from '../Eye/driver';
 import { Eye } from '../Eye/Eye';
 import { onPulse, useUniverse } from '../../store/universe';
 import { UniverseScene } from './scene';
+import { useLatest } from '../../lib/use-latest';
 
 /** Keeps the clusters of the root view addressable while a layer is open. */
 function clusterMembers(graph: Graph): Record<string, string[]> {
@@ -91,8 +92,8 @@ export function Scene({ view, api, hot, onHot, onFail }: { view: GraphView; api:
   const labels = useRef<HTMLDivElement>(null);
   const eyeBox = useRef<HTMLDivElement>(null);
   const scene = useRef<UniverseScene | null>(null);
-  const latest = useRef({ view, api, onHot, hot });
-  latest.current = { view, api, onHot, hot };
+  const fail = useEffectEvent(onFail);
+  const latest = useLatest({ view, api, onHot, hot });
   const direction = useMemo(() => new Set(view.nodes.filter((n) => n.focus).map((n) => n.id)), [view]);
 
   useEffect(() => {
@@ -108,7 +109,7 @@ export function Scene({ view, api, hot, onHot, onFail }: { view: GraphView; api:
         onPick: (id) => latest.current.api.descend(id),
       });
     } catch {
-      onFail();
+      fail();
       return;
     }
     scene.current = s;
@@ -145,8 +146,7 @@ export function Scene({ view, api, hot, onHot, onFail }: { view: GraphView; api:
       s.dispose();
       scene.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [latest]);
 
   useEffect(() => {
     scene.current?.setView(view, direction);
@@ -169,8 +169,7 @@ export function Scene({ view, api, hot, onHot, onFail }: { view: GraphView; api:
 
 /** Keyboard: arrows move between the neighbours of the current layer, Enter descends, Esc goes up. */
 export function useUniverseKeys(api: UniverseApi, graph: Graph | null, hot: string | null, setHot: (id: string | null) => void, enabled: boolean): void {
-  const ref = useRef({ api, graph, hot });
-  ref.current = { api, graph, hot };
+  const ref = useLatest({ api, graph, hot });
   useEffect(() => {
     if (!enabled) return;
     const handler = (e: KeyboardEvent) => {
@@ -203,6 +202,6 @@ export function useUniverseKeys(api: UniverseApi, graph: Graph | null, hot: stri
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [enabled, setHot]);
+  }, [enabled, setHot, ref]);
 }
 

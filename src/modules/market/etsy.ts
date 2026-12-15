@@ -3,6 +3,7 @@
  * The key is the owner's own (Settings → Секреты → «Ключ Etsy API», keystring:shared_secret); this side never
  * logs it. The official API is used instead of reading pages, so the 24/7 watch never trips Etsy's bot defences.
  */
+import type { HttpFetch } from '@main/core/context';
 export const ETSY_BASE = 'https://openapi.etsy.com/v3/application';
 
 export interface EtsyListing {
@@ -25,7 +26,6 @@ export interface EtsyShop {
   listings: number | null;
 }
 
-type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
@@ -72,11 +72,11 @@ export function parseShop(json: unknown): EtsyShop | null {
 export class EtsyApi {
   constructor(
     private readonly key: string,
-    private readonly fetcher: Fetcher = (u, i) => fetch(u, i),
+    private readonly http: HttpFetch,
   ) {}
 
   private async get(path: string): Promise<unknown> {
-    const r = await this.fetcher(`${ETSY_BASE}${path}`, { headers: { 'x-api-key': this.key, accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+    const r = await this.http(`${ETSY_BASE}${path}`, { headers: { 'x-api-key': this.key, accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
     if (r.status === 429) throw new Error('etsy: too many requests (429)');
     if (r.status === 401 || r.status === 403) throw new Error(`etsy: the key is not accepted (${r.status})`);
     if (!r.ok) throw new Error(`etsy: HTTP ${r.status}`);

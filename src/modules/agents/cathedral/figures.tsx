@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { AvatarConfig } from './avatar';
 
 /**
- * The people of the cathedral: Lelouch's own figure (built from his avatar settings, with a walk), Лливель and
+ * The people of the cathedral: the owner's own figure (built from his avatar settings, with a walk), Llivel and
  * the Eye (their own forms, not the agents' mannequins). Everything from primitives so it ships with the app.
  * (.tsx although it has no JSX: plain .ts in src/modules is type-checked as main-process code, without the DOM.)
  */
@@ -75,7 +75,7 @@ export interface Rig {
   floater: THREE.Object3D | null;
 }
 
-/** Lelouch's figure, from the avatar settings. */
+/** The owner's figure, from the avatar settings. */
 export function buildPlayer(cfg: AvatarConfig): Rig {
   const mat = FINISH[cfg.finish]();
   const accent = new THREE.Color(cfg.accent);
@@ -191,7 +191,7 @@ export function buildPlayer(cfg: AvatarConfig): Rig {
   return { root, armL, armR, legL, legR, body, cape, floater };
 }
 
-/** Лливель: a slender figure in an onyx gown with chrome, silver hair down the back, a chrome spade turning above. */
+/** Llivel: a slender figure in an onyx gown with chrome, silver hair down the back, a chrome spade turning above. */
 export function buildLlivel(): Rig {
   const chrome = phys(0xe8ecf1, 1, 0.08);
   const onyx = phys(0x0e0c12, 0.4, 0.18, { sheen: 0.6, sheenColor: new THREE.Color(0x7a5ab0) });

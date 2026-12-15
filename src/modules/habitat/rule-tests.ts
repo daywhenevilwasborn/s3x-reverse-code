@@ -1,6 +1,5 @@
 /**
- * Every rule gets its own test (14.12, the plan «Живое обучение»: «у каждого правила свой тест, перед принятием —
- * прогон регрессии»). Once a week, at night, the case each rule was made against (agents/lesson-cases.ts) is replayed
+ * Every rule gets its own test, and a rule is accepted only after a regression run. Once a week, at night, the case each rule was made against (agents/lesson-cases.ts) is replayed
  * twice on one engine: with the agent's whole card, and with the same card without this rule. The agent gets what its
  * tools returned then as materials and writes its report with no tools. The code's own checks judge both answers —
  * links that nothing it read contains, figures that the pages it read do not hold — the same checks that made the lesson.
@@ -17,10 +16,7 @@ import { nowIso } from '@main/core/clock';
 import { hasTable } from '@main/db/util';
 import type { ChatMessage } from '@main/system/provider';
 import { truncate } from '@shared/text';
-import { checkFacts } from '@modules/agents/fact-check';
-import { caseFor, type LessonCase } from '@modules/agents/lesson-cases';
-import { COMMON_RULES, unsupportedLinks } from '@modules/agents/runner';
-import type { AgentsService } from '@modules/agents/service';
+import { type AgentsService, caseFor, checkFacts, COMMON_RULES, type LessonCase, unsupportedLinks } from '@modules/agents/api';
 import type { Write } from './agent-exam';
 
 export const RULE_TESTS_EVERY_DAYS = 7;
@@ -44,7 +40,7 @@ export function checksOf(what: string): { links: boolean; facts: boolean } {
   return links || facts ? { links, facts } : { links: true, facts: true };
 }
 
-/** The mistakes in one answer by the code's checks (agents/runner.ts and fact-check.ts, as in work). */
+/** The mistakes in one answer by the code's checks (agents/run/runner.ts and fact-check.ts, as in work). */
 export function issuesIn(answer: string, c: LessonCase, card: string): { count: number; note: string } {
   const which = checksOf(c.what);
   const notes: string[] = [];

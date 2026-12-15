@@ -95,7 +95,7 @@ export const VOICE_DIR = process.env['S3X_VOICE_DIR'] ?? 'D:\\Claude-work\\voice
 const MODEL_FILE = 'v4_ru.pt';
 export const SPEAKERS = ['svetlana', 'xenia', 'kseniya', 'baya', 'dmitry', 'aidar', 'eugene'] as const;
 export type Speaker = (typeof SPEAKERS)[number];
-/** Who is speaking: Лливель (a woman's voice) or the Eye (a man's voice); each keeps its own choice. */
+/** Who is speaking: Llivel (a woman's voice) or the Eye (a man's voice); each keeps its own choice. */
 export const VOICE_OWNERS = ['llivel', 'eye'] as const;
 export type VoiceOwner = (typeof VOICE_OWNERS)[number];
 const OWNER_SPEAKERS: Record<VoiceOwner, readonly Speaker[]> = { llivel: ['svetlana', 'xenia', 'kseniya', 'baya'], eye: ['dmitry', 'aidar', 'eugene'] };
@@ -300,8 +300,13 @@ export class VoiceService {
     private readonly exec: Exec = realExec,
     private readonly neural: NeuralVoice | null = null,
     private readonly voiceName = 'Microsoft Irina Desktop',
-    private readonly listener: LocalStt | null = null,
+    private listener: LocalStt | null = null,
   ) {}
+
+  /** The local speech recogniser (a child process), connected by the module's start(). */
+  listenWith(listener: LocalStt): void {
+    this.listener = listener;
+  }
 
   speaker(who: VoiceOwner = 'llivel'): Speaker {
     const s = this.svc.meta(who === 'eye' ? 'voice_speaker_eye' : 'voice_speaker');
@@ -321,7 +326,7 @@ export class VoiceService {
 
   /** The Groq engine of the office, when it has a key (it carries Whisper too). */
   private groq(): { baseUrl: string; key: string } | null {
-    for (const e of this.svc.engineRows()) {
+    for (const e of this.svc.engineBook.engineRows()) {
       if (e.enabled !== 1 || !/api\.groq\.com/.test(e.base_url)) continue;
       const key = (this.ctx.secrets.get(`agents.key.${e.slot}` as SecretKey) ?? '').split(/[,;]/)[0]?.trim() ?? '';
       if (key) return { baseUrl: e.base_url.replace(/\/+$/, ''), key };
@@ -440,7 +445,7 @@ export class VoiceService {
     const res = await this.ctx.http(`${g.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { authorization: `Bearer ${g.key}`, 'content-type': 'application/json' },
-      // llama-3.3-70b was taken off Groq (404, found 12.11): gpt-oss-120b with short thinking answers in well under a second
+      // llama-3.3-70b was taken off Groq (404, found): gpt-oss-120b with short thinking answers in well under a second
       body: JSON.stringify({ model: 'openai/gpt-oss-120b', reasoning_effort: 'low', temperature: 0.2, max_tokens: 400, messages: [{ role: 'system', content: system }, { role: 'user', content: text.slice(0, 1500) }] }),
       signal: AbortSignal.timeout(20_000),
     });

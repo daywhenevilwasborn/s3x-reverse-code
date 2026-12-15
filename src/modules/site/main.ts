@@ -1,3 +1,4 @@
+import { backgroundJobs } from '@main/core/jobs';
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -245,8 +246,7 @@ export default defineModule({
 
   start: (ctx) => {
     const svc = siteService(ctx);
-    setTimeout(() => void svc.refreshRecent(), 10_000);
-    timers.add(setInterval(() => void svc.refreshRecent(), POLL_MS));
+    backgroundJobs.every({ id: 'site.recent', label: 'сайт бренда: новые пользователи', firstMs: 10_000, everyMs: POLL_MS, run: () => svc.refreshRecent() });
   },
 
   actionKinds: (ctx) => {
@@ -293,6 +293,7 @@ export default defineModule({
 
   // the dev site this app started must not outlive it
   stop: () => {
+    backgroundJobs.cancel('site.recent');
     for (const t of timers) clearInterval(t);
     timers.clear();
     for (const svc of live) svc.dispose();

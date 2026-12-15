@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// reverse-mcp.mjs — the MCP door of REVERSE for Claude Code (22.11; StarNet mcp/serve.js).
+// reverse-mcp.mjs — the MCP door of REVERSE for Claude Code (StarNet mcp/serve.js).
 //
 // Claude Code starts it over stdio:  claude mcp add --scope user reverse -- node "%APPDATA%\S3X DESK\bridge\reverse-mcp.mjs"
 // It speaks newline-delimited JSON-RPC 2.0 on stdin/stdout (logs only to stderr) and passes every tool to the RUNNING

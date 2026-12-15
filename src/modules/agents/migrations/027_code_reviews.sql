@@ -1,4 +1,4 @@
--- 12.12.2026 (plan 04 §3.1, «автор — проверяющий — вердикт»): every commit of REVERSE gets a second look by the Eye,
+-- Author, reviewer, verdict: every commit of REVERSE gets a second look by the Eye,
 -- automatically. Llivel writes the code and so far judged it herself; now an independent reviewer says ok or what is
 -- wrong, and the office counts how often it finds something. The commits there were before this went in as 'baseline'.
 CREATE TABLE IF NOT EXISTS code_reviews (

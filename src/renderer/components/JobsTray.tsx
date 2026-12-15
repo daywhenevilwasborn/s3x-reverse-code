@@ -84,7 +84,7 @@ function OfficeRow({ running, queued }: { running: AgentTask[]; queued: number }
 }
 
 /**
- * Open or folded, as the owner left it (18.11): folded by default, because the office queue is almost always there and
+ * Open or folded, as the owner left it: folded by default, because the office queue is almost always there and
  * the open card sat over the bottom rows of every list. The folded pill still shows the progress.
  */
 const TRAY_KEY = 'reverse.jobsTray';

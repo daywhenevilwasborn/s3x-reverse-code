@@ -45,13 +45,6 @@ export function toDayKey(date: Date): DayKey {
   return fmt(date.getFullYear(), date.getMonth() + 1, date.getDate());
 }
 
-/** Local calendar day of an ISO timestamp, or null for empty/invalid input. */
-export function dayKeyOfIso(iso: string | null | undefined): DayKey | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : toDayKey(d);
-}
-
 /** Local `HH:MM` of an instant. */
 export function toTimeOfDay(date: Date): string {
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
@@ -66,13 +59,6 @@ export function diffDays(from: DayKey, to: DayKey): number {
   return Math.round((keyToUtcMs(to) - keyToUtcMs(from)) / MS_PER_DAY);
 }
 
-export function minDay(a: DayKey, b: DayKey): DayKey {
-  return a <= b ? a : b;
-}
-
-export function maxDay(a: DayKey, b: DayKey): DayKey {
-  return a >= b ? a : b;
-}
 
 /** 0 = Monday ... 6 = Sunday. */
 export function weekdayIndex(key: DayKey): number {
@@ -104,7 +90,7 @@ export function localDateTime(key: DayKey, time: string | null | undefined): Dat
 }
 
 /**
- * The hour on the owner's clock (Europe/Warsaw), whatever zone the machine is set to (14.12: the PC was on Moscow time, so
+ * The hour on the owner's clock (Europe/Warsaw), whatever zone the machine is set to (the PC was on Moscow time, so
  * «night» jobs ran at 22:00 in Wrocław). Night windows, the morning circle and the sleep use this.
  */
 export function ownerHour(now: Date): number {

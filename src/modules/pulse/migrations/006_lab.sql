@@ -1,4 +1,4 @@
--- The strategy lab (29.11, Lelouch: «бесконечно обучался агент торговать … поиск по стратегиям»).
+-- The strategy lab.
 -- Every strategy the search ever judged worth keeping: how it did on the older coins (train), on the newer ones it was not
 -- chosen on (valid), and live, forward in time, on the learning trades (fwd). The status is the ladder:
 -- tried → shadow (learning trades, virtual, unlimited) → admitted (the demo account) → dropped.

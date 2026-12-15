@@ -135,7 +135,7 @@ export function buildGraph(input: GraphInput): Graph {
   };
 
   const counts = new Map<string, number>();
-  // a copy already set aside (paused, closed) is not a duplicate to worry about: only two live ones are (18.11)
+  // a copy already set aside (paused, closed) is not a duplicate to worry about: only two live ones are
   for (const l of input.leads) if (!['won', 'lost', 'paused'].includes(l.status)) counts.set(identity(l), (counts.get(identity(l)) ?? 0) + 1);
   const duplicates = new Set([...counts].filter(([, n]) => n > 1).map(([k]) => k));
 

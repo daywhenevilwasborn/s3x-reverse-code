@@ -1,5 +1,5 @@
 /**
- * Old software a site shows to every visitor (26.11, Lelouch: a security check as a service). Only what the page itself
+ * Old software a site shows to every visitor (a security check as a service). Only what the page itself
  * sends: the WordPress version in its generator tag or in the ?ver= of its own files, the jQuery and Bootstrap versions
  * in the addresses of their files. Nothing is probed: no hidden paths are tried, no requests beyond the page.
  *

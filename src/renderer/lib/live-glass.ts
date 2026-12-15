@@ -1,6 +1,5 @@
 /*
- * Live glass everywhere the chrome skin has a picture frame (26.11, the Eye's step 2, then Lelouch: «переделай всё на
- * живое везде»). The frames stay the pictures (border-image); the glass inside is drawn by code over the frame's own
+ * Live glass everywhere the chrome skin has a picture frame. The frames stay the pictures (border-image); the glass inside is drawn by code over the frame's own
  * glass (lib/live-controls.ts, the shared context): smoky glass in the picture's colour, smoke drifting and a soft
  * light under the cursor, one still picture at rest. Where the picture's glass is see-through (the screens' panels,
  * windows, fields, notices), it stays and code adds only the living part. What the sheets show «switched on» (a
@@ -44,12 +43,12 @@ const LIT: { sel: string; on: (el: Element) => boolean; inset: number }[] = [
   { sel: '.meter__fill, .job__fill', on: () => true, inset: 0 },
 ];
 /** whole live plates (chrome and lit liquid, like the live buttons) on elements no component draws itself: the lit plate
- *  that glides along Settings' sections pours its liquid anew each time it moves (26.11, Lelouch) */
+ *  that glides along Settings' sections pours its liquid anew each time it moves */
 const PLATES: { sel: string; part: LivePart; hover?: boolean; on?: (el: Element) => boolean }[] = [
   { sel: '.settings__glide', part: 'btn' },
   // buttons a screen draws by hand (the memory galaxy's): a plate at rest, lit glass under the cursor
   { sel: '.mgx__tools > button, .mgx__back, .mgx__open', part: 'btn-thin', hover: true },
-  // the session window (Claude Лливель / Eye): its tabs, buttons and the ♠ 𓂀 button, lit when chosen / the main one
+  // the session window (Claude Llivel / Eye): its tabs, buttons and the ♠ 𓂀 button, lit when chosen / the main one
   { sel: '.sdock__tabs button, .sdock__fab', part: 'btn', on: (el) => el.classList.contains('is-on') },
   { sel: '.sdock__btn', part: 'btn', on: (el) => el.classList.contains('is-main') },
   // the voice switches: «ухо» / «поверх» full plates, the modes chips, «посмотреть на экран» a thin plate
@@ -196,7 +195,7 @@ export function startLiveGlass(): () => void {
   };
 
   /*
-   * Incremental (26.11, Lelouch: sections froze while scrolling): the first look walks the page once; after that only
+   * Incremental (sections froze while scrolling): the first look walks the page once; after that only
    * what changed is looked at — new subtrees, elements whose class really changed, and the attached ones when
    * something was removed. The engine's own marks (is-live / is-glass) and its canvases do not count as changes: they
    * used to wake a walk over the whole page for every control that came into view.

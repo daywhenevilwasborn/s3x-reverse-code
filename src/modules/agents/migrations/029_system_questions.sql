@@ -1,6 +1,6 @@
--- 13.12.2026 (Lelouch: «не строим клетку "я не знаю"» — система, не зная, ищет, проверяет и учится). Вопрос агента к
--- системе: разведчик ищет ответ в интернете, сито проверяет (первоисточник или два сайта), проверенный ответ с
--- источником возвращается агенту в следующие задачи. Правилом ответ становится только по «да» владельца, как и всё.
+-- A system that does not know something looks it up, checks it and learns. An agent's question to the system: the
+-- scout looks for the answer on the web, the sieve checks it (a primary source or two different sites), and the checked
+-- answer with its source goes back to the agent in its next tasks. An answer becomes a rule only on the owner's «да».
 CREATE TABLE system_questions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   question TEXT NOT NULL,

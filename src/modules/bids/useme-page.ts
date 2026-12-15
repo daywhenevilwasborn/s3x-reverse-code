@@ -3,7 +3,7 @@
  *
  * An order that still takes offers has the «Dodaj ofertę» link (`/pl/jobs/<id>/offer/start/`) and «Zapytaj o
  * szczegóły» next to its budget. Once the client closes the order (picked someone, or gave up), the page stays up
- * with the same budget and listing deadline, but both links are gone. Checked on real pages on 19.11.2026: the
+ * with the same budget and listing deadline, but both links are gone. Checked on real pages: the
  * plumber's site order 147689, closed the day after it was posted, still said «Ważne przez 30 dni».
  *
  * Useme does not show visitors whom the client picked, so a closed order can also be one where we were chosen:

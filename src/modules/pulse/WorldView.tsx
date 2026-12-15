@@ -46,6 +46,7 @@ function WorldMap({ board }: { board: WorldBoard | undefined }) {
     try {
       s = createWorldScene(c);
     } catch {
+      // oxlint-disable-next-line react/set-state-in-effect -- the GPU is an external system: only building the scene tells whether it works
       setFailed(true);
       return;
     }

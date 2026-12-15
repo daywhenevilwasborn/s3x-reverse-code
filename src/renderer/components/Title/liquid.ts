@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /*
- * The liquid glass of the title screen (27.11, Lelouch: «жидкое стекло, текучий, по всей сцене, как на референсе»;
+ * The liquid glass of the title screen (
  * after tentacles of its own: «повтори с фото, потом поиграемся с узором»; after a flat height-map glass that read as
  * grey plastic: «тебе нужно сделать наполнение кнопок в REVERSE в 3D»).
  *
@@ -79,7 +79,7 @@ function curve(pts: Pt[]): Pt[] {
 }
 
 /*
- * Clear liquid glass, as on his sheet (27.11, «более прозрачным, посмотри на референс»; the milky lit glass of the
+ * Clear liquid glass, as on his sheet («более прозрачным, посмотри на референс»; the milky lit glass of the
  * plates carried onto the tubes read as opaque grey). The picture behind shows through it, bent by the surface (a
  * lens: little in the middle, strongly towards the sides) with its colours parting slightly; towards the silhouette
  * the glass turns into a mirror (Fresnel) of a dark studio with a few narrow bright strips of light, which gives the

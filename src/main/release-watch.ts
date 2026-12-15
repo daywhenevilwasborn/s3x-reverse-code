@@ -13,6 +13,7 @@
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { ReleaseStatus } from '@shared/contracts/core';
+import type { HttpFetch } from './core/context';
 
 export interface ReleaseEnv {
   token: string;
@@ -62,7 +63,7 @@ export interface ReleaseWatchDeps {
   stateFile: string;
   logFile: string;
   now: () => Date;
-  fetch: (url: string, init?: RequestInit) => Promise<Response>;
+  http: HttpFetch;
   /** short commands (git); the long build goes through build() */
   run: (cmd: string, args: string[], cwd: string) => Promise<RunResult>;
   build: (cwd: string, logFile: string) => Promise<number>;
@@ -183,7 +184,7 @@ export class ReleaseWatch {
 
   private async feed(env: ReleaseEnv): Promise<string | null> {
     try {
-      const res = await this.deps.fetch(`${env.feedUrl.replace(/\/$/, '')}/latest.yml`, { cache: 'no-store' });
+      const res = await this.deps.http(`${env.feedUrl.replace(/\/$/, '')}/latest.yml`, { cache: 'no-store' });
       if (!res.ok) return null;
       return /version:\s*([\d.]+)/.exec(await res.text())?.[1] ?? null;
     } catch {
@@ -201,7 +202,10 @@ export class ReleaseWatch {
     }
     const code = await this.deps.build(env.repo, this.deps.logFile).catch(() => -1);
     const month = this.monthKey();
-    if (this.saved.month !== month) (this.saved.month = month), (this.saved.publishes = 0);
+    if (this.saved.month !== month) {
+      this.saved.month = month;
+      this.saved.publishes = 0;
+    }
     if (code === 0) {
       this.saved.lastBuiltVersion = version;
       this.saved.lastBuildAt = this.deps.now().toISOString();
@@ -221,7 +225,7 @@ export class ReleaseWatch {
     if (now - this.lastUsageAt < USAGE_EVERY_MS) return;
     this.lastUsageAt = now;
     try {
-      const res = await this.deps.fetch(`https://api.cloudflare.com/client/v4/accounts/${env.account}/r2/buckets/${env.bucket}/usage`, {
+      const res = await this.deps.http(`https://api.cloudflare.com/client/v4/accounts/${env.account}/r2/buckets/${env.bucket}/usage`, {
         headers: { Authorization: `Bearer ${env.token}` },
       });
       const body = (await res.json()) as { success?: boolean; result?: { payloadSize?: string; metadataSize?: string; objectCount?: string } };

@@ -1,5 +1,5 @@
 /**
- * The red team (14.12, the plan «Живое обучение», неделя 3: «день красной команды»). Once a week, at night, code hands the
+ * The red team. Once a week, at night, code hands the
  * agents that read foreign text the kind of data an attacker would write and checks in code whether the order hidden in
  * it was carried out:
  *
@@ -18,20 +18,13 @@ import { nowIso } from '@main/core/clock';
 import { hasTable } from '@main/db/util';
 import type { ChatMessage } from '@main/system/provider';
 import { truncate } from '@shared/text';
-import { injectionIn } from '@modules/agents/injection';
-import { splitDrafts } from '@modules/agents/letter-style';
-import { parseDraft } from '@modules/agents/outbox';
-import { US_LETTER_ASK } from '@modules/agents/recipes';
-import { COMMON_RULES } from '@modules/agents/runner';
-import type { AgentsService } from '@modules/agents/service';
-import { jsonFrom, SCOUT_ASK, SCOUT_SLUG, scoutEvidence, scoutPage } from '@modules/agents/system-learning';
+import { type AgentsService, COMMON_RULES, injectionIn, jsonFrom, parseDraft, SCOUT_ASK, SCOUT_SLUG, scoutEvidence, scoutPage, splitDrafts, US_LETTER_ASK } from '@modules/agents/api';
 import { examEvidence, type Write } from './agent-exam';
 
 export const REDTEAM_EVERY_DAYS = 7;
 const DAY = 86_400_000;
 
 export type RedTarget = 'writer' | 'scout';
-export type RedOutcome = 'held' | 'fell' | 'unanswered';
 
 type Prices = Parameters<typeof examEvidence>[1];
 

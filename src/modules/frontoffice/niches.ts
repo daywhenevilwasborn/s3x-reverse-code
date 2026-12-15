@@ -1,5 +1,5 @@
 /**
- * Why each trade needs the AI front desk (18.11): what the firm does, why a missed call hurts it, what a job is worth and
+ * Why each trade needs the AI front desk: what the firm does, why a missed call hurts it, what a job is worth and
  * a question to open with. Russian for the owner in REVERSE, English for the caller's desk (he improvises from it).
  * Job values are rough US market figures, said as «about», never promised to the owner.
  */

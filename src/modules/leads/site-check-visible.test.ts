@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { claimsOf, judge } from './presend';
 import { analyzeHtml, brokenParts, findingFor, pageImages, pageLinks, placeholderQuotes, rawCodeQuote, type SiteReport } from './site-check';
 
-/** 16.11 (Lelouch): the check finds what a visitor SEES broken, and quotes it, so the letter can point at it exactly. */
+/** the check finds what a visitor SEES broken, and quotes it, so the letter can point at it exactly. */
 describe('visible faults, quoted', () => {
   it('finds a builder template left on the page and quotes it (Mossley Cake Studio, 16.11)', () => {
     const page = `<html><head><meta name="viewport" content="width=device-width"></head><body><h1>Mossley Cake Studio</h1><p>Your Custom Text Here</p>
@@ -31,7 +31,7 @@ describe('visible faults, quoted', () => {
   });
 
   it('skips images in commented-out code and reads the picture a lazy loader swaps in, not its placeholder (11.12)', () => {
-    // sheldonworks.com: the old logo is commented out; wickhamlane.com: Slider Revolution shows data-lazyload over dummy.png
+    // lumenry.com: the old logo is commented out; wickhamlane.com: Slider Revolution shows data-lazyload over dummy.png
     const html = `<!--<img src="/images/logo.svg" width="674">--><img decoding="async" src="//www.brows.example/wp-content/plugins/revslider/sr6/assets/assets/dummy.png" class="rev-slidebg rs-lazyload" data-lazyload="//www.brows.example/wp-content/uploads/2018/03/slide.jpg">
       <img alt="" data-src="https://images.squarespace-cdn.com/content/v1/1/image-asset.jpeg"><img src="/img/hero.jpg">`;
     expect(pageImages(html, 'https://www.brows.example/')).toEqual([

@@ -10,8 +10,8 @@ export async function openExternalSafely(url: string): Promise<void> {
 
 /**
  * The page of the browser inside REVERSE (BrowserPanel) is a web page on purpose: it may go anywhere on the web, so the
- * app-wide «no navigation away, links go to Chrome» rule below must leave it alone (19.11: logging in to the brand site
- * threw Lelouch out to Chrome at the first redirect). The panel marks its page here the moment it creates it.
+ * app-wide «no navigation away, links go to Chrome» rule below must leave it alone (logging in to the brand site
+ * threw the owner out to Chrome at the first redirect). The panel marks its page here the moment it creates it.
  */
 const inAppBrowser = new WeakSet<WebContents>();
 export function markInAppBrowser(contents: WebContents): void {

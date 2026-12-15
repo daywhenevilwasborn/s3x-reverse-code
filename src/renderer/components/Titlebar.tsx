@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { windowContract } from '@shared/contracts/core';
 import { AUTONOMY_MAX } from '@shared/settings';
 import { ru } from '../i18n/ru';
@@ -14,6 +14,7 @@ import { useTitle } from '../store/title';
 import { openBrowser, useBrowser } from './BrowserPanel';
 import { Eye } from './Eye/Eye';
 import { Button } from './ui';
+import { useRecent } from '../lib/use-now';
 
 const win = api(windowContract);
 const agents = api(agentsContract);
@@ -69,14 +70,7 @@ export function Titlebar() {
     if (browserOpen) void agents.browserNav({ action: 'close' }).then((st) => useBrowser.getState().set(st));
     else void openBrowser(useBrowser.getState().state.url || 'https://duckduckgo.com/');
   };
-  const [, tick] = useState(0);
-
-  const fresh = Date.now() - lastSignalAt < SIGNAL_FRESH_MS;
-  useEffect(() => {
-    if (!fresh) return;
-    const t = setTimeout(() => tick((n) => n + 1), SIGNAL_FRESH_MS);
-    return () => clearTimeout(t);
-  }, [fresh, lastSignalAt]);
+  const fresh = useRecent(lastSignalAt, SIGNAL_FRESH_MS);
 
   useEffect(() => {
     void win.state().then((s) => useApp.getState().setMaximized(s.maximized)).catch(() => undefined);

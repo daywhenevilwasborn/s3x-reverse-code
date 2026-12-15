@@ -15,6 +15,7 @@ import { HintCards, PresenceControls } from './components/PresenceControls';
 import { OfferCard, TaskCard } from './components/PresenceLayer';
 import './styles/presence.css';
 import './styles/overlay.css';
+import { useRecent } from './lib/use-now';
 
 const agents = api(agentsContract);
 const NAME: Record<Persona, string> = { llivel: 'Лливель', eye: 'Глаз' };
@@ -57,7 +58,8 @@ export function OverlayApp() {
   // clicks pass through the empty parts of the window; over the orb, a card or a button they are ours
   const take = (yes: boolean) => void agents.presenceMouse({ through: !yes }).catch(() => undefined);
   const status = mode !== 'idle' ? MODE_TEXT[mode] : task ? 'работаю' : assist === 'hint' ? 'подсказываю' : assist === 'translate' ? 'перевожу' : 'здесь';
-  const line = hud && Date.now() - hud.at < 20_000 ? hud.text : '';
+  const hudFresh = useRecent(hud?.at, 20_000);
+  const line = hud && hudFresh ? hud.text : '';
   return (
     <div className="ovl">
       <div className="ovl__cards" onMouseEnter={() => take(true)} onMouseLeave={() => take(false)}>

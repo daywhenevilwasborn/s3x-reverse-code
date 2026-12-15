@@ -1,7 +1,7 @@
 /**
- * Which e-mail addresses a business's own site shows, and which of them to write to (14.12).
+ * Which e-mail addresses a business's own site shows, and which of them to write to.
  *
- * Why this exists: on 14.12 two of nineteen letters hit dead addresses. Harborlight's home page showed only
+ * Why this exists: two of nineteen letters hit dead addresses. Harborlight's home page showed only
  * webmaster@ (the 90s web designer's box) while its contact page listed info@ and sales@; Velvetloom's page showed a
  * dead info@ next to a live gmail, and the finder took the first one it met. Earlier, JSON-escaped text turned
  * «\ninfo@…» into «ninfo@…» (three bounces in November).

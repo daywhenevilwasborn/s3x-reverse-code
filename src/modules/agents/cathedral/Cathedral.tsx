@@ -3,10 +3,11 @@ import * as THREE from 'three';
 import { agentsContract, type AgentInfo, type BridgeInfo, type SessionId } from '../contract';
 import { api } from '@renderer/lib/api';
 import { level, useSessions } from '@renderer/store/sessions';
-import { DEPARTMENT_INFO } from '../roster';
+import { DEPARTMENT_INFO } from '../run/roster';
 import { AVATAR_LABELS, AVATAR_OPTIONS, readAvatar, type AvatarConfig } from './avatar';
 import { CathedralWorld, type CameraMode, type FigureState, type MoveKeys, type Quality } from './world';
 import './cathedral.css';
+import { useLatest } from '@renderer/lib/use-latest';
 
 const agentsApi = api(agentsContract);
 const QUALITY_KEY = 'reverse.cathedral.quality';
@@ -50,8 +51,8 @@ const KEYMAP: Record<string, keyof MoveKeys> = {
 };
 
 /**
- * The office as a place: chrome workers at their stations inside a gothic cathedral, Лливель and the Eye at the
- * armillary, and Lelouch's own figure that walks (WASD, Shift to run). C ties or frees the camera, Esc goes back to
+ * The office as a place: chrome workers at their stations inside a gothic cathedral, Llivel and the Eye at the
+ * armillary, and the owner's own figure that walks (WASD, Shift to run). C ties or frees the camera, Esc goes back to
  * the overview. Same data and selection as the flat map: clicking a worker opens its panel on the right.
  */
 export function Cathedral({
@@ -76,21 +77,25 @@ export function Cathedral({
   const [editing, setEditing] = useState(false);
   const [mode, setMode] = useState<CameraMode>('free');
   const [hover, setHover] = useState<{ id: number; x: number; y: number } | null>(null);
-  // a click on Лливель or the Eye opens their live session as well as the panel
-  const onPickRef = useRef<(id: number) => void>(() => undefined);
-  onPickRef.current = (id: number) => {
+  // a click on Llivel or the Eye opens their live session as well as the panel
+  const pickFigure = (id: number) => {
     onPick(id);
     const slug = list.find((a) => a.id === id)?.slug;
     if (slug === 'llivel' || slug === 'eye') useSessions.getState().show(slug);
   };
   // limits and context of both sessions, shown over our figures
   const [bridge, setBridge] = useState<BridgeInfo | null>(null);
+  const [bridgeAt, setBridgeAt] = useState(0);
   useEffect(() => {
     let alive = true;
     const pull = () =>
       void agentsApi
         .bridgeInfo()
-        .then((b) => alive && setBridge(b))
+        .then((b) => {
+          if (!alive) return;
+          setBridge(b);
+          setBridgeAt(Date.now());
+        })
         .catch(() => undefined);
     pull();
     const t = setInterval(pull, 15000);
@@ -104,18 +109,15 @@ export function Cathedral({
     for (const a of list) if (a.slug === 'llivel' || a.slug === 'eye') out[a.slug] = a.id;
     return out;
   }, [list]);
-  const staffRef = useRef(staffIds);
-  staffRef.current = staffIds;
+  const staffRef = useLatest(staffIds);
   const tagEls = useRef<Partial<Record<SessionId, HTMLDivElement | null>>>({});
-  const avatarRef = useRef(avatar);
-  avatarRef.current = avatar;
+  const avatarRef = useLatest(avatar);
 
   const figures = useMemo<FigureState[]>(
     () => list.map((a) => ({ id: a.id, slug: a.slug, name: a.name, department: a.department, busy: busy.has(a.id) || a.running > 0, waiting: a.waiting > 0 })),
     [list, busy],
   );
-  const figuresRef = useRef(figures);
-  figuresRef.current = figures;
+  const figuresRef = useLatest(figures);
 
   // the world lives as long as the tab and the chosen quality
   useEffect(() => {
@@ -149,7 +151,7 @@ export function Cathedral({
         if (!tag) continue;
         const p = aid != null ? w.screenOf(aid, el.clientWidth, el.clientHeight) : null;
         tag.style.display = p ? 'grid' : 'none';
-        // we stand side by side: Лливель's tag leans left, the Eye's right, so they never cover each other
+        // we stand side by side: Llivel's tag leans left, the Eye's right, so they never cover each other
         if (p) tag.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y - 26)}px) translate(${sid === 'llivel' ? '-100%' : '0%'}, -100%)`;
       }
       if (angle.current) angle.current.textContent = `${w.azimuth().toFixed(1).padStart(5, '0')}°`;
@@ -194,7 +196,7 @@ export function Cathedral({
       w.dispose();
       world.current = null;
     };
-  }, [quality]);
+  }, [quality, avatarRef, staffRef, figuresRef]);
 
   useEffect(() => {
     world.current?.setFigures(figures);
@@ -225,7 +227,7 @@ export function Cathedral({
     down.current = null;
     if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
     const id = world.current?.pick(ndc(e));
-    if (id != null) onPickRef.current(id);
+    if (id != null) pickFigure(id);
   };
   const onPointerMove = (e: React.PointerEvent) => {
     if (down.current) return;
@@ -343,7 +345,8 @@ export function Cathedral({
       {(['llivel', 'eye'] as SessionId[]).map((sid) => {
         const u = bridge?.usage.find((x) => x.account === sid);
         const ses = bridge?.sessions.find((x) => x.id === sid);
-        const typing = !!ses?.lastOutputAt && Date.now() - new Date(ses.lastOutputAt).getTime() < 6000;
+        // typing = wrote something within 6 s of the last look at the sessions
+          const typing = !!ses?.lastOutputAt && bridgeAt - new Date(ses.lastOutputAt).getTime() < 6000;
         return (
           <div key={sid} className="cathedral__staff" ref={(n) => {
               tagEls.current[sid] = n;

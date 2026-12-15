@@ -1,4 +1,4 @@
--- Pulse: the memecoin market on Solana, watched and written down, so the office can learn to read it (28.11, Lelouch).
+-- Pulse: the memecoin market on Solana, watched and written down, so the office can learn to read it.
 -- Research and a paper account only: no wallet, no keys, no real trade ever leaves this app.
 
 -- every token the collector has met, with its latest picture

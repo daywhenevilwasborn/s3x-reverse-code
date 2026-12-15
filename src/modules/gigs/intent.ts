@@ -1,10 +1,10 @@
 import type { AppContext } from '@main/core/context';
 import { hasTable } from '@main/db/util';
 import { truncate } from '@shared/text';
-import { AltarService } from '../altar/service';
+import { AltarService } from '@modules/altar/api';
 
 /**
- * Intent leads (task 4, 18.11): people who write «[Hiring] need a website / a logo / a bot» are the warmest leads there
+ * Intent leads (task 4): people who write «[Hiring] need a website / a logo / a bot» are the warmest leads there
  * are, and on Reddit the first good replies win within hours. So a strong fresh post goes on the Altar right after the
  * hourly refresh instead of waiting for the hunter's morning round. A yes means the Eye writes a short reply by the price
  * list and shows it; the owner sends it from his own account (a DM or a comment, as the post asks). One card per post.

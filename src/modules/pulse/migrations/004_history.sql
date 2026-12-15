@@ -1,4 +1,4 @@
--- History to learn from fast (28.11, Lelouch: «можем ускорить обучение… собрать истории… глобальный анализ»).
+-- History to learn from fast.
 -- Instead of waiting for a few paper trades a day, every coin that traded becomes a test case: its price story is
 -- kept, and whole strategies are replayed on all of it at once, with the fees and the risk rules of the paper account.
 

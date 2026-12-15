@@ -10,9 +10,9 @@ describe('reachOf', () => {
     expect(reachOf('https://web.facebook.com/x/%20%20%20%20https://www.instagram.com/y/', '')).toEqual(['instagram', 'facebook']);
   });
   it('falls back to other for a phone or a website only', () => {
-    expect(reachOf('', '523682317')).toEqual(['phone']);
-    expect(bestChannel('https://salon.pl', '+48 275 435 698')).toBe('other');
-    expect(reachOf('https://salon.pl', '+48 275 435 698')).toEqual(['phone', 'site']);
+    expect(reachOf('', '600300400')).toEqual(['phone']);
+    expect(bestChannel('https://salon.pl', '+48 600 300 400')).toBe('other');
+    expect(reachOf('https://salon.pl', '+48 600 300 400')).toEqual(['phone', 'site']);
   });
   it('finds nothing in an empty lead', () => {
     expect(reachOf('', '')).toEqual([]);

@@ -53,7 +53,6 @@ export type InputOf<P> = P extends Procedure<infer I, unknown> ? z.input<I> : ne
 export type ParsedInputOf<P> = P extends Procedure<infer I, unknown> ? z.output<I> : never;
 export type OutputOf<P> = P extends Procedure<z.ZodType, infer O> ? O : never;
 
-export const channelOf = (namespace: string, method: string): string => `${namespace}.${method}`;
 
 export { CHANNEL_PATTERN } from './wire';
 

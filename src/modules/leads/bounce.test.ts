@@ -30,7 +30,7 @@ describe('bounces and opt-outs', () => {
 
     // the same address comes back in a sheet: it arrives already closed
     const sheet = ['name,channel,contact', 'Ghost Bakery 2,email,ghost@example.com', ''].join('\n');
-    const report = leadsService(app.ctx).importParsed(leadsFromCsv(sheet), 'again.csv');
+    const report = leadsService(app.ctx).importer.importParsed(leadsFromCsv(sheet), 'again.csv');
     expect(report.imported).toBe(1);
     const again = (await leads.list({ q: 'Ghost Bakery 2' })).items[0]!;
     expect(again).toMatchObject({ status: 'paused', doNotContact: true });

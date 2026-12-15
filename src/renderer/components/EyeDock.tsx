@@ -77,7 +77,7 @@ const NAME: Record<Persona, string> = { llivel: 'Лливель', eye: 'Глаз
 const SIGIL: Record<Persona, string> = { llivel: '♠', eye: '𓂀' };
 
 /**
- * The dialog with the presence: the SAME conversation as in the Лливель tab and by voice (one store), and a question
+ * The dialog with the presence: the SAME conversation as in the Llivel tab and by voice (one store), and a question
  * goes through the same door — to the live Claude Code session of whoever is chosen, the office model only without one.
  */
 function Chat({ context: _context }: { context: { screen: string; id?: number } }) {

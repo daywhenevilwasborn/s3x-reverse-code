@@ -8,9 +8,6 @@ import { cx } from '../lib/cx';
 export const SIGILS = ['spade', 'fleur', 'diamond', 'ring'] as const;
 export type SigilName = (typeof SIGILS)[number];
 
-/** Text form of a sigil (used in log lines and the signal log). */
-export const SIGIL_CHAR: Record<SigilName, string> = { spade: '♠', fleur: '⚜', diamond: '⟡', ring: '○' };
-
 const SIGIL_PATHS: Record<SigilName, string> = {
   spade:
     'M12 2.6C10.2 5.4 5 9.6 5 13.6c0 2.5 2 3.9 4 3.6 1.1-.2 1.9-.8 2.4-1.5L10.4 21.4h3.2l-1-5.7c.5.7 1.3 1.3 2.4 1.5 2 .3 4-1.1 4-3.6 0-4-5.2-8.2-7-11z',

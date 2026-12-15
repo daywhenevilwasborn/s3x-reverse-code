@@ -1,9 +1,9 @@
 import { create } from 'zustand';
 import type { Phase } from '../lib/presence';
 
-/** What Лливель is doing with her voice right now (the office state comes from the database instead). */
+/** What Llivel is doing with her voice right now (the office state comes from the database instead). */
 export type VoiceMode = 'idle' | 'listening' | 'thinking' | 'speaking';
-/** Who answers: Лливель or the Eye. Each has an orb, a voice and a Claude Code session of their own. */
+/** Who answers: Llivel or the Eye. Each has an orb, a voice and a Claude Code session of their own. */
 export type Persona = 'llivel' | 'eye';
 
 interface LlivelState {
@@ -37,7 +37,7 @@ interface LlivelState {
   /** finished work she offered to put on the screen («показать?»); a «да» presents it */
   offer: Offer | null;
   setOffer: (offer: Offer | null) => void;
-  /** listening all the time for her name (off unless Lelouch turns it on) */
+  /** listening all the time for her name (off unless the owner turns it on) */
   wake: boolean;
   setWake: (on: boolean) => void;
   /** what she does unasked: work (only when called), hint (cards for questions heard), translate (Polish/English → Russian) */

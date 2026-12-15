@@ -27,7 +27,7 @@ export interface GigSource {
   pages?: { count: number; url(n: number): string; pauseMs: number };
   /** not read again sooner than this after a good read (a restart of the app must not hammer the site into HTTP 429) */
   minGapMs?: number;
-  /** read through an API that needs the owner's key: Reddit closed its public feeds to readers without one on 17.11.2026 */
+  /** read through an API that needs the owner's key: Reddit closed its public feeds to readers without one */
   auth?: 'reddit';
 }
 
@@ -268,8 +268,8 @@ const ALL_SOURCES: readonly GigSource[] = [
     label: 'Useme · zlecenia',
     url: 'https://useme.com/pl/jobs/',
     parse: parseUseme,
-    pages: { count: 3, url: (n) => (n === 1 ? 'https://useme.com/pl/jobs/' : `https://useme.com/pl/jobs/?page=${n}`), pauseMs: process.env['VITEST'] ? 0 : 10_500 },
-    minGapMs: process.env['VITEST'] ? 0 : 900_000,
+    pages: { count: 3, url: (n) => (n === 1 ? 'https://useme.com/pl/jobs/' : `https://useme.com/pl/jobs/?page=${n}`), pauseMs: 10_500 },
+    minGapMs: 900_000,
   },
   { id: 'baza-strona', label: 'Baza Konkurencyjności · strona www', url: BAZA('strona internetowa'), parse: parseBaza },
   { id: 'baza-sklep', label: 'Baza Konkurencyjności · sklep internetowy', url: BAZA('sklep internetowy'), parse: parseBaza },
@@ -294,7 +294,7 @@ const ALL_SOURCES: readonly GigSource[] = [
 ];
 
 /**
- * The feeds REVERSE reads. The Reddit boards need the owner's API key; without one (20.11.2026, Lelouch: Reddit gives
+ * The feeds REVERSE reads. The Reddit boards need the owner's API key; without one (Reddit gives
  * API access only on an application, which he cannot make) they are neither read nor listed — see service.ts.
  */
 export const GIG_SOURCES: readonly GigSource[] = ALL_SOURCES;

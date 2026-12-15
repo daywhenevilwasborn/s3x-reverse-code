@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { BOUNCE_REASONS, parseBounce, type BounceReason } from '@shared/email';
 import { Button, Chip, Field, Modal, Textarea } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
@@ -6,6 +6,7 @@ import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
 import { notify } from '@renderer/store/ui';
 import { leadsContract } from './contract';
+import { useChanged } from '@renderer/lib/use-changed';
 
 const leads = api(leadsContract);
 
@@ -18,12 +19,11 @@ export function BounceModal({ open, leadId, onClose }: { open: boolean; leadId?:
   const [reason, setReason] = useState<BounceReason | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (open) {
-      setText('');
-      setReason(null);
-    }
-  }, [open]);
+  // every opening starts with an empty form
+  if (useChanged(open, true) && open) {
+    setText('');
+    setReason(null);
+  }
 
   if (!open) return null;
   const guessed = text.trim() ? parseBounce(text) : null;

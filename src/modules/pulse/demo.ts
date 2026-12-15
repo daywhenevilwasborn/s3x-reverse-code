@@ -2,7 +2,8 @@ import type { AppContext } from '@main/core/context';
 import { checklist, scoreOf } from './checklist';
 import type { Candle, SafetyReport, Stage } from './sources';
 import { packCandles, runBacktests } from './backtest';
-import { familyOf, toStrategy, type Genome, type LabStatus } from './lab';
+import { type LabStatus } from './lab';
+import { familyOf, toStrategy, type Genome } from './lab-genome';
 
 /** The lab in the demo: one strategy on each step of the ladder, learning trades on the demo coins, a rising curve. */
 function seedLabDemo(ctx: AppContext, rnd: () => number): void {

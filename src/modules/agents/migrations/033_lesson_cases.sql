@@ -1,4 +1,4 @@
--- 14.12.2026: a rule gets its own test (Lelouch: «встроил сейчас, раз это полезно»). The case a lesson was born from is
+-- 14.12.2026: a rule gets its own test. The case a lesson was born from is
 -- frozen when it is born: what the agent was asked, what its tools returned, the pages it read and what it answered. The
 -- habitat replays it weekly with the rule and without it (habitat/rule-tests.ts). Rules older than this get the next
 -- run of their agent as their case.

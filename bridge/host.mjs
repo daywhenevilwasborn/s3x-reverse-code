@@ -1,6 +1,6 @@
 // S3X REVERSE · session bridge.
 //
-// Keeps the Claude Code sessions (Лливель and the Eye) alive in real terminals (ConPTY) outside the app, so that a
+// Keeps the Claude Code sessions (Llivel and the Eye) alive in real terminals (ConPTY) outside the app, so that a
 // restart of REVERSE — every install restarts it — never cuts a conversation. REVERSE attaches over a WebSocket on
 // 127.0.0.1 and gets the whole screen back. Only loopback, and every request carries the token from bridge.json
 // (the file sits in the user's own app-data folder).
@@ -119,7 +119,7 @@ function start(id, mode) {
   if (s.proc) return summary(s);
   const cfg = sessionConfig()[id];
   // claude is a .cmd shim on Windows: run it through cmd so PATHEXT resolves it
-  // the same permission mode Lelouch uses in his own terminal: a voice request cannot answer a permission question, so
+  // the same permission mode the owner uses in his own terminal: a voice request cannot answer a permission question, so
   // without it a session stopped on the first tool and the spoken request failed («Interrupted»)
   const args = ['/d', '/s', '/c', mode === 'new' ? 'claude --permission-mode auto' : 'claude --continue --permission-mode auto'];
   const env = { ...cleanEnv(process.env), ...cfg.env, FORCE_COLOR: '1', COLORTERM: 'truecolor' };

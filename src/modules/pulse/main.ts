@@ -7,7 +7,7 @@ import { pulseContract } from './contract';
 import { seedPulseDemo } from './demo';
 import { PulseService } from './service';
 import { isSilent } from '@main/core/silence';
-import { agentsService } from '../agents/main';
+import { agentsService } from '@modules/agents/api';
 import { PULSE_AGENTS } from './office';
 import { labAdmitted } from './lab';
 import { edgeReport } from './analysis';
@@ -39,7 +39,7 @@ export const pulseService = perContext((ctx: AppContext) => new PulseService(ctx
  * The Pulse department's rhythm, when the office runs by itself (its autorun on, «Тишина» off): the news three times a
  * day, the scout in the morning, the trader every three hours (the market never sleeps), the reviewer in the evening.
  * A role whose previous task still waits is not given another. A role whose answer the code already knows is not called
- * at all (`hold`, 11.12): the reason is written down once a day for the morning summary instead.
+ * at all (`hold`): the reason is written down once a day for the morning summary instead.
  */
 const RHYTHM: {
   slug: (typeof PULSE_AGENTS)[number];
@@ -60,7 +60,7 @@ const RHYTHM: {
     title: 'Пульс: демо-входы',
     brief: 'Кандидаты, уроки и счёт — решить демо-входы (виртуальные SOL).',
     due: (now, last) => !last || now.getTime() - last.getTime() >= 3_600_000,
-    // 11.12 (plan 04 §3.5.5): with no strategy admitted the trader may not enter, and its recipe tells it so; every hour of
+    // with no strategy admitted the trader may not enter, and its recipe tells it so; every hour of
     // that was a call to Claude answering «не вхожу» — half of all Claude calls of REVERSE in a week. The code looks every
     // hour and calls the trader as soon as the lab admits a strategy.
     hold: (ctx) =>
@@ -105,10 +105,10 @@ export function scheduleOffice(ctx: AppContext, now: Date): number {
       // once a day is enough for the summary to know; every hour would push the other decisions out of the journal
       const since = new Date(now.getTime() - 20 * 3_600_000).toISOString();
       if (!ctx.db.prepare("SELECT 1 FROM agent_decisions WHERE source = 'routine' AND kind = 'skip' AND agent_id = ? AND reason = ? AND at >= ?").get(agent.id, held, since))
-        office.decide('routine', 'skip', agent.id, null, held);
+        office.ownerDesk.decide('routine', 'skip', agent.id, null, held);
       continue;
     }
-    // marked as the rhythm's: the office does not offer to «make a routine» of what a schedule already runs (11.12)
+    // marked as the rhythm's: the office does not offer to «make a routine» of what a schedule already runs
     office.createTask(agent.id, r.title, r.brief, { origin: 'rhythm:pulse' });
     made++;
   }
@@ -116,7 +116,7 @@ export function scheduleOffice(ctx: AppContext, now: Date): number {
 }
 
 /**
- * Pulse (28.11, Lelouch): the memecoin market on Solana, collected around the clock from public sources, for research
+ * Pulse: the memecoin market on Solana, collected around the clock from public sources, for research
  * and a paper account. Nothing here holds a wallet or sends a transaction.
  */
 export default defineModule({
@@ -178,9 +178,8 @@ export default defineModule({
   seedDemo: (ctx) => {
     seedPulseDemo(ctx);
   },
-  // the aisstream key checks itself a little after the start (30.11 night)
+  // the aisstream key checks itself a little after the start
   start: (ctx) => {
-    if (process.env['VITEST']) return;
     const t = setTimeout(() => aisSelfCheck(ctx), 30_000);
     t.unref?.();
   },

@@ -51,7 +51,7 @@ export function parseBounce(text: string): ParsedBounce {
 
 export type EmailState = 'unknown' | 'ok' | 'risky' | 'blocked' | 'bad';
 
-/** Prefix of email_detail for a domain whose server says «OK» to any made-up address (09.11: ainsleyhub.com took
+/** Prefix of email_detail for a domain whose server says «OK» to any made-up address (ainsleyhub.com took
  *  info@ and a random string alike, then bounced the letter). Its «OK» proves nothing, so no automatic letter goes there. */
 export const ACCEPT_ALL = 'accept-all';
 export const isAcceptAll = (state: EmailState | string | null | undefined, detail: string | null | undefined): boolean =>
@@ -66,7 +66,7 @@ export const isAcceptAll = (state: EmailState | string | null | undefined, detai
  */
 /**
  * A refusal about US (our home IP has no reverse DNS, sits on a residential block list, our domain is not the sender's
- * source), not about their mailbox (14.12: twelve leads were marked «blocked» for «5.7.25 Forward-confirmed reverse DNS
+ * source), not about their mailbox (twelve leads were marked «blocked» for «5.7.25 Forward-confirmed reverse DNS
  * failed» and would never have been written to). It says nothing about the address: «unknown».
  */
 export const SENDER_SIDE =

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
 import { Badge, Button, Empty, Field, Input, Modal, ScreenHeader, Textarea } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
@@ -8,6 +8,7 @@ import { useQuery } from '@renderer/lib/use-query';
 import { defineUi } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
 import { GATE_MIN_SCORE, USEME_DESC_MAX, USEME_TITLE_MAX, worksContract, type Work } from './contract';
+import { useChanged } from '@renderer/lib/use-changed';
 
 const works = api(worksContract);
 const shell = api(shellContract);
@@ -32,9 +33,8 @@ const scoreTone = (n: number) => (n >= 80 ? 'ok' : n >= 55 ? 'accent' : 'warn');
 
 function WorkModal({ open, work, onClose }: { open: boolean; work: Work | null; onClose: () => void }) {
   const [f, setF] = useState<Form>(blank);
-  useEffect(() => {
-    if (open) setF(work ? toForm(work) : blank);
-  }, [open, work]);
+  // opening the modal (or another work) fills the form from it, or blank for a new one
+  if (useChanged(open ? (work ?? 'new') : null, true) && open) setF(work ? toForm(work) : blank);
   if (!open) return null;
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((p) => ({ ...p, [k]: v }));
   const save = () =>

@@ -35,12 +35,6 @@ export const sourcesOf = (text: string): number => new Set([...text.matchAll(SOU
 
 const plain = (text: string): string => text.replace(/[#*_`>|]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-/** The first sentences of a result, as she would say them. */
-export const spokenSummary = (task: AgentTask): string => {
-  const sentences = plain(task.result).split(/(?<=[.!?])\s+/).filter((s) => s.length > 8);
-  return `${task.agentName}. ${task.title}. ${sentences.slice(0, 2).join(' ')}`.slice(0, 520);
-};
-
 /** A short spoken state of the office, from the database (no model needed). */
 export async function officeBrief(): Promise<string> {
   const [list, waiting, paused] = await Promise.all([agents.overview(), agents.tasks({ status: 'waiting' }), agents.paused()]);
@@ -50,7 +44,7 @@ export async function officeBrief(): Promise<string> {
   return parts.filter(Boolean).join(' ');
 }
 
-/** «Глаз, …» / «Лливель, …» at the start picks who answers; the name itself is left out of the request. */
+/** «Глаз, …» / «Llivel, …» at the start picks who answers; the name itself is left out of the request. */
 export function addressee(text: string): { who: Persona | null; rest: string } {
   const m = /^\s*(глаз|око|лливель|ливель|льивель)(?=[\s,.:!—-]|$)[\s,.:!—-]*/i.exec(text);
   if (!m) return { who: null, rest: text };
@@ -69,7 +63,7 @@ export const spokenPart = (text: string): string => {
 };
 
 /**
- * A question goes to the real session of whoever is addressed (Лливель or the Eye), the one Lelouch also has in the
+ * A question goes to the real session of whoever is addressed (Llivel or the Eye), the one the owner also has in the
  * session window, so nothing is lost between talking and typing. Without a live session the office model answers.
  */
 /** Bumped by every new request: an older one still waiting for its answer gives way (no «stop» needed). */
@@ -77,14 +71,14 @@ let turn = 0;
 
 /** `shown` is what the task card and the report title say when the request itself carries service text (a file path). */
 /*
- * One conversation, and it is always Claude (26.11, Lelouch: «чтобы была именно ТЫ там (клод версия) и именно ГЛАЗ»):
- * what is said or typed to Лливель or the Eye goes to their Claude Code session in the bridge. When the session is not
- * running it is started (a new conversation: the memory files make it the same Лливель / Eye) and the words follow;
+ * One conversation, and it is always Claude:
+ * what is said or typed to Llivel or the Eye goes to their Claude Code session in the bridge. When the session is not
+ * running it is started (a new conversation: the memory files make it the same Llivel / Eye) and the words follow;
  * no other model answers in their name. The session window (♠ 𓂀) shows the same conversation as a terminal.
  */
 /*
  * In the home folder Claude Code asks «trust this folder?» for every new session (its «Yes» lasts one session). That
- * answer is Lelouch's, never typed for him: the session window opens, and the words go in by themselves once he has
+ * answer is the owner's, never typed for him: the session window opens, and the words go in by themselves once he has
  * answered. False when he has not answered in three minutes.
  */
 async function trustAnswered(who: Persona, name: string): Promise<boolean> {

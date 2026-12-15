@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { extractEmail } from '@shared/email';
 import { NextLeadModal } from './NextLead';
 import { BounceModal } from './BounceModal';
@@ -16,9 +16,10 @@ import { leadsContract, type Lead } from './contract';
 import { detectChannel } from './csv';
 import { reachLabel } from './ChannelBadge';
 import { reachOf } from '@shared/reach';
-import { LinkedNotes } from '@modules/notes/LinkedNotes';
+import { LinkedNotes } from '@modules/notes/ui-api';
 import { AuditPitch } from './AuditPitch';
 import { SeoPanel } from './SeoPanel';
+import { useChanged } from '@renderer/lib/use-changed';
 
 const leads = api(leadsContract);
 const shell = api(shellContract);
@@ -64,11 +65,11 @@ export function LeadDrawer({ id, onClose }: { id: number | 'new' | null; onClose
   const [writeOpen, setWriteOpen] = useState(false);
   const lead = detail.data?.lead;
 
-  useEffect(() => {
+  // a new lead, or a fresh copy of the saved one, fills the form (from the first render on)
+  if (useChanged(`${id}|${lead?.updatedAt ?? ''}`, true)) {
     if (id === 'new') form.reset(EMPTY);
     else if (lead && lead.id === id) form.reset(toForm(lead));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, lead?.updatedAt]);
+  }
 
   if (id === null) return null;
   const v = form.values;

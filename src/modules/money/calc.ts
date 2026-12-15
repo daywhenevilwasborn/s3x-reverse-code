@@ -55,7 +55,7 @@ export function addDays(day: string, n: number): string {
   return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
 }
 
-/** Subscriptions are taken from the card at about 2 a.m. local time (owner, 03.12.2026). */
+/** Subscriptions are taken from the card at about 2 a.m. local time (owner). */
 export const CHARGE_HOUR = 2;
 
 /** The first day whose charge is still ahead: today until CHARGE_HOUR, tomorrow after it. */

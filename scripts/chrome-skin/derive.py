@@ -1,4 +1,4 @@
-"""Cut the parts that need more than one crop from Lelouch's controls sheet: the tabs and the loading bar's liquid.
+"""Cut the parts that need more than one crop from the owner's controls sheet: the tabs and the loading bar's liquid.
 
 Tabs. The sheet draws one chrome tube split into three glass segments, the first one lit. A row of tabs can have any
 number of them, so the tube is cut at the middle of its partitions into pieces that join up again side by side:

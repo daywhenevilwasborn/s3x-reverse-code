@@ -46,7 +46,7 @@ function StateMap({ country, current, picked, coverage, onPick }: { country: Cou
   );
 }
 
-/** the brands and shops that sell through their own site (01.12): one chip picks them all */
+/** the brands and shops that sell through their own site: one chip picks them all */
 const BRANDS = NICHES.filter((n) => n.brand).map((n) => n.id);
 
 function FinderScreen() {

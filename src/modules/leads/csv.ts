@@ -64,7 +64,7 @@ function statusFromText(raw: string): LeadStatus | undefined {
   const exact = STATUS_ALIASES[raw];
   if (exact) return exact;
   if (/^wys[łl]ano\b/.test(raw)) return 'sent';
-  if (/^odpowied/.test(raw)) return 'replied';
+  if (raw.startsWith('odpowied')) return 'replied';
   return undefined;
 }
 

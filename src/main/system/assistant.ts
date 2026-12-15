@@ -27,7 +27,7 @@ export interface AssistantDeps<Entry extends { id: number; role: 'user' | 'assis
   store: ConversationStore<Entry>;
 }
 
-/** Whose words the panel speaks: Лливель for now; the S3X SYSTEM persona file stays for when the system gets a voice. Rules from the error log apply to both. */
+/** Whose words the panel speaks: Llivel for now; the S3X SYSTEM persona file stays for when the system gets a voice. Rules from the error log apply to both. */
 export function voiceText(voice: 'llivel' | 'system', systemText: string): string {
   if (voice === 'system') return systemText;
   const at = systemText.indexOf(RULES_HEADING);

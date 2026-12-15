@@ -1,8 +1,8 @@
 /*
- * (27.11, for the fly-in: the eye is now the stage's own camera, carried into the hole's frame — see stage.ts — so
+ * (for the fly-in: the eye is now the stage's own camera, carried into the hole's frame — see stage.ts — so
  * the hole is drawn from wherever the eye is, in true 3D, over the whole screen.)
  *
- * The black hole of the title screen (27.11, Lelouch: the black hole stands on the LEFT, up, placed like the Earth on
+ * The black hole of the title screen (the black hole stands on the LEFT, up, placed like the Earth on
  * the right; then «качественней и чуть живее»). The way into REVERSE. Drawn by tracing light back from the eye through
  * bent space: each ray is pulled by the hole (the Schwarzschild bending, a = -1.5·h²·r/|r|⁵ in units of its radius), so
  * the far side of the disk shows over and under the shadow, a thin photon ring hugs the dark, and stars right next to
@@ -14,22 +14,18 @@
  * along each ray, gives it volume and a soft bloom. Alive: the view sways slowly, the ring breathes. The shadow is
  * opaque; everything else is light added over the cosmos behind, so the square of the canvas never shows.
  *
- * What it eats (30.11, Lelouch: «чтобы она бесконечно что-то поглощала… астероиды… её эффект можно круто обыграть»):
+ * What it eats:
  * rocks fall in from far out, one after another without end, each on its own spiral path — slow out there, then
  * whipping round, stretched along their way by the tides, burning as they near the disk with a hot tail behind, and
  * gone at the inner edge. Two ribbons of gas from outside curl in and feed the disk. Both live inside the tracing, so
  * they are lit by the disk and bent by the hole like everything else here (a rock behind the hole shows above it).
  *
- * 30.11 evening (Lelouch: «она фризит… не вижу 110 fps»): the falls are worked out once a frame on the CPU (rocks.ts)
+ * the falls are worked out once a frame on the CPU (rocks.ts)
  * instead of in every pixel, and a ray step looks at a rock only inside the sphere that holds the rock and its tail —
  * the trace got about four times cheaper, so the hole is now drawn every frame (it was every other one, and the rocks
  * jumped). The tails follow the curve of the fall; a rock that goes in leaves a flare in the disk that the gas carries
  * on and shears into an arc; hot veins open on a rock as it burns.
  */
-
-export const HOLE_VS = `#version 300 es
-  in vec2 p; out vec2 uv;
-  void main() { uv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`;
 
 export const HOLE_FS = `#version 300 es
   precision highp float;

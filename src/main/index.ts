@@ -279,7 +279,7 @@ async function start(): Promise<void> {
       stateFile: join(paths.dataDir, 'release-watch.json'),
       logFile: join(paths.dataDir, 'release-build.log'),
       now: () => new Date(),
-      fetch: (url, init) => net.fetch(url, init),
+      http: (url, init) => net.fetch(url, init),
       ...nodeRunners(),
       log: { info: (m) => log.info(m), warn: (m, e) => log.warn(m, e) },
       notify: (title, body) => ctx.notifier.show({ title, body, kind: 'signals', tone: 'new' }),

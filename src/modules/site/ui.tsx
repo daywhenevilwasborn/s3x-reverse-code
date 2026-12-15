@@ -14,6 +14,7 @@ import { siteContract, TICKET_KINDS, type SiteCoupon, type SiteTicket } from './
 import Coupon, { type CouponStock } from './preview/Coupon';
 import PassCard from './preview/PassCard';
 import Ticket from './preview/Ticket';
+import { useNow } from '@renderer/lib/use-now';
 
 const site = api(siteContract);
 const shell = api(shellContract);
@@ -121,6 +122,7 @@ const ticketDate = (iso: string): string => {
 };
 
 function TicketsTab({ up, hasSecret }: { up: boolean; hasSecret: boolean }) {
+  const now = useNow(60_000);
   const z = ru.site;
   const [holder, setHolder] = useState('');
   const [collection, setCollection] = useState('collection-01');
@@ -165,7 +167,7 @@ function TicketsTab({ up, hasSecret }: { up: boolean; hasSecret: boolean }) {
       </div>
       <div className="stack" style={{ alignItems: 'center' }}>
         <div className="caps dim">{z.ticketPreview}</div>
-        <Ticket kind={kind} number="T-000000" holder={holder.trim().toUpperCase() || 'S3X-000000'} entry={entry || 'Collection 01 · Drop'} date={ticketDate(new Date().toISOString())} code="XXXX-XXXX" width={280} />
+        <Ticket kind={kind} number="T-000000" holder={holder.trim().toUpperCase() || 'S3X-000000'} entry={entry || 'Collection 01 · Drop'} date={ticketDate(new Date(now).toISOString())} code="XXXX-XXXX" width={280} />
       </div>
       <div className="stack" style={{ flex: 1, minWidth: 260 }}>
         <div className="caps dim">{z.issuedTickets}</div>
@@ -198,6 +200,7 @@ function TicketsTab({ up, hasSecret }: { up: boolean; hasSecret: boolean }) {
 }
 
 function CouponsTab({ up, hasSecret }: { up: boolean; hasSecret: boolean }) {
+  const now = useNow(60_000);
   const z = ru.site;
   const [holder, setHolder] = useState('');
   const [stock, setStock] = useState<CouponStock>('thermal');
@@ -206,7 +209,7 @@ function CouponsTab({ up, hasSecret }: { up: boolean; hasSecret: boolean }) {
   const [days, setDays] = useState<number | null>(90);
   const issued = useQuery(() => (up && hasSecret ? site.coupons({}) : Promise.resolve({ coupons: [] as SiteCoupon[] })), [up, hasSecret], ['site', 'actions']);
 
-  const until = new Date(Date.now() + (days ?? 90) * 86_400_000).toISOString();
+  const until = new Date(now + (days ?? 90) * 86_400_000).toISOString();
   const ready = HOLDER.test(holder.trim().toUpperCase()) && title.trim().length > 0;
   const queue = () =>
     attempt(async () => {
@@ -257,7 +260,7 @@ function CouponsTab({ up, hasSecret }: { up: boolean; hasSecret: boolean }) {
           <div className="row row--wrap" style={{ gap: 28, alignItems: 'flex-start' }}>
             {(issued.data?.coupons ?? []).map((c) => (
               <div key={c.number} className="stack stack--tight" style={{ alignItems: 'center' }}>
-                <Coupon stock={c.stock} title={c.title} {...(c.detail ? { detail: c.detail } : {})} code={c.code} until={untilText(c.validUntil)} number={c.number} used={!!c.usedAt || new Date(c.validUntil).getTime() < Date.now()} />
+                <Coupon stock={c.stock} title={c.title} {...(c.detail ? { detail: c.detail } : {})} code={c.code} until={untilText(c.validUntil)} number={c.number} used={!!c.usedAt || new Date(c.validUntil).getTime() < now} />
                 <span className="dim mono">
                   {c.holder} · {c.nickname}
                 </span>

@@ -1,5 +1,5 @@
 """
-The S3X logo as a 3D model, built from the logo photo (27.11, Lelouch: «точная 3д моделька как на фото лого»).
+The S3X logo as a 3D model, built from the logo photo.
 
 The photo's alpha is the exact outline (spikes, claws, holes). Every branch of the logo is a round chrome tube, so the
 relief is the outline "inflated": at distance d from the edge, a branch of half-width W rises as a circle,
@@ -28,7 +28,7 @@ STEP = 2        # grid step in upsampled pixels
 DEPTH = 1.6    # how round the tubes are (1 = full circle cross-section)
 
 im = Image.open(SRC).convert('RGBA')
-# OUTLINE=depth (27.11 v7, Lelouch: «форму строй по depth map — все дырочки и т.п.»): the outline, every hole, is taken
+# OUTLINE=depth (v7): the outline, every hole, is taken
 # from the depth map, not the photo; the depth map is brought to the photo's scale so every size below means the same
 if os.environ.get('OUTLINE') == 'depth' and len(sys.argv) > 3:
     dimg = np.array(Image.open(sys.argv[3]).convert('L'), np.float32)
@@ -49,7 +49,7 @@ f = ndi.gaussian_filter(np.array(big, np.float32) / 255.0, UP * 0.6)   # alpha 0
 H, W = f.shape
 inside = f > 0.5
 
-# the relief (27.11 v3): from a depth map of the logo (Lelouch generated it with a turnaround sheet: the emblem is a thin
+# the relief (v3): from a depth map of the logo (the owner generated it with a turnaround sheet: the emblem is a thin
 # lens, thickest in the middle, going to nothing at the spike tips; the branches rounded at their edges). The depth map
 # is a new drawing, so it is laid onto the photo's outline first (an affine fit of the two silhouettes); the outline
 # stays the photo's own. Where the two disagree at the edges, the nearest depth inside is taken.
@@ -119,12 +119,12 @@ ROUND = 7.0
 t = np.clip(tube / ROUND, 0, 1)
 rim = np.sqrt(np.maximum(t * (2 - t), 0))
 if dn is not None:
-    # v3's volume (the one Lelouch liked) with the photo's own pattern pressed into the front (27.11 v5: v3 was «текучая,
+    # v3's volume (the one the owner liked) with the photo's own pattern pressed into the front (v5: v3 was «текучая,
     # нет узора спереди»; v4's rims and hollows came out flat). The photo's thin dark strokes are the grooves between its
     # tubes: a black-hat (closing minus the image) finds dark lines thinner than GROOVE_W, not the wide dark middle.
     z = HALF * W * (0.25 + 0.75 * dn) * rim
     if os.environ.get('PROFILE', 'v6') == 'v6':
-        # v6 (27.11, Lelouch: «как пирамида уходит по краям… объём создают края и впадины, а не выдавлено»): the depth is
+        # v6: the depth is
         # made at the edges. From every edge and hole the surface climbs as a straight slope (a pyramid's face, SLOPE up per
         # pixel across) to a sharp spine along the middle of each narrow branch; on the wide parts the slopes run out onto
         # the depth map's surface (a smooth minimum, so the meeting is a soft crease, not a step).
@@ -138,9 +138,8 @@ if dn is not None:
         z = top * (1 - hmin) + roof * hmin - kb * hmin * (1 - hmin)
         z = np.maximum(z, 0)
         # the photo's dark middle (the V from the top spike down to the bottom tip, the pockets, the dark bands under the
-        # wing tubes) is the TOP face of the emblem, level, and everything else comes down from it smoothly to the edges
-        # (27.11, Lelouch: «не впадины, а наоборот поверхность что сверху, а остальное плавно переходит»). The fall is a
-        # membrane: laplace(u) = 0 with u = 1 on the top face and 0 on the outline; the spikes far from it keep their spine.
+        # wing tubes) is the TOP face of the emblem, level, and everything else comes down from it smoothly to the edges.
+        # The fall is a membrane: laplace(u) = 0 with u = 1 on the top face and 0 on the outline; the spikes far from it keep their spine.
         ph = np.array(im)[y0:y1 + 1, x0:x1 + 1].astype(np.float32)
         lumc = np.where(ph[..., 3] > 128, ph[..., :3].mean(-1), 255).astype(np.float32)
         lumc = cv2.GaussianBlur(lumc, (0, 0), 2.5)
@@ -185,7 +184,7 @@ if dn is not None:
     GROOVE_D = float(os.environ.get('GROOVE_D', '0'))   # 0 = v3 as Lelouch liked it; 0.32 = v5 (rejected 27.11)
     z = z * (1 - GROOVE_D * g)
 else:
-    # no depth map: the balloon alone (27.11 v2, kept on Lelouch's word): every branch round, the middle swelling
+    # no depth map: the balloon alone (v2, kept on the owner's word): every branch round, the middle swelling
     zb = tube * UP
     REF = 6 * UP
     z = np.where(zb > REF, REF * (np.maximum(zb, REF) / REF) ** 0.72, zb) * DEPTH
@@ -195,7 +194,7 @@ if os.environ.get('OUTLINE') == 'depth':
     MATCAP_ON = False
 else:
     MATCAP_ON = True
-# the material from the photo itself (27.11, Lelouch: «как на фото по цвету»): the model is the photo's own outline, so
+# the material from the photo itself: the model is the photo's own outline, so
 # every pixel of the photo has a known surface direction here; the photo's colour, gathered by direction, is a matcap:
 # a surface turned that way looks as it does in the photo. Written next to the mesh as <out>-matcap.png.
 if MATCAP_ON:
@@ -253,7 +252,7 @@ def P(iy, ix):
     return (gx[ix] - cx) * scale, -(gy[iy] - cy) * scale
 
 
-# the shield's bow (27.11 v7, from the turntable video): the middle stands forward, the wings and their spikes sweep
+# the shield's bow (v7, from a turntable render): the middle stands forward, the wings and their spikes sweep
 # back; front and back are laid on this bent mid surface, so the sigil is curved as a whole, not a flat plate
 BOW = float(os.environ.get('BOW', '0.10'))          # how far back the wing tips sit, in logo widths
 MID = -BOW * ((GX - cx) / (W / 2)) ** 2 * W * scale

@@ -2,9 +2,9 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
- * The Twitch clip workers (Охотник, Монтажёр, Доставка) live outside REVERSE, in their own folder (D:\twitch-clips,
- * Python, run by the Windows scheduler). REVERSE only shows them, in their own column, so the office can tell them
- * apart from its own agents at a glance (Lelouch, 06.11). Read-only: nothing here starts or changes them.
+ * The Twitch clip workers (hunter, editor, delivery) live outside REVERSE, in their own folder (Python, run by the
+ * Windows scheduler). REVERSE only shows them, in their own column, so the office can tell them apart from its own
+ * agents at a glance. Read-only: nothing here starts or changes them.
  */
 export const TWITCH_DIR = process.env.TWITCH_CLIPS_DIR || 'D:/twitch-clips';
 

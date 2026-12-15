@@ -7,7 +7,8 @@ import { habitatContract, type KeyId } from './contract';
 import { bandOf, classCode, hash32, pixelSigil, unitCode } from './glyph';
 import { agreement, autonomy, brier, cutForKey, GATE, LETTER_TAKEN_APART, letterFacts, pairOf, parseKeyWord, parseP, ruleLikeness } from './keys';
 import { examWindow } from './main';
-import { EXAM_SET, HabitatService, TRIAL_RUNS, type Ask } from './service';
+import { HabitatService, type Ask } from './service';
+import { EXAM_SET, TRIAL_RUNS } from './numbers';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -144,7 +145,7 @@ describe('habitat: the keys (pure)', () => {
 
   it('starts the exam by itself at night, or a day after it fell due', () => {
     const at = (s: string) => new Date(s);
-    // the night is the owner's (Warsaw, UTC+1 in December), whatever zone the machine is on (14.12)
+    // the night is the owner's (Warsaw, UTC+1 in December), whatever zone the machine is on
     expect(examWindow(at('2026-12-12T00:30:00Z'), at('2026-12-11T19:00:00Z').getTime())).toBe(true);
     expect(examWindow(at('2026-12-11T19:10:00Z'), at('2026-12-11T19:00:00Z').getTime())).toBe(false);
     expect(examWindow(at('2026-12-11T21:30:00Z'), at('2026-12-11T21:00:00Z').getTime())).toBe(false); // 00:30 in Moscow, 22:30 in Wrocław
@@ -206,11 +207,11 @@ describe('habitat: the loop (2026-12-11)', () => {
     // reviewed once: not asked again
     expect(await svc.reviewPending()).toBe(0);
     // the screen shows each key's last word on the lesson by its title
-    const words = svc.state(null).keys.find((k) => k.id === 'eye')!.recent;
+    const words = svc.screen.state(null).keys.find((k) => k.id === 'eye')!.recent;
     expect(words).toEqual([expect.objectContaining({ verdict: 'accept', p: 0.8, title: 'Проверять адрес сайта перед поиском' })]);
 
     seedDecisions(agent);
-    const exam = await svc.runExam();
+    const exam = await svc.exam.runExam();
     expect(exam?.status).toBe('done');
     // all 16 letters (12 a side at most) and 5 + 5 marks on single tasks
     expect(exam?.summary?.pair).toMatchObject({ n: 26, agree: 1 });
@@ -224,7 +225,7 @@ describe('habitat: the loop (2026-12-11)', () => {
 
     // the exam passed: the waiting pair decides, the lesson goes on trial and into the agent's brief
     expect(statusOf(first)).toBe('approved');
-    const state = svc.state(null);
+    const state = svc.screen.state(null);
     expect(state.rules[0]).toMatchObject({ status: 'trial', source: 'keys', text: 'Проверять адрес сайта перед поиском' });
     expect(state.rules[0]!.words.map((w) => w.key).sort()).toEqual(['eye', 'llivel']);
     const brief = agentsService(app.ctx).brief(agent);
@@ -240,7 +241,7 @@ describe('habitat: the loop (2026-12-11)', () => {
     await svc.reviewPending();
     expect(statusOf(no)).toBe('dismissed');
     expect(statusOf(split)).toBe('proposed');
-    expect(svc.state(null).events.map((e) => e.kind)).toEqual(expect.arrayContaining(['trial', 'dismiss', 'split', 'exam']));
+    expect(svc.screen.state(null).events.map((e) => e.kind)).toEqual(expect.arrayContaining(['trial', 'dismiss', 'split', 'exam']));
   });
 
   it('waits for both keys: one silent key is retried, then the lesson is the owner’s', async () => {
@@ -250,9 +251,9 @@ describe('habitat: the loop (2026-12-11)', () => {
     const p = lesson(agent, 'Проверять адрес сайта перед поиском', 'урок-да');
     await svc.reviewPending();
     await svc.reviewPending();
-    expect(svc.state(null).lessons[0]!.pair).toBe('');
+    expect(svc.screen.state(null).lessons[0]!.pair).toBe('');
     await svc.reviewPending();
-    expect(svc.state(null).lessons[0]!.pair).toBe('split');
+    expect(svc.screen.state(null).lessons[0]!.pair).toBe('split');
     expect(statusOf(p)).toBe('proposed');
     expect(await svc.reviewPending()).toBe(0);
   });
@@ -275,7 +276,7 @@ describe('habitat: the loop (2026-12-11)', () => {
     for (let i = 0; i < TRIAL_RUNS - 1; i += 1) run(fine, 'done', `Записала факт ${i} с источником`);
     expect(svc.evaluateTrials()).toEqual({ proven: 0, rolled: 1 });
     run(fine, 'done', 'Записала факт с источником');
-    // a rule without a passed test is not made proven (rule-tests.ts, 14.12)
+    // a rule without a passed test is not made proven (rule-tests.ts)
     expect(svc.evaluateTrials()).toEqual({ proven: 0, rolled: 0 });
     const testRun = Number(app.ctx.db.prepare("INSERT INTO habitat_rule_test_runs (started_at, status) VALUES ('2026-12-01T12:00:00Z', 'done')").run().lastInsertRowid);
     const putTest = app.ctx.db.prepare("INSERT INTO habitat_rule_tests (run_id, rule_id, verdict, at) VALUES (?, ?, ?, '2026-12-01T12:00:00Z')");
@@ -284,12 +285,12 @@ describe('habitat: the loop (2026-12-11)', () => {
     putTest.run(testRun, ruleFine.id, 'holds');
     expect(svc.evaluateTrials()).toEqual({ proven: 1, rolled: 0 });
 
-    const rules = new Map(svc.state(null).rules.map((r) => [r.id, r]));
-    // the owner restored this lesson himself: the guard puts it to him, it does not take it out (13.12)
+    const rules = new Map(svc.screen.state(null).rules.map((r) => [r.id, r]));
+    // the owner restored this lesson himself: the guard puts it to him, it does not take it out
     expect(rules.get(ruleWorse.id)).toMatchObject({ status: 'trial', decidedBy: 'guard' });
     expect(rules.get(ruleWorse.id)!.note).toMatch(/^под вопросом: после правила.*до него было 100/);
     expect(svc.evaluateTrials()).toEqual({ proven: 0, rolled: 0 });
-    expect(svc.state(null).events.filter((e) => e.kind === 'doubt')).toHaveLength(1);
+    expect(svc.screen.state(null).events.filter((e) => e.kind === 'doubt')).toHaveLength(1);
     expect(rules.get(ruleFine.id)).toMatchObject({ status: 'proven', runs: TRIAL_RUNS });
     expect(agentsService(app.ctx).brief(worse)).toContain('Читать каждую страницу дважды');
     expect(agentsService(app.ctx).brief(fine)).toContain('Правила, которые система выучила');
@@ -306,13 +307,13 @@ describe('habitat: the loop (2026-12-11)', () => {
     const { ask, calls } = keys();
     const svc = new HabitatService(app.ctx, agentsService(app.ctx), ask);
     seedDecisions(agent);
-    await svc.runExam();
+    await svc.exam.runExam();
     expect(svc.autonomy().on).toBe(true);
 
     // a rule the keys let in, taken out by the owner: one miss
     const a = lesson(agent, 'Отвечать только списком', 'урок-да');
     await svc.reviewPending();
-    const rule = svc.state(null).rules.find((r) => r.proposalId === a)!;
+    const rule = svc.screen.state(null).rules.find((r) => r.proposalId === a)!;
     svc.ruleAct(rule.id, 'veto');
     expect(svc.overrides14()).toBe(1);
     // a lesson the keys let go, brought back by the owner: the second miss — the right is gone until the next exam
@@ -334,9 +335,9 @@ describe('habitat: the loop (2026-12-11)', () => {
     expect(calls.at(-1)!.text).toContain('Отвечать только списком');
 
     // the owner decides it on the Altar the same way as the keys: counted as agreement
-    agentsService(app.ctx).proposalAct(c, true);
+    agentsService(app.ctx).ownerDesk.proposalAct(c, true);
     expect(svc.track()).toBe(1);
-    expect(svc.state(null).lessons.find((l) => l.proposalId === c)).toMatchObject({ decidedBy: 'owner', agreed: true });
+    expect(svc.screen.state(null).lessons.find((l) => l.proposalId === c)).toMatchObject({ decidedBy: 'owner', agreed: true });
   });
 
   it('sleeps once a day: merges near copies, puts aside trials with nothing to judge, keeps a summary', async () => {
@@ -350,17 +351,17 @@ describe('habitat: the loop (2026-12-11)', () => {
     app.ctx.db.prepare("INSERT INTO agent_feedback (agent_id, task_id, verdict, note, created_at) VALUES (?, NULL, 'bad', 'Не писать без проверки бюджета', ?)").run(agent, app.clock.now().toISOString());
     const taught = svc.lessonRestore(lesson(agent, 'не писать без проверки бюджета', 'урок 3'));
 
-    expect(svc.sleepDue(app.clock.now())).toBe(true);
-    const lines = svc.sleep();
+    expect(svc.night.sleepDue(app.clock.now())).toBe(true);
+    const lines = svc.night.sleep();
     expect(lines.join('\n')).toContain('склеено повторов: 2');
     expect(lines.join('\n')).toContain('отложено проб без задач: 1');
-    const status = new Map(svc.state(null).rules.map((r) => [r.id, r.status]));
+    const status = new Map(svc.screen.state(null).rules.map((r) => [r.id, r.status]));
     expect(status.get(one.id)).toBe('trial');
     expect(status.get(two.id)).toBe('merged');
     expect(status.get(taught.id)).toBe('merged');
     expect(status.get(lonely.id)).toBe('idle');
-    expect(svc.sleepDue(app.clock.now())).toBe(false);
-    expect(svc.state(null).sleep.lines).toEqual(lines);
+    expect(svc.night.sleepDue(app.clock.now())).toBe(false);
+    expect(svc.screen.state(null).sleep.lines).toEqual(lines);
   });
 
   it('loads demo data that fills every part of the screen, and removes it to the last row', async () => {
@@ -402,7 +403,7 @@ describe('habitat: the loop (2026-12-11)', () => {
     const { ask, calls } = keys();
     const svc = new HabitatService(app.ctx, agentsService(app.ctx), ask);
     seedDecisions(agent);
-    // the first set, as the morning of 11.12 chose it, and a perfect run on it
+    // the first set, as the morning chose it, and a perfect run on it
     const oldLetter = (db.prepare("SELECT id FROM agent_outbox WHERE status = 'sent' ORDER BY id LIMIT 1").get() as { id: number }).id;
     const batch = run(writer, 'done', 'GOOD batch: two letters, one released and one taken out');
     db.prepare("INSERT INTO agent_feedback (agent_id, task_id, verdict, note, created_at) VALUES (?, ?, 'good', 'хорошо', ?)").run(writer, batch, now);
@@ -411,7 +412,7 @@ describe('habitat: the loop (2026-12-11)', () => {
     const oldItem = itemOf('letter', oldLetter)!.id;
     const perfect = { n: 24, agree: 1, brier: 0 };
     db.prepare("INSERT INTO habitat_exam_runs (started_at, finished_at, status, total, done, summary) VALUES (?, ?, 'done', 48, 48, ?)").run(now, now, JSON.stringify({ pair: perfect, keys: { llivel: perfect, eye: perfect } }));
-    expect(svc.examDue()).toBe(true);
+    expect(svc.exam.examDue()).toBe(true);
     expect(svc.autonomy().on).toBe(false);
     // a letter the code checks took apart, and a correction that came from a lesson the owner accepted
     db.prepare("INSERT INTO agent_outbox (region, mailbox, lead_id, to_addr, subject, body, status, issues, error, created_at) VALUES ('us', 'us.2', 3000, 'c@x.example', 'BAD apart', ?, 'skipped', ?, 'снято: ложь', ?)").run(
@@ -420,40 +421,40 @@ describe('habitat: the loop (2026-12-11)', () => {
       now,
     );
     const failed = run(agent, 'failed', 'BAD пусто: отчёт без единой проверенной ссылки на заказ');
-    agentsService(app.ctx).proposalAct(lesson(agent, 'Открывать страницу заказа перед отчётом', 'урок', failed), true);
+    agentsService(app.ctx).ownerDesk.proposalAct(lesson(agent, 'Открывать страницу заказа перед отчётом', 'урок', failed), true);
 
-    const exam = await svc.runExam();
+    const exam = await svc.exam.runExam();
     expect(exam?.status).toBe('done');
-    expect(svc.state(null).exam.items).toEqual({ letter: 16, task: 10 });
+    expect(svc.screen.state(null).exam.items).toEqual({ letter: 16, task: 10 });
     expect(itemOf('letter', oldLetter)).toEqual({ id: oldItem, set_no: EXAM_SET });
     expect(itemOf('task', batch)!.set_no).toBe(1);
     expect(itemOf('task', failed)).toBeUndefined();
     expect(calls.some((c) => c.text.includes('BAD apart'))).toBe(false);
     expect(svc.autonomy().on).toBe(true);
-    expect(svc.examDue()).toBe(false);
-    expect(svc.state(null).events[0]!.text).toContain('пара угадала 100');
+    expect(svc.exam.examDue()).toBe(false);
+    expect(svc.screen.state(null).events[0]!.text).toContain('пара угадала 100');
   });
 
   it('a run cut short by a silent key is not the week’s verdict: it is asked again in half a day', async () => {
     app = createTestApp({ now: '2026-12-11T10:00:00', modules: ['agents', 'habitat'] });
     seedDecisions(idOf('hunter'));
     const svc = new HabitatService(app.ctx, agentsService(app.ctx), keys('llivel').ask);
-    expect((await svc.runExam())?.status).toBe('failed');
-    expect(svc.state(null).events[0]!.text).toContain('не досдан');
+    expect((await svc.exam.runExam())?.status).toBe('failed');
+    expect(svc.screen.state(null).events[0]!.text).toContain('не досдан');
     expect(svc.autonomy().on).toBe(false);
-    expect(svc.examDue()).toBe(false);
+    expect(svc.exam.examDue()).toBe(false);
     app.clock.advanceMinutes(13 * 60);
-    expect(svc.examDue()).toBe(true);
+    expect(svc.exam.examDue()).toBe(true);
   });
 
   it('with nothing to examine on, says so once and asks again in half a day, not on every tick', async () => {
     app = createTestApp({ now: '2026-12-11T10:00:00', modules: ['agents', 'habitat'] });
     const svc = new HabitatService(app.ctx, agentsService(app.ctx), keys().ask);
-    expect(svc.examDue()).toBe(true);
-    expect(await svc.runExam()).toBeNull();
-    expect(svc.examDue()).toBe(false);
+    expect(svc.exam.examDue()).toBe(true);
+    expect(await svc.exam.runExam()).toBeNull();
+    expect(svc.exam.examDue()).toBe(false);
     app.clock.advanceMinutes(13 * 60);
-    expect(svc.examDue()).toBe(true);
+    expect(svc.exam.examDue()).toBe(true);
   });
 
   it('orders the held letters on the Altar by what the keys expect, and scores a letter again after an edit', async () => {
@@ -474,7 +475,7 @@ describe('habitat: the loop (2026-12-11)', () => {
     const d = held('Cafe D', 'plain', 'Hi,\n\nThe menu on cafed.example is a scanned photo.');
     const { ask, calls } = keys();
     const svc = new HabitatService(app.ctx, agentsService(app.ctx), ask);
-    expect(await svc.sortLetters(10)).toBe(3);
+    expect(await svc.exam.sortLetters(10)).toBe(3);
     // the key read what the site check found; a letter the checks took apart was left to its remark
     expect(calls.find((x) => x.text.includes('BAD ordering'))!.text).toContain('no_booking');
     expect(calls.some((x) => x.text.includes('GOOD opening'))).toBe(false);
@@ -486,13 +487,13 @@ describe('habitat: the loop (2026-12-11)', () => {
     // a letter edited after its score waits for a new one
     db.prepare("UPDATE agent_outbox SET body = body || ' Edited.' WHERE id = ?").run(b);
     expect((await board()).find((x) => x.id === b)!.issues).toEqual([]);
-    expect(await svc.sortLetters(10)).toBe(2);
+    expect(await svc.exam.sortLetters(10)).toBe(2);
     expect((await board()).map((x) => x.id)).toEqual([b, a, d, e, c]);
     // what the reviewer then did is the keys' record on letters, told in the night summary
     db.prepare("UPDATE agent_outbox SET status = 'ready', issues = '' WHERE id = ?").run(b);
     db.prepare("UPDATE agent_outbox SET status = 'skipped', error = 'слабый повод' WHERE id = ?").run(d);
-    expect(svc.letterRecord()).toEqual({ scored: 4, decided: 2, agree: 1 });
-    expect(svc.sleep().join('\n')).toMatch(/письма на Алтаре: ключи угадали 100\s%\sиз 2 решённых писем/);
+    expect(svc.exam.letterRecord()).toEqual({ scored: 4, decided: 2, agree: 1 });
+    expect(svc.night.sleep().join('\n')).toMatch(/письма на Алтаре: ключи угадали 100\s%\sиз 2 решённых писем/);
   });
 
   it('serves the screen: modes, units, the loop and the exam through its contract', async () => {
@@ -527,22 +528,22 @@ describe('habitat: the owner’s rules and repeats (2026-12-13)', () => {
     for (let i = 0; i < 4; i += 1) run(agent, 'done', `Нашла заказ ${i}: бюджет и ссылка`);
     app.clock.advanceMinutes(60);
     const p = lesson(agent, 'Указывай у каждой находки путь к файлу и номер строки', 'сорвалось');
-    agents.proposalAct(p, true);
+    agents.ownerDesk.proposalAct(p, true);
     const approvedAt = app.clock.now().toISOString();
     app.clock.advanceDays(2);
     svc.track();
-    const rule = svc.state(null).rules.find((r) => r.proposalId === p)!;
+    const rule = svc.screen.state(null).rules.find((r) => r.proposalId === p)!;
     expect(rule).toMatchObject({ status: 'trial', source: 'owner', trialFrom: approvedAt, base: { runs: 4, useful: 4 } });
     // the brief carries it once: as his correction, not again as a rule on trial
     const brief = agents.brief(agent);
     expect(brief.split('путь к файлу и номер строки').length - 1).toBe(1);
     // the sleep does not take the rule for a copy of its own correction
-    svc.sleep();
-    expect(svc.state(null).rules.find((r) => r.id === rule.id)!.status).toBe('trial');
+    svc.night.sleep();
+    expect(svc.screen.state(null).rules.find((r) => r.id === rule.id)!.status).toBe('trial');
     // worse after it: put to the owner, kept in the brief
     for (let i = 0; i < TRIAL_RUNS; i += 1) run(agent, 'failed', 'сорвалось');
     svc.evaluateTrials();
-    expect(svc.state(null).rules.find((r) => r.id === rule.id)).toMatchObject({ status: 'trial', decidedBy: 'guard' });
+    expect(svc.screen.state(null).rules.find((r) => r.id === rule.id)).toMatchObject({ status: 'trial', decidedBy: 'guard' });
     expect(agents.brief(agent)).toContain('путь к файлу и номер строки');
     // his veto takes it out of the brief, correction and all
     svc.ruleAct(rule.id, 'veto');
@@ -555,11 +556,11 @@ describe('habitat: the owner’s rules and repeats (2026-12-13)', () => {
     const { ask, calls } = keys();
     const svc = new HabitatService(app.ctx, agentsService(app.ctx), ask);
     seedDecisions(agent);
-    await svc.runExam();
+    await svc.exam.runExam();
     expect(svc.autonomy().on).toBe(true);
     const first = lesson(agent, 'Бери в отчёт только цифры, дословно найденные на странице с ценой', 'урок-да');
     await svc.reviewPending();
-    const rule = svc.state(null).rules.find((r) => r.proposalId === first)!;
+    const rule = svc.screen.state(null).rules.find((r) => r.proposalId === first)!;
     expect(rule.status).toBe('trial');
 
     // the same mistake again, told in other words: closed as a repeat, no key asked
@@ -569,8 +570,8 @@ describe('habitat: the owner’s rules and repeats (2026-12-13)', () => {
     await svc.reviewPending();
     expect(calls.length).toBe(before);
     expect(statusOf(again)).toBe('dismissed');
-    expect(svc.state(null).rules.find((r) => r.id === rule.id)).toMatchObject({ status: 'trial', repeats: 1 });
-    expect(svc.state(null).events.find((e) => e.kind === 'repeat')!.text).toContain('правилу минус (1 из 2)');
+    expect(svc.screen.state(null).rules.find((r) => r.id === rule.id)).toMatchObject({ status: 'trial', repeats: 1 });
+    expect(svc.screen.state(null).events.find((e) => e.kind === 'repeat')!.text).toContain('правилу минус (1 из 2)');
 
     // the second repeat: the rule did not work — the keys judge the new wording, told why
     app.clock.advanceDays(1);
@@ -578,7 +579,7 @@ describe('habitat: the owner’s rules and repeats (2026-12-13)', () => {
     await svc.reviewPending();
     expect(calls.at(-1)!.text).toContain('не сработало: агент повторил ошибку 2 раза');
     expect(statusOf(third)).toBe('approved');
-    const rules = new Map(svc.state(null).rules.map((r) => [r.proposalId, r]));
+    const rules = new Map(svc.screen.state(null).rules.map((r) => [r.proposalId, r]));
     expect(rules.get(third)).toMatchObject({ status: 'trial', source: 'keys' });
     expect(rules.get(first)).toMatchObject({ status: 'merged', decidedBy: 'repeat' });
     expect(rules.get(first)!.note).toContain(`заменено правилом #${rules.get(third)!.id}`);
@@ -590,9 +591,9 @@ describe('habitat: the owner’s rules and repeats (2026-12-13)', () => {
     const agents = agentsService(app.ctx);
     const svc = new HabitatService(app.ctx, agents, keys().ask);
     seedDecisions(agent);
-    await svc.runExam();
+    await svc.exam.runExam();
     const mine = lesson(agent, 'Пиши в отчёте адрес страницы рядом с каждой ценой', 'урок');
-    agents.proposalAct(mine, true);
+    agents.ownerDesk.proposalAct(mine, true);
     svc.track();
     app.clock.advanceDays(1);
     await svc.reviewPending();
@@ -603,9 +604,9 @@ describe('habitat: the owner’s rules and repeats (2026-12-13)', () => {
     await svc.reviewPending();
     // the keys said yes, but the rule is his: the lesson waits on the Altar
     expect(statusOf(third)).toBe('proposed');
-    agents.proposalAct(third, true);
+    agents.ownerDesk.proposalAct(third, true);
     svc.track();
-    const rules = new Map(svc.state(null).rules.map((r) => [r.proposalId, r]));
+    const rules = new Map(svc.screen.state(null).rules.map((r) => [r.proposalId, r]));
     expect(rules.get(mine)).toMatchObject({ status: 'merged', decidedBy: 'repeat' });
     expect(rules.get(third)).toMatchObject({ status: 'trial', source: 'owner' });
     const brief = agents.brief(agent);
@@ -619,12 +620,12 @@ describe('habitat: the owner’s rules and repeats (2026-12-13)', () => {
     const agent = idOf('hunter');
     svc.lessonRestore(lesson(agent, 'Прикладывай ссылку на портфолио к каждому письму', 'урок'));
     svc.lessonRestore(lesson(agent, 'Не прикладывай ссылку на портфолио к письму', 'урок 2'));
-    const lines = svc.sleep();
+    const lines = svc.night.sleep();
     expect(lines.join('\n')).toContain('правила тянут в разные стороны');
     expect(lines.join('\n')).toMatch(/за неделю: уроков 2, принято 2; новых правил на пробе 2/);
     app.clock.advanceDays(1);
-    expect(svc.sleep().join('\n')).not.toContain('за неделю');
+    expect(svc.night.sleep().join('\n')).not.toContain('за неделю');
     app.clock.advanceDays(6);
-    expect(svc.sleep().join('\n')).toContain('за неделю');
+    expect(svc.night.sleep().join('\n')).toContain('за неделю');
   });
 });

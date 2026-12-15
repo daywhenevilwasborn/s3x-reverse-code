@@ -1,4 +1,4 @@
-import { CORE_SHA, CORE_WASM } from './s3x-core.wasm';
+import { CORE_WASM } from './s3x-core.wasm';
 
 // the main process's lib has no DOM types: the little of WebAssembly the core needs, declared here
 interface WasmMemory {
@@ -10,7 +10,7 @@ declare const WebAssembly: {
 };
 
 /**
- * The Rust computing core (native/s3x-core, 13.12.2026), as WebAssembly in the main process. Loaded once, on first use;
+ * The Rust computing core (native/s3x-core), as WebAssembly in the main process. Loaded once, on first use;
  * if it cannot load (a broken build), `core()` returns null and every caller keeps its TypeScript path — the core makes
  * things faster, never different. Set S3X_CORE=off to force the TypeScript path (tests compare the two).
  */
@@ -24,7 +24,7 @@ export interface CoreExports {
   pulse_load(stories: number, storiesLen: number, candles: number, candlesLen: number): number;
   pulse_flat(strat: number, from: number, to: number, solUsd: number, fee: number, haircut: number, prio: number): number;
   pulse_clear(): void;
-  /** the lead value model (13.12); optional: an older core without it leaves the TypeScript path */
+  /** the lead value model; optional: an older core without it leaves the TypeScript path */
   value_fit?(x: number, xLen: number, y: number, yLen: number, cols: number, l2: number, iters: number, lr: number, posWeight: number): number;
   value_score?(w: number, wLen: number, x: number, xLen: number, cols: number): number;
 }
@@ -45,7 +45,6 @@ export function core(): CoreExports | null {
   return loaded;
 }
 
-export const coreSha = (): string => CORE_SHA;
 
 /** Copy numbers into a fresh core buffer; the pointer is handed to a call that takes it. */
 export function put(x: CoreExports, data: Float64Array | number[]): number {

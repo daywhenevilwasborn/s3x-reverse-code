@@ -1,4 +1,4 @@
-/* «Сайт с портфолио» (20.11.2026) */
+/* «Сайт с портфолио» */
 .pf-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-3); }
 .pf-tile { display: flex; flex-direction: column; gap: 4px; padding: var(--space-3); border: 1px solid var(--line, rgba(255, 255, 255, 0.08)); border-radius: var(--radius, 8px); }
 .pf-tile b { font-size: var(--font-size-xl, 26px); font-weight: 600; }

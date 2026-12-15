@@ -1,4 +1,4 @@
--- 13.12.2026 (Lelouch: «давай проверим», Bubblemaps for free): who funded the coin's biggest holders. A scam spreads
+-- Who funded the coin's biggest holders (the idea of Bubblemaps, without its price). A scam spreads
 -- its supply over fresh wallets funded from one place, so «top 10 under 10 %» looks safe while one hand holds it; RugCheck's
 -- own «linked» is 0 on 769 of 855 fresh coins. Measured once per coin, minutes after the launch, through Helius.
 CREATE TABLE IF NOT EXISTS pulse_clusters (

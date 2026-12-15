@@ -8,7 +8,7 @@ export type Department = (typeof DEPARTMENTS)[number];
 export const TASK_STATUSES = ['queued', 'running', 'waiting', 'done', 'failed'] as const;
 export type AgentTaskStatus = (typeof TASK_STATUSES)[number];
 
-/** The office as a galaxy (18.11): light = real results of the last 7 days, not the number of reports. */
+/** The office as a galaxy: light = real results of the last 7 days, not the number of reports. */
 export interface GalaxyStar {
   id: number;
   /** experience from results in the world over 7 days: letters sent, replies, companies for the caller, deals */
@@ -131,7 +131,7 @@ export interface AgentEvent {
   kind: string;
   text: string;
   at: string;
-  /** the step's data (13.12): tool, arguments, result, time; for an engine's answer, model and tokens */
+  /** the step's data: tool, arguments, result, time; for an engine's answer, model and tokens */
   meta?: TraceMeta | null;
 }
 
@@ -161,8 +161,8 @@ export interface AgentDecision {
 }
 
 /** An idea the office staged by itself, with the reason; it waits for a «да». */
-export type { MailboxInfo, OutboxItem } from './outbox-types';
-import { MAILBOX_IDS, type MailboxInfo, type OutboxItem } from './outbox-types';
+export type { MailboxInfo, OutboxItem } from './mail/outbox-types';
+import { MAILBOX_IDS, type MailboxInfo, type OutboxItem } from './mail/outbox-types';
 
 /** A mailbox by its id ('us', 'us.2', …); older callers name only the region = the region's first mailbox. */
 const zBox = { id: z.enum(MAILBOX_IDS).optional(), region: z.enum(['us', 'pl']).optional() };
@@ -199,7 +199,7 @@ export interface AgentDetail {
   feedback: AgentFeedback[];
 }
 
-/** The two Claude Code sessions the bridge keeps alive: Лливель (main account) and the Eye (second account). */
+/** The two Claude Code sessions the bridge keeps alive: Llivel (main account) and the Eye (second account). */
 export const SESSION_IDS = ['llivel', 'eye'] as const;
 export type SessionId = (typeof SESSION_IDS)[number];
 
@@ -294,7 +294,7 @@ export const agentsContract = defineContract('agents', {
     z.object({
       slot: z.number().int().min(1).max(24),
       name: z.string().trim().min(1).max(60),
-      // an address, not an id or a key pasted into the wrong field (30.11: a Cloudflare account id broke Gemini's card)
+      // an address, not an id or a key pasted into the wrong field (a Cloudflare account id broke Gemini's card)
       baseUrl: z.string().trim().min(8).max(300).regex(/^(https?:\/\/|claude-cli:\/\/)/, { message: 'адрес движка — это ссылка (https://…); ID аккаунта Cloudflare вставляй в его карточку вместо ID_АККАУНТА' }),
       model: z.string().trim().min(1).max(120),
       priority: z.number().int().min(1).max(99).prefault(10),
@@ -313,7 +313,7 @@ export const agentsContract = defineContract('agents', {
   /** Conveyors: chains of agents, each stage handing its result to the next. */
   pipelines: query(NoInput).returns<Pipeline[]>(),
   pipelineStart: mutation(z.object({ slug: z.string().min(1).max(40), input: z.string().max(2000).prefault('') })).returns<{ runId: number }>(),
-  /** Voice: Лливель speaks (Windows voice, local) and hears (Whisper: Groq when its key is there, else on this PC). */
+  /** Voice: Llivel speaks (Windows voice, local) and hears (Whisper: Groq when its key is there, else on this PC). */
   voiceInfo: query(z.object({ who: z.enum(['llivel', 'eye']).prefault('llivel') }).prefault({})).returns<{ tts: { voice: string; engine: string }; stt: { engine: 'groq' | 'local'; note: string }; speakers: string[]; speaker: string }>(),
   voiceSet: mutation(z.object({ speaker: z.enum(['svetlana', 'xenia', 'kseniya', 'baya', 'dmitry', 'aidar', 'eugene']), who: z.enum(['llivel', 'eye']).prefault('llivel') })).returns<{ speaker: string }>(),
   voiceSpeak: mutation(z.object({ text: z.string().trim().min(1).max(4000), who: z.enum(['llivel', 'eye']).prefault('llivel') })).returns<{ wav: string; ms: number }>(),
@@ -332,8 +332,8 @@ export const agentsContract = defineContract('agents', {
   pauseSet: mutation(z.object({ paused: z.boolean() })).returns<{ paused: boolean }>(),
   autorun: query(NoInput).returns<{ on: boolean }>(),
   autorunSet: mutation(z.object({ on: z.boolean() })).returns<{ on: boolean }>(),
-  /** The quality screen (10.12): agents and engines over 7 / 14 / 30 days, what the checks caught, the owner's marks, what the system learned. */
-  quality: query(z.object({ days: z.union([z.literal(7), z.literal(14), z.literal(30)]).prefault(14) }).prefault({})).returns<import('./quality').QualityReport>(),
+  /** The quality screen: agents and engines over 7 / 14 / 30 days, what the checks caught, the owner's marks, what the system learned. */
+  quality: query(z.object({ days: z.union([z.literal(7), z.literal(14), z.literal(30)]).prefault(14) }).prefault({})).returns<import('./cardinal/quality').QualityReport>(),
   /** The owner's switch over S3X://SYSTEM's self-development (the scout, the sieve, the quests); the rest of the office works on. */
   selfdevSet: mutation(z.object({ on: z.boolean() })).returns<{ on: boolean }>(),
   /** The ledger of the office's own decisions, newest first, and the day's leash (starts allowed per day, how many agents at once). */

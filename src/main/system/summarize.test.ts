@@ -34,7 +34,7 @@ describe('model summarizer', () => {
   it('tells an apology from a summary', () => {
     expect(looksLikeRefusal("I'm sorry, but I can't provide that.")).toBe(true);
     expect(looksLikeRefusal('Он просил сайт. Решили: тёмная тема.')).toBe(false);
-    // these three openings were never seen until 11.12 (their word boundaries had become backspace characters)
+    // these three openings were never seen until (their word boundaries had become backspace characters)
     expect(looksLikeRefusal('As an AI, I do not keep notes of conversations.')).toBe(true);
     expect(looksLikeRefusal('Unfortunately, I cannot summarize this.')).toBe(true);
     expect(looksLikeRefusal("I can't help with that request.")).toBe(true);

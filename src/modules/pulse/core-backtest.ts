@@ -3,7 +3,7 @@ import { hash, type Friction, type Story, type Strategy } from './backtest';
 import { HARD_FLAGS } from './checklist';
 
 /**
- * The lab's backtest on the Rust core (13.12.2026): the stories are packed into numbers once, then every strategy is
+ * The lab's backtest on the Rust core: the stories are packed into numbers once, then every strategy is
  * judged inside WebAssembly (native/s3x-core/src/pulse.rs, a line-by-line port of flatPcts). Same numbers as flatPcts —
  * core-backtest.test.ts checks it on generated coins of every kind. No core → null, and the caller uses flatPcts.
  */
@@ -114,7 +114,7 @@ export class CoreHistory {
     if (current === this) return;
     const p = this.packed!;
     this.x.pulse_load(put(this.x, p.stories), p.stories.length, put(this.x, p.candles), p.candles.length);
-    current = this;
+    current = this; // oxlint-disable-line typescript/no-this-alias -- remembers which history the WASM core holds
   }
 
   /** flatPcts on the stories [from, to) */

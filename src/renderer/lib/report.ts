@@ -168,7 +168,7 @@ export function parseReport(text: string, fallbackTitle = 'Отчёт'): Report 
 }
 
 /**
- * A «report» that only says it could not be made (no data, no access): not worth calling the person for. 13.11 the market
+ * A «report» that only says it could not be made (no data, no access): not worth calling the person for. Once the market
  * scout offered «Показать на экране?» twice for a text that began «Недостающие данные…».
  */
 export function hollowReport(text: string): boolean {

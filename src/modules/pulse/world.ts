@@ -5,8 +5,8 @@ import { loadSolSeries, openSessions, SESSIONS, solTrendAt, SOL_HOURS } from './
 import { keepSky } from './worldLive';
 
 /**
- * «Мир» (30.11, Lelouch sent a video of a fund's data screen: ships, jets, night lights, bets, what people read — «они
- * тоже отвечают за торговлю… встрой это в REVERSE и сделай так, чтобы это помогало торговле»).
+ * «Мир», after a fund's data screen: ships, jets, night lights, bets, what people read. They move markets too, so
+ * they feed the trading here.
  *
  * What is collected here, all of it free and without keys: ships through the sea chokepoints (IMF PortWatch), aircraft
  * in the air (OpenSky), prediction markets (Polymarket), what people read (Wikipedia). The honest part, said on the
@@ -241,7 +241,7 @@ export async function collectShips(ctx: AppContext): Promise<number> {
     let got: ShipRow[] | null = null;
     let why = '';
     for (let attempt = 0; attempt < 3 && got === null; attempt++) {
-      if (attempt) await new Promise((r) => setTimeout(r, attempt * 2500));
+      if (attempt) await ctx.clock.wait(attempt * 2500);
       try {
         const j = (await getJson(ctx, q, 45_000)) as { error?: { message?: string } };
         // ArcGIS answers its errors with HTTP 200 and an error object: that is a failure, not «no ships»
@@ -260,7 +260,7 @@ export async function collectShips(ctx: AppContext): Promise<number> {
   if (failed.length) ctx.log.warn(`pulse: PortWatch — не пришли окна ${failed.join('; ')}`);
   const ins = put(ctx.db);
   ctx.db.transaction(() => {
-    for (const r of rows) ins.run('ship', r.id, r.day, r.n, CHOKEPOINTS[r.id]!.name, JSON.stringify({ cap: r.capacity, ...(r.types ?? {}) }));
+    for (const r of rows) ins.run('ship', r.id, r.day, r.n, CHOKEPOINTS[r.id]!.name, JSON.stringify({ cap: r.capacity, ...r.types }));
   })();
   return rows.length;
 }

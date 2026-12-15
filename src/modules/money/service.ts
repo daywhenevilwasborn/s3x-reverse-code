@@ -3,7 +3,7 @@ import path from 'node:path';
 import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
 import type { AppContext } from '@main/core/context';
-import { projectsService } from '../projects/main';
+import { projectsService } from '@modules/projects/api';
 import { directionUse } from './directions';
 import { addDays, addMonths, chargeFrom, chargesBetween, monthBounds, nextCharge, ratesFromNbp, toUsd, type Rates, type Schedule } from './calc';
 import type { Category, ClaudeAccount, EngineUse, MoneyItem, MoneyItemInput, MoneySummary, MonthTotal } from './contract';

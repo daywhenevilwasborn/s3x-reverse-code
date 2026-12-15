@@ -195,7 +195,7 @@ async function playOne(wav: string, gen: number): Promise<void> {
 }
 
 /**
- * Says the text in the voice of whoever is speaking (Лливель or the Eye), sentence by sentence: the next sentence is
+ * Says the text in the voice of whoever is speaking (Llivel or the Eye), sentence by sentence: the next sentence is
  * being made while the current one plays, so the voice starts after the first sentence, not after the whole answer.
  * The orb pulses with the loudness. Resolves when everything was said or speaking was stopped.
  */

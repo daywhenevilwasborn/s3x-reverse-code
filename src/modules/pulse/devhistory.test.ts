@@ -3,13 +3,13 @@ import { createTestApp, type TestApp } from '@main/testing/harness';
 import { mulberry32, signalOf, type Story, type Strategy } from './backtest';
 import { checklist, devRule, scoreOf, type RuleResult } from './checklist';
 import { pulseContract } from './contract';
-import { cross, mutate, randomGenome, toStrategy, type Genome } from './lab';
+import { cross, mutate, randomGenome, toStrategy, type Genome } from './lab-genome';
 import { liveSignal, type LiveCoin } from './live';
 import { parseRugcheck } from './sources';
 import type { Candle } from './sources';
 
 /**
- * 05.12, werksiz («мемкоин стратегия ч.2»): look at the developer's stats before buying. RugCheck names the wallet that
+ * werksiz («мемкоин стратегия ч.2»): look at the developer's stats before buying. RugCheck names the wallet that
  * launched the coin; its earlier coins are counted from Pulse's own base, as known at the moment of the check.
  */
 
@@ -114,7 +114,7 @@ describe('«дев чист» in the replay, live and in the search', () => {
     const k = signalOf(strat, story([{ at, score: 80, rules: rules('warn'), rugged: false }]))!;
     // not before the check was known
     expect(flat[k]!.t + STEP).toBeGreaterThanOrEqual(at);
-    // a check from before 05.12 has no such rule: it passes
+    // an older check has no such rule: it passes
     expect(signalOf(strat, story([{ at, score: 80, rules: [], rugged: false }]))).not.toBeNull();
   });
 

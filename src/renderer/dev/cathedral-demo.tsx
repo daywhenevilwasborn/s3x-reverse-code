@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import type { AgentInfo, Department } from '@modules/agents/contract';
-import { Cathedral } from '@modules/agents/cathedral/Cathedral';
+import { Cathedral, type CathedralWorld } from '@modules/agents/ui-api';
 
 // Dev-only: the cathedral with made-up agents, to look at it outside the app.
 const plan: Array<[Department, number]> = [['core', 3], ['research', 3], ['content', 2], ['creative', 3], ['build', 3], ['clients', 2], ['analytics', 2], ['guard', 3], ['mail-us', 2], ['mail-pl', 1]];
@@ -34,7 +34,7 @@ setTimeout(() => {
 // ?shot=core|player|walk|aisle points the camera for screenshots
 const shot = new URLSearchParams(location.search).get('shot');
 setTimeout(() => {
-  const w = (window as unknown as { __cathedral?: import('@modules/agents/cathedral/world').CathedralWorld }).__cathedral;
+  const w = (window as unknown as { __cathedral?: CathedralWorld }).__cathedral;
   if (!w || !shot) return;
   if (shot === 'core') {
     w.camera.position.set(4, 7, 19);

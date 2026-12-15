@@ -1380,7 +1380,7 @@
 }
 .job__bar--mini { display: inline-block; width: 70px; margin: 0; }
 
-/* the leads table fits the window it is in (18.11): a narrower window shrinks the columns, long words end in «…»
+/* the leads table fits the window it is in: a narrower window shrinks the columns, long words end in «…»
    with the full text on hover, instead of the last columns going past the edge */
 .table--leads {
   table-layout: fixed;
@@ -1398,7 +1398,7 @@
   max-width: none;
 }
 
-/* «Сигналы и SEO» on a lead (20.11.2026) */
+/* «Сигналы и SEO» on a lead */
 .seo-panel { padding: var(--space-2) 0; border-top: 1px solid rgba(255,255,255,0.06); }
 .seo-panel__report { margin-top: 6px; }
 .seo-panel__list { margin: 6px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }

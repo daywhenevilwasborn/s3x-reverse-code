@@ -8,6 +8,7 @@ import { openBrowser } from '@renderer/components/BrowserPanel';
 import { frontofficeContract, type FoProspect, type FoStatus } from './contract';
 import { demoUrl, FO_OFFERS, nicheOf } from './logic';
 import { OBJECTIONS, SCRIPT } from './script';
+import { useChanged } from '@renderer/lib/use-changed';
 
 const fo = api(frontofficeContract);
 const shell = api(shellContract);
@@ -60,7 +61,10 @@ export function CallerDesk({ prospects, onChange }: { prospects: FoProspect[]; o
     [prospects, city, showDone],
   );
   const current = queue.find((p) => p.id === picked) ?? queue[0] ?? null;
-  useEffect(() => setNote(current?.note ?? ''), [current?.id, current?.note]);
+  // the note field follows the prospect on screen
+  const prospectChanged = useChanged(current?.id, true);
+  const noteChanged = useChanged(current?.note, true);
+  if (prospectChanged || noteChanged) setNote(current?.note ?? '');
 
   const mark = async (status: FoStatus) => {
     if (!current) return;
@@ -85,11 +89,18 @@ export function CallerDesk({ prospects, onChange }: { prospects: FoProspect[]; o
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
       if (!current) return;
       const i = queue.indexOf(current);
-      if (e.key === 'ArrowDown' && queue[i + 1]) (e.preventDefault(), setPicked(queue[i + 1]!.id));
-      else if (e.key === 'ArrowUp' && queue[i - 1]) (e.preventDefault(), setPicked(queue[i - 1]!.id));
-      else {
+      if (e.key === 'ArrowDown' && queue[i + 1]) {
+        e.preventDefault();
+        setPicked(queue[i + 1]!.id);
+      } else if (e.key === 'ArrowUp' && queue[i - 1]) {
+        e.preventDefault();
+        setPicked(queue[i - 1]!.id);
+      } else {
         const m = MARKS.find((x) => x.key === e.key);
-        if (m && !busy) (e.preventDefault(), void mark(m.status));
+        if (m && !busy) {
+          e.preventDefault();
+          void mark(m.status);
+        }
       }
     };
     window.addEventListener('keydown', onKey);

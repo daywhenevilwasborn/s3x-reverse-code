@@ -4,6 +4,7 @@
  * (Companies Act), so the number is read from the page and confirmed with Companies House (free key, Basic auth with
  * the key as the user name, 600 requests per 5 minutes). No number on the site = not proven a company = no letter.
  */
+import type { HttpFetch } from '@main/core/context';
 
 export interface UkCompany {
   number: string;
@@ -27,7 +28,7 @@ export function companyNumberIn(html: string): string | null {
 }
 
 /** The company record, or null when the number is unknown. Throws on a refusal (no key, quota) so the caller can retry later. */
-export async function lookupUkCompany(http: (url: string, init?: RequestInit) => Promise<Response>, key: string, number: string): Promise<UkCompany | null> {
+export async function lookupUkCompany(http: HttpFetch, key: string, number: string): Promise<UkCompany | null> {
   const res = await http(`https://api.company-information.service.gov.uk/company/${encodeURIComponent(number)}`, {
     headers: { Authorization: `Basic ${Buffer.from(`${key}:`).toString('base64')}` },
     signal: AbortSignal.timeout(15_000),

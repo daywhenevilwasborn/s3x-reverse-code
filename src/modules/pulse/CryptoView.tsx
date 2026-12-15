@@ -18,7 +18,7 @@ const stat = (n: number | null, mean: number | null, z: number | null) => (n ? `
 const when = (ms: number | null) => (ms === null ? '—' : new Date(ms).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
 
 /**
- * Who moves together (30.11 night, after the constellation of companies on the fund's site): the coins on a ring, a
+ * Who moves together (after the constellation of companies on the fund's site): the coins on a ring, a
  * strand between two that moved together over the last 30 days, the thicker the closer. Trades on strands this thick
  * are nearly one bet. Hover a coin to see only its strands.
  */

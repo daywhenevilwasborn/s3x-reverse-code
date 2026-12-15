@@ -146,7 +146,7 @@ function useGlobalEvents(): void {
 
 /** Ctrl+K palette, Ctrl+N quick add, Ctrl+1…9 screens. */
 function useHotkeys(): void {
-  // F11: full screen, as in programs and games (27.11)
+  // F11: full screen, as in programs and games
   useEffect(() => {
     const f11 = (e: KeyboardEvent) => {
       if (e.key !== 'F11' || e.repeat) return;
@@ -285,7 +285,7 @@ export function App() {
   useEffect(() => {
     const root = document.documentElement;
     // only the endless loops rest: a one-off animation (a screen coming in, a panel opening) runs to its end, else a
-    // screen switched while REVERSE was in the background stayed invisible until it got the focus back (26.11)
+    // screen switched while REVERSE was in the background stayed invisible until it got the focus back
     const rest = () => {
       for (const a of document.getAnimations()) if (a.effect?.getTiming().iterations === Infinity && a.playState === 'running') a.pause();
     };
@@ -333,13 +333,13 @@ export function App() {
   useHotkeys();
 
   if (!bridgeAvailable() || bridgeError) return <div className="fatal">{ru.shell.noBridge}</div>;
-  // the title screen (27.11): over everything from the first frame, its bar filling with the real start
+  // the title screen: over everything from the first frame, its bar filling with the real start
   if (!ready) return <TitleGate ready={false} />;
   return (
     <div className={cx('shell', dockOpen && 'shell--dock')} data-accent={accent}>
       {/* inside the shell's own stacking, so the window's chrome frame can lie over it (title.css) */}
       <TitleGate ready />
-      {/* one world (26.11): living space under the whole window, menu, bars and screens alike */}
+      {/* one world: living space under the whole window, menu, bars and screens alike */}
       {skin !== 'classic' && <CosmosField />}
       <Titlebar />
       <SideNav />

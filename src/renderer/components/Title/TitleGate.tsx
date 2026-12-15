@@ -3,35 +3,34 @@ import { useTitle } from '../../store/title';
 import { TitleScreen } from './TitleScreen';
 import { PassGate } from './PassGate';
 import './title.css';
+import { useLatest } from '../../lib/use-latest';
+import { useChanged } from '../../lib/use-changed';
 
 /** The bar never runs faster than this, so the title screen is seen even when REVERSE is up at once. */
 const MIN_MS = 2400;
 
 /*
- * The title screen in REVERSE (27.11, Lelouch: «главный экран как уровень в играх»; then: always into REVERSE, the
+ * The title screen in REVERSE (then: always into REVERSE, the
  * Earth leads nowhere else here; enter with space, Enter or a mouse button). Over everything while REVERSE starts:
  * the bar fills with the real start (the app's state is in, `ready`), never faster than MIN_MS; when it is full the
  * screen waits for the way in, then fades and REVERSE comes in. Opened again from inside, the bar is full at once.
- * At the start the way in goes through the pass gate (PassGate.tsx, 14.12): his S3X pass swiped through the reader.
+ * At the start the way in goes through the pass gate (PassGate.tsx): his S3X pass swiped through the reader.
  */
 export function TitleGate({ ready }: { ready: boolean }) {
   const open = useTitle((s) => s.open);
   const returning = useTitle((s) => s.returning);
   const [progress, setProgress] = useState(returning ? 1 : 0);
-  const started = useRef(performance.now());
-  const readyRef = useRef(ready);
-  readyRef.current = ready;
-  // after the hole, at the start: the pass gate (14.12); opened again from inside REVERSE, straight back in
+  const started = useRef(0);
+  const readyRef = useLatest(ready);
+  // after the hole, at the start: the pass gate; opened again from inside REVERSE, straight back in
   const [atGate, setAtGate] = useState(false);
 
+  // every opening starts the bar over; coming back from inside REVERSE it is full at once
+  if (useChanged(open ? (returning ? 'back' : 'start') : 'closed') && open) setProgress(returning ? 1 : 0);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open || returning) return;
     started.current = performance.now();
-    if (returning) {
-      setProgress(1);
-      return;
-    }
-    setProgress(0);
     const t = window.setInterval(() => {
       const elapsed = performance.now() - started.current;
       // up to 85 % on the clock; the rest once the app is in and the minimum has passed
@@ -42,9 +41,9 @@ export function TitleGate({ ready }: { ready: boolean }) {
       });
     }, 90);
     return () => window.clearInterval(t);
-  }, [open, returning]);
+  }, [open, returning, readyRef]);
 
-  // while the title screen is up, the window's chrome frame lies over it (27.11, Lelouch: the space was in front of the
+  // while the title screen is up, the window's chrome frame lies over it (the space was in front of the
   // running frame); title.css lifts the frame by this flag
   useEffect(() => {
     const root = document.documentElement;

@@ -89,7 +89,7 @@ export const STATES: FinderState[] = [
   { code: 'SK', name: 'Świętokrzyskie', country: 'PL', row: 3, col: 3, cities: [c('Kielce', 50.87, 20.63), c('Ostrowiec Świętokrzyski', 50.93, 21.39), c('Starachowice', 51.04, 21.07), c('Skarżysko-Kamienna', 51.11, 20.87), c('Sandomierz', 50.68, 21.75)] },
   { code: 'MP', name: 'Małopolskie', country: 'PL', row: 4, col: 2, cities: [c('Kraków', 50.06, 19.94), c('Tarnów', 50.01, 20.99), c('Nowy Sącz', 49.62, 20.7), c('Oświęcim', 50.04, 19.22), c('Chrzanów', 50.14, 19.4), c('Zakopane', 49.3, 19.95), c('Wieliczka', 49.99, 20.06), c('Olkusz', 50.28, 19.57), c('Nowy Targ', 49.48, 20.03)] },
   { code: 'PK', name: 'Podkarpackie', country: 'PL', row: 4, col: 3, cities: [c('Rzeszów', 50.04, 22.0), c('Przemyśl', 49.78, 22.77), c('Stalowa Wola', 50.58, 22.05), c('Mielec', 50.29, 21.42), c('Tarnobrzeg', 50.57, 21.68), c('Krosno', 49.69, 21.77), c('Dębica', 50.05, 21.41), c('Sanok', 49.56, 22.2)] },
-  // United Kingdom (05.11): three-letter codes, so no region clashes with a US state or a Polish voivodeship. Letters to
+  // United Kingdom: three-letter codes, so no region clashes with a US state or a Polish voivodeship. Letters to
   // the UK go only to companies (Ltd/PLC: PECR «corporate subscribers»), checked against Companies House before writing.
   { code: 'SCO', name: 'Scotland', country: 'GB', row: 0, col: 1, cities: [c('Glasgow', 55.86, -4.25), c('Edinburgh', 55.95, -3.19), c('Aberdeen', 57.15, -2.09), c('Dundee', 56.46, -2.97), c('Inverness', 57.48, -4.22)] },
   { code: 'NIR', name: 'Northern Ireland', country: 'GB', row: 1, col: 0, cities: [c('Belfast', 54.6, -5.93), c('Derry', 55.0, -7.31)] },
@@ -103,8 +103,8 @@ export const STATES: FinderState[] = [
   { code: 'SWE', name: 'South West', country: 'GB', row: 4, col: 1, cities: [c('Bristol', 51.45, -2.59), c('Plymouth', 50.38, -4.14), c('Exeter', 50.72, -3.53), c('Bath', 51.38, -2.36), c('Bournemouth', 50.72, -1.88), c('Gloucester', 51.86, -2.24)] },
   { code: 'LDN', name: 'London', country: 'GB', row: 4, col: 2, cities: [c('London', 51.51, -0.13), c('Croydon', 51.37, -0.1), c('Stratford', 51.54, -0.0), c('Hammersmith', 51.49, -0.22), c('Camden', 51.54, -0.14)] },
   { code: 'SEE', name: 'South East', country: 'GB', row: 4, col: 3, cities: [c('Brighton', 50.82, -0.14), c('Southampton', 50.9, -1.4), c('Portsmouth', 50.82, -1.09), c('Oxford', 51.75, -1.26), c('Reading', 51.45, -0.97), c('Milton Keynes', 52.04, -0.76), c('Canterbury', 51.28, 1.08)] },
-  // Russian-speaking countries (01.12, Lelouch: если американцы молчат, писать тем, кто говорит по-русски; contact by
-  // e-mail, Telegram or WhatsApp, by hand for now). One tile per country, three-letter codes (ISO alpha-3), so no code
+  // Russian-speaking countries, a second market when US leads stay silent (contact by e-mail, Telegram or WhatsApp, by
+  // hand for now). One tile per country, three-letter codes (ISO alpha-3), so no code
   // clashes with a US state (MD, AZ), a voivodeship or a UK region. Not Russia and not Belarus: EU sanctions bar IT
   // services to companies there for a business in Poland. Not Ukraine: writing there in Russian is not what we do.
   { code: 'KAZ', name: 'Казахстан', country: 'CIS', row: 0, col: 1, cities: [c('Алматы', 43.24, 76.89), c('Астана', 51.13, 71.43), c('Шымкент', 42.32, 69.6), c('Караганда', 49.81, 73.09), c('Актобе', 50.28, 57.17), c('Павлодар', 52.29, 76.95), c('Усть-Каменогорск', 49.95, 82.61), c('Костанай', 53.21, 63.63)] },
@@ -155,7 +155,7 @@ export interface FinderNiche {
   osm: string[];
   /** whether a missing online booking is a reason to pitch */
   booking: boolean;
-  /** a brand or shop that sells through its site (01.12): offered as one group in the finder */
+  /** a brand or shop that sells through its site: offered as one group in the finder */
   brand?: boolean;
   /** the niche as a Russian-speaking lead's card says it (default: `ru` in lower case) */
   rus?: string;
@@ -198,7 +198,7 @@ export const NICHES: FinderNiche[] = [
   { id: 'escape', ru: 'Квест-комнаты', lead: 'escape room', pl: 'escape room', osm: ['["leisure"="escape_game"]'], booking: true },
   { id: 'optician', ru: 'Оптики', lead: 'optician', pl: 'optyk', osm: ['["shop"="optician"]'], booking: true },
   { id: 'gallery', ru: 'Галереи', lead: 'art gallery', pl: 'galeria sztuki', osm: ['["tourism"="gallery"]'], booking: false },
-  // 01.12 (Lelouch): brands and shops, small ones too, that really need their site and use it (they sell through it),
+  // brands and shops, small ones too, that really need their site and use it (they sell through it),
   // and businesses that live on bookings from their own site. Chains drop out by the brand tag, as everywhere.
   { id: 'boutique', ru: 'Бутики одежды', rus: 'бутик одежды', lead: 'clothing boutique', pl: 'butik odzieżowy', osm: ['["shop"="boutique"]', '["shop"="clothes"]'], booking: false, brand: true },
   { id: 'jewelry', ru: 'Ювелирные', rus: 'ювелирный магазин', lead: 'jewelry store', pl: 'jubiler', osm: ['["shop"="jewelry"]'], booking: false, brand: true },

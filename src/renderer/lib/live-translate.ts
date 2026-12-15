@@ -210,4 +210,3 @@ export function setUiLanguage(next: UiLanguage): void {
   }
 }
 
-export const uiLanguage = (): UiLanguage => lang;

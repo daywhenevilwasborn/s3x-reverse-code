@@ -3,7 +3,7 @@ import { THIN_WORDS, type SiteSignals } from './signals-shared';
 import { partVersions } from '@shared/web-versions';
 
 /**
- * Buying signals read from a company's own home page and robots.txt (20.11.2026). The idea comes from Sellbird's
+ * Buying signals read from a company's own home page and robots.txt. The idea comes from Sellbird's
  * prospect signals: things a business shows about itself that say why it would buy *now*, found by plain reading, no
  * model and no cost. A company paying for Google or Meta ads whose site has no booking is the strongest letter there is;
  * a site AI assistants cannot read (no text without JavaScript, crawlers shut out, no schema) is the «AI visibility» offer.
@@ -16,7 +16,7 @@ const GOOGLE_ADS = /googleadservices\.com|gtag\(\s*['"]config['"]\s*,\s*['"]AW-\
 const META_PIXEL = /connect\.facebook\.net\/[^"']*\/fbevents\.js|fbq\(\s*['"]init['"]/i;
 
 /*
- * How much the business uses its site (01.12): a shop with a cart, online ordering of its own (not a marketplace link),
+ * How much the business uses its site: a shop with a cart, online ordering of its own (not a marketplace link),
  * analytics, an e-mail capture, a live chat. Each is a script or a markup trace the platform leaves on every page.
  */
 const STORES: [string, RegExp][] = [

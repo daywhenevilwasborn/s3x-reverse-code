@@ -66,7 +66,7 @@
 .title-frame .title-stage-canvas.is-in { opacity: 1; }
 
 /*
- * 01.12 (Lelouch: «надписи мы не стилизовали»): the words are the system speaking. Lines are monospace, they decode out
+ * the words are the system speaking. Lines are monospace, they decode out
  * of glyphs (decode.tsx), the name REVERSE is chrome with a light running over it, and a boot log reports what comes up
  * while the bar fills (BootLog.tsx). The corner and the log keep inside the window's frame.
  */

@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { PlateLayer, type PlateHandle } from '../lib/live-plate';
 import { useApp } from '../store/app';
+import { useLatest } from '../lib/use-latest';
 
 /** how long the cursor must rest on a section before its plate lights up */
 const HOVER_INTENT_MS = 120;
@@ -16,8 +17,7 @@ export function LivePlateLayer({ children }: { children: React.ReactNode }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [layer, setLayer] = useState<PlateLayer | null>(null);
   const reduced = useApp((s) => s.settings?.app.reducedMotion ?? false);
-  const reducedRef = useRef(reduced);
-  reducedRef.current = reduced;
+  const reducedRef = useLatest(reduced);
 
   useEffect(() => {
     const canvas = ref.current;
@@ -25,7 +25,7 @@ export function LivePlateLayer({ children }: { children: React.ReactNode }) {
     const l = new PlateLayer(canvas, { instant: () => reducedRef.current || matchMedia('(prefers-reduced-motion: reduce)').matches });
     setLayer(l);
     return () => l.dispose();
-  }, []);
+  }, [reducedRef]);
 
   return (
     <LayerContext.Provider value={layer}>

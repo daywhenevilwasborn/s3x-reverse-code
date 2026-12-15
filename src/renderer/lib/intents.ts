@@ -27,7 +27,7 @@ const norm = (text: string): string =>
   text
     .toLowerCase()
     .replace(/ё/g, 'е')
-    .replace(/[.,!?;:«»"'()\[\]]/g, ' ')
+    .replace(/[.,!?;:«»"'()[\]]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -84,7 +84,7 @@ export function parseIntent(raw: string): Intent {
   const web = /^(?:загугли|погугли|найди в интернете|поищи в интернете|открой сайт|открой в браузере|открой страницу)\s+(.+)$/.exec(raw.trim().replace(/^[^\wа-яё]+/i, ''));
   if (web) return { kind: 'browse', query: web[1]!.trim() };
   if (/браузер/.test(t) && /(открой|покажи|включи|запусти|^браузер)/.test(t) && t.split(' ').length <= 5) return { kind: 'browse', query: 'https://duckduckgo.com' };
-  // «переключись на Глаза», «дай Глаза», «позови Лливель»
+  // «переключись на Глаза», «дай Глаза», «позови Llivel»
   const who = /^(?:переключись|переключи|перейди|дай|позови|давай)(?: на| мне)?\s+(глаз[ау]?|лливель|ливель)$/.exec(t);
   if (who) return { kind: 'persona', who: /глаз/.test(who[1]!) ? 'eye' : 'llivel' };
   if (/^(не слушай|перестань слушать|выключи слух|не слушай меня)$/.test(t)) return { kind: 'wake', on: false };
@@ -111,7 +111,7 @@ export function parseIntent(raw: string): Intent {
 }
 
 /**
- * Tier 3 of the router (the video's «classifier picks among fixed options with a probability»): a request that asks for real work
+ * Tier 3 of the router (a classifier picks among fixed options with a probability): a request that asks for real work
  * (make / write / collect / analyse) goes to the agent whose area it names, as a task. Questions and chat stay with the quick model.
  * Code only, no model: instant and free. Returns null unless the match is clear (confidence ≥ 0.6).
  */
@@ -136,7 +136,7 @@ const RESEARCH = /^(?:лливель |слушай |так |ну |давай |п
 
 export function classifyWork(raw: string, normalized = norm(raw)): Extract<Intent, { kind: 'work' }> | null {
   const clean = raw.trim().replace(/^(?:лливель|llivel)[,\s]*/i, '');
-  // a goal goes to the headquarters (Лливель plans it into a conveyor of agents)
+  // a goal goes to the headquarters (Llivel plans it into a conveyor of agents)
   const g = GOAL.exec(normalized);
   if (g && (g[1] ?? '').trim().split(' ').length >= 2) {
     const goal = clean.replace(/^(?:слушай|так|давай)[,\s]+/i, '').replace(/^(?:цель|задача офису|поставь цель|cel|zadanie dla biura)\s*[:\-—]?\s*/i, '');

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
 import { CURRENCY_SUGGESTIONS, PAYMENT_STATUSES, PROJECT_KINDS, PROJECT_STAGES, type PaymentStatus, type ProjectKind, type ProjectStage } from '@shared/domain';
 import { Badge, Button, Chip, ConfirmButton, DateInput, Drawer, Empty, Field, Input, LogLine, NumberInput, ScreenHeader, Select, Tabs, Textarea, Toggle } from '@renderer/components/ui';
@@ -14,8 +14,9 @@ import { useSwapIn } from '@renderer/lib/swap';
 import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
-import { LinkedNotes } from '@modules/notes/LinkedNotes';
+import { LinkedNotes } from '@modules/notes/ui-api';
 import { projectsContract, type Client, type Project, type ProjectEvent, type ProjectLink } from './contract';
+import { useArrival, useChanged } from '@renderer/lib/use-changed';
 
 const projects = api(projectsContract);
 const shell = api(shellContract);
@@ -75,11 +76,11 @@ function ProjectDrawer({ id, clients, onClose }: { id: number | 'new' | null; cl
   const [note, setNote] = useState('');
   const project = detail.data?.project;
 
-  useEffect(() => {
+  // a new project, or a fresh copy of the saved one, fills the form (from the first render on)
+  if (useChanged(`${id}|${project?.updatedAt ?? ''}`, true)) {
     if (id === 'new') form.reset(EMPTY);
     else if (project && project.id === id) form.reset(toForm(project));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, project?.updatedAt]);
+  }
 
   if (id === null) return null;
   const v = form.values;
@@ -230,11 +231,10 @@ function ProjectDrawer({ id, clients, onClose }: { id: number | 'new' | null; cl
 
 function ClientDrawer({ client, onClose }: { client: Client | 'new' | null; onClose: () => void }) {
   const form = useForm({ name: '', contact: '', email: '', notes: '' });
-  useEffect(() => {
+  if (useChanged(client, true)) {
     if (client === 'new' || client === null) form.reset({ name: '', contact: '', email: '', notes: '' });
     else form.reset({ name: client.name, contact: client.contact, email: client.email, notes: client.notes });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client]);
+  }
   if (client === null) return null;
   const v = form.values;
   const save = async () => {
@@ -368,7 +368,7 @@ function ProjectsScreen({ params }: ScreenProps) {
   );
   const clients = useQuery(() => projects.clients(), [], ['projects']);
 
-  useEffect(() => {
+  if (useArrival(params)) {
     if (params.tab === 'clients') setTab('clients');
     if (params.action === 'create') setOpenId('new');
     if (params.id !== undefined) {
@@ -378,8 +378,7 @@ function ProjectsScreen({ params }: ScreenProps) {
         setOpenId(params.id);
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params.nonce]);
+  }
 
   const items = list.data ?? [];
   const nav = useRowCursor(tab === 'projects' ? items.length : (clients.data?.length ?? 0), {

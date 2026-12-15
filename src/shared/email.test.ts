@@ -3,8 +3,8 @@ import { classifyRcpt, extractEmail, parseBounce, SENDER_SIDE } from './email';
 
 describe('extractEmail', () => {
   it('takes the first address out of a free-form contact', () => {
-    expect(extractEmail('jordan@gmail.com  instagram.com/zimobakery  +1-839-486-1511')).toBe('jordan@gmail.com');
-    expect(extractEmail('instagram.com/x  +1-418-330-9025')).toBeNull();
+    expect(extractEmail('OvenBirdBakERY@gmail.com  instagram.com/ovenbirdbakery  +1-813-555-0116')).toBe('ovenbirdbakery@gmail.com');
+    expect(extractEmail('instagram.com/x  +1-404-555-0190')).toBeNull();
   });
 });
 
@@ -18,14 +18,14 @@ Action: failed`;
     expect(parseBounce(text)).toEqual({ reason: 'no_user', address: 'ghost@example.com' });
   });
 
-  it('reads the spam-filter bounce Lakemere gave (the sender stays out of it)', () => {
+  it('reads the spam-filter bounce Petalpress gave (the sender stays out of it)', () => {
     const text = `This is the mail system at Proton Mail.
-<sales@vanceco.com>: host mail.vanceco.com[203.0.113.25] said:
+<sales@petalpressflorist.com>: host mail.petalpressflorist.com[203.0.113.25] said:
     550 High probability of spam (in reply to end of DATA command)
-X-Postfix-Sender: rfc822; hello.northlight@proton.me
-Final-Recipient: rfc822; sales@vanceco.com
+X-Postfix-Sender: rfc822; hello.studio@proton.me
+Final-Recipient: rfc822; sales@petalpressflorist.com
 Diagnostic-Code: smtp; 550 High probability of spam`;
-    expect(parseBounce(text)).toEqual({ reason: 'spam_filter', address: 'sales@vanceco.com' });
+    expect(parseBounce(text)).toEqual({ reason: 'spam_filter', address: 'sales@petalpressflorist.com' });
   });
 
   it('reads a full mailbox and falls back to the first foreign address', () => {
