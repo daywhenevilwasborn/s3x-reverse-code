@@ -1,4 +1,5 @@
 import { backgroundJobs } from '@main/core/jobs';
+import { nightPrep, nightPrepActions } from './mail/night-prep';
 import { sendsOutside } from '@main/core/team';
 import { twitchStatus } from './twitch';
 import { z } from 'zod';
@@ -27,6 +28,7 @@ import { mailboxOfWriter } from './mail/outbox-types';
 import { DeskError } from '@shared/ipc';
 import { isSilent } from '@main/core/silence';
 import { judgeSeries, type SeriesRun } from './cardinal/stall';
+import { painActions, painPass } from './cardinal/pain-steps';
 import { NOT_PLANNED, parsePlan } from './run/recipes';
 import { KIND_TITLE, ledger, WORK_KINDS, type WorkKind } from './run/dispatch';
 import { DEPARTMENT_INFO, ROSTER } from './run/roster';
@@ -418,6 +420,8 @@ export default defineModule({
           },
         },
       }),
+      ...painActions(ctx),
+      ...nightPrepActions(ctx),
       defineAction({
         kind: 'system.selfdev',
         module: 'agents',
@@ -757,6 +761,8 @@ export default defineModule({
       lastStallCheck.set(ctx, now.getTime());
       try {
         stallCheck(ctx, now);
+        painPass(ctx, silent);
+        void nightPrep(ctx, now, silent).catch((error: unknown) => ctx.log.warn('agents: night prep failed', error));
       } catch (error) {
         ctx.log.warn('agents: stall check failed', error);
       }

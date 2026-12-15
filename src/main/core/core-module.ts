@@ -8,6 +8,7 @@ import { implement } from '../ipc/router';
 import { defineModule } from '../module-types';
 import type { AppContext } from './context';
 import { latestRelease, readTeam, TEAM_TOKEN_SECRET, writeTeam } from './team';
+import { MECHANICS } from '@shared/mechanics';
 
 const migrations = migrationsFromFiles(
   import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }),
@@ -96,6 +97,9 @@ export const coreModule = defineModule({
       clearFinished: () => ctx.actions.clearFinished(),
       journal: ({ limit }) => ctx.actions.journal(limit),
       undo: ({ id }) => ctx.actions.undo(id),
+      mechanics: () =>
+        ctx.actions.changesByPrefix(MECHANICS.map((m) => m.prefix)).map((c, i) => ({ id: MECHANICS[i]!.id, alive: c.alive, undone: c.undone, lastAt: c.lastAt })),
+      undoMechanic: ({ id }) => ctx.actions.undoMechanic(MECHANICS.find((m) => m.id === id)!.prefix),
     }),
     implement(activityContract, {
       list: ({ limit, beforeId }) => ctx.activity.list(limit, beforeId),

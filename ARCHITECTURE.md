@@ -40,6 +40,12 @@ find the halves by file name (`main.ts`, `ui.tsx`), so registering is the only w
 Big modules keep the same entry files and group the rest in folders (`agents/run`, `agents/mail`, `agents/cardinal`,
 see [its README](src/modules/agents/README.md)).
 
+**The system's own mechanics are switchable and reversible.** A behaviour that changes records by itself (the pain
+ladder, skills, …) is listed in `shared/mechanics.ts` with a switch in `settings.reverse.mechanics` and a journal
+prefix. Its changes go through `ctx.actions.systemChange(kind, payload)`: an action kind with an inverse, written to
+`decision_journal` like the Eye's own reversible changes, so one entry or all of a mechanic's entries can be undone
+(Настройки → «Механики», `actions.undoMechanic`).
+
 **A service with several jobs keeps them as parts.** When a service grows a second job (the leads and their outreach,
 and also the leads' addresses), that job becomes a class in its own file which the service builds in its constructor
 and holds in a read-only property, sharing the service's deps: `leads.addresses.bounce(...)`, `leads.site.analyzeSite(id)`,

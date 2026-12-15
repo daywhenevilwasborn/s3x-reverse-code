@@ -6,6 +6,8 @@ import { PaperDesk } from './paper';
 import { applyRisk, dayPnl, dayStart } from './risk';
 import type { Strategy } from './backtest';
 import { labAdmitted } from './lab';
+import { driftGate } from './drift';
+import { stressGate } from './stress';
 
 /**
  * The proven strategies trade the demo account by themselves.
@@ -177,6 +179,11 @@ export const AUTO = { perTick: 3, maxOpen: 10, minSizeSol: 0.05 };
 export async function autoTrade(ctx: AppContext): Promise<string[]> {
   const ok = labAdmitted(ctx.db);
   if (!ok.length) return [];
+  // the market stopped looking like the one the strategies were admitted on: nothing new opens (drift.ts)
+  if (driftGate(ctx).hold) return [];
+  // the market's alarm (stress.ts): smaller steps when it falls, none when it crashes
+  const stress = stressGate(ctx);
+  if (stress.size <= 0) return [];
   const desk = new PaperDesk(ctx);
   const maxAge = Math.max(...ok.map((s) => s.entry.maxAgeMin));
   const since = new Date(ctx.clock.now().getTime() - maxAge * 60_000).toISOString();
@@ -199,10 +206,12 @@ export async function autoTrade(ctx: AppContext): Promise<string[]> {
     const openCostSol = b.open.reduce((a, o) => a + o.costSol, 0);
     const v = applyRisk(Number.POSITIVE_INFINITY, s.sl >= 100 ? null : s.sl, { equitySol: b.equitySol, openCostSol, dayPnlSol: dayPnl(ctx.db, dayStart(ctx.clock.now())) }, AUTO.minSizeSol);
     if (!v.sizeSol) break;
+    const size = Math.floor(v.sizeSol * stress.size * 1000) / 1000;
+    if (!size) break;
     try {
       const t = await desk.buy({
         tokenId: c.id,
-        sizeSol: Math.floor(v.sizeSol * 1000) / 1000,
+        sizeSol: size,
         reason: `${s.name}: сработал вход стратегии, допущенной учебными сделками вперёд (${s.about})`,
         takeProfitPct: s.tp,
         stopLossPct: s.sl >= 100 ? null : s.sl,

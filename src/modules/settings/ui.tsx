@@ -12,12 +12,14 @@ import { AppSection, ThemeSection, AboutSection } from './AppSections';
 import { AssistantSection, PersonaSection } from './AssistantSections';
 import { SecretsSection, DataSection } from './DataSections';
 import { TeamSection } from './TeamSection';
+import { MechanicsSection } from './MechanicsSection';
 
-const SECTIONS = ['reverse', 'outreach', 'notifications', 'app', 'feeds', 'secrets', 'assistant', 'persona', 'theme', 'team', 'data', 'about'] as const;
+const SECTIONS = ['reverse', 'mechanics', 'outreach', 'notifications', 'app', 'feeds', 'secrets', 'assistant', 'persona', 'theme', 'team', 'data', 'about'] as const;
 type Section = (typeof SECTIONS)[number];
 
 const RENDER: Record<Section, ComponentType> = {
   reverse: ReverseSection,
+  mechanics: MechanicsSection,
   outreach: OutreachSection,
   notifications: NotificationsSection,
   app: AppSection,

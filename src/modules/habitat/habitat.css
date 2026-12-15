@@ -2297,3 +2297,61 @@
     transition: none !important;
   }
 }
+
+/* the pain ladder under the Cardinal's map (PainLadder.tsx) */
+.hab-pain {
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--hair);
+  display: grid;
+  gap: var(--space-2);
+}
+.hab-pain__row {
+  --c: var(--hab-none);
+  padding: 8px 12px 10px;
+  border: 1px solid var(--hair);
+  border-left: 2px solid var(--c);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c) 7%, transparent), transparent 60%);
+}
+.hab-pain__row.is-system {
+  --c: var(--hab-mid);
+}
+.hab-pain__row.is-owner,
+.hab-pain__row.is-heavy {
+  --c: var(--hab-low);
+}
+.hab-pain__head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.hab-pain__label {
+  font-size: 13px;
+  color: var(--text);
+}
+.hab-pain__steps {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 4px;
+  padding: 0;
+  list-style: none;
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  color: var(--dim);
+}
+.hab-pain__steps li {
+  padding: 1px 7px;
+  border: 1px solid var(--hair);
+}
+.hab-pain__steps li.is-past {
+  color: var(--muted);
+}
+.hab-pain__steps li.is-now {
+  color: var(--c);
+  border-color: color-mix(in srgb, var(--c) 60%, transparent);
+}
+.hab-pain__line {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

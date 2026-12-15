@@ -134,6 +134,41 @@ export const AssistantSettingsSchema = z.object({
 
 export const AUTONOMY_MAX = 4;
 
+/**
+ * The system's own mechanics, each one the owner switches on or off (Настройки → «Механики», the list with its words is
+ * shared/mechanics.ts). Off stops a mechanic's new changes at once; what it already changed stays, and «откатить всё»
+ * in the same place undoes it, newest first (core/actions.ts, `systemChange` / `undoMechanic`).
+ */
+export const MechanicsSchema = z.object({
+  /** a trouble nobody fixed in its time climbs a level: agent → headquarters → the system → the owner (agents/cardinal/pain.ts) */
+  painLadder: z.boolean().default(true),
+  /** a coin's launch read once from the chain: bundlers and snipers in the checklist (pulse/launch.ts) */
+  launchRead: z.boolean().default(true),
+  /** new Florida companies from the state's files, watched for their first site (finder/new-firms.ts) */
+  newFirms: z.boolean().default(true),
+  /** what the owner praised becomes a line of the agent's book, counted per task (habitat/skills.ts) */
+  skillBook: z.boolean().default(true),
+  /** a lesson the two keys split on is judged by a third engine of another family, two against one (habitat) */
+  thirdKey: z.boolean().default(true),
+  /** non-urgent toasts beyond a day's budget are held and shown as one summary card (core/attention.ts) */
+  attention: z.boolean().default(true),
+  /** a task's «Зачем / Готово, если / Граница» lines lead its card, and the agent reports on the sign (agents/intent.ts) */
+  intent: z.boolean().default(true),
+  /** the admitted strategies open nothing new while the market drifts from the one they were tested on (pulse/drift.ts) */
+  driftGuard: z.boolean().default(true),
+  /** the demo account takes half steps when SOL or the market falls and none when it crashes (pulse/stress.ts) */
+  stressSteps: z.boolean().default(true),
+  /** an agent that fell in the last red-team run works as if it read foreign text, until it holds (agents/cardinal/shield.ts) */
+  shield: z.boolean().default(true),
+  /** the finder searches the states and niches of those who answered first, from 3 answers on (finder/lookalike.ts) */
+  lookalike: z.boolean().default(true),
+  /** once a night the next letters to go get their last look at the site early (agents/mail/night-prep.ts) */
+  nightPrep: z.boolean().default(true),
+  /** the lab picks parents per cell of family × holding style, so rare styles stay alive (pulse/lab.ts eliteCells) */
+  eliteMap: z.boolean().default(true),
+});
+export type Mechanics = z.infer<typeof MechanicsSchema>;
+
 /** The inner layer: the Eye's autonomy, the current direction and how the Summary is shown. */
 export const ReverseSettingsSchema = z.object({
   /**
@@ -152,6 +187,8 @@ export const ReverseSettingsSchema = z.object({
    * journal as baseline, so switching it on does not send the backlog to Claude.
    */
   codeReview: z.boolean().default(false),
+  /** the system's own mechanics, on or off */
+  mechanics: MechanicsSchema.prefault({}),
   /** Modules left out of the side menu (still reachable from the command palette, Ctrl+K). */
   hiddenModules: z.array(z.string().max(30)).max(20).default(['projects', 'content']),
   /** Folder of the user's Markdown vault (Memory graph). Empty = not set. Read-only until an explicit Save. */

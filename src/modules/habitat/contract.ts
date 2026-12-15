@@ -260,8 +260,24 @@ export interface CardinalMapArea {
   history: { day: string; readiness: number | null }[];
 }
 
+/** A trouble on the pain ladder (agents/cardinal/pain.ts): how long it hangs and how far up it went. */
+export interface PainView {
+  id: number;
+  label: string;
+  heavy: boolean;
+  hours: number;
+  /** the job retries · the system searches the fix · the owner was told */
+  level: 'job' | 'system' | 'owner';
+  error: string;
+  hint: string;
+  /** the fix the system found and checked */
+  fix: { title: string; url: string } | null;
+}
+
 export interface CardinalMapView {
   areas: CardinalMapArea[];
+  /** the open troubles on the pain ladder, oldest first (empty when the mechanic never ran) */
+  pain: PainView[];
   /** the mean readiness of the parts with a number; null when none has one */
   readiness: number | null;
   /** the mean readiness by day, oldest first */

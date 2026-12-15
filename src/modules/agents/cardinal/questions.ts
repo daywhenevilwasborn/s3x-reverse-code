@@ -196,6 +196,12 @@ export function queueQuestionScout(db: Db, now: () => Date, svc: Pick<AgentsServ
   const q = qs.next();
   if (!q) return null;
   const title = truncate(`Вопрос системы #${q.id}: ${q.question}`, 200);
-  const brief = `Найти в интернете проверяемый ответ (первоисточник или два разных сайта). Зачем: ${q.why || '—'}. Попытка ${q.tries + 1} из ${MAX_TRIES}.`;
+  // the commander's intent as lines (agents/intent.ts): the scout knows why, the sign of done and the line not to cross
+  const brief = [
+    `Найти в интернете проверяемый ответ (первоисточник или два разных сайта). Попытка ${q.tries + 1} из ${MAX_TRIES}.`,
+    `Зачем: ${q.why || '—'}`,
+    'Готово, если: ответ прямо на вопрос, с адресом первоисточника или двух разных сайтов',
+    'Граница: только читать открытые страницы; ничего не отправлять, нигде не регистрироваться',
+  ].join('\n');
   return svc.createTask(scout.id, title, brief, { kind: 'research' }).id;
 }

@@ -52,6 +52,27 @@ const HELP = [
   'Действия Глаза из очереди подтверждений решаются только за компьютером.',
 ].join('\n');
 
+export type TgCommand = { kind: 'away' | 'altar' | 'status' } | { kind: 'silence'; want: boolean | null } | { kind: 'talk'; word: string | null };
+
+/**
+ * Talk is not a command. A message is a command only when it is the command itself — the word, its slash form, and for
+ * «тишина» an on/off — with nothing else but punctuation: «тишина сегодня была хорошая?» or «пока, до завтра» must not
+ * switch the background off or pour a report on him. A message that only mentions a command word is talk, and the
+ * answer says how to give the command exactly. Pure.
+ */
+export function commandOf(raw: string): TgCommand {
+  const t = raw.trim().toLowerCase().replace(/ё/g, 'е').replace(/[.!?…]+$/u, '').trim();
+  if (/^\/?(away|что нового)$/.test(t)) return { kind: 'away' };
+  if (/^\/?(altar|алтарь|ждет)$/.test(t)) return { kind: 'altar' };
+  if (/^\/?(status|статус)$/.test(t)) return { kind: 'status' };
+  const s = /^\/?(silence|тишина)(?:\s+(on|off|вкл|выкл))?$/.exec(t);
+  if (s) return { kind: 'silence', want: s[2] === 'on' || s[2] === 'вкл' ? true : s[2] === 'off' || s[2] === 'выкл' ? false : null };
+  // «пока» alone asks what happened while he was away; with more words it is a goodbye
+  if (/^\/?пока$/.test(t)) return { kind: 'away' };
+  const word = /(^|[^\p{L}])(тишин\p{L}*|silence|алтар\p{L}*|статус\p{L}*)(?=[^\p{L}]|$)/u.exec(t)?.[2] ?? null;
+  return { kind: 'talk', word };
+}
+
 export class TelegramService {
   readonly state = { polling: false, lastAt: null as string | null, lastError: '', fails: 0 };
   private abort: AbortController | null = null;
@@ -159,20 +180,24 @@ export class TelegramService {
       return;
     }
     if (chat !== owner) return;
-    const text = m.text.trim().toLowerCase();
-    if (/^\/?(away|пока|что нового)/.test(text)) {
+    const cmd = commandOf(m.text);
+    if (cmd.kind === 'away') {
       const report = agentsService(this.ctx).officeDay.away(this.ctx.health.broken());
       await this.send(report ? report.text : 'Нового нет.');
-    } else if (/^\/?(altar|алтарь|жд[её]т)/.test(text)) {
+    } else if (cmd.kind === 'altar') {
       const n = await this.cards(now, { all: true });
       if (n === 0) await this.send('Ничего не ждёт «да».');
-    } else if (/^\/?(silence|тишина)/.test(text)) {
-      const want = /\b(on|вкл)/.test(text) ? true : /\b(off|выкл)/.test(text) ? false : !isSilent(this.ctx);
+    } else if (cmd.kind === 'silence') {
+      const want = cmd.want ?? !isSilent(this.ctx);
       this.ctx.settings.update('app', { silence: want });
       this.ctx.activity.add('telegram', 'silence', { on: want });
       await this.send(want ? 'Тишина включена: агенты, рутины, автоотправка, поиск и круг фронт-офиса стоят.' : 'Тишина снята: фоновые работы идут.');
-    } else if (/^\/?(status|статус)/.test(text)) {
+    } else if (cmd.kind === 'status') {
       await this.send(this.status());
+    } else if (cmd.kind === 'talk' && cmd.word) {
+      // a command word inside talk: nothing is done, he is told the exact form
+      this.ctx.activity.add('telegram', 'talk', { word: cmd.word });
+      await this.send(`Не выполняю: «${cmd.word}» здесь похоже на разговор, а не на команду. Команда — одним сообщением, без других слов (например «тишина вкл»).\n\n${HELP}`);
     } else {
       await this.send(HELP);
     }

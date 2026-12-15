@@ -12,6 +12,8 @@ import { agentNow } from './cardinal/agent-now';
 import { EngineBook } from './run/engine-book';
 import { OwnerDesk } from './owner-desk';
 import { OfficeDay } from './office-day';
+import { noteSkillUses, pickSkills } from '@modules/habitat/api';
+import { closingLine, intentBlock, intentOf, type Intent } from './intent';
 
 interface AgentRow {
   id: number;
@@ -151,7 +153,7 @@ export function supersededLesson(slug: string, note: string): string {
 }
 
 /** What the office's records need from the app; the parts of the service (engines, owner desk, the day) share it. */
-export type AgentsServiceDeps = Pick<AppContext, 'db' | 'clock' | 'activity' | 'events' | 'secrets'>;
+export type AgentsServiceDeps = Pick<AppContext, 'db' | 'clock' | 'activity' | 'events' | 'secrets' | 'settings'>;
 
 export class AgentsService {
   /** The model engines: list, budget, spend, ledger, leash. */
@@ -727,6 +729,15 @@ export class AgentsService {
       if (proven.length) parts.push(`Правила, которые система выучила на твоих прошлых задачах (их приняли два ключа проверки, проба подтвердила):\n${proven.map((r) => `- ${r.text}`).join('\n')}`);
       if (trial.length) parts.push(`Новые правила на пробе (держись их; система смотрит, помогают ли они):\n${trial.map((r) => `- ${r.text}`).join('\n')}`);
     }
+    // the agent's book of moves (habitat/skills.ts): the praised lines that fit this task, counted per task
+    if (!bare && this.deps.settings.get().reverse.mechanics.skillBook) {
+      const taskFor = taskId !== undefined ? (() => { const t = this.task(taskId); return `${t.title} ${t.brief}`; })() : '';
+      const lines = pickSkills(this.db, agentId, taskFor, good.map((f) => f.note));
+      if (lines.length) {
+        parts.push(`Приёмы из твоих удачных задач, которые подходят к этой (в скобках — сколько раз помогли и мешали):\n${lines.map((s) => `- ${s.text} (+${s.helpful}/−${s.harmful})`).join('\n')}`);
+        if (taskId !== undefined) noteSkillUses(this.db, taskId, lines);
+      }
+    }
     // the agent's «сейчас» from the records (agent-now.ts): its numbers, what was caught, its rules and open questions
     const nowCard = bare ? '' : agentNow(this.db, agentId, this.deps.clock.now());
     if (nowCard) parts.push(nowCard);
@@ -751,12 +762,19 @@ export class AgentsService {
         if (text) parts.push(`Материал «${rel}»:\n${text.slice(0, 2500)}`);
       }
     }
+    // the commander's intent (intent.ts): why, the sign of done, the line not to cross — read from the task's own text
+    const intentOn = this.deps.settings.get().reverse.mechanics.intent;
+    let intent: Intent | null = null;
     if (taskId !== undefined) {
       const task = this.task(taskId);
+      if (intentOn) {
+        intent = intentOf(task.brief);
+        parts.push(intentBlock(intent));
+      }
       parts.push(`Задача: ${task.title}`);
       if (task.brief) parts.push(`Подробности: ${task.brief}`);
     }
-    parts.push('В конце: что сделано, что осталось, что ждёт решения человека.');
+    parts.push(intentOn ? closingLine(intent) : 'В конце: что сделано, что осталось, что ждёт решения человека.');
     const text = parts.join('\n\n');
     // a rule's test (habitat/rule-tests.ts) needs the same card without one rule: every line that carries it goes
     const omit = (opts.omit ?? []).map((o) => o.replace(/\s+/g, ' ').trim().slice(0, 60)).filter((o) => o.length >= 15);

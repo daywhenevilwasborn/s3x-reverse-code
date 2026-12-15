@@ -1,4 +1,5 @@
 import { tappedNotifier } from './notify-tap';
+import { budgetedNotifier } from './attention';
 import type { Db } from '../db/connection';
 import { runMigrations, type AppliedMigration } from '../db/migrate';
 import { readOnlyView, type ReadOnlyDb } from '../db/readonly';
@@ -69,7 +70,8 @@ export function boot(options: BootOptions): Booted {
   const activity = new ActivityLog(db, clock, events);
   const settings = new SettingsStore(db, events, clock, options.deviceSettings ?? null);
   // every toast can be heard by a module (the phone line): the health pulse's toasts go through the same door
-  const notifier = tappedNotifier(options.notifier);
+  // calm toasts beyond the day's budget are held and summed up (attention.ts); urgent ones always go through
+  const notifier = budgetedNotifier(tappedNotifier(options.notifier), { state, clock, settings, activity });
   const ctx: AppContext = {
     db,
     readDb: options.openReadDb ? options.openReadDb() : readOnlyView(db),

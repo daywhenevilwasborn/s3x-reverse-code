@@ -7,6 +7,7 @@ import { errorText } from '@renderer/lib/errors';
 import { formatDateTime, formatDay } from '@renderer/lib/format';
 import { useQuery } from '@renderer/lib/use-query';
 import { habitatContract, type CardinalMapArea, type CardinalMapView } from './contract';
+import { PainLadder } from './PainLadder';
 
 /**
  * «Карта Кардинала». The
@@ -284,6 +285,7 @@ export function CardinalMap() {
         </div>
         <Spark points={v.progress} tall />
       </div>
+      <PainLadder pain={v.pain} />
     </section>
   );
 }

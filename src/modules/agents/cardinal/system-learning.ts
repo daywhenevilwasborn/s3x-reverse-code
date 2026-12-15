@@ -11,6 +11,7 @@ import { areaCard, areaStates, CARDINAL_AREAS, pickArea, type ScoutPick } from '
 import { webRead, webSearch, type SearchHit } from '../run/web-research';
 import { injectionIn, injectionNote } from '../run/injection';
 import { MAX_TRIES, QUESTION_TASK, Questions, queueQuestionScout, type SystemQuestion } from './questions';
+import { painSignals } from './pain-steps';
 
 /**
  * S3X://SYSTEM learns by itself: a scout on Claude Sonnet looks into one topic a
@@ -442,6 +443,7 @@ export function questRecipe(ctx: AppContext, svc: AgentsService, notPlanned: Rea
   const now = ctx.clock.now().getTime();
   const since = (days: number): string => new Date(now - days * 86_400_000).toISOString();
   const broken = ctx.db.prepare('SELECT label, last_error FROM job_health WHERE ok = 0 ORDER BY failing_since LIMIT 8').all() as { label: string; last_error: string }[];
+  const pains = new Map(painSignals(ctx).map((p) => [p.label, p]));
   const failed = ctx.db
     .prepare("SELECT a.name AS agent, COUNT(*) AS n FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE t.status = 'failed' AND t.updated_at >= ? GROUP BY a.id ORDER BY n DESC LIMIT 6")
     .all(since(7)) as { agent: string; n: number }[];
@@ -455,7 +457,12 @@ export function questRecipe(ctx: AppContext, svc: AgentsService, notPlanned: Rea
   snapshotDrives(ctx.db, ctx.clock.now(), drives);
   const aims = questDeficits(drives);
   const signals = [
-    ...broken.map((b) => `- сломано: ${b.label} — ${truncate(b.last_error, 160)}`),
+    // the pain ladder's view of each: how long it hangs and what the system found (cardinal/pain.ts)
+    ...broken.map((b) => {
+      const p = pains.get(b.label);
+      const age = p ? ` (висит ${p.hours} ч${p.fix ? `; система нашла: ${truncate(p.fix.title, 100)}` : p.questionId !== null ? '; система ищет починку' : ''})` : '';
+      return `- сломано: ${b.label} — ${truncate(b.last_error, 160)}${age}`;
+    }),
     failed.length ? `- падали задачи за 7 дней: ${failed.map((f) => `${f.agent} ×${f.n}`).join(', ')}` : '',
     ...marks.map((m) => `- «плохо» от владельца: ${m.agent}: ${truncate(m.note, 200)}`),
     ...weak.map((w) => `- слабый движок по журналу качества: ${KIND_TITLE[w.kind]} · ${names.get(w.slot) ?? `#${w.slot}`} (${w.model}): полезных ${w.useful} из ${w.runs}`),

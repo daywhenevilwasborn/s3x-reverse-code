@@ -72,6 +72,22 @@ export function lessonMessages(key: KeyId, c: LessonCase): ChatMessage[] {
   return [system(key, 'Сейчас ты решаешь, войдёт ли урок в правила агента.'), { role: 'user', content: parts.join('\n\n') }];
 }
 
+/**
+ * The third key's messages: the same lesson, judged by a model of a third family when the two keys split. It does not
+ * see the two words either; its lens is the plain question whether the lesson will make the agent's next work better.
+ */
+export function thirdKeyMessages(c: LessonCase): ChatMessage[] {
+  const [, user] = lessonMessages('eye', c);
+  return [
+    {
+      role: 'system',
+      content:
+        'Ты — «Третий ключ» системы S3X://SYSTEM: тебя зовут, когда два независимых ключа проверки разошлись. Смотри просто: станет ли следующая работа агента лучше, если урок войдёт в его правила; урок не должен быть выдумкой, повтором или запретом нужного. Сейчас ты решаешь, войдёт ли урок в правила агента. Отвечай только JSON, без пояснений вокруг.',
+    },
+    user!,
+  ];
+}
+
 export interface KeyWord {
   verdict: 'accept' | 'reject';
   /** how sure the key is that the item should be accepted, 0..1 */

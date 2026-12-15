@@ -1,10 +1,11 @@
+import type { LaunchShares } from './launch';
 import type { SafetyReport } from './sources';
 
 /**
  * The memecoin checklist, the way an experienced trader reads a coin, with their limits.
  * Every rule says what it measured and against what, so the screen can show it and the office can later test, on our
  * own history, whether each rule actually tells the winners from the rest. Rules without data stay "unknown" — never
- * guessed: snipers and bundlers need the trade stream, which comes later.
+ * guessed. Snipers and bundlers come from the coin's launch read on the chain (launch.ts), when it could be read.
  */
 export type RuleState = 'ok' | 'warn' | 'bad' | 'unknown';
 
@@ -55,6 +56,8 @@ export interface ChecklistInput {
   buyersH1?: number | null;
   /** the developer's earlier coins as Pulse saw them (null: the checker did not name the developer) */
   devHistory?: DevHistory | null;
+  /** who bought in the launch block and right after it (null: not read) */
+  launch?: LaunchShares | null;
 }
 
 /** The coins one wallet launched before this one, counted from Pulse's own base at the moment of the check. */
@@ -89,8 +92,8 @@ export function checklist(input: ChecklistInput): RuleResult[] {
     { id: 'dev', value: s?.devPct ?? null, state: band(s?.devPct ?? null, 1, 5) },
     { id: 'insiders', value: s?.insiderPct ?? null, state: band(s?.insiderPct ?? null, 15, 20) },
     { id: 'linked', value: s ? s.linkedPct : null, state: s === null || s.linkedPct === null ? 'unknown' : s.linkedPct <= 2 ? 'ok' : s.linkedPct <= 10 ? 'warn' : 'bad' },
-    { id: 'snipers', value: null, state: 'unknown' },
-    { id: 'bundlers', value: null, state: 'unknown' },
+    { id: 'snipers', value: input.launch?.snipersPct ?? null, state: band(input.launch?.snipersPct ?? null, 15, 20) },
+    { id: 'bundlers', value: input.launch?.bundlersPct ?? null, state: band(input.launch?.bundlersPct ?? null, 30, 40) },
     { id: 'authority', value: s ? Number(s.mintAuthority) + Number(s.freezeAuthority) : null, state: s === null ? 'unknown' : s.mintAuthority || s.freezeAuthority ? 'bad' : 'ok' },
     { id: 'dexPaid', value: input.dexPaid ? 1 : 0, state: input.dexPaid ? 'ok' : 'warn' },
     { id: 'flow', value: flow, state: flow === null ? 'unknown' : flow >= 55 ? 'ok' : flow >= 45 ? 'warn' : 'bad' },

@@ -5,7 +5,7 @@ import { migrationsFromFiles } from '@main/db/migrate';
 import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { DeskError } from '@shared/ipc';
-import { agentRunner, agentsService } from '@modules/agents/api';
+import { agentRunner, agentsService, painSignals } from '@modules/agents/api';
 import { habitatContract, type KeyId } from './contract';
 import { seedHabitatDemo } from './demo';
 import { HabitatService, type Ask } from './service';
@@ -16,6 +16,7 @@ import { chronicleRecord, chronicleView } from './chronicle-view';
 import { cardinalMapView } from './cardinal-view';
 import type { ChatMessage } from '@main/system/provider';
 import { ownerHour } from '@shared/dates';
+import { skillActions, skillPass } from './skills';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
@@ -39,7 +40,25 @@ const askKey =
     return r ? { text: r.message.content, model: r.model ?? '' } : null;
   };
 
-export const habitatService = perContext((ctx: AppContext) => new HabitatService(ctx, agentsService(ctx), askKey(ctx)));
+export const habitatService = perContext((ctx: AppContext) => new HabitatService(ctx, agentsService(ctx), askKey(ctx), askThird(ctx)));
+
+/**
+ * The third key (the mechanic «Третий ключ»): an engine neither key uses, of another family by its model's first word
+ * when one answers; asked only when the two keys split. None such: null, the split waits for the owner.
+ */
+const askThird =
+  (ctx: AppContext) =>
+  async (messages: ChatMessage[]): Promise<{ text: string; model: string } | null> => {
+    const runner = agentRunner(ctx);
+    const ready = runner.engines.readyEngines();
+    const used = ready.filter((e) => e.slot === slotFor(ctx, 'eye') || e.slot === slotFor(ctx, 'llivel'));
+    const family = (m: string) => m.toLowerCase().split(/[^a-z]+/).find(Boolean) ?? m;
+    const free = ready.filter((e) => !used.some((u) => u.slot === e.slot));
+    const pick = free.find((e) => !used.some((u) => family(u.model) === family(e.model))) ?? null;
+    if (!pick) return null;
+    const r = await runner.engines.chat(null, messages, [], false, undefined, pick.slot);
+    return r ? { text: r.message.content, model: r.model ?? '' } : null;
+  };
 
 /** The writer of the agents' exam answers on its own favourite engine (or the first that answers), the same for both sides. */
 const writeAsWriter =
@@ -89,7 +108,10 @@ export default defineModule({
         state: () => svc.screen.state(restingOf(ctx)),
         chronicle: () => chronicleView(ctx.db, ctx.clock.now()),
         chronicleRecord: ({ ref }) => chronicleRecord(ctx.db, ref),
-        cardinalMap: () => cardinalMapView(ctx.db, ctx.clock.now()),
+        cardinalMap: () => ({
+          ...cardinalMapView(ctx.db, ctx.clock.now()),
+          pain: painSignals(ctx).map((p) => ({ id: p.id, label: p.label, heavy: p.heavy, hours: p.hours, level: p.level, error: p.error, hint: p.hint, fix: p.fix && { title: p.fix.title, url: p.fix.url } })),
+        }),
         modeSet: ({ mode }) => svc.setMode(mode),
         ruleAct: ({ id, act }) => svc.ruleAct(id, act),
         lessonRestore: ({ proposalId }) => svc.lessonRestore(proposalId),
@@ -108,6 +130,8 @@ export default defineModule({
       }),
     ];
   },
+  actionKinds: (ctx) => skillActions(ctx),
+
   tick: (ctx, now) => {
     const svc = habitatService(ctx);
     const t = now.getTime();
@@ -119,7 +143,12 @@ export default defineModule({
         lastGuard.set(ctx, t);
         svc.evaluateTrials();
       }
-      if (svc.night.sleepDue(now)) svc.night.sleep();
+      if (svc.night.sleepDue(now)) {
+        // the book of moves first, so the sleep's week counts tonight's lines
+        const book = skillPass(ctx);
+        if (book) svc.log('sleep', book);
+        svc.night.sleep();
+      }
     } catch (error) {
       ctx.log.warn('habitat: tick failed', error);
     }

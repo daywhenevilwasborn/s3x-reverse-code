@@ -3,6 +3,7 @@ import { createTestApp, type TestApp } from '@main/testing/harness';
 import { outboxService } from '../agents/main';
 import { telegramService } from './main';
 import type { TgUpdate } from './service';
+import { commandOf } from './service';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -76,6 +77,20 @@ describe('the Eye on the phone (22.11)', () => {
     expect(app.ctx.settings.get().app.silence).toBe(false);
     await svc.handle(msg(OWNER, 'алтарь'), now());
     expect(String(calls.at(-1)!.body['text'])).toBe('Ничего не ждёт «да».');
+  });
+
+  it('talk is not a command: a command word inside a sentence changes nothing (15.12)', async () => {
+    const { calls, svc } = setup();
+    await paired(svc);
+    await svc.handle(msg(OWNER, 'тишина сегодня была хорошая?'), now());
+    expect(app.ctx.settings.get().app.silence).toBe(false);
+    expect(String(calls.at(-1)!.body['text'])).toContain('Не выполняю: «тишина»');
+    await svc.handle(msg(OWNER, 'Тишина вкл!'), now());
+    expect(app.ctx.settings.get().app.silence).toBe(true);
+    expect(commandOf('пока, до завтра')).toEqual({ kind: 'talk', word: null });
+    expect(commandOf('Пока?')).toEqual({ kind: 'away' });
+    expect(commandOf('/silence off')).toEqual({ kind: 'silence', want: false });
+    expect(commandOf('что там на алтаре')).toEqual({ kind: 'talk', word: 'алтаре' });
   });
 
   it('a held letter comes as a card; a press from the owner lets it go, a second press finds it decided', async () => {

@@ -3,6 +3,7 @@ import { hasTable } from '@main/db/util';
 import { toDayKey, ownerHour } from '@shared/dates';
 import { pluralRu, truncate } from '@shared/text';
 import { GATE, ruleLikeness, rulesContradict } from './keys';
+import type { Db } from '@main/db/connection';
 import { TRIAL_RUNS, IDLE_DAYS, SLEEP_FROM_HOUR, MERGE_LIKENESS, LOG_KEEP, DAY } from './numbers';
 import { pct, type RunRow } from './records';
 import type { HabitatService, HabitatServiceDeps } from './service';
@@ -77,6 +78,11 @@ export class HabitatNight {
       lines.push(`правила тянут в разные стороны (решаешь ты): ${pulls.slice(0, 3).join('; ')}`);
       this.svc.log('doubt', `сон нашёл правила, которые противоречат друг другу: ${pulls.slice(0, 3).join('; ')}`);
     }
+    // shared memory: the same proven rule learned by two agents or more is a candidate for the common rules (he decides)
+    const common = commonCandidates(this.deps.db);
+    if (common.length) {
+      lines.push(`кандидаты в общие правила (у нескольких агентов, решаешь ты): ${common.slice(0, 3).map((c) => `«${truncate(c.text, 70)}» ×${c.agents}`).join('; ')}`);
+    }
     // a rule the agent keeps breaking: one repeat this week is a warning before the second one rewrites it
     const broken = this.deps.db.prepare("SELECT id, text, repeats FROM habitat_rules WHERE status IN ('trial', 'proven') AND repeats > 0 AND repeat_at >= ?").all(this.ago(7)) as { id: number; text: string; repeats: number }[];
     if (broken.length) lines.push(`ошибка повторилась при действующем правиле: ${broken.slice(0, 3).map((b) => `#${b.id} «${truncate(b.text, 70)}» (${b.repeats})`).join('; ')}`);
@@ -142,6 +148,11 @@ export class HabitatNight {
       const known = finds.filter((f) => f.layer === 'knowledge' || f.layer === 'rule').reduce((a, f) => a + f.n, 0);
       parts.push(all ? `архив: находок ${all}, из них проверено в знание ${known}` : 'архив: новых находок нет');
     }
+    if (hasTable(this.deps.db, 'habitat_skills')) {
+      const lines = n('SELECT COUNT(*) AS n FROM habitat_skills WHERE created_at >= ?', since);
+      const active = n("SELECT COUNT(*) AS n FROM habitat_skills WHERE status = 'active'");
+      if (lines || active) parts.push(`книга приёмов: новых строк ${lines}, всего действует ${active}`);
+    }
     if (hasTable(this.deps.db, 'system_questions')) {
       const asked = n('SELECT COUNT(*) AS n FROM system_questions WHERE created_at >= ?', since);
       const answered = n("SELECT COUNT(*) AS n FROM system_questions WHERE status = 'answered' AND updated_at >= ?", since);
@@ -152,4 +163,20 @@ export class HabitatNight {
     if (pair && pair.agree !== null) parts.push(`экзамен ключей: ${pct(pair.agree)} на ${pair.n} вопросах (порог ${pct(GATE.pair)})`);
     return parts.length ? parts.join('; ') : 'неделя без уроков, правил и находок: учиться было не на чем';
   }
+}
+
+/**
+ * Shared and personal memory: a rule each agent learned for itself stays its own, but the same proven rule found in
+ * two agents or more says something about the work, not the agent — a candidate for the common rules. Words only; the
+ * night names the candidates, the owner decides, nothing is moved. Pure but for the read.
+ */
+export function commonCandidates(db: Db): { text: string; agents: number }[] {
+  const rules = db.prepare("SELECT agent_id AS agent, text FROM habitat_rules WHERE status = 'proven'").all() as { agent: number; text: string }[];
+  const groups: { text: string; agents: Set<number> }[] = [];
+  for (const r of rules) {
+    const g = groups.find((x) => ruleLikeness(x.text, r.text) >= MERGE_LIKENESS && !rulesContradict(x.text, r.text));
+    if (g) g.agents.add(r.agent);
+    else groups.push({ text: r.text, agents: new Set([r.agent]) });
+  }
+  return groups.filter((g) => g.agents.size >= 2).map((g) => ({ text: g.text, agents: g.agents.size })).sort((a, b) => b.agents - a.agents);
 }

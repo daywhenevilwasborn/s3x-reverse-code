@@ -6,6 +6,8 @@ import type { LeadCreate } from '../leads/contract';
 import { cityBox, cityKey, countryOf, countryOfCity, findCity, languageOf, NICHES, nicheWord, STATES, type Country, type FinderNiche } from './catalog';
 import { activityOf, signalsOf } from '@modules/leads/api';
 import type { FinderJob, FinderStart } from './contract';
+import { pageIsFirm, plainName } from './sunbiz';
+import { lookalikeOrder, replierProfile, REPLIES_TO_WAKE } from './lookalike';
 import { engineResting, politeTurn, restEngine } from '@modules/agents/api';
 import { contactPages, mailsOnPage, mailTier, ownMail as ownSiteMail, rankMails, spareLine } from '@shared/site-mail';
 
@@ -150,7 +152,7 @@ function isCertError(error: unknown): boolean {
   return /CERT|UNABLE_TO_VERIFY|SELF_SIGNED|certificate/i.test(text);
 }
 
-interface Place {
+export interface Place {
   name: string;
   website: string;
   phone: string;
@@ -205,7 +207,7 @@ interface Signals {
   activityWhy: string[];
 }
 
-interface Scored extends Place {
+export interface Scored extends Place {
   score: number;
   why: string[];
 }
@@ -219,6 +221,23 @@ const tag = (tags: Record<string, string>, ...keys: string[]): string => {
 };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** The lead a scored place makes (the finder's notes: score, why, activity, spare mails). `tag` names who found it. */
+export function leadFromPlace(p: Scored, url: string, city: string, niche: FinderNiche, country: Country, today: string, tag = 'finder'): LeadCreate {
+  return {
+    name: p.name.slice(0, 200),
+    // a lead reached only by Telegram or WhatsApp is «other»: written to by hand
+    channel: p.email ? 'email' : p.instagram ? 'instagram' : 'other',
+    url,
+    contact: [p.email, p.instagram ? `instagram.com/${p.instagram}` : '', p.telegram ? `t.me/${p.telegram}` : '', p.whatsapp ? `wa.me/${p.whatsapp}` : '', p.facebook ? `facebook.com/${p.facebook}` : '', p.phone].filter(Boolean).join('  '),
+    niche: nicheWord(niche, country),
+    city,
+    language: languageOf(country),
+    status: 'new',
+    notes: `[${tag} ${today}] score ${p.score}: ${p.why.join('; ') || '—'}${p.activity ? `\nактивность (по странице) ${p.activity}: ${(p.activityWhy ?? []).join('; ')}` : ''}${country === 'CIS' ? `\nязык сайта: ${p.russian ? 'есть русский' : 'сайта нет, проверить вручную'}` : ''}${p.address ? `\n${p.address}` : ''}${p.unsure?.length ? `\nсоцсети на сайте не похожи на этот бизнес (проверить, в контакты не взяты): ${p.unsure.join('  ')}` : ''}${p.website ? `\n${spareLine(p.spares ?? []) || 'адреса на сайте: —'}` : ''}`,
+  };
+}
+
 
 const decode = (s: string): string =>
   s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x?([0-9a-f]+);/gi, (m, n: string) => {
@@ -435,6 +454,8 @@ export class FinderService {
   constructor(
     private readonly deps: Deps,
     private readonly addLead: (input: LeadCreate) => void,
+    /** the shared settings, for the mechanics' switches (absent in bare tests: off) */
+    private readonly settingsOf?: () => ReturnType<AppContext['settings']['get']>,
   ) {}
 
   list(): FinderJob[] {
@@ -474,6 +495,10 @@ export class FinderService {
    * where people book or order online (the letters' best reason), each (city, niche) once. Nothing is sent; the new leads
    * go through the usual site check before any letter. Returns the started job, or null when nothing was needed.
    */
+  private lookalikeOn(): boolean {
+    return this.settingsOf?.().reverse.mechanics.lookalike ?? false;
+  }
+
   autoFill(): FinderJob | null {
     if (this.jobs.some((j) => j.status === 'queued' || j.status === 'running')) return null;
     // only leads that can still get a first letter: a lead whose letter went out, waits in the outbox or was taken off at
@@ -490,11 +515,16 @@ export class FinderService {
     const done = new Set((this.deps.db.prepare('SELECT cell FROM finder_auto').all() as { cell: string }[]).map((r) => r.cell));
     const known = this.deps.db.prepare('SELECT COUNT(*) AS n FROM leads WHERE city = ? AND (niche = ? OR niche = ?)');
     const rank = (code: string) => { const i = AUTO_STATES.indexOf(code); return i < 0 ? AUTO_STATES.length : i; };
-    const states = STATES.filter((st) => countryOf(st) === 'US').sort((a, b) => rank(a.code) - rank(b.code));
+    // the states and niches of those who answered first, once there are enough answers (lookalike.ts)
+    const profile = this.lookalikeOn() ? replierProfile(this.deps.db) : null;
+    const awake = (profile?.n ?? 0) >= REPLIES_TO_WAKE;
+    const usual = STATES.filter((st) => countryOf(st) === 'US').sort((a, b) => rank(a.code) - rank(b.code));
+    const states = lookalikeOrder(usual, (st) => st.code, profile?.states ?? new Map(), awake);
+    const autoNiches = lookalikeOrder(AUTO_NICHES, (id) => id, profile?.niches ?? new Map(), awake);
     for (const state of states) {
       for (const city of state.cities) {
         const key = cityKey(city, state);
-        const niches = AUTO_NICHES.filter((id) => {
+        const niches = autoNiches.filter((id) => {
           const n = NICHES.find((x) => x.id === id)!;
           return !done.has(`${key}|${id}`) && (known.get(key, n.id, n.lead) as { n: number }).n === 0;
         }).slice(0, 3);
@@ -631,6 +661,39 @@ export class FinderService {
     return [];
   }
 
+  /**
+   * A guessed site of a new company (new-firms.ts): kept only when the page names the company and Florida or its city,
+   * then read like any place's homepage. Null: nothing there, a parked domain or someone else's site.
+   */
+  async firmSite(url: string, firm: { name: string; city: string }, niche: FinderNiche): Promise<Scored | null> {
+    const page = await readPage(this.deps.http, url).catch(() => null);
+    if (!page) return null;
+    const text = page.html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ');
+    if (!pageIsFirm(text, firm)) return null;
+    const sig = await analyze(this.deps.http, url, firm.name).catch(() => null);
+    if (!sig || sig.dead) return null;
+    const { score, why } = pitchScore(sig, niche);
+    const mail = chooseMail('', sig.emails, url);
+    return {
+      name: plainName(firm.name),
+      website: url,
+      phone: '',
+      email: mail.email,
+      spares: mail.spares,
+      instagram: sig.instagram,
+      facebook: sig.facebook,
+      unsure: sig.unsure,
+      telegram: sig.telegram,
+      whatsapp: sig.whatsapp,
+      russian: sig.unreadable ? null : sig.russian,
+      activity: sig.activity,
+      activityWhy: sig.activityWhy,
+      address: '',
+      score,
+      why,
+    };
+  }
+
   /** The best places for one city and niche: public map data, then a polite look at each public homepage. */
   private async cell(key: string, niche: FinderNiche, perCell: number): Promise<Scored[]> {
     const country = countryOf(findCity(key)!.state);
@@ -731,18 +794,7 @@ export class FinderService {
       // remember what this batch has just added: OpenStreetMap often lists one business twice under slightly different names
       names.add(nameKey);
       if (url) urls.add(siteKey(url));
-      this.addLead({
-        name: p.name.slice(0, 200),
-        // a lead reached only by Telegram or WhatsApp is «other»: written to by hand
-        channel: p.email ? 'email' : p.instagram ? 'instagram' : 'other',
-        url,
-        contact: [p.email, p.instagram ? `instagram.com/${p.instagram}` : '', p.telegram ? `t.me/${p.telegram}` : '', p.whatsapp ? `wa.me/${p.whatsapp}` : '', p.facebook ? `facebook.com/${p.facebook}` : '', p.phone].filter(Boolean).join('  '),
-        niche: nicheWord(niche, country),
-        city,
-        language: languageOf(country),
-        status: 'new',
-        notes: `[finder ${today}] score ${p.score}: ${p.why.join('; ') || '—'}${p.activity ? `\nактивность (по странице) ${p.activity}: ${(p.activityWhy ?? []).join('; ')}` : ''}${country === 'CIS' ? `\nязык сайта: ${p.russian ? 'есть русский' : 'сайта нет, проверить вручную'}` : ''}${p.address ? `\n${p.address}` : ''}${p.unsure?.length ? `\nсоцсети на сайте не похожи на этот бизнес (проверить, в контакты не взяты): ${p.unsure.join('  ')}` : ''}${p.website ? `\n${spareLine(p.spares ?? []) || 'адреса на сайте: —'}` : ''}`,
-      });
+      this.addLead(leadFromPlace(p, url, city, niche, country, today));
       added += 1;
     }
     return added;

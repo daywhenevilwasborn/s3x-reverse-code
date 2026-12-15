@@ -9,7 +9,7 @@ import type { CardinalMapView } from './contract';
  */
 const meta = (db: Db, key: string): string | null => (db.prepare('SELECT value FROM agent_meta WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? null;
 
-export function cardinalMapView(db: Db, now: Date): CardinalMapView {
+export function cardinalMapView(db: Db, now: Date): Omit<CardinalMapView, 'pain'> {
   const states = areaStates(db, now);
   const history = areaHistory(db, now, 30);
   const days = [...new Set(history.map((h) => h.day))];

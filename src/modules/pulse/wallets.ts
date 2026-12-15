@@ -97,7 +97,7 @@ export interface Swap {
   at: number;
 }
 
-interface RawTx {
+export interface RawTx {
   blockTime?: number | null;
   transaction?: { signatures?: string[]; message?: { accountKeys?: (string | { pubkey: string; signer?: boolean })[] } };
   meta?: {
@@ -144,8 +144,8 @@ export function parseSwap(tx: RawTx | null, owner: string): Swap | null {
   return { sig: tx?.transaction?.signatures?.[0] ?? '', wallet: owner, mint, side, sol, tokens: Math.abs(d), price: sol / Math.abs(d), feeSol: feePayer ? fee : 0, at: (tx?.blockTime ?? 0) * 1000 };
 }
 
-const getTx = (ctx: AppContext, sig: string) => rpc<RawTx | null>(ctx, 'getTransaction', [sig, { /* version 1 transactions are on the chain since 2026 */  encoding: 'jsonParsed', maxSupportedTransactionVersion: 1, commitment: 'confirmed' }], true);
-const signerOf = (tx: RawTx | null): string | null => {
+export const getTx = (ctx: AppContext, sig: string) => rpc<RawTx | null>(ctx, 'getTransaction', [sig, { /* version 1 transactions are on the chain since 2026 */  encoding: 'jsonParsed', maxSupportedTransactionVersion: 1, commitment: 'confirmed' }], true);
+export const signerOf = (tx: RawTx | null): string | null => {
   const k = tx?.transaction?.message?.accountKeys?.[0];
   return k ? (typeof k === 'string' ? k : k.pubkey) : null;
 };

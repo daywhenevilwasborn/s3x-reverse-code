@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { actionsContract } from '@shared/contracts/core';
+import { mechanicOfKind } from '@shared/mechanics';
 import { AUTONOMY_MAX } from '@shared/settings';
 import type { JournalEntryDto } from '@shared/types';
 import { settingsContract } from '@modules/settings/contract';
@@ -166,7 +167,7 @@ function Journal() {
         <div key={e.id} className={cx('journal', e.status !== 'done' && 'is-undone')}>
           <div className="journal__head">
             <span className="mono dim">{formatTime(e.at)}</span>
-            <span className="mono dim">{ru.dock.level(e.level)}</span>
+            <span className="mono dim">{mechanicOfKind(e.kind) ? ru.dock.bySystem : ru.dock.level(e.level)}</span>
             <span className="grow" />
             {e.status === 'done' ? (
               <Button small variant="ghost" onClick={() => void undo(e)}>

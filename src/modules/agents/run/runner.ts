@@ -25,6 +25,7 @@ import { leadsService } from '@modules/leads/api';
 import { OutboxService } from '../mail/outbox';
 import { mailboxOfWriter } from '../mail/outbox-types';
 import { agentToolbox, TAINT_MARK } from './tools';
+import { shieldUp } from '../cardinal/shield';
 import { type Route } from './dispatch';
 import { applyLearning } from '../cardinal/system-learning';
 import { applyReview, gitOf, REVIEW_SLUG } from './code-review';
@@ -175,7 +176,11 @@ ${steps.length + 1}. Лливель: итог по цели${dropped.length ? `
 
       const box = agentToolbox(this.ctx, this.svc, agent, taskId, stock?.quality === true, stock?.code === true, stock?.checks === true, stock?.study === true, stock?.leadsite === true, stock?.web === true, {
         // a hand-off from a task that read pages or letters, or an answer to a lead's own letter: marked from the start
-        tainted: task.brief.includes(TAINT_MARK) || REPLY_TASK.test(task.title.trim()),
+        // and every task of an agent that fell in the last red-team run (cardinal/shield.ts)
+        tainted:
+          task.brief.includes(TAINT_MARK) ||
+          REPLY_TASK.test(task.title.trim()) ||
+          (this.ctx.settings.get().reverse.mechanics.shield && shieldUp(this.ctx.db, agent.id, this.ctx.clock.now())),
       });
       const tainted = (): boolean => box.tainted?.() === true;
       const emit = (kind: string, text: string) => this.svc.appendLog(taskId, text, kind);

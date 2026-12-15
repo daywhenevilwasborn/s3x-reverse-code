@@ -3,4 +3,5 @@
  * `src/modules/habitat/`; every other file of the module is its own business. Add a name here before using it elsewhere.
  */
 export { brier, GATE, LETTER_TAKEN_APART, letterFp } from './keys';
+export { noteSkillUses, pickSkills } from './skills';
 export type { Scored } from './keys';

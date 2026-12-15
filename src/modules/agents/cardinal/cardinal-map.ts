@@ -11,6 +11,7 @@ import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
 import { outcomeOf } from '../run/dispatch';
 import { systemDrives } from './drives';
+import { EXAM_MIN, questExam } from './self-exam';
 
 export interface AreaState {
   /** the number as shown («полезных 81 %», «нет данных») */
@@ -299,6 +300,21 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
       'small machine learning models in Rust',
     ],
     measure: () => ({ value: 'показателя пока нет: растёт по мере новых расчётов', deficit: null, target: 'тяжёлое считается на ядре' }),
+  },
+  {
+    key: 'self',
+    short: 'Самопроверка',
+    name: 'Штаб на своём экзамене',
+    why: 'Каждый квест обещает сдвинуть своё число. Если обещания не сбываются, штаб планирует вслепую и тратит силы агентов впустую.',
+    now: 'agents/cardinal/self-exam.ts: через неделю после квеста снимки дефицитов (system_drives) показывают, сдвинулся ли тот, на который он целился.',
+    grow: ['квест без названного дефицита не берётся', 'слабые виды квестов реже предлагаются', 'прогноз штаба с вероятностью и проверка калибровки'],
+    queries: ['measuring impact of interventions time series before after', 'self-improving agent evaluation of its own plans', 'goal setting key results measurement'],
+    measure(db, now) {
+      const e = questExam(db, now);
+      if (e.judged < EXAM_MIN) return NO_DATA(`≥ 60 % квестов сдвигают свой дефицит (проверено ${e.judged} из нужных ${EXAM_MIN})`);
+      const share = e.moved / e.judged;
+      return { value: `квестов сдвинули свой дефицит: ${e.moved} из ${e.judged}`, deficit: Math.round(Math.max(0, 0.6 - share) / 0.6 * 100) / 100, target: '≥ 60 %' };
+    },
   },
 ];
 

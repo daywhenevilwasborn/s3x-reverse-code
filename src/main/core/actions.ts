@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import { DeskError, zodIssues } from '@shared/ipc';
+import { mechanicOfKind } from '@shared/mechanics';
 import { truncate } from '@shared/text';
 import type { ActionSource, ActionStatus, JournalEntryDto, PendingActionDto } from '@shared/types';
 import type { Db } from '../db/connection';
@@ -246,6 +247,67 @@ export class ActionQueue {
     ).map((r) => ({ id: r.id, at: r.at, actionId: r.action_id, kind: r.kind, module: r.module, title: r.title, message: r.message, level: r.level, status: r.status, undoneAt: r.undone_at }));
   }
 
+  /**
+   * A reversible change the system makes by itself, as part of a mechanic the owner switched on (shared/mechanics.ts):
+   * no proposal and no autonomy level — the mechanic's switch is the permission — but the same journal entry with its
+   * inverse as the Eye's own changes, so it can be undone one by one or all together. Only internal kinds with an
+   * `autonomy` block, never outbound ones. Returns the message, or null when the change did not happen (it is logged).
+   */
+  systemChange(kind: string, payload: unknown): string | null {
+    const def = this.kinds.get(kind);
+    if (!def?.autonomy || def.outbound) throw new Error(`${kind} is not a reversible internal change`);
+    if (!mechanicOfKind(kind)) throw new Error(`${kind} belongs to no mechanic (shared/mechanics.ts)`);
+    const parsed = def.schema.safeParse(payload);
+    if (!parsed.success) throw new DeskError('VALIDATION', `invalid payload for "${kind}"`, zodIssues(parsed.error));
+    const { title } = def.describe(parsed.data);
+    try {
+      const { message, undo } = def.autonomy.run(parsed.data);
+      const id = Number(
+        this.db
+          .prepare('INSERT INTO decision_journal (at, action_id, kind, module, title, message, level, undo, agent_id) VALUES (?, NULL, ?, ?, ?, ?, 0, ?, NULL)')
+          .run(nowIso(this.clock), def.kind, def.module, truncate(title, 200), truncate(message, 500), JSON.stringify(undo ?? null)).lastInsertRowid,
+      );
+      this.activity.add('core', 'system.did', { kind: def.kind, title: truncate(title, 120) }, id);
+      this.changed();
+      return message;
+    } catch (error) {
+      this.log.warn(`system change ${kind} failed`, error);
+      return null;
+    }
+  }
+
+  /** Undoes everything a mechanic changed that is still in force, newest first. Only the Settings button reaches this. */
+  undoMechanic(prefix: string): { undone: number; failed: number } {
+    const ids = (
+      this.db.prepare("SELECT id FROM decision_journal WHERE status = 'done' AND substr(kind, 1, length(?)) = ? ORDER BY id DESC").all(prefix, prefix) as {
+        id: number;
+      }[]
+    ).map((r) => r.id);
+    let undone = 0;
+    let failed = 0;
+    for (const id of ids) {
+      try {
+        this.undo(id);
+        undone += 1;
+      } catch (error) {
+        failed += 1;
+        this.log.warn(`undo of journal #${id} failed`, error);
+      }
+    }
+    return { undone, failed };
+  }
+
+  /** Per journal prefix: changes in force, undone ones and the last one (the Settings list of mechanics). */
+  changesByPrefix(prefixes: readonly string[]): { prefix: string; alive: number; undone: number; lastAt: string | null }[] {
+    const stmt = this.db.prepare(
+      "SELECT SUM(status = 'done') AS alive, SUM(status = 'undone') AS undone, MAX(at) AS last FROM decision_journal WHERE substr(kind, 1, length(?)) = ?",
+    );
+    return prefixes.map((prefix) => {
+      const r = stmt.get(prefix, prefix) as { alive: number | null; undone: number | null; last: string | null };
+      return { prefix, alive: r.alive ?? 0, undone: r.undone ?? 0, lastAt: r.last };
+    });
+  }
+
   /** Reverses something the Eye did on its own. Only the UI's Undo button reaches this. */
   undo(journalId: number): JournalEntryDto {
     const row = this.db.prepare('SELECT * FROM decision_journal WHERE id = ?').get(journalId) as { id: number; kind: string; undo: string; status: string; title: string; agent_id: number | null } | undefined;
@@ -262,7 +324,7 @@ export class ActionQueue {
     try {
       def.autonomy.undo(data);
       this.db.prepare("UPDATE decision_journal SET status = 'undone', undone_at = ? WHERE id = ?").run(nowIso(this.clock), journalId);
-      this.activity.add('core', 'eye.undone', { kind: row.kind, title: truncate(row.title, 120) }, journalId);
+      this.activity.add('core', mechanicOfKind(row.kind) ? 'system.undone' : 'eye.undone', { kind: row.kind, title: truncate(row.title, 120) }, journalId);
       if (row.agent_id !== null) this.trust?.broke(row.agent_id, row.kind, `владелец отменил «${truncate(row.title, 80)}»`);
     } catch (error) {
       this.db.prepare("UPDATE decision_journal SET status = 'failed' WHERE id = ?").run(journalId);

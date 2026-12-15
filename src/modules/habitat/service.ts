@@ -21,6 +21,7 @@ import {
   lessonMessages,
   pairOf,
   parseKeyWord,
+  thirdKeyMessages,
   rulesContradict,
   lessonLikeness,
   type KeyWord,
@@ -43,7 +44,7 @@ import { HabitatScreen } from './screen-state';
  * read in their own brief, and every step can be undone from the screen.
  */
 /** What the habitat needs from the app; its parts (the exam, the night, the screen) share it. */
-export type HabitatServiceDeps = Pick<AppContext, 'db' | 'clock' | 'events' | 'log'>;
+export type HabitatServiceDeps = Pick<AppContext, 'db' | 'clock' | 'events' | 'log' | 'settings'>;
 
 /** One model call for one key; null when no engine answered. */
 export type Ask = (key: KeyId, messages: ChatMessage[]) => Promise<{ text: string; model: string } | null>;
@@ -62,6 +63,8 @@ export class HabitatService {
     private readonly deps: HabitatServiceDeps,
     private readonly agents: AgentsService,
     private readonly ask: Ask,
+    /** the third key on an engine of a third family; null when only two families answer */
+    private readonly third: ((messages: ChatMessage[]) => Promise<{ text: string; model: string } | null>) | null = null,
   ) {
     this.exam = new HabitatExam(this, deps, ask);
     this.night = new HabitatNight(this, deps);
@@ -272,12 +275,41 @@ export class HabitatService {
     else if (final === 'reject') this.log('keys', `оба ключа против урока «${lesson}»`, r.agent_id, `lesson:${r.id}`);
     else if (final === 'split') this.log('split', pair ? `ключи разошлись на уроке «${lesson}»: решаешь ты (Алтарь)` : `один ключ молчит на уроке «${lesson}»: решаешь ты (Алтарь)`, r.agent_id, `lesson:${r.id}`);
     this.changed();
+    if (final === 'split' && pair) await this.tiebreak(r.id, c);
     if (final) this.actOnPair(r.id);
+  }
+
+  /**
+   * The two keys split: a third key on an engine of a third family (the mechanic «Третий ключ») gives its word once.
+   * The lesson is then decided two against one — on trial, where the guard can still roll it back — and only when the
+   * keys may decide at all; without a third engine it waits for the owner as before.
+   */
+  private async tiebreak(proposalId: number, c: LessonCase): Promise<void> {
+    if (!this.third || !this.deps.settings.get().reverse.mechanics.thirdKey) return;
+    if (this.db.prepare('SELECT 1 FROM habitat_tiebreaks WHERE proposal_id = ?').get(proposalId)) return;
+    const answer = await this.third(thirdKeyMessages(c)).catch((error: unknown) => {
+      this.deps.log.warn('habitat: the third key failed', error);
+      return null;
+    });
+    const word = answer ? parseKeyWord(answer.text) : null;
+    if (!word || !answer) return;
+    this.db
+      .prepare('INSERT OR IGNORE INTO habitat_tiebreaks (proposal_id, verdict, p, reason, model, at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(proposalId, word.verdict, word.p, word.reason, truncate(answer.model, 80), this.now());
+    this.log('keys', `третий ключ (${truncate(answer.model, 40)}) на споре: ${word.verdict === 'accept' ? 'за' : 'против'} — ${truncate(word.reason, 160)}`, null, `lesson:${proposalId}`);
+  }
+
+  /** The side of a lesson: the pair's when it agreed, the third key's on a split, else none. */
+  private sideOf(l: LessonRow): 'accept' | 'reject' | null {
+    if (l.pair === 'accept' || l.pair === 'reject') return l.pair;
+    if (l.pair !== 'split') return null;
+    const t = this.db.prepare('SELECT verdict FROM habitat_tiebreaks WHERE proposal_id = ?').get(l.proposal_id) as { verdict: 'accept' | 'reject' } | undefined;
+    return t?.verdict ?? null;
   }
 
   /** Every lesson the pair agreed on that still waits: decided now if the keys may decide. */
   actOnPairs(): number {
-    const ids = (this.db.prepare("SELECT l.proposal_id AS id FROM habitat_lessons l JOIN agent_proposals p ON p.id = l.proposal_id WHERE l.decided_by = '' AND l.pair IN ('accept', 'reject') AND p.status = 'proposed'").all() as { id: number }[]).map((r) => r.id);
+    const ids = (this.db.prepare("SELECT l.proposal_id AS id FROM habitat_lessons l JOIN agent_proposals p ON p.id = l.proposal_id WHERE l.decided_by = '' AND (l.pair IN ('accept', 'reject') OR (l.pair = 'split' AND EXISTS (SELECT 1 FROM habitat_tiebreaks t WHERE t.proposal_id = l.proposal_id))) AND p.status = 'proposed'").all() as { id: number }[]).map((r) => r.id);
     let n = 0;
     for (const id of ids) if (this.actOnPair(id)) n += 1;
     return n;
@@ -286,11 +318,12 @@ export class HabitatService {
   private actOnPair(proposalId: number): boolean {
     if (this.mode() !== 'auto') return false;
     const l = this.db.prepare('SELECT * FROM habitat_lessons WHERE proposal_id = ?').get(proposalId) as LessonRow | undefined;
-    if (!l || l.decided_by || (l.pair !== 'accept' && l.pair !== 'reject')) return false;
+    const side = l ? this.sideOf(l) : null;
+    if (!l || l.decided_by || !side) return false;
     if (!this.autonomy().on) return false;
     const p = this.db.prepare("SELECT agent_id, brief, why FROM agent_proposals WHERE id = ? AND status = 'proposed'").get(proposalId) as { agent_id: number; brief: string; why: string } | undefined;
     if (!p) return false;
-    const yes = l.pair === 'accept';
+    const yes = side === 'accept';
     const replaced = l.replaces !== null ? (this.db.prepare('SELECT source FROM habitat_rules WHERE id = ?').get(l.replaces) as { source: string } | undefined) : undefined;
     // the owner's own rule is replaced only by his word: the lesson waits for him on the Altar
     if (yes && replaced?.source === 'owner') return false;

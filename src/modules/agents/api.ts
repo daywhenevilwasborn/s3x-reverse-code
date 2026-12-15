@@ -9,6 +9,7 @@ export { examDecisions, memoryGain } from './cardinal/exam-score';
 export { caseFor } from './cardinal/lesson-cases';
 export type { LessonCase } from './cardinal/lesson-cases';
 export { decidedLetters, pickPrecedents, precedentsText } from './cardinal/precedents';
+export { painSignals } from './cardinal/pain-steps';
 export { CARDINAL_SCOUT_TITLE, jsonFrom, SCOUT_ASK, SCOUT_SLUG, scoutEvidence, scoutPage } from './cardinal/system-learning';
 export { offerLine, secondChannelMessage } from './mail/autoreply';
 export { fixOffers, isOrderingNiche, lintDraft, momentFor, splitDrafts, voiceFor } from './mail/letter-style';

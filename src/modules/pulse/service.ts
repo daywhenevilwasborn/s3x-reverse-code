@@ -19,6 +19,7 @@ import { shadowStep } from './shadow';
 import { autoTrade } from './live';
 import { RISK } from './risk';
 import type { PulseBoard, PulseDot, PulseEvent, PulseHistory, PulseMacro, PulseNews, PulseSource, PulseToken } from './contract';
+import { LAUNCH, launchTurn, readLaunch, type LaunchShares } from './launch';
 import {
   CG_GLOBAL_URL,
   DEXS,
@@ -473,7 +474,8 @@ export class PulseService {
     const report = res.ok ? parseRugcheck(await res.json()) : null;
     if (report?.creator) this.db.prepare('UPDATE pulse_tokens SET creator = ? WHERE id = ?').run(report.creator, id);
     const devHistory = report?.creator ? this.devHistory(report.creator, id) : null;
-    const results: RuleResult[] = checklist({ safety: report, dexPaid: row.dex_paid === 1, buysH1: row.buys_h1, sellsH1: row.sells_h1, buyersH1: row.buyers_h1, devHistory });
+    const launch = report ? await this.launchOf(id, row.mint, report.creator ?? null) : null;
+    const results: RuleResult[] = checklist({ safety: report, dexPaid: row.dex_paid === 1, buysH1: row.buys_h1, sellsH1: row.sells_h1, buyersH1: row.buyers_h1, devHistory, launch });
     const score = report ? scoreOf(results, report.rugged) : null;
     this.db
       .prepare('UPDATE pulse_tokens SET checklist = ?, score = ?, checked_at = ?, rugged = ? WHERE id = ?')
@@ -484,6 +486,29 @@ export class PulseService {
     const flags = redFlags(results);
     this.event('rugcheck', 'check', report ? `${row.symbol || row.mint.slice(0, 6)} · ${score ?? '?'}/100${flags.length ? ` · флаги: ${flags.join(', ')}` : ''}${report.rugged ? ' · RUGGED' : ''}` : `${row.symbol || row.mint.slice(0, 6)} · проверка не прочиталась (HTTP ${res.status})`, id);
     return this.token(id);
+  }
+
+  /**
+   * The coin's launch (launch.ts): read once and kept; 'none' when its start was out of reach. Only with the mechanic
+   * «Связки и снайперы» on, the owner's Helius key, a young coin and the day's cap not reached — otherwise unknown.
+   */
+  private async launchOf(id: number, mint: string, creator: string | null): Promise<LaunchShares | null> {
+    const kept = (this.db.prepare('SELECT launch, COALESCE(created_at, first_seen_at) AS born FROM pulse_tokens WHERE id = ?').get(id) as { launch: string | null; born: string }) ?? null;
+    if (kept?.launch) return kept.launch === 'none' ? null : (JSON.parse(kept.launch) as LaunchShares);
+    if (!this.ctx.settings.get().reverse.mechanics.launchRead || !this.ctx.secrets.get('pulse.helius')) return null;
+    if (kept && this.nowMs() - Date.parse(kept.born) > LAUNCH.maxAgeH * 3_600_000) {
+      this.db.prepare("UPDATE pulse_tokens SET launch = 'none' WHERE id = ?").run(id);
+      return null;
+    }
+    if (!launchTurn(this.ctx)) return null;
+    try {
+      const shares = await readLaunch(this.ctx, mint, creator);
+      this.db.prepare('UPDATE pulse_tokens SET launch = ? WHERE id = ?').run(shares ? JSON.stringify(shares) : 'none', id);
+      return shares;
+    } catch {
+      // the node refused or timed out: unknown this time, the next check tries again
+      return null;
+    }
   }
 
   /**

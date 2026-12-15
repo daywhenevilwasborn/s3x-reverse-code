@@ -308,6 +308,24 @@ const parse = <T>(s: string | null): T | null => {
   }
 };
 
+/**
+ * The map of elites (the mechanic «Карта элит»): the parents are kept per cell of family × holding style (short ≤ 30
+ * min, middle 1–2 h, long 4 h and more) and a cell is picked at random before its parent, so a strong cell does not
+ * crowd out the rare styles — the search keeps every kind of idea alive, not only the one that leads today. Pure.
+ */
+export const ELITES_PER_CELL = 4;
+export const holdBand = (hold: number): 'short' | 'mid' | 'long' => (hold <= 1 ? 'short' : hold <= 3 ? 'mid' : 'long');
+
+export function eliteCells<T extends { family: string; g: Genome }>(parents: readonly T[], perCell = ELITES_PER_CELL): T[][] {
+  const cells = new Map<string, T[]>();
+  for (const p of parents) {
+    const key = `${p.family}|${holdBand(p.g.hold)}`;
+    const cell = cells.get(key) ?? cells.set(key, []).get(key)!;
+    if (cell.length < perCell) cell.push(p);
+  }
+  return [...cells.values()];
+}
+
 export interface LabStepResult {
   tried: number;
   shadow: number;
@@ -346,6 +364,8 @@ export async function labStep(ctx: AppContext, fr: Friction, solUsd: number, rnd
     .map((p) => ({ ...p, g: parse<Genome>(p.genome)! }))
     .filter((p) => p.g);
   const families = [...new Set(parents.map((p) => p.family))];
+  // parents come best first, so each cell keeps its best (eliteCells)
+  const cells = ctx.settings.get().reverse.mechanics.eliteMap ? eliteCells(parents) : [];
   const exists = db.prepare('SELECT 1 FROM pulse_lab WHERE id = ?');
   // the budget counts the lab's own time; between strategies the rest of REVERSE gets a turn
   while (tried < LAB.maxPerTick && air.own() < LAB.budgetMs) {
@@ -357,10 +377,16 @@ export async function labStep(ctx: AppContext, fr: Friction, solUsd: number, rnd
       let c: Genome;
       if (parents.length < 5 || r < 0.3) c = randomGenome(rnd);
       else if (r < 0.8) {
-        // half the time within one family picked at random; better parents are picked more often
-        const fam = rnd() < 0.5 ? families[pick(rnd, families.length)] : undefined;
-        const pool = fam ? parents.filter((p) => p.family === fam) : parents;
-        parent = pool[Math.floor(rnd() ** 2 * pool.length)]!;
+        if (cells.length) {
+          // a cell of the map picked at random, then its elite (the better more often)
+          const cell = cells[pick(rnd, cells.length)]!;
+          parent = cell[Math.floor(rnd() ** 2 * cell.length)]!;
+        } else {
+          // half the time within one family picked at random; better parents are picked more often
+          const fam = rnd() < 0.5 ? families[pick(rnd, families.length)] : undefined;
+          const pool = fam ? parents.filter((p) => p.family === fam) : parents;
+          parent = pool[Math.floor(rnd() ** 2 * pool.length)]!;
+        }
         c = mutate(parent.g, rnd);
       } else {
         parent = parents[pick(rnd, parents.length)]!;

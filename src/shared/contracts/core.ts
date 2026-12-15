@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { command, defineContract, mutation, NoInput, query } from '../ipc';
+import { MECHANIC_IDS, type MechanicChanges } from '../mechanics';
 import { zHttpUrl, zId } from '../schemas';
 import { ACTION_STATUSES, type ActivityEntry, type AppInfo, type JournalEntryDto, type PendingActionDto, type SearchHit } from '../types';
 
@@ -58,6 +59,10 @@ export const actionsContract = defineContract('actions', {
   journal: query(z.object({ limit: z.number().int().min(1).max(500).prefault(100) }).prefault({})).returns<JournalEntryDto[]>(),
   /** Reverses one journal entry; reachable only from the Undo button. */
   undo: mutation(z.object({ id: zId })).returns<JournalEntryDto>(),
+  /** The system's mechanics: each one's changes in force, undone, the last (Настройки → «Механики»). */
+  mechanics: query(NoInput).returns<MechanicChanges[]>(),
+  /** Undoes everything one mechanic changed that is still in force; reachable only from its «откатить всё» button. */
+  undoMechanic: mutation(z.object({ id: z.enum(MECHANIC_IDS) })).returns<{ undone: number; failed: number }>(),
 });
 
 export const activityContract = defineContract('activity', {

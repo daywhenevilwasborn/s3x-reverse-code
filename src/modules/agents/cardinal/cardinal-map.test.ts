@@ -86,7 +86,7 @@ describe('the Cardinal’s map (14.12)', () => {
     app.clock.advanceMinutes(24 * 60);
     db.prepare("UPDATE job_health SET ok = 1 WHERE job = 'x'").run(); // repaired the next day
     const v = cardinalMapView(db, app.clock.now());
-    expect(v.areas).toHaveLength(10);
+    expect(v.areas).toHaveLength(CARDINAL_AREAS.length);
     const stability = v.areas.find((a) => a.key === 'stability')!;
     expect(stability.history).toEqual([
       { day: '2026-12-14', readiness: 0.75 },
