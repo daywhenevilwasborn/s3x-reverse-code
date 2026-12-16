@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { leadsContract } from '../leads/contract';
 import { frontofficeContract } from './contract';
-import { callSheet, domainRoot, isDirectory, mentioned, namesIn, needScore, pitchOf, readHomepage, offerOf, gapsOf } from './logic';
+import { callSheet, domainRoot, isDirectory, mentioned, namesIn, needScore, pitchOf, readHomepage, offerOf, gapsOf, signalsSeen } from './logic';
 import frontofficeModule, { askBackoff } from './main';
 import { BUSY_TEXT, FrontOfficeService, nextAskIn, quotaOf } from './service';
 
@@ -108,6 +108,33 @@ describe('front office: a homepage', () => {
     const old = readHomepage('<title>Y</title><p>Copyright 2015-2019 Y</p>', 'http://y.com/', 'http://y.com/', 6000).signals;
     expect(old).toMatchObject({ mobile: false, https: false, year: 2019, ms: 6000, thin: true });
     expect(gapsOf(old).en.join(' ')).toMatch(/phones.*Not secure.*6 seconds.*© 2019/);
+  });
+});
+
+describe('front office: the caller hears only what a visitor sees (16.12)', () => {
+  const code = readHomepage('<title>Y</title><p>Copyright 2015 Y</p>', 'https://y.example/', 'https://y.example/', 900).signals;
+
+  it('a phone page, this year’s © and a booking button drawn by a script end the claims the code made', () => {
+    expect(gapsOf(code).en.join(' ')).toMatch(/phones.*© 2015/);
+    const seen = signalsSeen(code, { url: 'https://y.example/', html: '<button>Book Online</button>', text: `${'Carpets cleaned in Tampa. '.repeat(40)}© 2026`, phoneWidth: 390 });
+    expect(seen).toMatchObject({ mobile: true, year: 2026, booking: true, thin: false, ms: 900, seen: true });
+    expect(gapsOf(seen).en.join(' ')).not.toMatch(/phones|©|booking/);
+  });
+
+  it('companies nobody looked at get a look in the background, once', async () => {
+    app = createTestApp({ now: '2026-12-16T10:00:00', modules: ['agents', 'frontoffice'] });
+    app.http.handler = () => new Response('<title>Y</title><p>Copyright 2015 Y</p>');
+    const page = { error: null, asked: '', url: 'https://y.example/', status: 200, title: 'Y', about: '', text: '© 2026', html: '', width: 390, links: [], frames: [], brokenImages: [], phoneOff: false, jquery: null, bootstrap: null };
+    let looks = 0;
+    Object.assign(app.platform, { lookAtSite: async () => ((looks += 1), { computer: page, phone: page, inner: [] }) });
+    app.ctx.db
+      .prepare("INSERT INTO fo_prospects (niche, city, name, website, phone, signals, created_at, updated_at, need) VALUES ('carpet', 'Tampa', 'Y', 'https://y.example/', '(813) 555-0100', ?, '2026-11-12T10:00:00', '2026-11-12T10:00:00', 8)")
+      .run(JSON.stringify(code));
+    const svc = new FrontOfficeService(app.ctx, { resolve: async () => ['93.184.216.34'], pauseMs: 0 });
+    expect(await svc.recheckSites()).toBe(1);
+    expect(JSON.parse((app.ctx.db.prepare('SELECT signals FROM fo_prospects').get() as { signals: string }).signals)).toMatchObject({ mobile: true, year: 2026, seen: true });
+    expect(await svc.recheckSites()).toBe(0);
+    expect(looks).toBe(1);
   });
 });
 

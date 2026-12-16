@@ -51,7 +51,7 @@ describe('visible faults, quoted', () => {
     const status: Record<string, number> = { '/a.jpg': 404, '/b.jpg': 0, '/c.jpg': 403, '/gallery': 404, '/about': 200 };
     const r = await brokenParts(html, 'https://cafe.com/', async (u) => status[new URL(u).pathname] ?? 200);
     expect(r.images).toEqual(['a.jpg']);
-    expect(r.links).toEqual(['«Gallery» → /gallery']);
+    expect(r.links).toEqual([{ label: 'Gallery', url: 'https://cafe.com/gallery' }]);
   });
 
   it('the finding names a visible fault before a slow page and before a missing booking', () => {

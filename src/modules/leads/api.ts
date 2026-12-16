@@ -2,7 +2,7 @@
  * The leads module as other modules see it in the main process: everything here may be imported from outside
  * `src/modules/leads/`; every other file of the module is its own business. Add a name here before using it elsewhere.
  */
-export { CLAIM_SAY, claimEvidence, claimsOf, claimsSiteDown, quoteOf, supports } from './presend';
+export { AD_CLAIM, CLAIM_SAY, claimEvidence, claimsOf, claimsSiteDown, quoteOf, supports, unreadFacts } from './presend';
 export type { Claim } from './presend';
 export { signalsOf } from './signals';
 export { activityOf, whyNotWrite } from './signals-shared';

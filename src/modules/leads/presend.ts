@@ -1,4 +1,4 @@
-import type { SiteProblem, SiteReport, SiteSpeed } from './site-check';
+import { placeholderQuotes, type SiteProblem, type SiteReport, type SiteSpeed } from './site-check';
 
 /**
  * The last look before a letter goes. A letter waits in the queue for days, and in that time a site can change:
@@ -11,27 +11,27 @@ import type { SiteProblem, SiteReport, SiteSpeed } from './site-check';
 export type Claim = 'cert' | 'no_https' | 'raw_code' | 'placeholder' | 'broken_media' | 'broken_links' | 'no_booking' | 'slow' | 'no_mobile' | 'dated' | 'no_tel' | 'unreachable' | 'flash' | 'outdated_cms';
 
 const CLAIMS: [Claim, RegExp][] = [
-  ['cert', /certificate|security warning|certyfikat/i],
+  ['cert', /certificate|security warning|certyfika[tc]/i],
   ['no_https', /without HTTPS|bez HTTPS|„?Niezabezpieczona|\bnot secure\b/i],
   ['raw_code', /code (?:shows|showing) (?:up )?as (?:plain )?text|as plain text|stray code|leftover (?:website |site )?code|piece of (?:website )?code|kawałek kodu|kod widoczny/i],
-  ['placeholder', /template text|\bplaceholder\b(?!_)|lorem ipsum|(?:filler|dummy|sample) text|leftover (?:template )?text|tekst (?:z szablonu|zastępczy|przykładowy)/i],
-  ['broken_media', /images? (?:on [^!?\n]{0,40}?)?(?:do ?n[o']t|does ?n[o']t|don'?t|fail to) (?:load|show)|broken images?|empty boxes|obrazki? (?:się )?nie (?:ładują|wyświetlają)/i],
-  ['broken_links', /Page not found|broken links?|dead end|links? [^.!?\n]{0,40}(?:lead|go)s? to (?:an? )?(?:error|404)|błąd 404|nie działają linki/i],
+  ['placeholder', /template text|your custom text here|this block is invalid|aenean eu leo|consectetur adipiscing|\bplaceholder\b(?!_)|lorem ipsum|(?:filler|dummy|sample) text|leftover (?:template )?text|tekst (?:z szablonu|zastępczy|przykładowy)/i],
+  ['broken_media', /images? (?:that |which )?(?:on [^!?\n]{0,40}?)?(?:do ?n[o']t|does ?n[o']t|don'?t|fail to) (?:load|show)|broken images?|empty boxes|(?:obraz\w*|zdjęci\w*)[^.!?\n]{0,20} nie (?:ładuj|wyświetlaj)\w*/i],
+  ['broken_links', /Page not found|broken links?|dead end|links? [^.!?\n]{0,40}(?:lead|go)s? to (?:an? )?(?:error|404)|bł[ąę]du? 404|nie działają linki/i],
   [
     'no_booking',
     // only as something missing: «I can set up online booking» and «your online booking button» are the offer, not a fact (#172)
     /(?:no|couldn'?t find (?:a|any)|could not find (?:a|any)|did not find (?:a|any)|didn'?t find (?:a|any)|without (?:a|any)) (?:way|option|button|place)[^.!?\n]{0,40}\b(?:book|order|reserve|schedule)|(?:could ?n[o']t|can'?t|cannot|did ?n[o']t) (?:find )?(?:any |an? )?(?:online )?(?:booking|ordering|reservations?)\b|\bno (?:online )?(?:booking|ordering|reservations?)\b|without (?:any )?online (?:booking|ordering)|(?:can'?t|cannot|could ?n[o']t) (?:book|order) (?:a \w+ )?online|brak (?:zapisów|zamówień|rezerwacji) online|nie (?:da się|można) (?:zapisać|zamówić|zarezerwować) online/i,
   ],
-  ['slow', /PageSpeed|seconds? to (?:show|load|appear)|takes about [\d.,]+ s|ładuje się [\d.,]+ s|sekund/i],
+  ['slow', /PageSpeed|\bslow(?:ly)?\b[^.!?\n]{0,20}\b(?:load|phones?)|loads? slow|wolne ładowanie|seconds? to (?:show|load|appear)|takes about [\d.,]+ s|ładuje się [\d.,]+ s|sekund/i],
   // «doesn't fit a phone screen» (the writers' usual words were not read as a claim at all)
-  ['no_mobile', /not (?:set up|built|made) for (?:phones|mobile)|(?:doesn'?t|does not|don'?t) fit (?:a small screen|a phone(?: screen)?|the screen|phones|on phones)|no mobile (?:layout|version)|shrunken desktop|nie mieści się na telefonie|nie jest dostosowana do telefonów/i],
+  ['no_mobile', /(?:\bnot|n['’]t) (?:set up|built|made) for (?:phones|mobile)|(?:doesn['’]?t|does not|don['’]?t) fit (?:(?:a|the) small screen|a phone(?: screen)?|the screen|phones|on phones)|no (?:mobile|phone) (?:layout|version)|shrunken desktop|nie mieści się na telefonie|nie jest dostosowana do telefonów/i],
   ['dated', /copyright year|old ©|© ?\d{4}|stary rok w stopce/i],
   ['no_tel', /tap(?:-| )to(?:-| )call|can'?t be tapped|cannot be tapped|nie da się kliknąć/i],
   // every way the writers' check knew to say «the site is down» (the two readers are one now)
   ['unreachable', /does ?n[o']t load|did ?n[o']t load|won'?t load|isn'?t loading|not loading|can'?t be reached|inaccessible|(?:site|website) (?:is|was|went|goes) down\b|(?:domain )?parking page|parked domain|nie działa|nie otwiera się/i],
   ['flash', /\bFlash\b/],
   // «older versions with publicly known security holes», «an outdated piece of software» (half the letters said it so)
-  ['outdated_cms', /outdated (?:version|software|piece of software)|known (?:security )?holes|security holes|przestarzał|znan(?:e|ymi) luk/i],
+  ['outdated_cms', /outdated (?:version|software|piece of software)|software [^.!?\n]{0,40}\b(?:is|are) outdated|known (?:security )?holes|security holes|przestarzał|znan(?:e|ymi) luk/i],
 ];
 
 const NOT_LOADING = /(?:does ?n[o']t|did ?n[o']t|won'?t|is ?n[o']t|not) load|not loading|inaccessible|can'?t be reached|(?:site|website) (?:is|was|went|goes) down\b/i;
@@ -68,11 +68,13 @@ export const aboveSignature = (body: string): string => body.split(/\n\s*\n(?=Lu
 
 /** Every fact the letter states, in the order of the list. */
 export function claimsOf(body: string): Claim[] {
-  const text = aboveSignature(body);
+  const text = aboveSignature(body).replace(/’/g, "'");
   const loading = notLoading(text);
   return CLAIMS.filter(([claim, re]) => {
     // «the image "blue-model.png" does not load»: a named image between the noun and the verb is still a broken image
     if (claim === 'broken_media') return re.test(text) || loading.part;
+    // the template's own words, quoted («still says "click to edit"»)
+    if (claim === 'placeholder') return re.test(text) || placeholderQuotes(text) !== null;
     // «doesn't load» about an image is not the site being down; a parking page always is
     if (claim === 'unreachable')
       return sentencesOf(text).some((x) => {
@@ -143,6 +145,50 @@ export const CLAIM_SAY: Record<Claim, string> = {
   outdated_cms: 'устаревшее ПО с известными дырами',
 };
 
+/** «your Google ad»: an ad tag on the page does not say that an ad runs today, and nobody checks it. */
+export const AD_CLAIM = /\b(?:your|the|an?) (?:\w+ )?(?:google|facebook|instagram|meta|paid|search)(?: and (?:google|facebook|instagram|meta))? ads?\b|\byour ads?\b|\byou(?:'re| are)? (?:pay|paying|spend|spending|run|running) [^.!?\n]{0,25}\b(?:ads?|advertis\w*|clicks?)\b|\bpaid clicks?\b|waszej reklamy/i;
+
+/** words of the letter's own, not of the page: what a browser writes, the answer it asks for */
+const OWN_WORDS = /^(?:not secure|page not found|404|yes|no|ok|start|fix|nie|tak|niezabezpieczona)$/i;
+
+/** Everything the letter puts in quotes as if the page said it. */
+export function quotesIn(body: string): string[] {
+  return [...aboveSignature(body).matchAll(/"([^"\n]{2,90})"|“([^”\n]{2,90})”|„([^”"\n]{2,90})[”"]/g)]
+    .map((m) => (m[1] ?? m[2] ?? m[3] ?? '').replace(/(?:…|\.{3})$/, '').replace(/[.,!?]$/, '').trim())
+    .filter((q) => q.length > 1 && !OWN_WORDS.test(q));
+}
+
+const GREETING = /^\s*(?:hi|hello|hey|dear|dzień dobry)\b[^\n.!?,]{0,40}[,!.]?\s*/i;
+const NOTICED = /\b(?:also|I)\b[^.!?\n]{0,25}\b(?:notic|saw|found|spotted|see)\w*\b\s*(?:that\s+)?([^!?\n]*)/i;
+
+/**
+ * The sentences that state a fact about the site which no check of ours can read: the first paragraph (the reason of the
+ * letter) and every item of «I also noticed …». A letter used to pass when one of its facts was confirmed, whatever the
+ * others were: one praised template text nobody saw and went through on its true second fact.
+ */
+export function unreadFacts(body: string): string[] {
+  const text = aboveSignature(body).replace(GREETING, '').trim();
+  const [first = ''] = text.split(/\n\s*\n/);
+  const out: string[] = [];
+  if (first && !claimsOf(first).length) out.push(first);
+  for (const sentence of sentencesOf(text)) {
+    if (!/\balso\b/i.test(sentence)) continue;
+    const items = NOTICED.exec(sentence)?.[1];
+    if (!items) continue;
+    const list = items
+      .replace(/;.*$/, '')
+      .replace(/,? so\b[^,;]*/gi, '')
+      .split(/,\s*(?:and\s+)?|\s+and\s+/);
+    if (!list.some((x) => claimsOf(x).length)) out.push(sentence);
+    // «a link that opens "Page not found" and a bit of code …»: each part has to be a fact of its own
+    else out.push(...list.filter((x) => x.trim().split(/\s+/).length > 2 && !claimsOf(x).length).map((x) => x.trim()));
+  }
+  return out;
+}
+
+/** «I couldn't find a website for …»: the one fact about a lead without an address of its own. */
+export const claimsNoSite = (body: string): boolean => /(?:could ?n[o']t|couldn'?t|could not|did ?n[o']t|didn'?t) find (?:a|any|your)(?: own)? (?:web ?site|web ?page)|(?:no|without a) (?:web ?site|web ?page)\b|(?:własnej )?strony (?:www )?nie ma|brak(?: własnej)? strony/i.test(aboveSignature(body));
+
 export interface PresendVerdict {
   ok: boolean;
   /** why it must not go, in Russian for the owner; empty when ok */
@@ -154,22 +200,29 @@ export interface PresendVerdict {
 /**
  * Pure part: the letter's facts against a fresh look at the site (and a fresh speed, when one could be measured).
  * `speed` undefined = could not be measured now (no key, quota): the speed fact is then not held against the letter.
+ * The subject line states facts too («x.com shows "Not secure"»): they are held to the same proof.
  */
-export function judge(body: string, report: SiteReport, speed?: SiteSpeed | null): PresendVerdict {
+export function judge(body: string, report: SiteReport, speed?: SiteSpeed | null, subject = ''): PresendVerdict {
   const p = report.problems;
-  const claims = claimsOf(body);
+  const claims = [...new Set([...claimsOf(body), ...claimsOf(subject)])];
   const fail = (reason: string): PresendVerdict => ({ ok: false, reason, checked: `${p.join(', ') || 'без проблем'}` });
   if (p.includes('hijacked')) return fail('на адресе сайта теперь чужой сайт (казино/спам), бизнеса там нет');
   if (p.includes('closed')) return fail('сайт пишет, что бизнес закрыт');
   if (report.nameSeen === false) return fail('на сайте больше нет названия этого бизнеса: похоже, адрес теперь чужой');
   if (p.includes('blocked')) return fail('сайт не пустил проверку (ошибка сервера): факт письма нечем подтвердить');
-  if (!claims.length) return fail('не понял, какой факт о сайте утверждает письмо: проверь сам');
+  if (!claimsOf(body).length) return fail('не понял, какой факт о сайте утверждает письмо: проверь сам');
+  const ad = sentencesOf(aboveSignature(body)).find((x) => AD_CLAIM.test(x));
+  if (ad) return fail(`письмо говорит про их рекламу, а идёт ли она сейчас, никто не проверял${quoteOf(ad)}`);
+  const unread = unreadFacts(body);
+  if (unread.length) return fail(`факт, который проверить нечем${quoteOf(unread[0]!)}`);
   const alive = !p.includes('unreachable') && !p.includes('parked');
   if (!alive && !claims.includes('unreachable')) return fail('сайт сейчас не открывается, а письмо говорит о другом');
   for (const c of claims) {
     if (c === 'slow') continue;
-    if (!HOLDS[c](p)) return fail(`в письме «${CLAIM_SAY[c]}», а на сайте сейчас этого нет${c === 'no_booking' && report.evidence ? ` (${report.evidence})` : ''}${quoteOf(claimEvidence(body).find((e) => e.claim === c)?.sentence ?? '')}`);
+    if (!HOLDS[c](p)) return fail(`в письме «${CLAIM_SAY[c]}», а на сайте сейчас этого нет${c === 'no_booking' && report.evidence ? ` (${report.evidence})` : ''}${quoteOf(claimEvidence(body).find((e) => e.claim === c)?.sentence || subject)}`);
   }
+  const invented = report.screen ? [...quotesIn(subject), ...quotesIn(body)].find((q) => !report.screen!.includes(q.replace(/\s+/g, ' ').toLowerCase())) : undefined;
+  if (invented) return fail(`письмо цитирует «${invented.slice(0, 60)}», а на экране такого текста нет`);
   if (claims.includes('slow') && speed && speed.score >= 0) {
     const q = quotedSpeed(body);
     if (speed.lcp < 4 || speed.score >= 70) return fail(`в письме «сайт медленный», а сейчас PageSpeed ${speed.score}/100, ${speed.lcp} с: сайт уже не медленный`);

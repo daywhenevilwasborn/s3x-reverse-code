@@ -65,6 +65,7 @@ describe('source hygiene (11.12)', () => {
     const REAL = new Map([
       ['main/core/clock.ts', 'the system clock itself'],
       ['main/page-render.ts', 'runs inside the page being rendered'],
+      ['main/page-sight.ts', 'runs inside the page being looked at'],
       ['modules/agents/bridge.ts', 'a terminal session starting up'],
       ['modules/agents/run/site-study.ts', 'a real browser loading a page'],
       ['modules/site/main.ts', 'the dev server coming up'],

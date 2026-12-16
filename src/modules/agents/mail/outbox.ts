@@ -10,7 +10,7 @@ import { canWriteFirst } from '@shared/domain';
 import { truncate } from '@shared/text';
 import { extractEmail, isAcceptAll } from '@shared/email';
 import type { AppContext } from '@main/core/context';
-import { leadsService } from '@modules/leads/api';
+import { leadsService, quoteOf, unreadFacts } from '@modules/leads/api';
 import type { AgentsService } from '../service';
 import { imapOf } from './inbox';
 import { countryOfCity } from '@modules/finder/api';
@@ -583,6 +583,8 @@ export class OutboxService {
       if (twin && twin.k >= LIKENESS_LIMIT) issues.push(`почти копия письма #${twin.id} (${Math.round(twin.k * 100)} % совпадает): перепиши своими словами`);
       const detail = (this.db.prepare('SELECT screen_detail FROM leads WHERE id = ?').get(lead.id) as { screen_detail: string } | undefined)?.screen_detail ?? '';
       issues.push(...reviewFlags(detail, lead.notes), ...factFlags(detail, `${d.subject}\n${d.body}`));
+      const unread = region === 'us' && leads.site.hasOwnSite(lead) ? unreadFacts(d.body) : [];
+      if (unread.length) issues.push(`НЕ ДОКАЗАНО: такой факт о сайте проверить нечем${quoteOf(unread[0]!)}`);
       // a lead the queue would no longer offer (not their site, a chain's branch, only «no booking» on a dead site)
       if (region === 'us') {
         const notWorth = notWorthWhy(lead.url, detail);
@@ -782,7 +784,7 @@ export class OutboxService {
     // and every fact the letter states must still hold, or the letter is held with the reason. A letter the owner released
     // after such a hold goes as it is: he has read the reason and decided.
     if (!(item.error ?? '').startsWith(PRESEND_MARK)) {
-      const verdict = await leads.site.recheckBeforeSend(lead.id, item.body);
+      const verdict = await leads.site.recheckBeforeSend(lead.id, item.body, item.subject);
       if (!verdict.ok) {
         this.db.prepare("UPDATE agent_outbox SET status = 'held', issues = ?, error = ? WHERE id = ?").run(`перед отправкой: ${verdict.reason}`, `${PRESEND_MARK} ${verdict.reason}`, id);
         throw new DeskError('CONFLICT', `не отправлено, факт письма не подтвердился: ${verdict.reason}`);

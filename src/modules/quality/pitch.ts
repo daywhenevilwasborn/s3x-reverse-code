@@ -43,6 +43,14 @@ const CLIENT: Record<string, Record<PitchLanguage, string>> = {
   'seo.lang.missing': { pl: 'nie ustawiono języka strony (lang), co utrudnia tłumaczenie i czytniki ekranu', en: 'the page language is not set (lang), which hurts translation and screen readers' },
 };
 
+/**
+ * A sentence about what a visitor sees needs the browser's word, not only the code's: a site without the viewport tag may
+ * give phones a page of their own or add the tag by script, and then «a shrunken desktop version» is not true.
+ */
+const NEEDS_ONE_OF: Record<string, readonly string[]> = {
+  'seo.viewport.missing': ['run.mobile.overflow', 'run.mobile.text.small'],
+};
+
 const WEIGHT: Record<Severity, number> = { high: 30, medium: 20, low: 10 };
 
 export interface Pitch {
@@ -69,9 +77,11 @@ const hostOf = (target: string): string => {
 export function buildPitch(report: QualityReport, language: PitchLanguage): Pitch {
   const host = hostOf(report.target);
   const seen = new Set<string>();
+  const found = new Set(report.findings.map((f) => f.ruleId));
+  const proved = (id: string): boolean => NEEDS_ONE_OF[id]?.some((x) => found.has(x)) ?? true;
   const candidates = report.findings
     .map((f) => ({ ruleId: f.ruleId, rule: RULE_BY_ID.get(f.ruleId) }))
-    .filter((c) => c.rule && CLIENT[c.ruleId] && !seen.has(c.ruleId) && !!seen.add(c.ruleId))
+    .filter((c) => c.rule && CLIENT[c.ruleId] && proved(c.ruleId) && !seen.has(c.ruleId) && !!seen.add(c.ruleId))
     .sort((a, b) => WEIGHT[b.rule!.severity] - WEIGHT[a.rule!.severity]);
   const items = candidates.slice(0, 3).map((c) => ({ ruleId: c.ruleId, text: CLIENT[c.ruleId]![language] }));
   if (items.length === 0 || report.score >= 90) return { score: report.score, host, items: [], text: '' };

@@ -1,7 +1,7 @@
 import { app, BrowserWindow, session, WebContentsView } from 'electron';
 import type { DeskEvent } from '@shared/events';
 import type { Logger } from './core/logger';
-import { markInAppBrowser } from './security';
+import { markWebPage } from './security';
 
 export interface BrowserState {
   open: boolean;
@@ -91,7 +91,7 @@ export class BrowserPanel {
     view.setBackgroundColor('#000000');
     view.setVisible(false);
     const wc = view.webContents;
-    markInAppBrowser(wc); // before any navigation: the app-wide «send links to Chrome» rule must not touch this page
+    markWebPage(wc); // before any navigation: the app-wide «send links to Chrome» rule must not touch this page
     // the usual browser keys: F5 / Ctrl+R reload, Alt+← / Alt+→ back and forward
     wc.on('before-input-event', (e, input) => {
       if (input.type !== 'keyDown') return;

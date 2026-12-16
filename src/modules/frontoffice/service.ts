@@ -7,9 +7,9 @@ import { FO_STATUSES, type FoActor, type FoAnswer, type FoBoard, type FoBriefSta
 import { searchText } from '@main/db/util';
 import { deskLeads, setLeadMark, type DeskLead, type LeadMark } from './desk-leads';
 import type { MailInfo } from './desk-sync';
-import { brandPart, compactName, domainRoot, gapsOf, isDirectory, mentioned, namesIn, needScore, nicheOf, notLocalReason, offerOf, pitchOf, promptsFor, readHomepage, type SiteSignals } from './logic';
+import { brandPart, compactName, domainRoot, gapsOf, isDirectory, mentioned, namesIn, needScore, nicheOf, notLocalReason, offerOf, pitchOf, promptsFor, readHomepage, signalsSeen, type SiteSignals } from './logic';
 
-type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'secrets'>;
+type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'secrets'> & Partial<Pick<AppContext, 'platform'>>;
 
 const ENGINE = 'mistral-medium-latest';
 const GEMINI_MODEL = 'gemini-flash-latest';
@@ -454,10 +454,13 @@ export class FrontOfficeService {
     return { markets: markets.length };
   }
 
-  /** Companies read before the site check existed: read their homepage again for https, phone layout, the ©
-   *  year and speed, then compare again. A few per call, in the background tick; returns how many were updated. */
+  /** Companies whose site nobody has seen yet: their homepage is read again and looked at in a real browser (the phone
+   *  layout, the © year, booking drawn by a script), then they are compared again. Until 16.12 the caller was told
+   *  what the page's code alone said. A few per call, in the background tick; returns how many were updated. */
   async recheckSites(limit = 4): Promise<number> {
-    const rows = (this.db.prepare("SELECT * FROM fo_prospects WHERE signals NOT LIKE '%\"mobile\"%' ORDER BY id LIMIT ?").all(limit) as ProspectRow[]);
+    const look = this.ctx.platform?.lookAtSite?.bind(this.ctx.platform);
+    const unseen = look ? '"seen"' : '"mobile"';
+    const rows = this.db.prepare("SELECT * FROM fo_prospects WHERE signals NOT LIKE '%' || ? || '%' ORDER BY (status = 'new') DESC, id LIMIT ?").all(unseen, limit) as ProspectRow[];
     if (!rows.length) return 0;
     const upd = this.db.prepare('UPDATE fo_prospects SET signals = ?, updated_at = ? WHERE id = ?');
     const markets = new Set<string>();
@@ -467,8 +470,14 @@ export class FrontOfficeService {
       try {
         const page = await this.homepage(r.website);
         next = { ...readHomepage(page.html, r.website, page.url, page.ms).signals };
+        if (look) {
+          const { computer, phone } = await look(page.url);
+          if (computer.error || phone.error || computer.status >= 400) throw new Error(computer.error ?? phone.error ?? `HTTP ${computer.status}`);
+          next = signalsSeen(next, { url: computer.url, html: computer.html, text: computer.text, phoneWidth: phone.width });
+        }
       } catch {
-        next = { ...old, mobile: true, https: r.website.startsWith('https:') }; // unreachable now: keep what we knew, do not retry forever
+        // unreachable now: nothing about the site's own health is said, and it is not asked again forever
+        next = { ...old, mobile: true, https: true, year: 0, thin: false, ...(look ? { seen: true } : {}) };
       }
       upd.run(JSON.stringify(next), this.now(), r.id);
       markets.add(`${r.niche}\u0000${r.city}`);

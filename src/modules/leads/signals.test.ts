@@ -29,7 +29,7 @@ describe('buying signals', () => {
     expect(s.agency).toBe('WebStudio Kraków');
     expect(s.words).toBeGreaterThan(60);
     expect(s.h1).toBe(true);
-    expect(signalsLine(s)).toBe('сигналы: платит за рекламу в Google и Meta; сайт делал: WebStudio Kraków');
+    expect(signalsLine(s)).toBe('сигналы: на сайте метки рекламы Google и Meta (идёт ли она сейчас, неизвестно); сайт делал: WebStudio Kraków');
   });
 
   it('a JavaScript shell with no markup, crawlers shut out, a builder credit that is not an agency', () => {
@@ -123,6 +123,6 @@ describe('claude-seo in REVERSE', () => {
     expect(await svc.site.signalsBatch(4, async () => signalsOf(PAGE, null))).toBe(0);
     const got = (await leads.get({ id: lead.id })).lead;
     expect(got.signals?.googleAds).toBe(true);
-    expect(got.notes).toMatch(/сигналы: платит за рекламу в Google и Meta/);
+    expect(got.notes).toMatch(/сигналы: на сайте метки рекламы Google и Meta/);
   });
 });

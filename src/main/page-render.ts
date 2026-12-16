@@ -1,12 +1,12 @@
-import { BrowserWindow, session } from 'electron';
 import { isHttpUrl } from '@shared/text';
 import type { MobileCheck, RenderedPage } from './core/context';
 import type { Logger } from './core/logger';
+import { strangerWindow } from './stranger-window';
 
 const LOAD_TIMEOUT_MS = 30_000;
-const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1';
+export const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1';
 const SETTLE_MS = 3_500;
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Runs in the page: scrolls down (so lazy content loads), then reads the measurements. */
 const MEASURE = `(async () => {
@@ -122,22 +122,13 @@ const MOBILE = `(async () => {
 })()`;
 
 /**
- * Opens a page in a hidden window with its own throw-away session (no cookies, no permissions, no pop-ups)
+ * Opens a page in the hidden window for strangers' pages (stranger-window.ts: nothing it does reaches the owner)
  * and reports what a visitor's browser would see.
  */
 export async function renderPage(url: string, log: Logger): Promise<RenderedPage> {
   if (!isHttpUrl(url)) throw new Error('only http(s) pages can be opened');
-  const ses = session.fromPartition(`s3x-quality-${Date.now()}`);
-  ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-  ses.setPermissionCheckHandler(() => false);
-  const win = new BrowserWindow({
-    show: false,
-    skipTaskbar: true,
-    focusable: false,
-    width: 1366,
-    height: 900,
-    webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, webSecurity: true },
-  });
+  const { win } = await strangerWindow(url);
+  const ses = win.webContents.session;
   const failed: { url: string; status: number }[] = [];
   const consoleErrors: string[] = [];
   ses.webRequest.onCompleted((details) => {
@@ -159,8 +150,6 @@ export async function renderPage(url: string, log: Logger): Promise<RenderedPage
     const e = event as unknown as { level?: string | number; message?: string };
     if (e.level === 'error' || e.level === 3) consoleErrors.push(String(e.message ?? '').slice(0, 200));
   });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  ses.on('will-download', (event) => event.preventDefault());
   try {
     await Promise.race([win.loadURL(url), sleep(LOAD_TIMEOUT_MS).then(() => Promise.reject(new Error('страница не загрузилась за 30 секунд')))]);
     await sleep(SETTLE_MS);
@@ -183,7 +172,6 @@ export async function renderPage(url: string, log: Logger): Promise<RenderedPage
       // an iPhone 12: its screen, its pixel density, touch instead of a mouse, its browser name. Sites switch their
       // phone behaviour on (pointer: coarse) or on the user agent, so a narrow desktop window is not enough.
       const dbg = win.webContents.debugger;
-      dbg.attach('1.3');
       await dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
       await dbg.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       await dbg.sendCommand('Emulation.setEmitTouchEventsForMouse', { enabled: true, configuration: 'mobile' });
@@ -201,11 +189,6 @@ export async function renderPage(url: string, log: Logger): Promise<RenderedPage
         sleep(25_000).then(() => Promise.reject(new Error('phone check took over 25 s'))),
       ]);
       mobile = JSON.parse(answer) as MobileCheck;
-      try {
-        dbg.detach();
-      } catch {
-        // already gone with the window
-      }
     } catch (error) {
       log.warn('quality: phone check failed', error);
     }

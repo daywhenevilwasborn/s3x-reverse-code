@@ -148,6 +148,8 @@ export interface SiteAnalysis {
   countryWhy?: string;
   /** the exact text, images or links behind a visible problem, quoted for the letter */
   seen?: Partial<Record<SiteProblem, string>>;
+  /** what the business says it is: its page's title and description */
+  about?: string;
 }
 
 /** A look at sites that is going on right now (one lead, or the background pass); `total` 0 = the length is not known. */

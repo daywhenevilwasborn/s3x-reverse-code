@@ -38,6 +38,14 @@ export interface SiteReport {
   nameSeen?: boolean;
   /** the exact text, images or links behind a visible problem («"Your Custom Text Here"», «/gallery → 404») */
   seen?: SiteSeen;
+  /** every broken image and link found in the page's code; which of them a visitor can see is settled by visitor-eyes.ts */
+  broken?: { images: string[]; links: { label: string; url: string }[] };
+  /** set when a real browser confirmed every problem of the report: the number of the rules it used (visitor-eyes.ts) */
+  proof?: number;
+  /** everything a visitor can read on the pages looked at, flat and in lower case: a letter may quote only from here */
+  screen?: string;
+  /** what the business says it is: the page's title and description */
+  about?: string;
   /** buying signals of the home page and robots.txt (ads, AI readiness, who made the site): see signals.ts */
   signals?: SiteSignals;
 }
@@ -59,6 +67,8 @@ export function certKindOf(code: string): CertKind {
 }
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125 Safari/537.36';
+/** Some sites serve phones another page (Weebly, «/mobile/»): whether there is a phone version is asked as a phone. */
+const PHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1';
 const CERT_CODES = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ALTNAME|EXPIRED|SSL/i;
 
 /** Where a redirect points, or null when the Location header is not a usable http(s) address. */
@@ -71,20 +81,20 @@ export function nextUrl(location: string, base: URL): string | null {
   }
 }
 
-function request(url: string, verify: boolean, hops = 0): Promise<{ html: string; finalUrl: string; status: number }> {
+function request(url: string, verify: boolean, hops = 0, ua = UA): Promise<{ html: string; finalUrl: string; status: number }> {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
     const lib = target.protocol === 'https:' ? https : http;
     const req = lib.request(
       target,
-      { method: 'GET', headers: { 'User-Agent': UA, Accept: 'text/html,*/*' }, timeout: 12000, ...(target.protocol === 'https:' ? { rejectUnauthorized: verify } : {}) },
+      { method: 'GET', headers: { 'User-Agent': ua, Accept: 'text/html,*/*' }, timeout: 12000, ...(target.protocol === 'https:' ? { rejectUnauthorized: verify } : {}) },
       (res) => {
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400 && res.headers.location && hops < 4) {
           res.resume();
           // a server may send a broken Location (spaces, "http://", junk): a throw here would be uncaught and stop the whole app
           const next = nextUrl(res.headers.location, target);
-          if (next) resolve(request(next, verify, hops + 1));
+          if (next) resolve(request(next, verify, hops + 1, ua));
           else reject(new Error(`bad redirect: ${res.headers.location.slice(0, 80)}`));
           return;
         }
@@ -150,6 +160,11 @@ const BUILDERS: [RegExp, string][] = [
   [/squarespace/i, 'Squarespace'],
   [/weebly/i, 'Weebly'],
   [/square\.site|squareup\.com/i, 'Square'],
+  [/multiscreensite\.com|dudaone|cdn-website\.com|dudamobile/i, 'Duda'],
+  [/getbento\.com|bentobox/i, 'BentoBox'],
+  [/popmenucloud|popmenu\.com/i, 'Popmenu'],
+  [/jimdo(?:site|free|cdn)/i, 'Jimdo'],
+  [/strikingly(?:cdn)?\.com/i, 'Strikingly'],
 ];
 
 const PLACEHOLDER_PAGE =
@@ -182,7 +197,13 @@ const BOOKING_HOSTS =
   /calendly|opentable|resy\.com|toasttab|squareup\.com\/appointments|square\.site|clover\.com|chownow|doordash|ubereats|grubhub|mindbodyonline|vagaro|booksy|fresha|zenoti|acuityscheduling|setmore|simplybook|schedulicity|schedulista|punchpass|walla\.app|hellowalla|marianatek|arketa|offeringstree|bsport|eversports|genbook|getsquire|thecut\.co|booker\.com|joinblvd|glossgenius|styleseat|wellnessliving|momence|fitssey|znanylekarz|docplanner|zocdoc|localmed|nexhealth|flexbook|carestack|modento|yapiapp|opencare|getweave|solutionreach|lighthouse360|patientpop|denticon|tock\.com|sevenrooms|pyszne|glovo|wolt|bolt\.eu|order\.online|shopify|etsy\.com|\/cart\b|\/checkout\b|\/shop\b|\/order\b|\/book(?:ing)?\b|\/reserv|\/appointment/i;
 /** a button or link text that books, reserves, orders or sells */
 const BOOKING_TEXT =
-  /\b(?:book(?: now| online| a| an| your| appointment)|booking|schedule (?:an? |your )?(?:appointment|visit|consult)|schedule (?:now|online)|request an? appointment|(?:get an? |book an? )?free consult(?:ation)?|order (?:inquiry|request|form)|request an? consult(?:ation)?|make an? appointment|reserve|reservations?|order (?:online|now|ahead|pickup|delivery|here)|start (?:an? )?order|pre-?order|shop now|shop online|buy now|add to cart|gift cards?|umów(?: się| wizytę)?|zarezerwuj|rezerwacj|zamów|zapisz się|zapisy|kup teraz|sklep)\b/i;
+  /\b(?:book(?: now| online| a| an| your| appointment)|booking|schedule (?:an? |your )?(?:appointment|visit|consult)|schedule (?:now|online)|request an? appointment|(?:get an? |book an? )?free consult(?:ation)?|order (?:inquiry|request|form)|request an? consult(?:ation)?|make an? appointment|reserve|reservations?|order (?:online|now|ahead|pickup|delivery|here)|start (?:an? )?order|pre-?order|shop now|shop online|buy now|add to cart|gift cards?|register (?:now|online|here|today|for)|enroll(?: now| online| here| today)?|sign up (?:now|online|here|for (?!(?:our |the )?(?:e-?mail|news|updates|texts|mailing)))|(?:free )?trial (?:class|lesson|session)|umów(?: się| wizytę)?|zarezerwuj|rezerwacj|zamów|zapisz się|zapisy|kup teraz|sklep)\b/i;
+const SHOP_LABEL = /^\s*(?:shop|store|order|menu & order)\s*$|\b(?:view |my |shopping )?cart\b|\bour (?:shop|store)\b|\bshop (?:all|online|flowers|cakes|now)\b/i;
+/** a form that asks for the visit, the order or the price: not a «Book now», but the owner would call it one */
+const REQUEST_LABEL =
+  /\b(?:tattoo|appointment|booking|class|lesson|service|session|cake|order|catering|quote|estimate|consult(?:ation)?|visit|event|rental) (?:request|inquiry|inquiries|form)s?\b|\brequest (?:a |an |your |our )?(?:\w+ )?(?:tattoo|appointment|booking|lesson|session|visit|service|quote|estimate|consult(?:ation)?|cake|order|tour|info(?:rmation)?)\b|\binquire\b|\bget (?:a |an |your )?(?:free |instant )?(?:quote|estimate)\b/i;
+/** clients who log in do something there online */
+const ACCOUNT_LABEL = /^\s*(?:log ?in|sign ?in|my account|account)\s*$|\b(?:client|patient|member|customer|parent|student)s?['’]? (?:portal|log ?in|sign ?in|area|center)\b/i;
 const NOT_BOOKING = /polic(?:y|ies)|cancel|regulamin|privacy|faq/i;
 
 /** Apps of a site builder that ARE the booking or the shop: their buttons are drawn by script, no link shows them. */
@@ -228,7 +249,7 @@ export function bookingEvidence(html: string, site?: string): string | null {
     // a printed form (PDF) is not ordering online (Blythe Bagels catering form, re-screen)
     if (/\.pdf(?:[?#]|$)/i.test(href)) continue;
     const say = () => `ссылка «${label.slice(0, 40) || '—'}»${href ? ` → ${href.slice(0, 90)}` : ''}`;
-    if (BOOKING_TEXT.test(label) || /^\s*(?:shop|store|order|menu & order)\s*$/i.test(label) || /\b(?:view |my |shopping )?cart\b|\bour (?:shop|store)\b|\bshop (?:all|online|flowers|cakes|now)\b/i.test(label)) return say();
+    if (BOOKING_TEXT.test(label) || SHOP_LABEL.test(label)) return say();
     if (href && (BOOKING_HOSTS.test(href) || /\/(?:cart|checkout|products?|collections|product-category)(?:[/?#]|$)/i.test(href))) return say();
     // a booking or ordering service we do not know by name: another host whose name says so (patientportal-cs5.carestack.com)
     const h = href && /^https?:/i.test(href) ? hostOf(href) : '';
@@ -242,6 +263,24 @@ export function bookingEvidence(html: string, site?: string): string | null {
   if (frame) return `встроенная форма/запись ${frame[1]!.slice(0, 90)}`;
   if (REQUEST_FORM.test(html)) return 'форма заявки на запись или заказ (с датой/временем)';
   return null;
+}
+
+/** A button or link of the drawn page whose words book, order or sell, or null (buttons drawn by script have no address). */
+export function bookingLabel(labels: readonly string[]): string | null {
+  const hit = labels.find((l) => !NOT_BOOKING.test(l) && (BOOKING_TEXT.test(l) || SHOP_LABEL.test(l) || REQUEST_LABEL.test(l) || ACCOUNT_LABEL.test(l)));
+  if (hit) return `кнопка «${hit.slice(0, 40)}»`;
+  // goods with their prices to click on are a shop, whatever its buttons say (a bakery of «DAKOTA $ 8.50» tiles)
+  const prices = labels.filter((l) => /(?:^|\s)(?:[$€£]\s?\d|\d[\d.,]*\s?zł)/.test(l)).length;
+  return prices >= 3 ? `товары с ценами (${prices})` : null;
+}
+
+/** Words on the screen that say it can be done online, whatever the button is: enough not to claim the opposite. */
+export function bookingWords(text: string): string | null {
+  const m =
+    /\b(?:book|order|schedule|reserve|register|enroll|sign up|shop|purchase|buy)(?:ing)? online\b|\bonline (?:booking|ordering|orders?|scheduling|appointments?|reservations?|registration|store|shop)\b|\b(?:order|booking|reservation|registration|appointment request) form\b|\brequest an? appointment\b|\breserve ?(?:a |your )?tables?\b|\badd to (?:cart|bag|basket)\b|\bfree delivery\b|\bcheckout\b|\bdownload (?:our|the) app\b|zapisy online|rezerwacj\w+ online|zamówienia online/i.exec(
+      text,
+    );
+  return m ? `на экране написано «${m[0]}»` : null;
 }
 
 /** The few entities builders use to escape embedded HTML. */
@@ -290,8 +329,9 @@ export function secondLookPages(html: string, base: string, max = 5): string[] {
 }
 
 /**
- * Text a builder template leaves until the owner replaces it (Mossley Cake Studio showed «Your Custom Text Here»,
- * «Aenean eu leo quam» and «This block is invalid» on its homepage). A visitor sees it at once; the owner rarely does.
+ * Text a builder template leaves until the owner replaces it. A visitor who sees it sees it at once; the owner rarely
+ * does. In the code alone it proves nothing: every Squarespace page carries «Your Custom Text Here» and «This block is
+ * invalid» in blocks only its editor shows (13 of 14 such findings were that, 16.12), so visitor-eyes.ts asks the screen.
  */
 const PLACEHOLDER_TEXT =
   /\b(?:lorem ipsum(?: dolor sit amet)?|dolor sit amet|consectetur adipiscing elit|aenean (?:eu leo|lacinia|commodo)[\w ]{0,20}|quisque iaculis[\w ]{0,20}|mauris euismod[\w ]{0,20}|your custom text here|this block is invalid|add your (?:own )?text here|insert (?:your )?text here|your (?:title|headline|text|tagline) (?:goes )?here|click (?:here )?to edit(?: text)?|write a (?:short )?description here|this is (?:a|your) (?:sample|paragraph|text box)[\w ]{0,20}|just another wordpress site|sample page|hello world!|edit this text|replace this text|tell (?:your )?visitors about yourself)\b/gi;
@@ -311,6 +351,51 @@ export function rawCodeQuote(visible: string): string | null {
   return m ? `"${m[0].trim().replace(/\s+/g, ' ').slice(0, 60)}"` : null;
 }
 
+/**
+ * Code among the words on the screen, quoted. Stricter than the look into the page's code: a lone «-->» at the end of a
+ * line is an arrow somebody typed («Learn more -->»).
+ */
+export function rawCodeOnScreen(text: string): string | null {
+  const m = /(?:<!--|^\s*!--\s|^\s*-->\s*$|\{\{\s*[\w.]+\s*\}\}|<\?php|\[\/?(?:vc_|et_pb_)[\w]*)[^\n]{0,50}/im.exec(text);
+  return m ? `"${m[0].trim().replace(/\s+/g, ' ').slice(0, 60)}"` : null;
+}
+
+/** The newest year after a © sign or the word «copyright», or null. */
+export function copyrightYear(text: string, nowYear: number): number | null {
+  const years = [...text.matchAll(/(?:©|&copy;|&#169;|copyright)\s*(?:©|&copy;|&nbsp;|\s)*(?:\d{4}\s*[-–]\s*)?(\d{4})/gi)].map((m) => Number(m[1])).filter((y) => y > 1995 && y <= nowYear + 1);
+  return years.length ? Math.max(...years) : null;
+}
+
+/** The screen of a domain nobody built on, or whose hosting ran out: a few words that say so. */
+export const parkedText = (text: string): boolean =>
+  text.trim().length < 1500 &&
+  /domain (?:name )?(?:is |may be )?(?:available |listed )?for sale|this domain (?:may be|is) (?:for sale|parked)|buy this domain|parked (?:free|domain)|(?:website|account|domain|hosting)[^\n]{0,30}(?:expired|suspended)|default web ?(?:site )?page|site not found|(?:coming|launching) soon|under construction|site is being built|website is on its way|future home of/i.test(text);
+
+export const closedText = (text: string): boolean =>
+  /temporarily closed|permanently closed|closed permanently|we are (?:now )?closed for good|has closed its doors|zamknięte na stałe|lokal zamknięty/i.test(text);
+
+const VIEWPORT = /<meta[^>]+name=["']?viewport/i;
+
+/**
+ * Whether a phone gets a page made for phones. Three held letters (16.12) told owners their site «doesn't fit a phone»
+ * because the check read the page a computer gets; an iPhone got a proper phone version. No answer = false.
+ */
+export async function servesPhones(url: string, read: (url: string) => Promise<{ html: string; status: number }> = (u) => request(u, false, 0, PHONE_UA)): Promise<boolean> {
+  // a server's cache may keep one copy for everybody (barrowstudio.com gave phones the computer's page and the
+  // phone page by turns): the second question goes past the cache, and one phone page is enough not to write about it
+  const fresh = new URL(url);
+  fresh.searchParams.set('v', String(process.hrtime.bigint()));
+  for (const u of [url, fresh.toString()]) {
+    try {
+      const r = await read(u);
+      if (r.status < 400 && VIEWPORT.test(r.html)) return true;
+    } catch {
+      // the other address
+    }
+  }
+  return false;
+}
+
 /** Pure part: what the page itself says. */
 export function analyzeHtml(html: string, nowYear: number, site?: string): { problems: SiteProblem[]; builder: string | null; year: number | null; evidence: string; seen: SiteSeen } {
   const seen: SiteSeen = {};
@@ -327,8 +412,7 @@ export function analyzeHtml(html: string, nowYear: number, site?: string): { pro
   if (text.length > 200 && !/<meta[^>]+name=["']viewport/i.test(text) && !builder && !/<script[^>]+type=["']module["']|__NEXT_DATA__|ng-version|data-reactroot/i.test(text)) {
     problems.push('no_mobile');
   }
-  const years = [...text.matchAll(/(?:©|&copy;|&#169;|copyright)\s*(?:&nbsp;|\s)*(?:\d{4}\s*[-–]\s*)?(\d{4})/gi)].map((m) => Number(m[1])).filter((y) => y > 1995 && y <= nowYear + 1);
-  const year = years.length ? Math.max(...years) : null;
+  const year = copyrightYear(text, nowYear);
   if (year !== null && year <= nowYear - 7) problems.push('dated');
   const visible = visibleText(text);
   // a builder's "Launching Soon" page: big in bytes (GoDaddy's is 85 KB of scripts) but only a few words for a visitor (Pemberly Barbers)
@@ -350,7 +434,7 @@ export function analyzeHtml(html: string, nowYear: number, site?: string): { pro
   const title = (text.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '').trim();
   const spam = (s: string): number => s.match(SPAM_WORDS)?.length ?? 0;
   if (spam(title) > 0 || spam(visible.slice(0, 6000)) >= 2) problems.push('hijacked');
-  if (/temporarily closed|permanently closed|closed permanently|we are (?:now )?closed for good|went underground|has closed its doors|zamknięte na stałe|lokal zamknięty/i.test(visible)) problems.push('closed');
+  if (closedText(visible) || /went underground/i.test(visible)) problems.push('closed');
   // a site that sells its own franchise is a chain: a letter to one studio goes to a head office's template site (Mila Stretch)
   if (/href=["'][^"']*\/(?:[\w-]*-)?franchis\w*\/?["'#?]|>\s*(?:own a franchise|franchise opportunit\w*|franchising|become a franchisee)\s*</i.test(html)) problems.push('chain');
   const found = bookingEvidence(html.slice(0, 2_000_000), site);
@@ -452,7 +536,7 @@ const GONE = (status: number): boolean => status === 404 || status === 410;
  * What a visitor clicks into and hits a wall: images that do not load (a broken-image box) and the site's own links
  * that lead to «Page not found». Each is looked at twice before it counts.
  */
-export async function brokenParts(html: string, base: string, look: (url: string) => Promise<number> = statusOf): Promise<{ images: string[]; links: string[] }> {
+export async function brokenParts(html: string, base: string, look: (url: string) => Promise<number> = statusOf): Promise<NonNullable<SiteReport['broken']>> {
   const check = async (u: string): Promise<boolean> => GONE(await look(u)) && GONE(await look(u));
   const imgs = pageImages(html, base);
   const links = pageLinks(html, base);
@@ -460,7 +544,7 @@ export async function brokenParts(html: string, base: string, look: (url: string
   const name = (u: string): string => decodeURIComponent(new URL(u).pathname.split('/').filter(Boolean).pop() ?? u).slice(0, 40);
   return {
     images: imgs.filter((_, i) => imgHits[i]).map(name),
-    links: links.filter((_, i) => linkHits[i]).map((l) => `${l.label ? `«${l.label}» → ` : ''}${new URL(l.url).pathname}`),
+    links: links.filter((_, i) => linkHits[i]),
   };
 }
 
@@ -642,19 +726,23 @@ export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear
       evidence = `запись/заказ на ${path(hit.u)}: ${hit.ev}`;
     } else evidence = `записи/заказа нет: смотрел главную${pages.length ? ` и ${pages.map(path).join(', ')}` : ''}`;
   }
+  if ((problems.includes('no_mobile') || problems.includes('legacy')) && (await servesPhones(fetched.finalUrl))) {
+    for (const p of ['no_mobile', 'legacy'] as const) if (problems.includes(p)) problems.splice(problems.indexOf(p), 1);
+  }
   if (fetched.certProblem) problems.unshift('cert');
   if (fetched.httpsFailed) problems.unshift('no_https');
   const seen: SiteSeen = { ...page.seen };
   if (otherOnHttps) seen.no_https = otherOnHttps;
+  let broken: SiteReport['broken'];
   if (!problems.includes('parked')) {
-    const broken = await brokenParts(fetched.html, fetched.finalUrl);
+    broken = await brokenParts(fetched.html, fetched.finalUrl);
     if (broken.images.length) {
       problems.push('broken_media');
       seen.broken_media = broken.images.slice(0, 3).join(', ');
     }
     if (broken.links.length) {
       problems.push('broken_links');
-      seen.broken_links = broken.links.slice(0, 3).join(', ');
+      seen.broken_links = broken.links.slice(0, 3).map((l) => `${l.label ? `«${l.label}» → ` : ''}${new URL(l.url).pathname}`).join(', ');
     }
   }
   const where = siteCountry(fetched.html, fetched.finalUrl);
@@ -676,6 +764,7 @@ export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear
     ...(fetched.certKind ? { certKind: fetched.certKind } : {}),
     ...(nameSeen !== undefined ? { nameSeen } : {}),
     ...(Object.keys(seen).length ? { seen } : {}),
+    ...(broken && (broken.images.length || broken.links.length) ? { broken } : {}),
     ...(signals ? { signals } : {}),
   };
 }

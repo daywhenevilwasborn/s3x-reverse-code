@@ -1,6 +1,7 @@
 import { app, session, shell, type WebContents } from 'electron';
 import { isHttpUrl } from '@shared/text';
 import type { Logger } from './core/logger';
+import { linkFate } from './link-fate';
 
 /** Opens a link in the default browser only after an http(s) check. */
 export async function openExternalSafely(url: string): Promise<void> {
@@ -9,13 +10,13 @@ export async function openExternalSafely(url: string): Promise<void> {
 }
 
 /**
- * The page of the browser inside REVERSE (BrowserPanel) is a web page on purpose: it may go anywhere on the web, so the
- * app-wide «no navigation away, links go to Chrome» rule below must leave it alone (logging in to the brand site
- * threw the owner out to Chrome at the first redirect). The panel marks its page here the moment it creates it.
+ * Pages of the web we opened on purpose: the browser inside REVERSE (logging in to the brand site threw the owner out to
+ * Chrome at the first redirect) and the hidden windows that look at sites. They move inside their own window; whoever
+ * opens one marks it the moment it is created.
  */
-const inAppBrowser = new WeakSet<WebContents>();
-export function markInAppBrowser(contents: WebContents): void {
-  inAppBrowser.add(contents);
+const webPages = new WeakSet<WebContents>();
+export function markWebPage(contents: WebContents): void {
+  webPages.add(contents);
 }
 
 /** The camera is closed unless the owner switched it on in Settings (app.camera); the microphone is always allowed for the app's own page. */
@@ -26,7 +27,7 @@ export function setCameraAllowed(on: boolean): void {
 
 /**
  * App-wide hardening: no permissions, no new windows, no navigation away from the app,
- * no <webview>. External links are routed to the default browser.
+ * no <webview>. Links of the app's own screen are routed to the default browser (link-fate.ts).
  */
 export function hardenApp(isAppUrl: (url: string) => boolean, log: Logger): void {
   // the microphone, and the camera only while Settings allow it; only for the app's own page
@@ -44,18 +45,24 @@ export function hardenApp(isAppUrl: (url: string) => boolean, log: Logger): void
   });
 
   app.on('web-contents-created', (_event, contents: WebContents) => {
+    const fateOf = (url: string) => linkFate(webPages.has(contents) ? 'web' : isAppUrl(contents.getURL()) ? 'app' : 'other', url, isAppUrl(url));
+    const toChrome = (url: string): void => void openExternalSafely(url).catch((error) => log.warn('openExternal failed', error));
     contents.setWindowOpenHandler(({ url }) => {
-      if (inAppBrowser.has(contents)) return { action: 'deny' }; // the panel sets its own handler (same view)
-      if (isHttpUrl(url)) void openExternalSafely(url).catch((error) => log.warn('openExternal failed', error));
+      // a web page sets its own handler; the app's screen never opens a window of its own
+      if (!webPages.has(contents) && isAppUrl(contents.getURL()) && isHttpUrl(url)) toChrome(url);
       return { action: 'deny' };
     });
     contents.on('will-navigate', (event, url) => {
-      if (inAppBrowser.has(contents)) return; // the in-app browser checks its own navigation (http(s) only)
-      if (!isAppUrl(url)) {
-        event.preventDefault();
-        if (isHttpUrl(url)) void openExternalSafely(url).catch((error) => log.warn('openExternal failed', error));
-      }
+      const fate = fateOf(url);
+      if (fate !== 'stay') event.preventDefault();
+      if (fate === 'chrome') toChrome(url);
     });
+    // a frame inside a web page or a redirect may ask for another program («tel:», an app store): never
+    for (const name of ['will-frame-navigate', 'will-redirect'] as const) {
+      contents.on(name as 'will-redirect', (event) => {
+        if (webPages.has(contents) && !/^(?:https?|about|data|blob):/i.test(event.url)) event.preventDefault();
+      });
+    }
     contents.on('will-attach-webview', (event) => event.preventDefault());
   });
 }

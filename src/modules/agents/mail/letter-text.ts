@@ -1,4 +1,4 @@
-import { activityOf, CLAIM_SAY, claimEvidence, quoteOf, type SiteProblem, type SiteSignals, supports, whyNotWrite } from '@modules/leads/api';
+import { activityOf, AD_CLAIM, CLAIM_SAY, claimEvidence, quoteOf, type SiteProblem, type SiteSignals, supports, whyNotWrite } from '@modules/leads/api';
 import { splitDrafts } from './letter-style';
 
 // The text of a letter: tidying a model's draft, the portfolio line and the tag, the checks that flag it for a human,
@@ -159,6 +159,8 @@ export function factFlags(screenDetail: string, text: string): string[] {
       if (!supports(claim, problems)) out.push(`ЛОЖЬ: письмо говорит «${CLAIM_SAY[claim]}», а проверка сайта этого не нашла${quoteOf(sentence)}`);
     }
   }
+  const ad = AD_CLAIM.exec(text);
+  if (ad) out.push(`НЕ ДОКАЗАНО: письмо говорит про их рекламу («${ad[0]}»), а идёт ли она сейчас, никто не проверял`);
   if (/\*\*(?:Итог|Сделано|Осталось)|Ждёт решения|черновик|Lelouch|Пропущен[оы]:|движок/i.test(text)) out.push('в письмо попал отчёт агента');
   return out;
 }

@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { BRAND } from '@shared/brand';
 import type { WindowBounds } from '@shared/contracts/core';
 import { app, BrowserWindow, clipboard, dialog, powerMonitor, screen, shell, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
-import type { Platform } from './core/context';
+import type { Platform, SiteLook } from './core/context';
 import type { Logger } from './core/logger';
 import { renderPage } from './page-render';
+import { lookAtSite, opensPage } from './page-sight';
 import { openExternalSafely, setCameraAllowed } from './security';
 
 /** Presence of this file in the data folder opens the debugging port at the next start. */
@@ -34,6 +35,14 @@ export class ElectronPlatform implements Platform {
 
   renderPage(url: string) {
     return renderPage(url, this.log);
+  }
+
+  lookAtSite(url: string, look?: SiteLook) {
+    return lookAtSite(url, look);
+  }
+
+  opensPage(url: string) {
+    return opensPage(url);
   }
 
   async openPath(path: string): Promise<void> {

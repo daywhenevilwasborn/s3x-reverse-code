@@ -61,6 +61,8 @@ export interface ScreenDetail {
   speed?: SiteSpeed;
   /** buying signals of the home page: ads, AI readiness, who made the site */
   signals?: SiteSignals;
+  /** a real browser confirmed the problems, under the rules of this number (visitor-eyes.ts); absent = only the code was read */
+  proof?: number;
 }
 
 export interface ScreenResult {
@@ -86,6 +88,7 @@ export function screenOf(report: SiteReport, wasReachable: boolean | null, niche
     checkAlive: dead,
     ...(report.speed ? { speed: report.speed } : {}),
     ...(report.signals ? { signals: report.signals } : {}),
+    ...(report.proof ? { proof: report.proof } : {}),
   };
   // an error page to our check: look again later, claim nothing
   if (problems.includes('blocked')) return { state: 'error', score: 0, detail };
@@ -110,6 +113,7 @@ export function parseDetail(json: string): ScreenDetail | null {
           checkAlive: raw.checkAlive === true,
           ...(raw.speed && typeof raw.speed.score === 'number' ? { speed: raw.speed } : {}),
           ...(raw.signals && typeof raw.signals.words === 'number' ? { signals: raw.signals } : {}),
+          ...(typeof raw.proof === 'number' ? { proof: raw.proof } : {}),
         }
       : null;
   } catch {

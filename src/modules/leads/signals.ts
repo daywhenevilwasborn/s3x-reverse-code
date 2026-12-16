@@ -170,9 +170,9 @@ export function shopifyProducts(json: string): { products: number; fresh: string
 /** One line for the lead's notes (the letter writers and the office read the notes). Empty when there is nothing to say. */
 export function signalsLine(s: SiteSignals): string {
   const parts: string[] = [];
-  if (s.googleAds && s.metaAds) parts.push('платит за рекламу в Google и Meta');
-  else if (s.googleAds) parts.push('платит за рекламу в Google (тег AW-)');
-  else if (s.metaAds) parts.push('крутит рекламу в Meta (пиксель)');
+  if (s.googleAds && s.metaAds) parts.push('на сайте метки рекламы Google и Meta (идёт ли она сейчас, неизвестно)');
+  else if (s.googleAds) parts.push('на сайте метка рекламы Google (AW-; идёт ли она сейчас, неизвестно)');
+  else if (s.metaAds) parts.push('на сайте пиксель Meta (идёт ли реклама сейчас, неизвестно)');
   if (s.words < THIN_WORDS) parts.push(`без JavaScript на главной ${s.words} слов: ИИ-поиск видит почти пустую страницу`);
   if (s.aiBlocked.length) parts.push(`robots.txt закрывает ИИ-ботов (${s.aiBlocked.slice(0, 4).join(', ')})`);
   if (!s.schema.length) parts.push('нет разметки schema.org');

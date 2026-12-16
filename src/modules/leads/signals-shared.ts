@@ -3,9 +3,9 @@
  * main process, the lead card shows them.
  */
 export interface SiteSignals {
-  /** a Google Ads conversion tag on the page: they pay for clicks today */
+  /** a Google Ads conversion tag on the page: they paid for clicks at some time (whether today, the tag does not say) */
   googleAds: boolean;
-  /** a Meta (Facebook/Instagram) pixel: they advertise there */
+  /** a Meta (Facebook/Instagram) pixel: they advertised there at some time */
   metaAds: boolean;
   /** schema.org types in the page's JSON-LD (empty = none: AI search and Google get no structured facts) */
   schema: string[];
@@ -70,10 +70,10 @@ export function activityOf(s: SiteSignals | null | undefined, today = new Date()
   }
   if (page && s.googleAds && s.metaAds) {
     score += 4;
-    why.push('платит за рекламу в Google и Meta');
+    why.push('метки рекламы Google и Meta');
   } else if (page && s.googleAds) {
     score += 3;
-    why.push('платит за рекламу в Google');
+    why.push('метка рекламы Google');
   } else if (page && s.metaAds) {
     score += 2;
     why.push('пиксель Meta (реклама/ретаргет)');

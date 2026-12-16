@@ -219,6 +219,40 @@ export interface SiteSignals {
   ms?: number;
   /** almost no text on the page (a placeholder or an image-only site) */
   thin?: boolean;
+  /** a real browser looked at the page on a computer and on a phone; without it the caller gets only what the code says */
+  seen?: boolean;
+}
+
+/** How a company's page looked in a real browser, as far as the call needs it. */
+export interface SeenPage {
+  url: string;
+  html: string;
+  text: string;
+  /** the width the phone lays the page out in */
+  phoneWidth: number;
+}
+
+/**
+ * The signals of a page read by its code, corrected by the page as it was drawn. «They have no booking, no chat» must be
+ * true for the owner who hears it: one witness, the code or the screen, is enough to say that something is there.
+ */
+export function signalsSeen(code: SiteSignals, page: SeenPage): SiteSignals {
+  const drawn = readHomepage(page.html, page.url, page.url).signals;
+  const years = [...page.text.matchAll(/(?:©|copyright)\s*(?:©\s*)?(?:\d{4}\s*[-–]\s*)?((?:19|20)\d{2})/gi)].map((m) => Number(m[1])).filter((y) => y <= THIS_YEAR);
+  return {
+    ...code,
+    h24: code.h24 || drawn.h24,
+    booking: code.booking || drawn.booking,
+    chat: code.chat || drawn.chat,
+    answering: code.answering || drawn.answering,
+    schema: code.schema || drawn.schema,
+    faq: code.faq || drawn.faq,
+    https: page.url.startsWith('https:'),
+    mobile: page.phoneWidth <= 600,
+    year: Math.max(0, ...years),
+    thin: page.text.replace(/\s+/g, ' ').trim().length < 600,
+    seen: true,
+  };
 }
 
 /** What the friend can sell; the call opens with the one the company needs most. Prices: FRIEND_KIT_EN.md. */
@@ -426,7 +460,7 @@ export function readHomepage(html: string, url: string, finalUrl = url, ms?: num
       schema: /"@type"\s*:\s*"(LocalBusiness|HomeAndConstructionBusiness|Plumber|HVACBusiness|Electrician|RoofingContractor|Locksmith|HousePainter|GeneralContractor|ProfessionalService|MovingCompany|PestControl|CleaningService)"/i.test(html),
       faq: /frequently asked|\bfaq\b/i.test(text),
       https: finalUrl.startsWith('https:'),
-      mobile: /<meta[^>]+name=["']viewport["']/i.test(html),
+      mobile: /<meta[^>]+name=["']?viewport/i.test(html),
       year: Math.max(0, ...[...text.matchAll(/(?:©|&copy;|copyright)\s*(?:\d{4}\s*[-–]\s*)?((?:19|20)\d{2})/gi)].map((m) => Number(m[1])).filter((y) => y <= THIS_YEAR)),
       ...(ms !== undefined ? { ms } : {}),
       thin: text.replace(/\s+/g, ' ').trim().length < 600,

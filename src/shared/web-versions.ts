@@ -4,7 +4,8 @@
  * in the addresses of their files. Nothing is probed: no hidden paths are tried, no requests beyond the page.
  *
  * The thresholds are public facts, kept here with their reason:
- *   WordPress below 6.6 (July 2024): older branches get only the most critical fixes and many plugins drop them;
+ *   WordPress below 6.6 (July 2024) AND below the last security release of its own branch: WordPress.org keeps patching
+ *   old branches, so 6.5.15 is old but has no known hole (api.wordpress.org/core/stable-check, read 2026-12-16);
  *   jQuery below 3.5.0: CVE-2020-11022 / CVE-2020-11023 (XSS in its HTML handling);
  *   Bootstrap 3 below 3.4.1, 4 below 4.3.1: CVE-2019-8331 (XSS in tooltips and popovers).
  * Renderer-safe (no Node imports): the quality check, the lead check and the lead card use it.
@@ -39,6 +40,16 @@ function first(html: string, res: RegExp[]): string | null {
   return null;
 }
 
+/** The newest security release of each old WordPress branch (2026-12-16): a lower one is and stays «insecure» there. */
+const WP_PATCHED: Record<string, number> = { '4.7': 40, '4.8': 35, '4.9': 36, '5.0': 32, '5.1': 29, '5.2': 31, '5.3': 28, '5.4': 26, '5.5': 25, '5.6': 24, '5.7': 22, '5.8': 20, '5.9': 21, '6.0': 19, '6.1': 17, '6.2': 16, '6.3': 15, '6.4': 15, '6.5': 15 };
+
+function wordPressHoles(version: string): boolean {
+  if (compareVersions(version, '6.6') >= 0) return false;
+  const [major, minor, patch] = version.split('.');
+  const safe = WP_PATCHED[`${major}.${minor}`];
+  return safe === undefined || Number(patch ?? 0) < safe;
+}
+
 export function partVersions(html: string): PartVersion[] {
   const out: PartVersion[] = [];
   const wp = first(html, [
@@ -48,8 +59,8 @@ export function partVersions(html: string): PartVersion[] {
     /\/wp-includes\/(?:css\/|js\/(?:wp-|dist\/|comment-reply))[^"'\s>]*\?ver=(\d+\.\d+(?:\.\d+)?)["'&\s>]/i,
   ]);
   if (wp) {
-    const old = compareVersions(wp, '6.6') < 0;
-    out.push({ part: 'WordPress', version: wp, outdated: old, ...(old ? { why: 'ветка старше 6.6 (июль 2024): исправления только самые критичные, плагины её бросают' } : {}) });
+    const old = wordPressHoles(wp);
+    out.push({ part: 'WordPress', version: wp, outdated: old, ...(old ? { why: 'WordPress.org помечает эту версию небезопасной: вышли исправления, которых в ней нет' } : {}) });
   }
   const jq = first(html, [/jquery[.-](\d+\.\d+\.\d+)(?:\.slim)?(?:\.min)?\.js/i, /\/jquery(?:\.min)?\.js\?ver=(\d+\.\d+\.\d+)/i, /jquery\/(\d+\.\d+\.\d+)\/jquery/i]);
   if (jq) {

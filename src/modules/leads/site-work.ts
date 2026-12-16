@@ -5,8 +5,9 @@ import { searchSite } from '@modules/finder/api';
 import { checkSite, type SiteReport, findingFor, isSlow, readSignals, type SiteSpeed } from './site-check';
 import { activityLine, shopifyProducts, signalsLine, sitemapFreshness, type SiteSignals } from './signals';
 import { runSeoAudit, type SeoReport } from './seo-audit';
-import { claimsOf, judge, type PresendVerdict } from './presend';
+import { claimsNoSite, claimsOf, judge, type PresendVerdict } from './presend';
 import { parseDetail, screenOf } from './screen';
+import { needsEyes, PROOF_VERSION, proveReport } from './visitor-eyes';
 import type { Lead, LeadPatch, LeadWork, SiteAnalysis } from './contract';
 import type { LeadsServiceDeps } from './service';
 
@@ -48,10 +49,22 @@ export class LeadSiteWork {
     return lead.url.trim() !== '' && !LeadSiteWork.SOCIAL.test(lead.url);
   }
 
+  /**
+   * The site check, then a real browser's proof of everything it suspects (visitor-eyes.ts). Without a browser (tests)
+   * the report stays as it is; a look that failed is an error, so no letter is written or sent on a guess.
+   */
+  private async lookAt(lead: Lead): Promise<SiteReport> {
+    const report = await this.siteChecker(lead.url, undefined, lead.name);
+    const platform = this.host.deps.platform;
+    if (!platform?.lookAtSite || !platform.opensPage) return report;
+    if (!needsEyes(report)) return { ...report, proof: PROOF_VERSION };
+    return proveReport(report, { lookAtSite: (url, look) => platform.lookAtSite!(url, look), opensPage: (url) => platform.opensPage!(url) }, lead.name, this.host.deps.clock.now().getFullYear());
+  }
+
   async analyzeSite(id: number, force = false): Promise<SiteAnalysis> {
     const lead = this.host.get(id);
     if (!this.hasOwnSite(lead)) throw new DeskError('VALIDATION', 'this lead has no website of its own to look at');
-    const report = await this.siteChecker(lead.url, undefined, lead.name);
+    const report = await this.lookAt(lead);
     // the speed is measured by a separate, slower look (speedBatch): a fresh check of the page keeps what it found
     const before = parseDetail((this.db.prepare('SELECT screen_detail FROM leads WHERE id = ?').get(id) as { screen_detail: string } | undefined)?.screen_detail ?? '');
     if (before?.speed) {
@@ -88,6 +101,7 @@ export class LeadSiteWork {
       ...(report.evidence ? { evidence: report.evidence } : {}),
       ...(report.seen ? { seen: report.seen } : {}),
       ...(report.country ? { country: report.country, countryWhy: report.countryWhy ?? '' } : {}),
+      ...(report.about ? { about: report.about } : {}),
     };
   }
 
@@ -96,20 +110,28 @@ export class LeadSiteWork {
    * checked against it, the speed is measured again when the letter quotes it. A network error counts as «could not
    * confirm», so the letter waits for a human instead of going out on a guess. The result is written to the lead's notes.
    */
-  async recheckBeforeSend(id: number, body: string): Promise<PresendVerdict> {
+  async recheckBeforeSend(id: number, body: string, subject = ''): Promise<PresendVerdict> {
     const lead = this.host.get(id);
-    if (!this.hasOwnSite(lead)) return { ok: true, reason: '', checked: 'своего сайта нет, проверять нечего' };
+    if (!this.hasOwnSite(lead)) return claimsNoSite(body) ? this.recheckNoSite(id) : { ok: true, reason: '', checked: 'своего сайта нет, проверять нечего' };
     let verdict: PresendVerdict;
     try {
-      const report = await this.siteChecker(lead.url, undefined, lead.name);
+      const report = await this.lookAt(lead);
       const speed = claimsOf(body).includes('slow') && !report.problems.some((p) => ['unreachable', 'parked', 'blocked', 'hijacked'].includes(p)) ? await this.measureSpeed(lead.url) : undefined;
-      verdict = judge(body, report, speed);
+      verdict = judge(body, report, speed, subject);
     } catch (error) {
       verdict = { ok: false, reason: `сайт не удалось перепроверить (${String(error instanceof Error ? error.message : error).slice(0, 80)})`, checked: 'ошибка проверки' };
     }
     const kept = lead.notes.split('\n').filter((l) => !/^presend\b/i.test(l) && l.trim() !== '');
     this.host.update(id, { notes: [...kept, `presend [${this.host.today()}]: ${verdict.ok ? verdict.checked : `НЕ ОТПРАВЛЕНО: ${verdict.reason}`}`].join('\n').slice(0, 5000) });
     return verdict;
+  }
+
+  /** «I couldn't find a website for …» is a fact too: it stands on a web search that was made, not on an empty field. */
+  private recheckNoSite(id: number): PresendVerdict {
+    const { screen_detail: detail } = this.db.prepare('SELECT screen_detail FROM leads WHERE id = ?').get(id) as { screen_detail: string };
+    return /"searched":\s*true/.test(detail)
+      ? { ok: true, reason: '', checked: 'своего сайта нет: поиск его не нашёл' }
+      : { ok: false, reason: 'письмо говорит, что сайта нет, а в сети его ещё не искали', checked: 'сайт не искали' };
   }
 
   /** One fresh PageSpeed look (phone); undefined when it cannot be had now (no key, quota, Google down). */
@@ -460,7 +482,7 @@ export class LeadSiteWork {
       if (speed.score >= 0 && isSlow(speed)) {
         slow += 1;
         const problems = [...detail.problems.filter((p) => p !== 'slow'), 'slow' as const];
-        const report: SiteReport = { url, problems, builder: detail.builder, year: detail.year, speed, finding: findingFor(problems, detail.builder, detail.year, speed) };
+        const report: SiteReport = { url, problems, builder: detail.builder, year: detail.year, speed, finding: findingFor(problems, detail.builder, detail.year, speed), ...(detail.proof ? { proof: detail.proof } : {}) };
         const lead = this.host.get(row.id);
         const lines = lead.notes.split('\n').filter((l) => !/^pagespeed\b/i.test(l));
         const manual = lines.some((l) => /^\s*finding\s*:/i.test(l)) && !lines.some((l) => /^site-check\b/i.test(l));
@@ -502,6 +524,7 @@ export class LeadSiteWork {
   /**
    * Looks at every lead still in play that nobody has looked at yet, a few at a time: the strong ones go to the queue (best first),
    * the weak ones wait, the ones without a site of their own are marked for a manual look. Nothing is ever deleted.
+   * A strong lead whose reason was proved under older rules (or by the page's code alone) is looked at again, first of all.
    */
   async analyzeBatch(limit = 30): Promise<{ checked: number; withFinding: number; strong: number }> {
     const now = nowIso(this.host.deps.clock);
@@ -513,10 +536,11 @@ export class LeadSiteWork {
       .prepare(
         `SELECT id FROM leads
          WHERE status IN ('new', 'queued') AND do_not_contact = 0 AND NOT ${LeadSiteWork.NO_SITE_SQL}
-           AND (screen_state = 'pending' OR (screen_state = 'error' AND screen_checked_at < ?))
-         ORDER BY (notes LIKE '%★%') DESC, (channel = 'email') DESC, id LIMIT ?`,
+           AND (screen_state = 'pending' OR (screen_state = 'error' AND screen_checked_at < ?)
+             OR (? AND screen_state = 'strong' AND COALESCE(json_extract(NULLIF(screen_detail, ''), '$.proof'), 0) < ?))
+         ORDER BY (status = 'queued') DESC, (notes LIKE '%★%') DESC, (channel = 'email') DESC, id LIMIT ?`,
       )
-      .all(retryBefore, limit) as { id: number }[];
+      .all(retryBefore, this.host.deps.platform?.lookAtSite ? 1 : 0, PROOF_VERSION, limit) as { id: number }[];
     const ids = rows.map((r) => r.id);
     let checked = 0;
     let withFinding = 0;

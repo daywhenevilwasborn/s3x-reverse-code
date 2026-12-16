@@ -49,12 +49,12 @@ export async function nightPrep(ctx: AppContext, now: Date, silent: boolean): Pr
   const day = toDayKey(now);
   if (h < NIGHT.from || h >= NIGHT.to || ctx.state.get('mail.nightprep.day') === day) return 0;
   ctx.state.set('mail.nightprep.day', day);
-  const rows = ctx.db.prepare("SELECT id, lead_id AS leadId, body FROM agent_outbox WHERE status = 'ready' ORDER BY id LIMIT ?").all(NIGHT.letters) as { id: number; leadId: number; body: string }[];
+  const rows = ctx.db.prepare("SELECT id, lead_id AS leadId, subject, body FROM agent_outbox WHERE status = 'ready' ORDER BY id LIMIT ?").all(NIGHT.letters) as { id: number; leadId: number; subject: string; body: string }[];
   const leads = leadsService(ctx);
   let held = 0;
   for (const r of rows) {
     if (!leads.find(r.leadId)) continue;
-    const verdict = await leads.site.recheckBeforeSend(r.leadId, r.body).catch(() => null);
+    const verdict = await leads.site.recheckBeforeSend(r.leadId, r.body, r.subject).catch(() => null);
     // a network error at night is no verdict: the look at the send decides
     if (!verdict || verdict.ok || /не удалось перепроверить/.test(verdict.reason)) continue;
     if (ctx.actions.systemChange('mech.night.hold', { id: r.id, reason: verdict.reason.slice(0, 400) })) held++;

@@ -22,6 +22,7 @@
     "test:watch": "vitest",
     "evals": "node evals/run.mjs",
     "eval:sites": "node evals/site-check/run.mjs",
+    "eval:eyes": "node evals/site-eyes/run.mjs",
     "preview:web": "node scripts/preview.mjs",
     "ui:check": "node scripts/ui-check.cjs",
     "smoke:main": "electron scripts/smoke-main.cjs",

@@ -62,6 +62,10 @@ export interface Platform {
   relaunch(): void;
   /** Opens a page in a hidden browser window and measures it (absent in tests). */
   renderPage?(url: string): Promise<RenderedPage>;
+  /** What a visitor gets at an address, on a computer and on a phone (absent in tests). */
+  lookAtSite?(url: string, look?: SiteLook): Promise<SiteSight>;
+  /** Only whether an address opens in a real browser: its error (a bad certificate…) or null (absent in tests). */
+  opensPage?(url: string): Promise<{ error: string | null; url: string }>;
   /** The running shared mode and the updater (absent in tests and in development). */
   teamRuntime?(): TeamRuntime;
   /** The presence floating over every window (absent in tests). */
@@ -97,6 +101,47 @@ export interface TeamRuntime {
   installUpdate(): void;
   /** the builder of updates (main computer only) */
   release?(): ReleaseStatus | null;
+}
+
+/** A page as a visitor meets it: switched-off blocks of the page's code are not in the text, the links and the images. */
+export interface PageSight {
+  /** the browser's error when the page did not open (ERR_CERT_DATE_INVALID, ERR_NAME_NOT_RESOLVED …), else null */
+  error: string | null;
+  /** the address that was asked for */
+  asked: string;
+  /** where it led */
+  url: string;
+  status: number;
+  title: string;
+  /** the page's own description (meta) */
+  about: string;
+  /** the text on the screen */
+  text: string;
+  /** the page after its scripts ran */
+  html: string;
+  /** the width the page is laid out in: about 980 on a 390 px phone when there is no phone version */
+  width: number;
+  /** links and buttons a visitor can reach: shown, or in a drop-down of a menu that is shown */
+  links: { label: string; url: string }[];
+  frames: string[];
+  /** file names of images that did not load and leave a hole a visitor sees */
+  brokenImages: string[];
+  /** the page forbids phones to make its numbers tappable (they do it by themselves otherwise) */
+  phoneOff: boolean;
+  /** versions really running on the page, not the ones a file name mentions */
+  jquery: string | null;
+  bootstrap: string | null;
+}
+
+export interface SiteSight {
+  computer: PageSight;
+  phone: PageSight;
+  inner: PageSight[];
+}
+
+export interface SiteLook {
+  /** inner pages to open as well, picked from the first page */
+  inner?: (first: PageSight) => string[];
 }
 
 /** What a real browser saw when it opened a page: the drawn HTML and a few measurements. */

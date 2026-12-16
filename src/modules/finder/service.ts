@@ -318,7 +318,6 @@ async function analyze(http: Deps['http'], url: string, name = ''): Promise<Sign
   const { html, final } = page;
   // the plain address redirected to a working secure one: the problem is only the other spelling, not worth a pitch
   if (certBroken && final.startsWith('https://')) certBroken = false;
-  const low = html.toLowerCase();
   const builder = BUILDERS.find(([, re]) => re.test(html))?.[0] ?? 'custom/unknown';
   const years = [...html.matchAll(/(?:©|&copy;|copyright)[^0-9<]{0,30}((?:19|20)\d{2})/gi)].map((m) => Number(m[1]));
   // what a visitor can read: styles, scripts and comments go first. Site builders inline web fonts whose licence
@@ -345,7 +344,7 @@ async function analyze(http: Deps['http'], url: string, name = ''): Promise<Sign
   const who = { name, domain: final };
   const ig = pickSocial(html, 'instagram', who);
   const fb = pickSocial(html, 'facebook', who);
-  const viewport = low.includes('name="viewport"') || low.includes("name='viewport'");
+  const viewport = /<meta[^>]+name=["']?viewport/i.test(html);
   const used = activityOf(signalsOf(html, null));
   return {
     https: final.startsWith('https://'),
