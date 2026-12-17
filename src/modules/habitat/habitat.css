@@ -2291,6 +2291,80 @@
   }
 }
 
+/* the hall: where it hurts on the Cardinal's map (pain ladder, CardinalMap.tsx) */
+.hab-cmap__link.is-pain {
+  stroke: color-mix(in srgb, var(--hab-low) 70%, transparent);
+  stroke-width: 1.4;
+}
+.hab-cmap__pain-dot {
+  fill: var(--hab-low);
+  filter: drop-shadow(0 0 6px var(--hab-low));
+}
+.hab-cmap__painring {
+  fill: none;
+  stroke: var(--hab-low);
+  stroke-width: 1.2;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: hab-cmap-pain 2.4s ease-out infinite;
+}
+.hab-cmap__node.is-pain .hab-cmap__body {
+  fill: color-mix(in srgb, var(--hab-low) 18%, #07080d);
+}
+.hab-cmap__node.is-pain .hab-cmap__label {
+  fill: color-mix(in srgb, var(--hab-low) 55%, #fff);
+}
+.hab-cmap__painbadge {
+  font: 500 10px var(--font-mono);
+  fill: var(--hab-low);
+}
+.hab-cmap__core.is-pain .hab-cmap__corehalo {
+  fill: color-mix(in srgb, var(--hab-low) 16%, transparent);
+  animation-duration: 2.4s;
+}
+.hab-cmap__core.is-pain .hab-cmap__corebody {
+  stroke: var(--hab-low);
+}
+.hab-cmap__core.is-pain .hab-cmap__coreturn {
+  stroke: color-mix(in srgb, var(--hab-low) 70%, transparent);
+}
+.hab-cmap__legend .is-pain {
+  --c: var(--hab-low);
+}
+.hab-cmap__legend .is-pain::before {
+  background: var(--hab-low);
+  box-shadow: 0 0 6px var(--hab-low);
+}
+.hab-cmap__hurt {
+  margin: var(--space-2) 0;
+  padding: 6px 10px 8px;
+  border-left: 2px solid var(--hab-low);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--hab-low) 9%, transparent), transparent 70%);
+  font-size: 12.5px;
+}
+.hab-cmap__hurt > .mono {
+  font-size: 9.5px;
+  letter-spacing: 0.18em;
+  color: var(--hab-low);
+}
+.hab-cmap__hurt ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 3px;
+}
+@keyframes hab-cmap-pain {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .habitat * {
     animation: none !important;

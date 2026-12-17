@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { BRAND } from '@shared/brand';
 import type { WindowBounds } from '@shared/contracts/core';
 import { app, BrowserWindow, clipboard, dialog, powerMonitor, screen, shell, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
-import type { Platform, SiteLook } from './core/context';
+import type { Platform, PhotoAsk, SiteLook } from './core/context';
 import type { Logger } from './core/logger';
 import { renderPage } from './page-render';
-import { lookAtSite, opensPage } from './page-sight';
+import { lookAtSite, opensPage, photograph } from './page-sight';
 import { openExternalSafely, setCameraAllowed } from './security';
 
 /** Presence of this file in the data folder opens the debugging port at the next start. */
@@ -43,6 +43,10 @@ export class ElectronPlatform implements Platform {
 
   opensPage(url: string) {
     return opensPage(url);
+  }
+
+  photograph(url: string, ask: PhotoAsk) {
+    return photograph(url, ask);
   }
 
   async openPath(path: string): Promise<void> {

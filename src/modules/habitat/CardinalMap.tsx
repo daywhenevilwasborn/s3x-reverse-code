@@ -6,7 +6,7 @@ import { cx } from '@renderer/lib/cx';
 import { errorText } from '@renderer/lib/errors';
 import { formatDateTime, formatDay } from '@renderer/lib/format';
 import { useQuery } from '@renderer/lib/use-query';
-import { habitatContract, type CardinalMapArea, type CardinalMapView } from './contract';
+import { habitatContract, type CardinalMapArea, type CardinalMapView, type PainView } from './contract';
 import { PainLadder } from './PainLadder';
 
 /**
@@ -15,6 +15,11 @@ import { PainLadder } from './PainLadder';
  * coloured by how far it lags; the line to the part the scout is in carries a light. A click opens the part's card: why
  * it exists, how it works, where it grows, its readiness by day and what the scout brought. Under the orbit the whole
  * system's readiness by day. Every number is read from the records by code; nothing is drawn without a row behind it.
+ *
+ * The hall (after the operations room of Cybersyn, where a light showed where the economy hurt): a part with a trouble on
+ * the pain ladder glows red, and its signal runs along the line toward the core as far as the ladder went — a short way
+ * while the job retries, past the middle while the system searches the fix, into the core once the owner was told; then
+ * the core itself turns red. One light, read from the open pain episodes; nothing glows without a broken job behind it.
  */
 const habitat = api(habitatContract);
 
@@ -32,6 +37,30 @@ type Band = 'high' | 'mid' | 'low' | 'none';
 const bandOf = (d: number | null): Band => (d === null ? 'none' : d === 0 ? 'high' : d < 0.5 ? 'mid' : 'low');
 const pct = (v: number): string => `${Math.round(v * 100)}`;
 const BAND_WORD: Record<Band, string> = { high: 'в норме', mid: 'отстаёт', low: 'сильно отстаёт', none: 'нет данных' };
+
+const PAIN_RANK: Record<PainView['level'], number> = { job: 0, system: 1, owner: 2 };
+/** how far up the line (from the part, 1, toward the core, 0) the signal of a trouble has gone */
+const PAIN_REACH: readonly [number, number, number] = [0.72, 0.4, 0];
+const PAIN_WORD = ['часть чинит сама', 'система ищет починку', 'дошло до тебя'] as const;
+
+interface AreaPain {
+  list: PainView[];
+  /** the highest step of the ladder among the part's troubles (0 job · 1 system · 2 owner) */
+  top: number;
+  heavy: boolean;
+}
+
+function painByArea(pain: PainView[]): Map<string, AreaPain> {
+  const by = new Map<string, AreaPain>();
+  for (const p of pain) {
+    const cur = by.get(p.area) ?? { list: [], top: 0, heavy: false };
+    cur.list.push(p);
+    cur.top = Math.max(cur.top, p.heavy ? PAIN_RANK.owner : PAIN_RANK[p.level]);
+    cur.heavy ||= p.heavy;
+    by.set(p.area, cur);
+  }
+  return by;
+}
 
 interface Placed {
   a: CardinalMapArea;
@@ -97,7 +126,7 @@ function Spark({ points, tall }: { points: { day: string; readiness: number | nu
   );
 }
 
-function Card({ a, scout }: { a: CardinalMapArea; scout: CardinalMapView['scout'] }) {
+function Card({ a, scout, hurt }: { a: CardinalMapArea; scout: CardinalMapView['scout']; hurt?: AreaPain }) {
   const band = bandOf(a.deficit);
   const here = scout.busy === a.name;
   return (
@@ -111,6 +140,18 @@ function Card({ a, scout }: { a: CardinalMapArea; scout: CardinalMapView['scout'
       <div className="hab-cmap__metric">{a.value}</div>
       <div className="hab-cmap__target mono">ЦЕЛЬ: {a.target.toUpperCase()}</div>
       <Spark points={a.history} />
+      {hurt && (
+        <div className="hab-cmap__hurt">
+          <div className="mono">БОЛИТ · {hurt.list.length}</div>
+          <ul>
+            {hurt.list.map((p) => (
+              <li key={p.id}>
+                {p.label} <span className="mono dim">· {p.hours} Ч · {PAIN_WORD[p.heavy ? PAIN_RANK.owner : PAIN_RANK[p.level]] ?? ''}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <dl className="hab-cmap__facts">
         <div>
           <dt className="mono">ЗАЧЕМ</dt>
@@ -156,6 +197,7 @@ export function CardinalMap() {
   const [sel, setSel] = useState<string | null>(null);
   const still = prefersReducedMotion();
   const placed = useMemo(() => place(view.data?.areas ?? []), [view.data]);
+  const hurts = useMemo(() => painByArea(view.data?.pain ?? []), [view.data]);
 
   if (view.error) {
     return (
@@ -172,9 +214,13 @@ export function CardinalMap() {
       </section>
     );
   }
-  // the part shown: the owner's pick, else where the scout is, else the part that lags most
+  // the part shown: the owner's pick, else where it hurts, else where the scout is, else the part that lags most
   const lagging = [...v.areas].sort((x, y) => (y.deficit ?? -1) - (x.deficit ?? -1))[0];
-  const shown = v.areas.find((a) => a.key === sel) ?? v.areas.find((a) => a.name === v.scout.busy) ?? lagging ?? v.areas[0];
+  const painCount = v.pain.length;
+  const reachedOwner = [...hurts.values()].some((h) => h.top === PAIN_RANK.owner);
+  // the part that hurts most comes first: the hall shows the trouble before anything else
+  const hurtFirst = [...hurts.entries()].sort(([, x], [, y]) => y.top - x.top || y.list.length - x.list.length)[0]?.[0];
+  const shown = v.areas.find((a) => a.key === sel) ?? v.areas.find((a) => a.key === hurtFirst) ?? v.areas.find((a) => a.name === v.scout.busy) ?? lagging ?? v.areas[0];
   const onKey = (key: string) => (e: KeyboardEvent<SVGGElement>) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
@@ -191,7 +237,7 @@ export function CardinalMap() {
     <section className="hab-cmap" aria-label="Карта Кардинала">
       <header className="hab-sec__head">
         <span className="hab-sec__title">КАРТА КАРДИНАЛА</span>
-        <span className="hab-sec__hint">части REVERSE и их готовность; разведчик идёт туда, где отставание больше; клик по части открывает её</span>
+        <span className="hab-sec__hint">части REVERSE и их готовность; красным светится часть, где болит, и сигнал идёт к ядру по лестнице; клик по части открывает её</span>
       </header>
       <div className="hab-cmap__body">
         <div className="hab-cmap__orbit">
@@ -201,13 +247,22 @@ export function CardinalMap() {
             {placed.map((p) => {
               const isBusy = v.scout.busy === p.a.name;
               const isNext = !v.scout.busy && !v.scout.held && v.scout.nextArea === p.a.name;
+              const hurt = hurts.get(p.a.key);
               return (
                 <g key={`l-${p.a.key}`}>
                   <path
                     id={`hab-cmap-l-${p.a.key}`}
-                    className={cx('hab-cmap__link', `is-${bandOf(p.a.deficit)}`, isBusy && 'is-busy', isNext && 'is-next', shown?.key === p.a.key && 'is-on')}
+                    className={cx('hab-cmap__link', `is-${bandOf(p.a.deficit)}`, isBusy && 'is-busy', isNext && 'is-next', shown?.key === p.a.key && 'is-on', hurt && 'is-pain')}
                     d={p.path}
                   />
+                  {hurt &&
+                    (still ? (
+                      <circle className="hab-cmap__pain-dot" r="3.4" style={{ offsetPath: `path('${p.path}')`, offsetDistance: `${(PAIN_REACH[hurt.top] ?? 0) * 100}%` } as CSSProperties} />
+                    ) : (
+                      <circle className="hab-cmap__pain-dot" r="3.4">
+                        <animateMotion dur={hurt.top === PAIN_RANK.owner ? '1.6s' : '2.4s'} repeatCount="indefinite" path={p.path} keyPoints={`1;${PAIN_REACH[hurt.top] ?? 0}`} keyTimes="0;1" calcMode="linear" />
+                      </circle>
+                    ))}
                   {isBusy && !still && (
                     <circle className="hab-cmap__spark-dot" r="3.2">
                       <animateMotion dur="2.2s" repeatCount="indefinite" path={p.path} />
@@ -216,7 +271,7 @@ export function CardinalMap() {
                 </g>
               );
             })}
-            <g className="hab-cmap__core" aria-hidden="true">
+            <g className={cx('hab-cmap__core', reachedOwner && 'is-pain')} aria-hidden="true">
               <circle className="hab-cmap__corehalo" cx={CX} cy={CY} r={R_CORE + 16} />
               <circle className="hab-cmap__coreturn" cx={CX} cy={CY} r={R_CORE + 7} />
               <circle className="hab-cmap__corebody" cx={CX} cy={CY} r={R_CORE} />
@@ -227,7 +282,7 @@ export function CardinalMap() {
                 {v.readiness === null ? '—' : `${pct(v.readiness)}%`}
               </text>
               <text className="hab-cmap__coreword" x={CX} y={CY + 32} textAnchor="middle">
-                S3X://SYSTEM
+                {painCount ? `БОЛИТ · ${painCount}` : 'S3X://SYSTEM'}
               </text>
             </g>
             {placed.map((p) => {
@@ -235,15 +290,16 @@ export function CardinalMap() {
               const ready = p.a.deficit === null ? null : 1 - p.a.deficit;
               const on = shown?.key === p.a.key;
               const below = p.y >= CY - 4;
+              const hurt = hurts.get(p.a.key);
               return (
                 <g key={p.a.key} transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}>
                   <g
-                    className={cx('hab-cmap__node', `is-${band}`, on && 'is-on', v.scout.busy === p.a.name && 'is-busy')}
+                    className={cx('hab-cmap__node', `is-${band}`, on && 'is-on', v.scout.busy === p.a.name && 'is-busy', hurt && 'is-pain')}
                     style={{ '--i': p.i, '--len': `${((ready ?? 0) * CIRC).toFixed(1)}`, '--circ': `${CIRC.toFixed(1)}` } as CSSProperties}
                     role="button"
                     tabIndex={0}
                     aria-pressed={on}
-                    aria-label={`${p.a.name}: ${p.a.value}; ${BAND_WORD[band]}`}
+                    aria-label={`${p.a.name}: ${p.a.value}; ${BAND_WORD[band]}${hurt ? `; болит: ${hurt.list.length}, ${PAIN_WORD[hurt.top] ?? ''}` : ''}`}
                     onClick={() => setSel(p.a.key)}
                     onKeyDown={onKey(p.a.key)}
                   >
@@ -258,6 +314,12 @@ export function CardinalMap() {
                     <text className="hab-cmap__label" y={below ? R_NODE + 22 : -R_NODE - 13} textAnchor="middle">
                       {p.a.short.toUpperCase()}
                     </text>
+                    {hurt && <circle className="hab-cmap__painring" r={R_NODE + 6} />}
+                    {hurt && (
+                      <text className="hab-cmap__painbadge" x={-R_NODE + 2} y={-R_NODE + 6} textAnchor="end">
+                        !{hurt.list.length}
+                      </text>
+                    )}
                     {p.a.knowledge > 0 && (
                       <text className="hab-cmap__badge" x={R_NODE - 2} y={-R_NODE + 6} textAnchor="start">
                         ✦{p.a.knowledge}
@@ -274,9 +336,10 @@ export function CardinalMap() {
             <span className="is-low">СИЛЬНО ОТСТАЁТ</span>
             <span className="is-none">НЕТ ДАННЫХ</span>
             <span className="is-know">✦ ЗНАНИЯ ОТ РАЗВЕДКИ</span>
+            <span className="is-pain">БОЛИТ · СИГНАЛ ИДЁТ К ЯДРУ</span>
           </div>
         </div>
-        {shown && <Card a={shown} scout={v.scout} />}
+        {shown && <Card a={shown} scout={v.scout} hurt={hurts.get(shown.key)} />}
       </div>
       <div className="hab-cmap__progress">
         <div className="hab-cmap__progresshead mono">

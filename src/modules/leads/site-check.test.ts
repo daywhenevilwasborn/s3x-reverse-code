@@ -293,6 +293,13 @@ describe('screen: booking niches and closed businesses', () => {
     expect(screenOf(rep(['no_booking']), null, 'brewery').state).toBe('weak');
     expect(screenOf(rep(['closed']), null, 'cafe').state).toBe('gone');
   });
+  it('what only the platform can change is no reason on a site builder, and old code nobody sees is none anywhere', async () => {
+    const { screenOf } = await import('./screen');
+    expect(screenOf(rep(['slow']), null, 'boutique').state).toBe('strong');
+    expect(screenOf({ ...rep(['slow', 'outdated_cms', 'dated']), builder: 'Squarespace' }, null, 'boutique').state).toBe('weak');
+    expect(screenOf({ ...rep(['broken_links']), builder: 'Squarespace' }, null, 'boutique').state).toBe('strong');
+    expect(screenOf(rep(['outdated_cms', 'no_tel']), null, 'boutique').state).toBe('weak');
+  });
 });
 
 describe('site check: florist shops and error pages (2026-11-03 review)', () => {

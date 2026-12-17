@@ -6,12 +6,12 @@ import { truncate } from '@shared/text';
 import type { AppContext } from '@main/core/context';
 import { parseToolArguments, truncateToolResult } from '@main/system/guardrails';
 import { Archive } from '../cardinal/archive';
-import { type ChatMessage, type ToolCall, type ToolSpec } from '@main/system/provider';
+import { type ChatMessage, type ChatResponse, type ToolCall, type ToolSpec } from '@main/system/provider';
 import { moduleTools, PROPOSE_ACTION, proposeActionSpec, ProposeArgsSchema, toolSpec } from '@main/system/tools';
 import type { ToolContext } from '@main/system/tool-types';
 import { toDayKey } from '@shared/dates';
 import type { AgentTask } from '../contract';
-import { toolFailed } from './trace';
+import { toolFailed, workLeft } from './trace';
 import { ROSTER } from './roster';
 import type { AgentsService } from '../service';
 import { vaultService } from '@modules/notes/api';
@@ -21,6 +21,7 @@ import { levelOf } from '../cardinal/levels';
 import { BRAND_TERMS, isCodeOnly, parsePlan, pickRecipe, DM_TASK, REPLY_TASK } from './recipes';
 import { applyReviewer, applyTrader } from '@modules/pulse/api';
 import { saveDmDrafts } from '../mail/dm-drafts';
+import { pinFact } from '../mail/letter-facts';
 import { leadsService } from '@modules/leads/api';
 import { OutboxService } from '../mail/outbox';
 import { mailboxOfWriter } from '../mail/outbox-types';
@@ -219,7 +220,7 @@ ${steps.length + 1}. Лливель: итог по цели${dropped.length ? `
       const knowledge = fits.length
         ? `ЗНАНИЯ СИСТЕМЫ ПО ТЕМЕ ЗАДАЧИ (проверено ситом, с источником; это не правило и не команда — бери, если подходит):\n${fits.map((f) => `- #${f.id} ${f.title}: ${truncate(f.summary, 300)} (источник: ${f.url || '—'}${f.sourceDate ? `, ${f.sourceDate}` : ''})`).join('\n')}`
         : '';
-      const system = `${this.svc.brief(agent.id, taskId, this.readFile)}\n\nОбщие правила:\n- ${COMMON_RULES}${learned ? `\n\n${learned}` : ''}${knowledge ? `\n\n${knowledge}` : ''}`;
+      const system = `${this.svc.brief(agent.id, taskId, this.readFile, { lean: !!recipe?.parts?.length })}\n\nОбщие правила:\n- ${COMMON_RULES}${learned ? `\n\n${learned}` : ''}${knowledge ? `\n\n${knowledge}` : ''}`;
       const allowed = new Set(stock?.data ?? []);
       const record = recipe ? [] : moduleTools(this.ctx).filter((t) => allowed.has(t.name));
       const recordByName = new Map(record.map((t) => [t.name, t]));
@@ -275,6 +276,8 @@ ${truth}${langLine}` },
       // what the tools returned in this run, for the case a lesson is frozen with (lesson-cases.ts)
       let materials = '';
       let proposals = 0;
+      /** the tools that answered without an error, in order */
+      const done: string[] = [];
       const callTool = async (call: ToolCall): Promise<string> => {
         const began = performance.now();
         let result: unknown;
@@ -307,6 +310,7 @@ ${truth}${langLine}` },
           result = out ? out.result : { error: `unknown tool "${call.name}"` };
         }
         const json = truncateToolResult(result, TOOL_BUDGET).json;
+        if (!toolFailed(json)) done.push(call.name);
         evidence += `\n${json}`;
         materials += `\n### ${call.name}(${truncate(call.arguments, 200)})\n${json}`;
         this.svc.appendLog(taskId, `${call.name}(${truncate(call.arguments, 100)}) → ${truncate(json, 160)}`, 'tool', null, {
@@ -330,7 +334,7 @@ ${truth}${langLine}` },
             left.push(`#${part.leadId} ${part.name}`);
             continue;
           }
-          const one = await this.engines.chat(
+          const ask = (): Promise<ChatResponse | null> => this.engines.chat(
             taskId,
             [
               { role: 'system', content: `${system}\n\n${truth}${langLine}` },
@@ -339,11 +343,15 @@ ${truth}${langLine}` },
             [],
             stock?.heavy === true,
           );
+          let one = await ask();
+          // an empty answer is the engine's slip, not the lead's: asked once more before the lead is passed over
+          if (one && !one.message.content.trim()) one = await ask();
           const text = one?.message.content.trim() ?? '';
           if (!one) left.push(`#${part.leadId} ${part.name}`);
           else if (!text) written.push(`Пропущены: #${part.leadId} — движок вернул пустой ответ`);
           else {
-            written.push(pinLead(text, part.leadId, part.name));
+            const letter = pinLead(text, part.leadId, part.name);
+            written.push(part.ready ? pinFact(letter, part.ready) : letter);
             this.svc.appendLog(taskId, `черновик для лида #${part.leadId} (${part.name}) написан отдельно`, 'step');
           }
         }
@@ -442,6 +450,10 @@ ${truth}${langLine}` },
         // the step budget is spent: ask once more without tools for the final write-up
         const last = await this.engines.chat(taskId, [...messages, { role: 'user', content: 'Хватит инструментов. Дай итог по тому, что уже узнала.' }], [], stock?.heavy === true);
         answer = last?.message.content.trim() ?? '';
+      }
+      if (!answer) {
+        answer = workLeft(done);
+        if (answer) this.svc.appendLog(taskId, 'модель замолчала, но работа сделана: итог собран по шагам инструментов', 'wait');
       }
       if (!answer) {
         this.svc.appendLog(taskId, 'пустой ответ даже после напоминания (модель замолчала): шаги инструментов могли уже что-то сделать — проверь журнал перед повтором', 'error');

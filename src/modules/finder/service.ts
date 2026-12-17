@@ -25,8 +25,10 @@ const PAUSE_MS = 2_000;
 const SEARCH_CAP = 25;
 const SEARCH_PAUSE_MS = 2_500;
 const SEARCH_OFF_MS = 30 * 60_000;
-/** below this many strong US e-mail leads in the queue, the finder searches on its own (10 letters a day = 3 days) */
-export const AUTO_FLOOR = 30;
+/** below this many strong US e-mail leads in the queue, the finder searches on its own (a warm mailbox sends 25 a day = 2 days) */
+export const AUTO_FLOOR = 60;
+/** trades searched in one automatic pass (every 20 min): three brought about one strong lead */
+const AUTO_CELLS = 6;
 /** where a missing online booking or ordering is the reason to write, best first */
 /** big local markets first (the catalog is ordered like the tile map, Alaska first) */
 const AUTO_STATES = ['TX', 'CA', 'FL', 'NY', 'IL', 'GA', 'AZ', 'CO', 'WA', 'NC', 'TN', 'OR', 'MN', 'MA', 'PA', 'OH', 'MI', 'NV', 'UT', 'MO', 'VA', 'NJ', 'MD', 'WI'];
@@ -39,7 +41,7 @@ const NO_SITE = 'нет сайта в данных карты, по домену
 const NO_SITE_MAIL = 'нет сайта в данных карты и по домену почты (проверить вручную)';
 
 const CHAINS =
-  /\b(starbucks|dunkin|supercuts|great clips|sport clips|aspen dental|pearle|jiffy|midas|monro|firestone|petco|petsmart|panera|tim hortons|peet|caribou|jersey mike|subway|mcdonald|chick-fil|crumbl|nothing bundt|club pilates|orangetheory|planet fitness|anytime|lifetime|ymca|pure barre|yoga ?works|y7|corepower|f45|barry|solidcore|massage envy|european wax|drybar|regis|fantastic sams|smile direct|western union|coldwell|re\/max|remax|keller williams|century 21|compass|redfin|exp realty|berkshire hathaway|howard hanna|allstate|state farm|farmers insurance|yoga ?six|barre3|phenix salon|sola salon|salons by js|my salon suite|stretchlab|cyclebar|rumble boxing|hand & stone|elements massage|the joint chiropractic|heartland dental|western dental|great harvest|einstein bros|bruegger|insomnia cookies|edible arrangements|kumon|waxing the city|hello sugar|amazing lash)\b/i;
+  /\b(starbucks|dunkin|supercuts|great clips|sport clips|aspen dental|pearle|jiffy|midas|monro|firestone|petco|petsmart|panera|tim hortons|peet|caribou|jersey mike|subway|mcdonald|chick-fil|crumbl|nothing bundt|club pilates|orangetheory|planet fitness|anytime|lifetime|ymca|pure barre|yoga ?works|y7|corepower|f45|barry|solidcore|massage envy|european wax|drybar|regis|fantastic sams|smile direct|western union|coldwell|re\/max|remax|keller williams|century 21|compass|redfin|exp realty|berkshire hathaway|howard hanna|allstate|state farm|farmers insurance|yoga ?six|barre3|phenix salon|sola salon|salons by js|my salon suite|stretchlab|cyclebar|rumble boxing|hand & stone|elements massage|the joint chiropractic|heartland dental|western dental|great harvest|einstein bros|bruegger|insomnia cookies|edible arrangements|kumon|waxing the city|hello sugar|amazing lash|tutu school|the little gym|my gym|gymboree|school of rock|mathnasium|code ninjas|goldfish swim|arthur murray|fred astaire|painting with a twist|pinot['’]?s palette|board & brush|(?:the )?escape game|escape the room|beat the bomb|crunch fitness|gold['’]?s gym|la fitness|equinox|soulcycle|title boxing|9round|lash lounge|deka lash|lip lab|scissors & scotch|warby parker|lenscrafters|visionworks|america['’]?s best|for eyes|mattress firm|ashley (?:home)?store|ethan allen|west elm|pottery barn|sephora|ulta|bluemercury|kendra scott|pandora|zales|kay jewelers|jared|lululemon|athleta|anthropologie|madewell|j\.? ?crew|loewe|gucci|prada|celebrate dental|ideal dental|pet supplies plus|woof gang|scenthound|the whole dog market)\b/i;
 
 /** Polish chains and big networks: not a pitch for a small studio */
 const CHAINS_PL =
@@ -511,7 +513,7 @@ export class FinderService {
       )
       .all() as { city: string }[]).filter((r) => countryOfCity(r.city) !== 'GB').length;
     if (waiting >= AUTO_FLOOR) return null;
-    const done = new Set((this.deps.db.prepare('SELECT cell FROM finder_auto').all() as { cell: string }[]).map((r) => r.cell));
+    const done = new Set((this.deps.db.prepare("SELECT cell FROM finder_auto WHERE at NOT LIKE 'retry %'").all() as { cell: string }[]).map((r) => r.cell));
     const known = this.deps.db.prepare('SELECT COUNT(*) AS n FROM leads WHERE city = ? AND (niche = ? OR niche = ?)');
     const rank = (code: string) => { const i = AUTO_STATES.indexOf(code); return i < 0 ? AUTO_STATES.length : i; };
     // the states and niches of those who answered first, once there are enough answers (lookalike.ts)
@@ -526,10 +528,10 @@ export class FinderService {
         const niches = autoNiches.filter((id) => {
           const n = NICHES.find((x) => x.id === id)!;
           return !done.has(`${key}|${id}`) && (known.get(key, n.id, n.lead) as { n: number }).n === 0;
-        }).slice(0, 3);
+        }).slice(0, AUTO_CELLS);
         if (niches.length === 0) continue;
         const at = nowIso(this.deps.clock);
-        const mark = this.deps.db.prepare('INSERT OR IGNORE INTO finder_auto (cell, at) VALUES (?, ?)');
+        const mark = this.deps.db.prepare("INSERT INTO finder_auto (cell, at) VALUES (?, ?) ON CONFLICT(cell) DO UPDATE SET at = 'again ' || excluded.at");
         for (const id of niches) mark.run(`${key}|${id}`, at);
         this.deps.log.info(`finder: ${waiting} strong US leads wait, searching ${key} for ${niches.join(', ')}`);
         return this.start({ cities: [key], niches, perCell: 10 });
@@ -626,7 +628,9 @@ export class FinderService {
           job.added += this.save(top, key, niche);
           job.failedCells -= 1;
         } catch {
-          // still busy: stays counted as failed
+          // still busy: stays counted as failed. The automatic search comes back to it once; its mark «done» was put
+          // when the search began, so a city's whole trade was lost to one busy minute of the map server
+          this.deps.db.prepare("UPDATE finder_auto SET at = 'retry ' || at WHERE cell = ? AND at NOT LIKE 'again %'").run(`${key}|${niche.id}`);
         }
         this.changed();
       }

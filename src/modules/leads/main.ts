@@ -337,7 +337,7 @@ export default defineModule({
             const d = parseDetail(String(screen_detail ?? ''));
             const s = d?.signals;
             const a = activityOf(s);
-            const skip = r.screen_state === 'nosite' ? null : whyNotWrite(String(r.url ?? ''), d?.problems ?? [], a.score, args.language);
+            const skip = r.screen_state === 'nosite' ? null : whyNotWrite(String(r.url ?? ''), d?.problems ?? [], a.score, args.language, `${String(r.name ?? '')} ${String(r.city ?? '')}`);
             return { ...r, signals: s && s.words >= 0 ? signalsLine(s).replace(/^сигналы:\s*/, '') : '', activity: a.score ? `${a.score}: ${a.why.join('; ')}` : '', rank: a.score, skip };
           })
           // not their own site, a chain's branch page, or only «no booking» on a site nobody uses: not offered at all
@@ -496,6 +496,17 @@ export default defineModule({
       }, 15_000),
     );
     const svc = leadsService(ctx);
+    try {
+      const out = svc.site.rejudge();
+      if (out) ctx.log.info(`leads: ${out} queued leads have no reason we could sell a fix for, out of the queue`);
+    } catch (error) {
+      ctx.log.warn('leads: judging the stock again failed', error);
+    }
+    try {
+      svc.site.photos.sweep();
+    } catch (error) {
+      ctx.log.warn('leads: old pictures stayed', error);
+    }
     const pass = async () => {
       try {
         const result = await svc.site.analyzeBatch(24);

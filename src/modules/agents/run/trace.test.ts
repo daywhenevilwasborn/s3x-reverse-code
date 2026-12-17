@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { agentsContract, type AgentEvent } from '../contract';
-import { metaOf, packMeta, summarize, toolFailed } from './trace';
+import { metaOf, packMeta, summarize, toolFailed, workLeft } from './trace';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -68,5 +68,12 @@ describe('the task journal (2026-12-13)', () => {
     expect(typeof tool.meta!.ms).toBe('number');
     expect(tool.meta!.result).toBeTruthy();
     expect(summarize(trace)).toMatchObject({ calls: 2, tools: 1, failed: 0, tokens: 38 });
+  });
+});
+
+describe('a model that falls silent after its work', () => {
+  it('counts what the tools left behind; reading alone is no work', () => {
+    expect(workLeft(['fo_board', 'fo_brief', 'fo_brief', 'fo_flag'])).toBe('Работа сделана инструментами, итог словами модель не написала:\n- шпаргалки к звонкам: 2\n- отметки на фирмах: 1');
+    expect(workLeft(['fo_board', 'web_read'])).toBeNull();
   });
 });

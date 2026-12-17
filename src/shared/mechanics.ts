@@ -20,6 +20,7 @@ export interface MechanicInfo {
 
 export const MECHANICS: readonly MechanicInfo[] = [
   { id: 'painLadder', module: 'agents', prefix: 'mech.pain.' },
+  { id: 'repairer', module: 'agents', prefix: 'mech.repair.' },
   { id: 'launchRead', module: 'pulse', prefix: 'mech.launch.' },
   { id: 'newFirms', module: 'finder', prefix: 'mech.firms.' },
   { id: 'skillBook', module: 'habitat', prefix: 'mech.skill.' },

@@ -215,7 +215,7 @@ export class AgentExam {
   }
 
   private messages(writerId: number, mode: ExamMode, item: ItemRow, cases: ReturnType<typeof decidedLetters>): ChatMessage[] {
-    const card = this.agents.brief(writerId, undefined, this.readFile, { bare: mode === 'bare' });
+    const card = this.agents.brief(writerId, undefined, this.readFile, { bare: mode === 'bare', lean: true });
     let data = item.evidence;
     if (mode === 'memory') {
       const lead = this.db.prepare("SELECT COALESCE(niche, '') AS niche FROM leads WHERE id = ?").get(item.lead_id) as { niche: string } | undefined;

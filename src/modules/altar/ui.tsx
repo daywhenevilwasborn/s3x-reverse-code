@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { actionsContract } from '@shared/contracts/core';
+import { ProofShot } from '@renderer/components/ProofShot';
 import { Badge, Button, Chip, Empty, Input, ScreenHeader, Tabs, Textarea } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
@@ -30,18 +31,19 @@ const keyOf = (e: AltarEntry) => `${e.source}:${e.id}`;
 /** A decision goes through the module the entry belongs to, so each keeps its own rules. */
 async function decide(e: AltarEntry, verdict: Verdict, note: string): Promise<void> {
   if (e.source === 'altar') await altar.decide({ id: e.id, verdict, note });
-  else if (e.source === 'letter') await (verdict === 'approve' ? agents.outboxRelease({ id: e.id }) : agents.outboxSkip({ id: e.id }));
+  else if (e.source === 'letter') await (verdict === 'approve' ? agents.outboxRelease({ id: e.id }) : verdict === 'redo' ? agents.outboxRewrite({ id: e.id, note }) : agents.outboxSkip({ id: e.id }));
   else if (e.source === 'proposal') await agents.proposalAct({ id: e.id, approve: verdict === 'approve' });
   else await (verdict === 'approve' ? actions.confirm({ id: e.id }) : actions.reject({ id: e.id }));
 }
 
 function Detail({ entry, onDone }: { entry: AltarEntry; onDone: () => void }) {
   const full = useQuery(() => (entry.source === 'altar' ? altar.get({ id: entry.id }) : Promise.resolve(null)), [keyOf(entry)], REFRESH);
+  const photo = useQuery(() => (entry.source === 'letter' ? agents.outboxPhoto({ id: entry.id }) : Promise.resolve(null)), [keyOf(entry)], []);
   const [redo, setRedo] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const item = full.data;
-  const canRedo = entry.source === 'altar';
+  const canRedo = entry.source === 'altar' || entry.source === 'letter';
 
   // another entry: start without a redo note
   if (useChanged(`${entry.source}:${entry.id}`)) {
@@ -102,6 +104,7 @@ function Detail({ entry, onDone }: { entry: AltarEntry; onDone: () => void }) {
           ))}
         </div>
       )}
+      <ProofShot key={keyOf(entry)} photo={photo.data} />
       <pre className="altar__body">{body}</pre>
       {item && item.files.length > 0 && (
         <div className="altar__files">

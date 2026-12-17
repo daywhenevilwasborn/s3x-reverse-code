@@ -280,6 +280,10 @@ export const agentsContract = defineContract('agents', {
   outbox: query(NoInput).returns<OutboxItem[]>(),
   outboxSend: mutation(z.object({ id: zId })).returns<OutboxItem[]>(),
   outboxSkip: mutation(z.object({ id: zId })).returns<OutboxItem[]>(),
+  /** what a visitor sees where the letter points (a picture taken when the letter was written), or null */
+  outboxPhoto: query(z.object({ id: zId })).returns<{ image: string; caption: string; at: string } | null>(),
+  /** the draft goes back to its writer with a remark; the lead stays open */
+  outboxRewrite: mutation(z.object({ id: zId, note: z.string().max(500).default('') })).returns<OutboxItem[]>(),
   outboxRelease: mutation(z.object({ id: zId })).returns<OutboxItem[]>(),
   /** Lets go every held draft without remarks. */
   outboxReleaseClean: mutation(NoInput).returns<OutboxItem[]>(),

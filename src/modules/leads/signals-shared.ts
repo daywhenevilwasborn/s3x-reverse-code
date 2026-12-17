@@ -113,16 +113,35 @@ export function activityOf(s: SiteSignals | null | undefined, today = new Date()
 }
 
 /** Pages that are not the business's own site: a directory, a social profile, a booking or portfolio host's page. */
-const NOT_THEIR_SITE = /(?:^|\.)(?:thenearest\.org|yelp\.com|yellowpages\.com|mapquest\.com|foursquare\.com|tripadvisor\.com|facebook\.com|instagram\.com|linktr\.ee|google\.com|g\.page|booksy\.com|nextdoor\.com|manta\.com|bbb\.org|chamberofcommerce\.com)$/i;
+const NOT_THEIR_SITE = /(?:^|\.)(?:thenearest\.org|yelp\.com|yellowpages\.com|mapquest\.com|foursquare\.com|tripadvisor\.com|facebook\.com|instagram\.com|linktr\.ee|google\.com|g\.page|booksy\.com|simplybook\.me|setmore\.com|vagaro\.com|fresha\.com|styleseat\.com|schedulicity\.com|glossgenius\.com|acuityscheduling\.com|as\.me|mindbodyonline\.com|janeapp\.com|zocdoc\.com|healthgrades\.com|toasttab\.com|opentable\.com|resy\.com|doordash\.com|grubhub\.com|ubereats\.com|etsy\.com|linkedin\.com|nextdoor\.com|manta\.com|bbb\.org|chamberofcommerce\.com)$/i;
 /** A page inside a chain's site (one location of many): the owner is a head office, not the person who reads the letter. */
-const CHAIN_PAGE = /\/(?:locations?|shops|stores|branches|clinics|offices)\/[^/]+/i;
+const CHAIN_PAGE = /\/(?:[a-z]+-)?(?:locations?|shops|stores|branches|clinics|offices|studios)\/[^/]+/i;
+
+/**
+ * The same by the business's name and city: «Tavish School Darrow» at tavishschool.com/darrow, an Atlanta venue at
+ * …/atlanta — the place is not in the address of the site but in the page's, so this is one place of a bigger business.
+ * A site of one place opens at its first page. `name` = the name with the city after it.
+ */
+function branchPage(host: string, path: string, name: string): boolean {
+  const words = (name.toLowerCase().match(/[a-z]{4,}/g) ?? []).filter((w) => !/^(?:studio|salon|school|music|dental|shop|store|bakery|cafe|coffee|yoga|pilates|tattoo|fitness|florist|flowers|gallery|home|index|main)s?$/.test(w));
+  const first = (path.split('/').filter(Boolean)[0] ?? '').toLowerCase();
+  if (!first || /^(?:home|index|main|about|contact|en|us)\b/.test(first)) return false;
+  const site = host.replace(/[^a-z0-9]/g, '');
+  return words.some((w) => site.includes(w)) && words.some((w) => !site.includes(w) && first.split(/[^a-z]+/).includes(w));
+}
+
+/** Does this address open one place of a bigger business? `name` = the name, with the city after it when it is known. */
+export function onePlaceOfMany(url: string, name: string): boolean {
+  const u = new URL(url);
+  return CHAIN_PAGE.test(u.pathname) || branchPage(u.hostname.replace(/^www\./, ''), u.pathname, name);
+}
 
 /**
  * Why a lead is not worth a letter even though it may be contacted (the held letters of the night: a directory
  * page, a chain's location page, a global brand's shop page, and a stack of «no online booking» letters to sites
  * nobody visits — 90 such letters, 0 replies). Null = write. `problems` are the site check's codes.
  */
-export function whyNotWrite(url: string, problems: readonly string[], activity: number, language = 'en'): string | null {
+export function whyNotWrite(url: string, problems: readonly string[], activity: number, language = 'en', name = ''): string | null {
   let host = '';
   let path = '';
   try {
@@ -135,8 +154,10 @@ export function whyNotWrite(url: string, problems: readonly string[], activity: 
   if (!host) return null;
   if (NOT_THEIR_SITE.test(host)) return `это не их сайт, а страница на ${host}`;
   if (/\/(?:organization|organizations|listing|listings|biz|directory|members?)\/[^/]+/i.test(path)) return `это страница в каталоге на ${host}, а не их сайт`;
-  if (CHAIN_PAGE.test(path)) return 'страница одного филиала сети: письмо прочтёт не владелец';
-  const real = problems.filter((p) => !['no_tel', 'dated'].includes(p));
+  if (CHAIN_PAGE.test(path) || branchPage(host, path, name)) return 'страница одного филиала сети: письмо прочтёт не владелец';
+  const real = problems.filter((p) => !['no_tel', 'dated', 'outdated_cms'].includes(p));
+  // old software nobody sees: the only thing to say is «you can be hacked», and every such letter was taken off at review
+  if (language === 'en' && !real.length && problems.includes('outdated_cms')) return 'на сайте только старое ПО, которого посетитель не видит: пугать взломом не пишем';
   // the 90 letters without a reply were American: the Polish queue keeps its own rules
   if (language === 'en' && real.length === 1 && real[0] === 'no_booking' && activity < 3) return 'только «нет онлайн-записи» у сайта без признаков жизни: такие письма не получили ни одного ответа';
   return null;

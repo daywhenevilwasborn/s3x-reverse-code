@@ -41,6 +41,11 @@ const dayMs = 86_400_000;
 export function importFirms(ctx: AppContext): number {
   const dir = firmsFolder(ctx);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  // 17.12: the first real files were read with the state taken as blank = not Florida; files read before that are read again once
+  if (ctx.state.get('finder.firms.reader') !== '2') {
+    ctx.state.set('finder.firms.files', '[]');
+    ctx.state.set('finder.firms.reader', '2');
+  }
   const read = new Set(JSON.parse(ctx.state.get('finder.firms.files') ?? '[]') as string[]);
   const files = readdirSync(dir)
     .filter((f) => /\.txt$/i.test(f) && !read.has(f))

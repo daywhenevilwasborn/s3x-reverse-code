@@ -1,0 +1,71 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createTestApp, type TestApp } from '@main/testing/harness';
+import { firmsFolder } from './new-firms';
+import { fetchDailyFiles, filesToFetch, type Opener } from './sunbiz-fetch';
+
+let app: TestApp;
+afterEach(() => app?.close());
+
+/** A made-up server: the listing and the files' text. */
+function server(files: Record<string, string>, opts: { fail?: Error } = {}): Opener & { asked: string[] } {
+  const asked: string[] = [];
+  const open = (async (_pass, use) => {
+    if (opts.fail) throw opts.fail;
+    await use({
+      list: async () => Object.entries(files).map(([name, text]) => ({ name, size: text.length })),
+      get: async (name, to) => {
+        asked.push(name);
+        writeFileSync(to, files[name] ?? '');
+      },
+    });
+  }) as Opener & { asked: string[] };
+  open.asked = asked;
+  return open;
+}
+
+describe('new firms: the state files fetched by REVERSE', () => {
+  it('takes only the last days’ daily files that are not here yet', () => {
+    const now = new Date('2026-12-17T10:00:00Z');
+    const listing = [
+      { name: '20261216c.txt', size: 10 },
+      { name: '20261215c.txt', size: 10 },
+      { name: '20261101c.txt', size: 10 },
+      { name: '20261216ce.txt', size: 10 },
+      { name: 'cordata.zip', size: 10 },
+      { name: '20261214c.txt', size: 0 },
+    ];
+    expect(filesToFetch(listing, new Set(['20261215c.txt']), now)).toEqual(['20261216c.txt']);
+  });
+
+  it('without the password asks for it in the pulse and fetches nothing', async () => {
+    app = createTestApp({ now: '2026-12-17T10:00:00' });
+    const open = server({ '20261216c.txt': 'x' });
+    expect(await fetchDailyFiles(app.ctx, open)).toBeNull();
+    expect(open.asked).toEqual([]);
+    expect((app.ctx.db.prepare("SELECT last_error FROM job_health WHERE job = 'sunbiz.fetch'").get() as { last_error: string }).last_error).toContain('пароля');
+  });
+
+  it('downloads the new files into import\\sunbiz once, then waits six hours', async () => {
+    app = createTestApp({ now: '2026-12-17T10:00:00' });
+    app.ctx.secrets.set('sunbiz.pass', 'made-up-pass');
+    const open = server({ '20261216c.txt': 'day one', '20261215c.txt': 'day two' });
+    expect(await fetchDailyFiles(app.ctx, open)).toBe(2);
+    expect(readFileSync(join(firmsFolder(app.ctx), '20261216c.txt'), 'utf8')).toBe('day one');
+    expect(existsSync(join(firmsFolder(app.ctx), '20261216c.txt.part'))).toBe(false);
+    expect(await fetchDailyFiles(app.ctx, open)).toBeNull();
+    app.clock.advanceMinutes(6 * 60 + 1);
+    expect(await fetchDailyFiles(app.ctx, open)).toBe(0);
+    expect(open.asked).toHaveLength(2);
+    expect((app.ctx.db.prepare("SELECT ok FROM job_health WHERE job = 'sunbiz.fetch'").get() as { ok: number }).ok).toBe(1);
+  });
+
+  it('a refused login says the state changed the password', async () => {
+    app = createTestApp({ now: '2026-12-17T10:00:00' });
+    app.ctx.secrets.set('sunbiz.pass', 'made-up-pass');
+    expect(await fetchDailyFiles(app.ctx, server({}, { fail: new Error('All configured authentication methods failed') }))).toBe(0);
+    const row = app.ctx.db.prepare("SELECT ok, last_error FROM job_health WHERE job = 'sunbiz.fetch'").get() as { ok: number; last_error: string };
+    expect(row).toMatchObject({ ok: 0, last_error: 'сервер штата не принял пароль' });
+  });
+});

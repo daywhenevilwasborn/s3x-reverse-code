@@ -1,3 +1,4 @@
+import { isPaused, isRefusal, refused } from '@main/core/site-pause';
 import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
 import type { AppContext } from '@main/core/context';
@@ -45,7 +46,7 @@ const FETCH_TIMEOUT_MS = 20_000;
 const KEEP_DAYS = 45;
 const MAX_BODY = 6_000_000;
 
-type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log'> & Partial<Pick<AppContext, 'health' | 'secrets'>>;
+type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'state'> & Partial<Pick<AppContext, 'health' | 'secrets'>>;
 
 /** Reddit wants a unique, descriptive agent; no user name in it (it stays on this machine's requests only). */
 const REDDIT_UA = 'windows:s3x-reverse:v0.1 (personal desk, reads public posts)';
@@ -184,6 +185,7 @@ export class GigsService {
         const last = (this.db.prepare('SELECT last_ok_at FROM gig_sources WHERE source = ?').get(source.id) as { last_ok_at: string | null } | undefined)?.last_ok_at;
         if (last && this.deps.clock.now().getTime() - Date.parse(last) < source.minGapMs) continue;
       }
+      if (isPaused(this.deps, source.id)) continue;
       // a Reddit board without the owner's app key is simply off (he cannot get a key): no request, no note
       if (source.auth === 'reddit' && !this.deps.secrets?.get('reddit.app')) continue;
       try {
@@ -201,6 +203,7 @@ export class GigsService {
             signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
           });
           if (!response.ok) {
+            if (isRefusal(response.status) && source.minGapMs) refused(this.deps, source.id);
             // a later page failing keeps what the earlier ones gave
             if (i > 0) break;
             throw new Error(`HTTP ${response.status}`);

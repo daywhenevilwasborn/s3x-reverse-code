@@ -10,6 +10,12 @@ describe('who is worth a letter (01.12, the held letters of the night)', () => {
     expect(whyNotWrite('https://northgate-tattoo-supply.thenearest.org/', ['no_booking'], 0)).toMatch(/не их сайт/);
     expect(whyNotWrite('https://www.brightsmiledental.com/locations/texas/commerce-san-antonio/', ['slow'], 6)).toMatch(/филиала/);
     expect(whyNotWrite('https://mykita.com/en/shops/los-angeles', ['slow'], 0)).toMatch(/филиала/);
+    expect(whyNotWrite('https://lens.example/en/our-shops/upper-side', ['slow'], 5)).toMatch(/филиала/);
+    // the place is in the page's address, not in the site's: one studio of a bigger business
+    expect(whyNotWrite('https://twirlschool.example/lakeside', ['slow'], 5, 'en', 'Twirl School Lakeside')).toMatch(/филиала/);
+    expect(whyNotWrite('https://beatbox.example/atlanta', ['broken_links'], 12, 'en', 'Beatbox Games Atlanta, GA')).toMatch(/филиала/);
+    expect(whyNotWrite('https://lakesidetwirl.example/', ['slow'], 5, 'en', 'Twirl School Lakeside')).toBeNull();
+    expect(whyNotWrite('https://twirl.example/pilates', ['slow'], 5, 'en', 'Twirl Pilates')).toBeNull();
     expect(whyNotWrite('https://calendar.artsboston.org/organization/fenwick-galleries/', ['no_mobile'], 6)).toMatch(/каталоге/);
     expect(whyNotWrite('https://www.corwinvale.com/', ['no_booking', 'no_tel'], 0)).toMatch(/без признаков жизни/);
     // a busy site without booking, or one with a visible fault, is still written to

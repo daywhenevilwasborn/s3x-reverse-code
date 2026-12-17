@@ -26,8 +26,10 @@ export interface StrangerWindow {
  * them, and nothing they do reaches the owner: no links to his browser, no «open the app?», no alerts, no print or
  * sign-in windows, no downloads, no permissions, no sound, no access to this computer's own network. Its session is
  * thrown away with it. Every hidden look at a site goes through here, so the rules are written once.
+ * `forPicture`: drawn off the screen, so that a screenshot shows the page as it is now (a hidden window keeps its last
+ * frame, or never draws one: pictures came out of another place of the page, or the screenshot hung).
  */
-export async function strangerWindow(url: string): Promise<StrangerWindow> {
+export async function strangerWindow(url: string, forPicture = false): Promise<StrangerWindow> {
   // one that speaks its visitors' language: a parking page answered this computer in Russian
   const language = /\.pl(?:[/:?#]|$)/i.test(url) ? 'pl-PL,pl,en' : 'en-US,en';
   // some sites answer «Electron/…» with an error page, and then every fault found is ours
@@ -45,7 +47,7 @@ export async function strangerWindow(url: string): Promise<StrangerWindow> {
     focusable: false,
     width: 1366,
     height: 900,
-    webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, webSecurity: true, disableDialogs: true },
+    webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, webSecurity: true, disableDialogs: true, offscreen: forPicture },
   });
   const wc = win.webContents;
   markWebPage(wc);

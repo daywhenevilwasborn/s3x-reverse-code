@@ -264,6 +264,8 @@ export interface CardinalMapArea {
 export interface PainView {
   id: number;
   label: string;
+  /** the part of the Cardinal's map the trouble lights (CardinalMapArea.key) */
+  area: string;
   heavy: boolean;
   hours: number;
   /** the job retries · the system searches the fix · the owner was told */

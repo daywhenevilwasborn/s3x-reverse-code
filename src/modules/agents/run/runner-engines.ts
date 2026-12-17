@@ -10,7 +10,7 @@ import type { AgentsService } from '../service';
 import { CLI_MODELS, ClaudeCliProvider, isCli } from './claude-cli';
 import { kindOf, OPUS_DAY_CAP, qualityBySlot, route, type Route } from './dispatch';
 import { KeyPool, resolveKey, splitKeys } from './keypool';
-import { isContextOverflow, isTransient, retryDelayMs, shrinkMessages } from './guards';
+import { isContextOverflow, isTransient, retryDelayMs, roomAfterRefusal, shrinkMessages } from './guards';
 import type { AgentRunner } from './runner';
 
 const keyOf = (slot: number): SecretKey => `agents.key.${slot}` as SecretKey;
@@ -111,6 +111,9 @@ export class RunnerEngines {
   ) {}
 
   private readonly pool = new KeyPool();
+
+  /** The longest request an engine took, learned from its refusals (slot and model → characters); forgotten at a restart. */
+  private readonly longest = new Map<string, number>();
 
   /** Is there an engine that can answer right now (a key, not resting, budget left)? */
   anyReady(): boolean {
@@ -276,7 +279,13 @@ export class RunnerEngines {
       order.sort((x, y) => (pos.get(x.slot) ?? Number.MAX_SAFE_INTEGER) - (pos.get(y.slot) ?? Number.MAX_SAFE_INTEGER));
     } else if (favourite) order.sort((x, y) => Number(y.slot === favourite) - Number(x.slot === favourite));
     const nowMs = (): number => this.ctx.clock.now().getTime();
+    const size = messages.reduce((n, m) => n + m.content.length, tools.length ? JSON.stringify(tools).length : 0);
     for (const e of order) {
+      // an engine whose minute holds less than this request would only refuse it again (each letter used to knock first)
+      if (size > (this.longest.get(`${e.slot} ${e.model}`) ?? Infinity)) {
+        note(`${e.name}: запрос для него длинный, беру следующий движок`, 'wait');
+        continue;
+      }
       const stored = this.keysOf(e.slot);
       // a local engine has no key; a cloud one tries each free key in turn before the engine as a whole is given up on
       const candidates: { key: string | null; index: number }[] = isLocal(e.base_url) || isCli(e.base_url) ? [{ key: null, index: -1 }] : this.pool.available(e.slot, stored, nowMs());
@@ -359,6 +368,13 @@ export class RunnerEngines {
         } catch (error) {
           if (signal?.aborted) throw error;
           const message = error instanceof Error ? error.message : String(error);
+          // too long for this engine is about this request, not the engine: shorter work still goes to it at once. It
+          // used to rest for an hour, so one long letter took the free engine away from everybody
+          if (isContextOverflow(message)) {
+            this.longest.set(`${e.slot} ${e.model}`, roomAfterRefusal(message, size));
+            note(`${e.name}: запрос не помещается (${truncate(message, 120)}) → передаю следующему движку`, 'wait');
+            break;
+          }
           const until = new Date(nowMs() + cooldownMinutes(message) * 60_000);
           if (cand.index >= 0) this.pool.rest(e.slot, cand.index, until.getTime());
           const lastKey = attemptNo === candidates.length - 1;

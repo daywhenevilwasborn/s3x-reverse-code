@@ -412,3 +412,14 @@ export function areaHistory(db: Db, now: Date, days = 30): { day: string; area: 
   if (!hasTable(db, 'cardinal_area_days')) return [];
   return db.prepare('SELECT day, area, deficit FROM cardinal_area_days WHERE day >= ? ORDER BY day').all(iso(now, days).slice(0, 10)) as { day: string; area: string; deficit: number | null }[];
 }
+
+/**
+ * The part of the map a broken background job belongs to (the pain ladder lights it on the map): an engine that stopped
+ * answering is the engines' part, a stalled routine of the office is the office's, and every other broken job (a feed,
+ * a check, a pulse source, the backup) is the part that watches the background work — stability.
+ */
+export function painArea(job: string): string {
+  if (/^engines?(\.|$)/.test(job)) return 'engines';
+  if (job.startsWith('agents.')) return 'office';
+  return 'stability';
+}

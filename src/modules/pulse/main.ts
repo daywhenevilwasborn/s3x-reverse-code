@@ -109,7 +109,7 @@ export function scheduleOffice(ctx: AppContext, now: Date): number {
       continue;
     }
     // marked as the rhythm's: the office does not offer to «make a routine» of what a schedule already runs
-    office.createTask(agent.id, r.title, r.brief, { origin: 'rhythm:pulse' });
+    office.createTask(agent.id, r.title, r.brief, { origin: 'rhythm:pulse', duty: true });
     made++;
   }
   return made;

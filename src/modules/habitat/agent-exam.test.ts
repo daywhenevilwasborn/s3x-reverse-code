@@ -48,7 +48,7 @@ describe('the agents’ exam: the same leads with the system’s memory and with
     seed(app);
     const svc = agentsService(app.ctx);
     const writer = svc.overview().find((x) => x.slug === 'letters')!;
-    app.ctx.db.prepare("INSERT INTO agent_feedback (agent_id, verdict, note, created_at) VALUES (?, 'bad', 'Первое предложение — факт про их сайт с доменом', '2026-12-10T10:00:00Z')").run(writer.id);
+    app.ctx.db.prepare("INSERT INTO agent_feedback (agent_id, verdict, note, created_at) VALUES (?, 'bad', 'Первое предложение — факт про их сайт с доменом', '2026-12-20T10:00:00Z')").run(writer.id);
     const outboxBefore = (app.ctx.db.prepare('SELECT COUNT(*) AS n FROM agent_outbox').get() as { n: number }).n;
     const seen: ChatMessage[][] = [];
     // the writer with memory writes the better letter; the bare one writes a generic opener

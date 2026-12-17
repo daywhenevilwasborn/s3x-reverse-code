@@ -101,6 +101,16 @@ export function isContextOverflow(error: string): boolean {
   return /HTTP 413|context (length|window)|maximum context|too many tokens|prompt is too long|reduce the length|token limit exceeded|string too long/i.test(error);
 }
 
+/**
+ * How long a request may be for an engine that just refused one of `chars` characters as too long. The refusal names its
+ * numbers on most free engines («Limit 8000, Requested 9431»); without them only «shorter than this one» is known.
+ */
+export function roomAfterRefusal(error: string, chars: number): number {
+  const m = /limit\D{0,3}(\d+)\D{1,12}requested\D{0,3}(\d+)/i.exec(error);
+  const share = m && Number(m[2]) > 0 ? Math.min(1, Number(m[1]) / Number(m[2])) : 0.9;
+  return Math.floor(chars * share * 0.95);
+}
+
 /** Cuts old tool output down (the last two messages stay whole). Returns the same array when there was nothing to cut. */
 export function shrinkMessages(messages: ChatMessage[], keepChars = 500): ChatMessage[] {
   let changed = false;

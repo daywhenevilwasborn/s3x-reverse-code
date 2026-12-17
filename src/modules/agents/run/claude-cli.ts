@@ -45,6 +45,9 @@ export function renderPrompt(messages: ChatMessage[], tools: ToolSpec[]): { syst
   return { system, prompt: [toolPart, turns, '### ASSISTANT'].filter(Boolean).join('\n\n') };
 }
 
+/** The CLI of this computer is older than the flag. */
+export const unknownSafeMode = (error: string): boolean => /unknown option\W+--safe-mode/i.test(error);
+
 export class ClaudeCliProvider implements ChatProvider {
   readonly id = 'claude-cli';
   readonly name = 'Claude (подписка)';
@@ -64,7 +67,24 @@ export class ClaudeCliProvider implements ChatProvider {
     this.configDir = config;
   }
 
-  chat(request: ChatRequest): Promise<ChatResponse> {
+  /**
+   * Without `--safe-mode` every call carries the terminal's own CLAUDE.md, hooks and plugins: 2.5 thousand tokens of
+   * somebody else's instructions before the task. An older CLI that does not know the flag is asked without it.
+   */
+  private static safeMode = true;
+
+  async chat(request: ChatRequest): Promise<ChatResponse> {
+    if (!ClaudeCliProvider.safeMode) return this.ask(request, false);
+    try {
+      return await this.ask(request, true);
+    } catch (error) {
+      if (!unknownSafeMode(String(error))) throw error;
+      ClaudeCliProvider.safeMode = false;
+      return this.ask(request, false);
+    }
+  }
+
+  private ask(request: ChatRequest, safeMode: boolean): Promise<ChatResponse> {
     const { system, prompt } = renderPrompt(request.messages, request.tools ?? []);
     const cwd = 'D:/Claude-work/eye-cli';
     try {
@@ -72,7 +92,7 @@ export class ClaudeCliProvider implements ChatProvider {
     } catch {
       /* the folder exists */
     }
-    const args = ['-p', '--output-format', 'json', '--model', this.model, '--tools', '""', '--strict-mcp-config', '--no-session-persistence'];
+    const args = ['-p', '--output-format', 'json', '--model', this.model, '--tools', '""', '--strict-mcp-config', '--no-session-persistence', ...(safeMode ? ['--safe-mode'] : [])];
     if (system.trim()) args.push('--system-prompt-file', '-');
     const env = { ...process.env, ...(this.configDir ? { CLAUDE_CONFIG_DIR: this.configDir } : {}) };
     return new Promise((resolve, reject) => {
@@ -115,7 +135,7 @@ export class ClaudeCliProvider implements ChatProvider {
           body = null;
         }
         if (!body || body.is_error || code !== 0) {
-          const text = (body?.result ?? err ?? out).toString();
+          const text = body?.result || err || out;
           // a hit plan limit behaves like a 429, so the office moves to the next engine and lets this one rest
           reject(new ProviderError(/limit|usage|rate/i.test(text) ? `HTTP 429: ${text.slice(0, 300)}` : `claude-cli (${code}): ${text.slice(0, 300)}`));
           return;

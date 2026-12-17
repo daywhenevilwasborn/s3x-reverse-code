@@ -1,5 +1,5 @@
 import type { Department } from '../contract';
-import { DRAFT_FORMAT, PL_STYLE, US_STYLE } from '../mail/letter-style';
+import { DRAFT_FORMAT, PL_STYLE, US_STYLE, US_STYLE_REVISED } from '../mail/letter-style';
 import { writerSlug, type MailboxId } from '../mail/outbox-types';
 
 export interface RosterEntry {
@@ -41,6 +41,8 @@ export interface RosterEntry {
   heavy?: boolean;
   /** names of resources/playbooks.md sections this agent carries (the relevant ones enter its brief) */
   playbooks?: string[];
+  /** when its rules were last rewritten with the lessons of that day folded in: older corrections are in them already */
+  revised?: string;
   /** the owner wants it on Claude first (S3X://SYSTEM's scout and sieve): the Claude engine is its favourite on any PC */
   claude?: boolean;
 }
@@ -458,7 +460,7 @@ export const ROSTER: RosterEntry[] = [
     department: 'mail-us',
     role: 'Письма американским лидам (EN): сам находит проблему сайта, пишет тему, текст, подпись и подвал CAN-SPAM. Только черновик.',
     goal: 'Каждое письмо про реальную проблему именно этого сайта (или про его отсутствие), честная тема, цена и срок понятны, подвал на месте.',
-    rules: DRAFT_ONLY + ' Работаешь ТОЛЬКО с лидами language=en. Порядок на каждого лида: (1) queue_leads с language=en даёт очередь; (2) lead_site даёт свежую проверку его сайта (проблемы и находка); у лида без своего сайта причина: «I couldn\'t find a website for <Name>»; пиши только то, что вернул lead_site, ничего не выдумывай; (3) пиши письмо по стилю ниже. ' + US_STYLE + '\n' + DRAFT_FORMAT,
+    rules: DRAFT_ONLY + ' Работаешь ТОЛЬКО с лидами language=en. Данных о лиде нет в задаче — очередь даёт queue_leads, проверку сайта lead_site.\n' + US_STYLE + '\n' + DRAFT_FORMAT,
     tools: ['REVERSE: Лиды', 'Шаблоны', 'проверка сайта лида'],
     skills: [],
     feeds: ['border', 'ledger'],
@@ -466,6 +468,7 @@ export const ROSTER: RosterEntry[] = [
     leadsite: true,
     propose: true,
     heavy: true,
+    revised: US_STYLE_REVISED,
     playbooks: ['cold-email', 'approval-loop', 'pricing-strategy', 'business-brief'],
     scope: 'client',
     files: [],

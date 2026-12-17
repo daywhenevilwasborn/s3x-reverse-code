@@ -3,7 +3,7 @@
  * `src/modules/agents/`; every other file of the module is its own business. Add a name here before using it elsewhere.
  */
 export { Archive } from './cardinal/archive';
-export { areaHistory, areaStates, CARDINAL_AREAS, pickArea } from './cardinal/cardinal-map';
+export { areaHistory, areaStates, CARDINAL_AREAS, painArea, pickArea } from './cardinal/cardinal-map';
 export { chronicle } from './cardinal/chronicle';
 export { examDecisions, memoryGain } from './cardinal/exam-score';
 export { caseFor } from './cardinal/lesson-cases';

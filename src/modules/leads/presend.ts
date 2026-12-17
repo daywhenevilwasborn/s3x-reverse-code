@@ -16,7 +16,7 @@ const CLAIMS: [Claim, RegExp][] = [
   ['raw_code', /code (?:shows|showing) (?:up )?as (?:plain )?text|as plain text|stray code|leftover (?:website |site )?code|piece of (?:website )?code|kawałek kodu|kod widoczny/i],
   ['placeholder', /template text|your custom text here|this block is invalid|aenean eu leo|consectetur adipiscing|\bplaceholder\b(?!_)|lorem ipsum|(?:filler|dummy|sample) text|leftover (?:template )?text|tekst (?:z szablonu|zastępczy|przykładowy)/i],
   ['broken_media', /images? (?:that |which )?(?:on [^!?\n]{0,40}?)?(?:do ?n[o']t|does ?n[o']t|don'?t|fail to) (?:load|show)|broken images?|empty boxes|(?:obraz\w*|zdjęci\w*)[^.!?\n]{0,20} nie (?:ładuj|wyświetlaj)\w*/i],
-  ['broken_links', /Page not found|broken links?|dead end|links? [^.!?\n]{0,40}(?:lead|go)s? to (?:an? )?(?:error|404)|bł[ąę]du? 404|nie działają linki/i],
+  ['broken_links', /Page not found|\berror page\b|broken links?|dead end|links? [^.!?\n]{0,40}(?:lead|go)s? to (?:an? )?(?:error|404)|bł[ąę]du? 404|nie działają linki/i],
   [
     'no_booking',
     // only as something missing: «I can set up online booking» and «your online booking button» are the offer, not a fact (#172)
@@ -134,7 +134,7 @@ export const CLAIM_SAY: Record<Claim, string> = {
   raw_code: 'код виден как текст',
   placeholder: 'текст-заглушка шаблона',
   broken_media: 'не грузятся картинки',
-  broken_links: 'ссылки ведут на «Page not found»',
+  broken_links: 'ссылки ведут на страницу ошибки',
   no_booking: 'нет записи/заказа онлайн',
   slow: 'сайт медленный',
   no_mobile: 'сайт не подстроен под телефон',
@@ -149,7 +149,7 @@ export const CLAIM_SAY: Record<Claim, string> = {
 export const AD_CLAIM = /\b(?:your|the|an?) (?:\w+ )?(?:google|facebook|instagram|meta|paid|search)(?: and (?:google|facebook|instagram|meta))? ads?\b|\byour ads?\b|\byou(?:'re| are)? (?:pay|paying|spend|spending|run|running) [^.!?\n]{0,25}\b(?:ads?|advertis\w*|clicks?)\b|\bpaid clicks?\b|waszej reklamy/i;
 
 /** words of the letter's own, not of the page: what a browser writes, the answer it asks for */
-const OWN_WORDS = /^(?:not secure|page not found|404|yes|no|ok|start|fix|nie|tak|niezabezpieczona)$/i;
+const OWN_WORDS = /^(?:not secure|404|yes|no|ok|start|fix|nie|tak|niezabezpieczona)$/i;
 
 /** Everything the letter puts in quotes as if the page said it. */
 export function quotesIn(body: string): string[] {
@@ -206,7 +206,7 @@ export function judge(body: string, report: SiteReport, speed?: SiteSpeed | null
   const p = report.problems;
   const claims = [...new Set([...claimsOf(body), ...claimsOf(subject)])];
   const fail = (reason: string): PresendVerdict => ({ ok: false, reason, checked: `${p.join(', ') || 'без проблем'}` });
-  if (p.includes('hijacked')) return fail('на адресе сайта теперь чужой сайт (казино/спам), бизнеса там нет');
+  if (p.includes('hijacked')) return fail('по адресу сайта теперь чужой сайт, бизнеса там нет');
   if (p.includes('closed')) return fail('сайт пишет, что бизнес закрыт');
   if (report.nameSeen === false) return fail('на сайте больше нет названия этого бизнеса: похоже, адрес теперь чужой');
   if (p.includes('blocked')) return fail('сайт не пустил проверку (ошибка сервера): факт письма нечем подтвердить');

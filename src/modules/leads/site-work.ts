@@ -7,6 +7,7 @@ import { activityLine, shopifyProducts, signalsLine, sitemapFreshness, type Site
 import { runSeoAudit, type SeoReport } from './seo-audit';
 import { claimsNoSite, claimsOf, judge, type PresendVerdict } from './presend';
 import { parseDetail, screenOf } from './screen';
+import { SitePhotos } from './site-photo';
 import { needsEyes, PROOF_VERSION, proveReport } from './visitor-eyes';
 import type { Lead, LeadPatch, LeadWork, SiteAnalysis } from './contract';
 import type { LeadsServiceDeps } from './service';
@@ -35,7 +36,13 @@ export class LeadSiteWork {
   constructor(
     private readonly host: SiteHost,
     private readonly siteChecker: typeof checkSite = checkSite,
-  ) {}
+  ) {
+    const { paths, platform, clock } = host.deps;
+    this.photos = new SitePhotos({ paths, now: () => clock.now(), ...(platform ? { platform } : {}) });
+  }
+
+  /** Pictures of the faults letters are about (site-photo.ts). */
+  readonly photos: SitePhotos;
 
   private get db() {
     return this.host.deps.db;
@@ -57,7 +64,10 @@ export class LeadSiteWork {
     const report = await this.siteChecker(lead.url, undefined, lead.name);
     const platform = this.host.deps.platform;
     if (!platform?.lookAtSite || !platform.opensPage) return report;
-    if (!needsEyes(report)) return { ...report, proof: PROOF_VERSION };
+    // «slow» is measured elsewhere and needs no proof, but whose site it is does: a franchise's branch and a moved address
+    // stood in the queue with nothing but a speed against them
+    const speed = parseDetail((this.db.prepare('SELECT screen_detail FROM leads WHERE id = ?').get(lead.id) as { screen_detail: string } | undefined)?.screen_detail ?? '')?.speed;
+    if (!needsEyes(report) && !(speed && isSlow(speed) && !report.problems.length)) return { ...report, proof: PROOF_VERSION };
     return proveReport(report, { lookAtSite: (url, look) => platform.lookAtSite!(url, look), opensPage: (url) => platform.opensPage!(url) }, lead.name, this.host.deps.clock.now().getFullYear());
   }
 
@@ -80,6 +90,7 @@ export class LeadSiteWork {
     const manualFinding = !auto && lines.some((l) => /^\s*finding\s*:/i.test(l));
     const kept = lines.filter((l) => !/^site-check\b/i.test(l) && !l.startsWith('страна сайта:') && !l.startsWith('сигналы:') && !(auto && /^\s*finding\s*:/i.test(l)) && !(force && /^\s*finding\s*:/i.test(l)));
     const add = [`site-check [${this.host.today()}]: ${report.problems.length ? report.problems.join(', ') : 'no problems found'}${report.evidence ? ` (${report.evidence})` : ''}`];
+    if (report.movedTo) kept.push(`сайт переехал [${this.host.today()}]: ${lead.url} → ${report.movedTo}`);
     if (report.nameSeen === false) add.push('внимание: на странице нет названия этого бизнеса, адрес может быть уже чужим');
     if (report.finding && (!manualFinding || force)) add.push(`finding: ${report.finding}`);
     if (report.seen) for (const [k, v] of Object.entries(report.seen)) add.push(`site-check видно ${k}: ${v}`);
@@ -89,7 +100,7 @@ export class LeadSiteWork {
     const signalNote = report.signals ? signalsLine(report.signals) : '';
     if (signalNote) add.push(signalNote);
     const notes = [...kept.filter((l) => l.trim() !== ''), ...add].join('\n').slice(0, 5000);
-    this.host.update(id, { notes });
+    this.host.update(id, report.movedTo ? { notes, url: report.movedTo } : { notes });
     this.recordScreen(id, report);
     this.host.deps.activity.add('leads', 'lead.site_checked', { name: lead.name, problems: report.problems.length }, id);
     return {
@@ -100,6 +111,8 @@ export class LeadSiteWork {
       year: report.year,
       ...(report.evidence ? { evidence: report.evidence } : {}),
       ...(report.seen ? { seen: report.seen } : {}),
+      ...(report.speed ? { speed: { score: report.speed.score, lcp: report.speed.lcp } } : {}),
+      ...(report.certKind ? { certKind: report.certKind } : {}),
       ...(report.country ? { country: report.country, countryWhy: report.countryWhy ?? '' } : {}),
       ...(report.about ? { about: report.about } : {}),
     };
@@ -518,13 +531,35 @@ export class LeadSiteWork {
     else if (lead.status === 'queued' && (screen.state === 'weak' || screen.state === 'gone')) this.host.update(id, { status: 'new' });
   }
 
+  /**
+   * The verdicts already written, judged again by today's weights (no look at any site): a change of the rules otherwise
+   * reaches a lead only at its next look, and the stock the search counts stays wrong until then.
+   */
+  rejudge(): number {
+    const rows = this.db
+      .prepare("SELECT id, niche, url, screen_detail FROM leads WHERE status = 'queued' AND screen_state = 'strong'")
+      .all() as { id: number; niche: string; url: string; screen_detail: string }[];
+    let n = 0;
+    for (const r of rows) {
+      const detail = parseDetail(r.screen_detail);
+      if (!detail?.problems.length) continue;
+      const { state, score } = screenOf({ url: r.url, problems: detail.problems, builder: detail.builder, year: detail.year, finding: '' }, null, r.niche);
+      if (state !== 'weak') continue;
+      this.db.prepare("UPDATE leads SET screen_state = 'weak', screen_score = ? WHERE id = ?").run(score, r.id);
+      this.host.update(r.id, { status: 'new' });
+      n += 1;
+    }
+    return n;
+  }
+
   private static readonly NO_SITE_SQL =
     "(url = '' OR url LIKE '%instagram.%' OR url LIKE '%facebook.%' OR url LIKE '%tiktok.%' OR url LIKE '%linktr%' OR url LIKE '%yelp.%' OR url LIKE '%booksy.%' OR url LIKE '%fresha.%' OR url LIKE '%fitssey.%' OR url LIKE '%znanylekarz.%' OR url LIKE '%mindbodyonline.%' OR url LIKE '%vagaro.%' OR url LIKE '%google.com/maps%' OR url LIKE '%business.site%' OR url LIKE '%simplybook.%' OR url LIKE '%setmore.%' OR url LIKE '%squareup.com/appointments%' OR url LIKE '%glossgenius.%' OR url LIKE '%styleseat.%')";
 
   /**
    * Looks at every lead still in play that nobody has looked at yet, a few at a time: the strong ones go to the queue (best first),
    * the weak ones wait, the ones without a site of their own are marked for a manual look. Nothing is ever deleted.
-   * A strong lead whose reason was proved under older rules (or by the page's code alone) is looked at again, first of all.
+   * A strong lead whose reason was proved under older rules (or by the page's code alone) is looked at again: the queue
+   * first of all, the rest after the leads nobody has seen.
    */
   async analyzeBatch(limit = 30): Promise<{ checked: number; withFinding: number; strong: number }> {
     const now = nowIso(this.host.deps.clock);
@@ -538,7 +573,7 @@ export class LeadSiteWork {
          WHERE status IN ('new', 'queued') AND do_not_contact = 0 AND NOT ${LeadSiteWork.NO_SITE_SQL}
            AND (screen_state = 'pending' OR (screen_state = 'error' AND screen_checked_at < ?)
              OR (? AND screen_state = 'strong' AND COALESCE(json_extract(NULLIF(screen_detail, ''), '$.proof'), 0) < ?))
-         ORDER BY (status = 'queued') DESC, (notes LIKE '%★%') DESC, (channel = 'email') DESC, id LIMIT ?`,
+         ORDER BY (status = 'queued') DESC, (screen_state = 'pending') DESC, (notes LIKE '%★%') DESC, (channel = 'email') DESC, id LIMIT ?`,
       )
       .all(retryBefore, this.host.deps.platform?.lookAtSite ? 1 : 0, PROOF_VERSION, limit) as { id: number }[];
     const ids = rows.map((r) => r.id);

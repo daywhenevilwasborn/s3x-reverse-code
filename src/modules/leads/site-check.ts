@@ -36,6 +36,8 @@ export interface SiteReport {
    * the name has no distinctive word or the page has too little text to tell.
    */
   nameSeen?: boolean;
+  /** the business's site now lives at this address (moved.ts); the lead follows it, so the letter names the right one */
+  movedTo?: string;
   /** the exact text, images or links behind a visible problem («"Your Custom Text Here"», «/gallery → 404») */
   seen?: SiteSeen;
   /** every broken image and link found in the page's code; which of them a visitor can see is settled by visitor-eyes.ts */
@@ -201,9 +203,16 @@ const BOOKING_TEXT =
 const SHOP_LABEL = /^\s*(?:shop|store|order|menu & order)\s*$|\b(?:view |my |shopping )?cart\b|\bour (?:shop|store)\b|\bshop (?:all|online|flowers|cakes|now)\b/i;
 /** a form that asks for the visit, the order or the price: not a «Book now», but the owner would call it one */
 const REQUEST_LABEL =
-  /\b(?:tattoo|appointment|booking|class|lesson|service|session|cake|order|catering|quote|estimate|consult(?:ation)?|visit|event|rental) (?:request|inquiry|inquiries|form)s?\b|\brequest (?:a |an |your |our )?(?:\w+ )?(?:tattoo|appointment|booking|lesson|session|visit|service|quote|estimate|consult(?:ation)?|cake|order|tour|info(?:rmation)?)\b|\binquire\b|\bget (?:a |an |your )?(?:free |instant )?(?:quote|estimate)\b/i;
+  /\b(?:tattoo|appointment|booking|class|lesson|service|session|cake|order|catering|quote|estimate|consult(?:ation)?|visit|event|rental) (?:request|inquiry|inquiries|form)s?\b|\brequest (?:a |an |your |our )?(?:\w+ )?(?:tattoo|appointment|booking|lesson|session|visit|service|quote|estimate|consult(?:ation)?|cake|order|tour|info(?:rmation)?)\b|\binquire\b|\bget (?:a |an |your )?(?:[a-z]+ ){0,2}(?:quote|estimate)\b|\b(?:appointments?|consultations?)\b/i;
 /** clients who log in do something there online */
 const ACCOUNT_LABEL = /^\s*(?:log ?in|sign ?in|my account|account)\s*$|\b(?:client|patient|member|customer|parent|student)s?['’]? (?:portal|log ?in|sign ?in|area|center)\b/i;
+/**
+ * The way in of a place that sells classes, passes or memberships: «REGISTER» at the top of a dance school's page was
+ * read as nothing, and the school nearly got «I couldn't find a way to book». Read on the screen only: whatever these
+ * words open, «there is no way to book» can no longer be said.
+ */
+const JOIN_LABEL =
+  /^\s*(?:register|registration|sign.?up|enroll?ment|join|tickets?|memberships?|pricing (?:&|and) (?:passes|packages)|passes|packages)\s*$|\bregist(?:er|ration) (?:for|to|your|a|&|and)\b|\bregistration (?:is )?(?:now )?open\b|\b(?:your |the )?first (?:class|visit|lesson|session|month)\b|\bjoin (?:now|today|online|us|the (?:club|gym|team))\b|\bbecome a (?:member|student|client|patient)\b|\bget started\b|\bstart (?:your |a |my )?(?:free |\$?\d+ )?(?:trial|membership|today|now)\b|\bclaim (?:your|my|a|this)\b|\btry (?:us|it|a|your|one)? ?(?:free|first|class|for free)\b|\bfree (?:intro|class|week|pass|session|lesson|exam|assessment|trial)\b|\b(?:intro|new (?:client|student|member|patient)) (?:offer|special|class|deal|session|form)s?\b|\b(?:buy|purchase|get) (?:a |your |my )?(?:pass|passes|package|packages|membership|memberships|tickets?|classes)\b|\bdrop.?in\b/i;
 const NOT_BOOKING = /polic(?:y|ies)|cancel|regulamin|privacy|faq/i;
 
 /** Apps of a site builder that ARE the booking or the shop: their buttons are drawn by script, no link shows them. */
@@ -267,7 +276,7 @@ export function bookingEvidence(html: string, site?: string): string | null {
 
 /** A button or link of the drawn page whose words book, order or sell, or null (buttons drawn by script have no address). */
 export function bookingLabel(labels: readonly string[]): string | null {
-  const hit = labels.find((l) => !NOT_BOOKING.test(l) && (BOOKING_TEXT.test(l) || SHOP_LABEL.test(l) || REQUEST_LABEL.test(l) || ACCOUNT_LABEL.test(l)));
+  const hit = labels.find((l) => !NOT_BOOKING.test(l) && (BOOKING_TEXT.test(l) || SHOP_LABEL.test(l) || REQUEST_LABEL.test(l) || ACCOUNT_LABEL.test(l) || JOIN_LABEL.test(l)));
   if (hit) return `кнопка «${hit.slice(0, 40)}»`;
   // goods with their prices to click on are a shop, whatever its buttons say (a bakery of «DAKOTA $ 8.50» tiles)
   const prices = labels.filter((l) => /(?:^|\s)(?:[$€£]\s?\d|\d[\d.,]*\s?zł)/.test(l)).length;
@@ -300,7 +309,7 @@ export function hasBookingLink(html: string, site?: string): boolean {
 }
 
 /** Inner pages worth a second look before saying «no booking»: their link says book, order, menu, services, contact… */
-const SECOND_LOOK = /book|appoint|schedul|reserv|order|shop|store|menu|class|service|pric|rate|consult|cater|cake|contact|visit|new-?patient|request/i;
+const SECOND_LOOK = /book|appoint|schedul|reserv|regist|enrol|join|member|trial|order|shop|store|menu|class|service|pric|rate|consult|cater|cake|contact|visit|new-?patient|request/i;
 
 export function secondLookPages(html: string, base: string, max = 5): string[] {
   const own = hostOf(base);

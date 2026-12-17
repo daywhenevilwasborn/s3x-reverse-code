@@ -10,7 +10,7 @@ let app: TestApp;
 afterEach(() => app?.close());
 
 /** A made-up record in the state's fixed-width layout (only the fields used). */
-function line(o: { number: string; name: string; status?: string; type?: string; address?: string; city?: string; state?: string; date?: string; agentType?: string; agentAddress?: string }): string {
+function line(o: { number: string; name: string; status?: string; type?: string; address?: string; city?: string; state?: string; date?: string; agentType?: string; agentAddress?: string; zip?: string }): string {
   const buf = Array.from({ length: 1440 }, () => ' ');
   const put = (start: number, len: number, v: string) => {
     for (let i = 0; i < Math.min(len, v.length); i++) buf[start - 1 + i] = v[i]!;
@@ -22,7 +22,7 @@ function line(o: { number: string; name: string; status?: string; type?: string;
   put(221, 42, o.address ?? '100 MADE UP ST');
   put(305, 28, o.city ?? 'TAMPA');
   put(333, 2, o.state ?? 'FL');
-  put(335, 10, '33601');
+  put(335, 10, o.zip ?? '33601');
   put(473, 8, o.date ?? '12102026');
   put(545, 42, 'MADE UP AGENT');
   put(587, 1, o.agentType ?? 'P');
@@ -42,6 +42,9 @@ describe('new firms: the state file, read and screened', () => {
 
   it('keeps shop-like new firms of the niches and says why the rest are not', () => {
     expect(screenFirm(rec({ number: '1', name: 'SUNNY PAWS GROOMING LLC' })).firm?.niche.id).toBe('grooming');
+    // the real daily files leave the state blank: a Florida ZIP says it is Florida, another one does not
+    expect(screenFirm(rec({ number: '1b', name: 'SUNNY PAWS GROOMING LLC', state: '' })).firm?.niche.id).toBe('grooming');
+    expect(screenFirm(rec({ number: '1c', name: 'SUNNY PAWS GROOMING LLC', state: '', zip: '30301' })).why).toBe('адрес не во Флориде');
     expect(screenFirm(rec({ number: '2', name: 'LUXE NAILS SERVICES LLC' })).firm?.niche.id).toBe('beauty');
     expect(screenFirm(rec({ number: '3', name: 'GULF COAST HOLDINGS LLC' })).why).toBe('холдинг/инвестиции/услуги вообще');
     expect(screenFirm(rec({ number: '4', name: 'SUNNY PAWS GROOMING LLC', status: 'I' })).why).toBe('не активна');

@@ -96,9 +96,11 @@ describe('decided letters become cases for the next letter of the same kind (11.
     const evidence = recipe?.parts?.find((x) => x.leadId === l.id)?.evidence ?? '';
     expect(evidence).toContain("ПОХОЖИЕ РЕШЕНИЯ");
     expect(evidence).toContain(`СНЯТО при проверке (#${off}, fitness): письмо начиналось «The "Jobs" link on <их сайт> opens a "Page not found" error.» → причина: ссылка «Jobs» ведёт на внешний сайт вакансий, не их страница`);
-    expect(evidence).toContain(`УШЛО (#${went}, fitness)`);
+    // the first sentence is ready (letter-facts.ts), so the opening of a letter that went out is no example here
+    expect(evidence).toContain('ФАКТ (первое предложение письма, дословно): ');
+    expect(evidence).not.toContain(`УШЛО (#${went}`);
     expect(evidence).not.toMatch(/gymold|gymwent/);
-    expect(said).toContain(`похожие решения для Gym Now: снято #${off}, ушло #${went}`);
+    expect(said).toContain(`похожие решения для Gym Now: снято #${off}`);
   });
 
   it('measures whether the similar decisions help: letters written with them against the rest (11.12)', async () => {

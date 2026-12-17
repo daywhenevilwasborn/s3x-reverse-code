@@ -218,7 +218,7 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
       args: z.object({ agent: z.string().min(1).max(40), title: z.string().min(1).max(200), brief: z.string().max(4000).optional() }),
       run: (a: { agent: string; title: string; brief?: string | undefined }) => {
         if (handoffs >= 3) throw new Error('at most 3 hand-offs per run');
-        const target = svc.overview().find((x) => x.slug === a.agent);
+        const target = svc.bySlug(a.agent);
         if (!target) throw new Error(`no such agent "${a.agent}"; slugs: ${svc.overview().map((x) => x.slug).join(', ')}`);
         if (target.id === agent.id) throw new Error('hand the work to someone else');
         // a hallway is an authorised hand-off lane: only to the agents this one feeds (the orchestrators may reach anyone)

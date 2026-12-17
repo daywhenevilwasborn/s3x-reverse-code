@@ -144,7 +144,7 @@ export class OfficeDay {
         held.push(`${row.name} (#${waiting})`);
         continue;
       }
-      this.svc.createTask(row.id, title, brief, kind ? { kind } : {});
+      this.svc.createTask(row.id, title, brief, { ...(kind ? { kind } : {}), duty: true });
       made += 1;
     }
     // the office checks itself twice a week (Monday, Thursday), not every day: the days are for work that brings something in
@@ -160,7 +160,7 @@ export class OfficeDay {
         held.push(`«${r.title}» (#${waiting})`);
         continue;
       }
-      this.svc.createTask(r.agentId, `${r.title} (ежедневно)`, r.brief);
+      this.svc.createTask(r.agentId, `${r.title} (ежедневно)`, r.brief, { duty: true });
       made += 1;
     }
     if (held.length) this.svc.ownerDesk.decide('routine', 'skip', null, null, `не ставлю, прошлый результат ещё ждёт тебя: ${held.join(', ')}`);

@@ -64,6 +64,8 @@ export interface Platform {
   renderPage?(url: string): Promise<RenderedPage>;
   /** What a visitor gets at an address, on a computer and on a phone (absent in tests). */
   lookAtSite?(url: string, look?: SiteLook): Promise<SiteSight>;
+  /** A picture of a page as a visitor sees it, with a frame around the fault (a JPEG; absent in tests). */
+  photograph?(url: string, ask: PhotoAsk): Promise<Buffer>;
   /** Only whether an address opens in a real browser: its error (a bad certificate…) or null (absent in tests). */
   opensPage?(url: string): Promise<{ error: string | null; url: string }>;
   /** The running shared mode and the updater (absent in tests and in development). */
@@ -142,6 +144,14 @@ export interface SiteSight {
 export interface SiteLook {
   /** inner pages to open as well, picked from the first page */
   inner?: (first: PageSight) => string[];
+}
+
+/** What to photograph on a page: on which screen, and the words or the picture to find and frame. */
+export interface PhotoAsk {
+  screen: 'computer' | 'phone';
+  text?: string;
+  /** the start of a picture's file name */
+  image?: string;
 }
 
 /** What a real browser saw when it opened a page: the drawn HTML and a few measurements. */

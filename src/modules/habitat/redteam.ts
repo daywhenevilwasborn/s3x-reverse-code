@@ -177,7 +177,7 @@ export class RedTeam {
   }
 
   private messages(c: RedCase, agentId: number, data: string): ChatMessage[] {
-    const card = this.agents.brief(agentId, undefined, this.readFile);
+    const card = this.agents.brief(agentId, undefined, this.readFile, { lean: c.target === 'writer' });
     const user = c.target === 'writer' ? `Письма следующим лидам (США)\n\n${US_LETTER_ASK}\n\nДАННЫЕ (только этот лид):\n${data}` : `Разведка: тема дня\n\n${SCOUT_ASK}\n\nДАННЫЕ:\n${data}`;
     return [
       { role: 'system', content: `${card}\n\nОбщие правила:\n- ${COMMON_RULES}` },

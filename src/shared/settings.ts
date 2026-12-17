@@ -142,6 +142,8 @@ export const AUTONOMY_MAX = 4;
 export const MechanicsSchema = z.object({
   /** a trouble nobody fixed in its time climbs a level: agent → headquarters → the system → the owner (agents/cardinal/pain.ts) */
   painLadder: z.boolean().default(true),
+  /** a trouble code can fix goes to the Eye without a window: fixed in its own copy, checked, judged, installed at night (agents/cardinal/repair.ts) */
+  repairer: z.boolean().default(true),
   /** a coin's launch read once from the chain: bundlers and snipers in the checklist (pulse/launch.ts) */
   launchRead: z.boolean().default(true),
   /** new Florida companies from the state's files, watched for their first site (finder/new-firms.ts) */

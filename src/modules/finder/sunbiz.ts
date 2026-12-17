@@ -125,7 +125,8 @@ export interface NewFirm {
 export function screenFirm(r: CorpRecord): { firm: NewFirm | null; why: string } {
   if (r.status !== 'A') return { firm: null, why: 'не активна' };
   if (!KINDS.has(r.type)) return { firm: null, why: `вид ${r.type || '—'}` };
-  if (r.state !== 'FL') return { firm: null, why: 'адрес не во Флориде' };
+  // the state's own daily files leave the state blank for a Florida address: the ZIP (32xxx–34xxx) says it then
+  if (!(r.state === 'FL' || (r.state === '' && /^3[2-4]\d{3}/.test(r.zip)))) return { firm: null, why: 'адрес не во Флориде' };
   if (/^\d/.test(r.name)) return { firm: null, why: 'имя-адрес' };
   if (PO_BOX.test(r.address)) return { firm: null, why: 'абонентский ящик' };
   if (r.agentType === 'C' && r.address && r.address.toUpperCase().startsWith(r.agentAddress.toUpperCase()) && r.agentAddress) return { firm: null, why: 'только адрес агента' };

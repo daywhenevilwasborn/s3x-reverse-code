@@ -183,6 +183,21 @@ describe('gigs service', () => {
     expect(gigsService(app.ctx).freshUseme()).toBeNull();
   });
 
+  it('leaves Useme alone for three hours after it refused', async () => {
+    app = createTestApp({ modules: ['gigs'] });
+    app.http.handler = (url) => new Response('no', { status: url.startsWith('https://useme.com/') ? 403 : 503 });
+    const asked = (): number => app.http.calls.filter((c) => c.url.startsWith('https://useme.com/')).length;
+    const client = app.client(gigsContract);
+    await client.refresh();
+    expect(asked()).toBe(1);
+    app.clock.advanceMinutes(60);
+    await client.refresh();
+    expect(asked()).toBe(1);
+    app.clock.advanceMinutes(125);
+    await client.refresh();
+    expect(asked()).toBe(2);
+  });
+
   it('drafts an offer for an order and records the sent offer in Bids', async () => {
     app = createTestApp({ modules: ['gigs', 'bids'] });
     app.http.handler = (url) => (url.startsWith('https://useme.com/pl/jobs/') && !url.includes('page=') ? new Response(useme(146700, 'Sklep internetowy WooCommerce', 20, '3 000 - 5 000 PLN')) : new Response('down', { status: 503 }));

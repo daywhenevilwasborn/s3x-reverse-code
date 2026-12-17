@@ -185,9 +185,9 @@ export class Questions {
  * The scout gets the next open question, unless one is already waiting or working, the day's cap is reached or the owner
  * said «стоп саморазвитию». Returns the task id or null.
  */
-export function queueQuestionScout(db: Db, now: () => Date, svc: Pick<AgentsService, 'overview' | 'createTask' | 'meta'>, finishing: number | null = null): number | null {
+export function queueQuestionScout(db: Db, now: () => Date, svc: Pick<AgentsService, 'bySlug' | 'createTask' | 'meta'>, finishing: number | null = null): number | null {
   if (svc.meta('selfdev') === '0') return null;
-  const scout = svc.overview().find((a) => a.slug === 'sys-scout');
+  const scout = svc.bySlug('sys-scout');
   if (!scout) return null;
   // the scout's task that is finishing right now (its answer is being applied) does not count as waiting
   if (db.prepare("SELECT 1 FROM agent_tasks WHERE agent_id = ? AND status IN ('queued', 'running') AND title LIKE 'Вопрос системы #%' AND id <> ?").get(scout.id, finishing ?? -1)) return null;
@@ -203,5 +203,5 @@ export function queueQuestionScout(db: Db, now: () => Date, svc: Pick<AgentsServ
     'Готово, если: ответ прямо на вопрос, с адресом первоисточника или двух разных сайтов',
     'Граница: только читать открытые страницы; ничего не отправлять, нигде не регистрироваться',
   ].join('\n');
-  return svc.createTask(scout.id, title, brief, { kind: 'research' }).id;
+  return svc.createTask(scout.id, title, brief, { kind: 'research', duty: true }).id;
 }

@@ -23,12 +23,14 @@
     "evals": "node evals/run.mjs",
     "eval:sites": "node evals/site-check/run.mjs",
     "eval:eyes": "node evals/site-eyes/run.mjs",
+    "look": "node evals/site-eyes/run.mjs --look",
     "preview:web": "node scripts/preview.mjs",
     "ui:check": "node scripts/ui-check.cjs",
     "smoke:main": "electron scripts/smoke-main.cjs",
     "build": "npm run typecheck && electron-vite build",
     "dist:win": "npm run build && electron-builder --win --x64",
     "dist:dir": "npm run build && electron-builder --dir -c.electronDist=node_modules/electron/dist",
+    "install:local": "node scripts/release/install.mjs",
     "release:local": "node scripts/release/local.mjs",
     "bridge:install": "node scripts/bridge-install.mjs"
   },
@@ -46,7 +48,8 @@
     "imapflow": "2.4.2",
     "libsql": "0.5.29",
     "nodemailer": "^10.3.1",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "ssh2": "^1.17.0"
   },
   "devDependencies": {
     "@fontsource/geist-mono": "^5.3.0",
@@ -57,6 +60,7 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/ssh2": "^1.15.6",
     "@types/three": "^0.186.0",
     "@vitejs/plugin-react": "^6.1.2",
     "electron": "^44.7.2",

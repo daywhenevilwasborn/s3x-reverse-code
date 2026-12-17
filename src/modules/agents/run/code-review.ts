@@ -94,7 +94,7 @@ export async function syncCommits(db: Db, git: Git, now: Date, off = false): Pro
   return fresh;
 }
 
-const reviewer = (svc: Pick<AgentsService, 'overview'>) => svc.overview().find((a) => a.slug === REVIEW_SLUG);
+const reviewer = (svc: Pick<AgentsService, 'bySlug'>) => svc.bySlug(REVIEW_SLUG);
 
 /** Reviews done since the start of today (UTC), for the day's ceiling. */
 const reviewedToday = (db: Db, now: Date): number =>

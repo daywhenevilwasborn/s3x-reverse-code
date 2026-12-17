@@ -1049,3 +1049,12 @@
   width: calc(100% - 12px);
   margin: 4px 6px 6px;
 }
+
+/* a picture of the fault a letter is about, beside the letter (ProofShot: Mail, Altar) */
+.proofshot { margin: var(--space-2) 0; display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2) var(--space-3); }
+.proofshot__open { display: block; max-width: 100%; padding: 0; background: none; border: var(--border-width) solid var(--hair); border-radius: var(--radius); overflow: hidden; cursor: zoom-in; }
+.proofshot__open:hover, .proofshot__open:focus-visible { border-color: var(--text); }
+.proofshot img { display: block; max-width: 100%; max-height: 170px; width: auto; }
+.proofshot figcaption { flex: 1 1 180px; font-size: var(--font-size-xs); overflow-wrap: anywhere; }
+.proofshot--big .proofshot__open { cursor: zoom-out; }
+.proofshot--big img { max-height: 70vh; }

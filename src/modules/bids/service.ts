@@ -1,3 +1,4 @@
+import { refused } from '@main/core/site-pause';
 import { addDays, toDayKey, type DayKey } from '@shared/dates';
 import { DeskError } from '@shared/ipc';
 import { usemePayout } from '@shared/payout';
@@ -8,7 +9,7 @@ import { offerKindOf } from '@modules/gigs/api';
 import { SILENT_AFTER_DAYS, type ClosedCheck, type ClosedReason, type BidOutcomeRow, type BidOutcomes, type Bid, type BidCreate, type BidPatch, type BidStatus, type BidSummary } from './contract';
 import { readUsemeJobPage, usemeJobId } from './useme-page';
 
-type Deps = Pick<AppContext, 'db' | 'clock' | 'activity' | 'http' | 'log'>;
+type Deps = Pick<AppContext, 'db' | 'clock' | 'activity' | 'http' | 'log' | 'state'>;
 
 const FEED_UA = 'S3X-REVERSE/0.1 (personal desk; reads public feeds)';
 
@@ -284,6 +285,7 @@ export class BidsService {
       if (status === 403 || status === 429 || page?.state === 'blocked' || (status === 503 && readUsemeJobPage(html).state === 'blocked')) {
         result.failed += 1;
         result.stopped = true;
+        refused(this.deps, 'useme');
         this.deps.log.warn(`bids: Useme refused ${row.url} (HTTP ${status}); the closed-order look stops here`);
         break;
       }

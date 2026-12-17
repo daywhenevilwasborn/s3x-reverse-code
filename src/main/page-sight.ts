@@ -1,6 +1,6 @@
-import type { BrowserWindow } from 'electron';
+import { type BrowserWindow, nativeImage } from 'electron';
 import { isHttpUrl } from '@shared/text';
-import type { PageSight, SiteLook, SiteSight } from './core/context';
+import type { PageSight, PhotoAsk, SiteLook, SiteSight } from './core/context';
 import { IPHONE_UA, sleep } from './page-render';
 import { strangerWindow, type StrangerWindow } from './stranger-window';
 
@@ -72,13 +72,42 @@ const SIGHT = `(async () => {
     text: document.body ? document.body.innerText.slice(0, 200000) : '',
     html: ('<!doctype html>' + document.documentElement.outerHTML).slice(0, 3000000),
     width: document.documentElement.clientWidth,
-    links: Array.from(document.querySelectorAll('a[href], button, [role=button], input[type=submit], input[type=button]')).filter(reachable).slice(0, 400).map((el) => ({ label: labelOf(el), url: typeof el.href === 'string' ? el.href : '' })),
+    links: Array.from(document.querySelectorAll('a, button, [onclick], [role=button], input[type=submit], input[type=button]')).filter(reachable).slice(0, 400).map((el) => ({ label: labelOf(el), url: typeof el.href === 'string' ? el.href : '' })),
     frames: Array.from(document.querySelectorAll('iframe')).filter((f) => f.src && on(f)).map((f) => f.src).slice(0, 40),
     brokenImages: Array.from(document.images).filter((i) => i.complete && i.naturalWidth === 0 && i.src && on(i) && gap(i)).map((i) => name(i.currentSrc || i.src)).filter(Boolean),
     phoneOff: /telephone\\s*=\\s*no/i.test(meta('format-detection')),
     jquery: typeof jq === 'string' ? jq.split(' ')[0] : null,
     bootstrap: tip && typeof tip.VERSION === 'string' ? tip.VERSION : null,
   });
+})()`;
+
+/** Runs in the page: finds the words or the picture on the screen, brings them to the middle and draws a frame around them. */
+const frameOf = (ask: PhotoAsk): string => `(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // a page with smooth scrolling is still on its way from the look through it: the frame landed below the words
+  document.documentElement.style.setProperty('scroll-behavior', 'auto', 'important');
+  if (document.body) document.body.style.setProperty('scroll-behavior', 'auto', 'important');
+  const flat = (t) => (t || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+  const on = (el) => el.checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true });
+  const words = flat(${JSON.stringify(ask.text ?? '')});
+  const image = ${JSON.stringify(ask.image ?? '')};
+  let el = null;
+  if (words) {
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (!el && walk.nextNode()) if (flat(walk.currentNode.data).includes(words) && on(walk.currentNode.parentElement)) el = walk.currentNode.parentElement;
+    // the words may stand in several elements: the smallest one that holds them all
+    if (!el) for (const x of document.body.querySelectorAll('*')) if (on(x) && flat(x.innerText).includes(words)) el = x;
+  } else if (image) el = Array.from(document.images).find((i) => on(i) && decodeURIComponent((i.currentSrc || i.src).split(/[?#]/)[0].split('/').pop() || '').startsWith(image)) || null;
+  const go = () => (el ? el.scrollIntoView({ block: 'center', behavior: 'instant' }) : window.scrollTo({ top: 0, behavior: 'instant' }));
+  go();
+  await wait(700);
+  go();
+  await wait(100);
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  const f = document.createElement('div');
+  Object.assign(f.style, { position: 'fixed', left: r.left - 8 + 'px', top: r.top - 8 + 'px', width: Math.max(r.width, 24) + 16 + 'px', height: Math.max(r.height, 24) + 16 + 'px', border: '4px solid #e0455a', borderRadius: '6px', boxSizing: 'border-box', zIndex: '2147483647', pointerEvents: 'none' });
+  document.documentElement.appendChild(f);
 })()`;
 
 type Seen = Omit<PageSight, 'error' | 'asked' | 'url' | 'status'>;
@@ -97,8 +126,8 @@ class HiddenPage {
   /** how many times the window went to another page: a site that forwards itself is read where it ends */
   private moves = 0;
 
-  static async create(url: string): Promise<HiddenPage> {
-    return new HiddenPage(await strangerWindow(url));
+  static async create(url: string, forPicture = false): Promise<HiddenPage> {
+    return new HiddenPage(await strangerWindow(url, forPicture));
   }
 
   private readonly win: BrowserWindow;
@@ -164,6 +193,16 @@ class HiddenPage {
     return { error: null, asked: url, url: this.win.webContents.getURL(), status: this.status, ...seen };
   }
 
+  /** The screen as it stands now, with a frame around what was asked for, small enough to keep by the hundred. */
+  async photo(ask: PhotoAsk): Promise<Buffer> {
+    const wc = this.win.webContents;
+    await wc.executeJavaScript(frameOf(ask));
+    await sleep(500);
+    const shot = (await Promise.race([wc.debugger.sendCommand('Page.captureScreenshot', { format: 'jpeg', quality: 85 }), sleep(LOAD_MS).then(() => Promise.reject(new Error('снимок страницы не получился')))])) as { data: string };
+    const image = nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64'));
+    return image.resize({ width: ask.screen === 'phone' ? 390 : 960, quality: 'good' }).toJPEG(76);
+  }
+
   get address(): string {
     return this.win.webContents.getURL();
   }
@@ -199,6 +238,22 @@ export function lookAtSite(url: string, look: SiteLook = {}): Promise<SiteSight>
       }
       const phone = computer.error ? computer : await page.see(url);
       return { computer, phone, inner };
+    } finally {
+      page.close();
+    }
+  });
+}
+
+/** A picture of the page as a visitor sees it. Throws when the page does not open: a browser's error page proves nothing. */
+export function photograph(url: string, ask: PhotoAsk): Promise<Buffer> {
+  return inTurn(async () => {
+    const page = await HiddenPage.create(url, true);
+    try {
+      if (ask.screen === 'phone') await page.beAPhone();
+      const sight = await page.see(url);
+      // a page that answers «not found» with its own page is exactly what is photographed
+      if (sight.error && sight.error !== 'ERR_HTTP_RESPONSE_CODE_FAILURE') throw new Error(sight.error);
+      return await page.photo(ask);
     } finally {
       page.close();
     }

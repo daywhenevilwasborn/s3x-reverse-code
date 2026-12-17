@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { isCli, renderPrompt } from './claude-cli';
+import { isCli, renderPrompt, unknownSafeMode } from './claude-cli';
 
 describe('Claude subscription engine (claude -p)', () => {
   it('is recognised by its address', () => {
     expect(isCli('claude-cli://local')).toBe(true);
     expect(isCli('https://api.anthropic.com/v1')).toBe(false);
+  });
+  it('tells an older CLI from a real failure', () => {
+    expect(unknownSafeMode("claude-cli (1): error: unknown option '--safe-mode'")).toBe(true);
+    expect(unknownSafeMode('HTTP 429: usage limit reached')).toBe(false);
   });
   it('turns the conversation into one prompt: system apart, tools described, earlier calls and results kept', () => {
     const { system, prompt } = renderPrompt(

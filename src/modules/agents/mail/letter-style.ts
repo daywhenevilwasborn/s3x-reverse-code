@@ -36,7 +36,7 @@ export function withUsFooter(body: string): string {
 
 /** How every writer must lay out its answer (the queue reads exactly this). */
 export const DRAFT_FORMAT =
-  'ФОРМАТ ОТВЕТА строго, на каждого лида отдельный блок:\n## Лид #<id>: <имя>\n**Канал:** email\n**Тема:** <тема>\n**Текст:**\n<текст письма>\nБез нумерации «1.», без «Черновик:», id лида обязателен (из queue_leads). Пропущенных лидов перечисли в конце одной строкой «Пропущены: #id — причина».';
+  'ФОРМАТ ОТВЕТА строго, на каждого лида отдельный блок:\n## Лид #<id>: <имя>\n**Канал:** email\n**Тема:** <тема>\n**Текст:**\n<текст письма>\nБез нумерации «1.», без «Черновик:», id лида обязателен. Пропущенных лидов перечисли в конце одной строкой «Пропущены: #id — причина».';
 
 /**
  * The fix offer (decided with the owner 2026-11-03): a site that exists and works for its owner is not replaced, the one
@@ -57,7 +57,7 @@ const ORDER_NICHE = /bak|piekar|cukier|cake|tort|cafe|coffee|kawiar|restaur|pizz
 const BOOKING_NICHE = /salon|spa\b|nail|lash|brow|beauty|barber|hair|tattoo|pierc|massage|yoga|pilates|fitness|gym|studio|dental|dentist|orthodon|clinic|chiro|physio|therap|vet\b|veterin|groom|photograph|esthetic|wax|tann|lesson|tutor|dance|martial|boxing|climb|escape|fryzjer|kosmet|paznok|masaż|joga|gabinet|klinik|dentyst|weteryn|tatua/i;
 
 /** fixes sold only next to a bigger one, never as the reason to write */
-const MINOR_FIXES = ['dated', 'no_tel'];
+const MINOR_FIXES = ['dated', 'no_tel', 'outdated_cms'];
 
 export const DEFAULT_FIX_PRICES: FixPrices = FixPricesSchema.parse({});
 
@@ -85,9 +85,10 @@ export function fixOffers(problems: readonly string[], region: LetterRegion, nic
   // what their customer SEES broken comes first (a warning page, code or template text on the page,
   // broken images and links, a page that does not fit the phone, a blank screen while it loads); what is not seen but
   // gets in the way (no online booking, a phone you cannot tap) comes second; the © year last
-  const order = ['cert', 'raw_code', 'placeholder', 'broken_media', 'broken_links', 'no_mobile', 'slow', 'no_https', 'outdated_cms', 'no_booking', 'no_tel', 'dated'].filter((p) => p !== 'no_booking' || booking);
+  const order = ['cert', 'raw_code', 'placeholder', 'broken_media', 'broken_links', 'no_mobile', 'slow', 'no_https', 'no_booking', 'outdated_cms', 'no_tel', 'dated'].filter((p) => p !== 'no_booking' || booking);
   const found = order.filter((p) => problems.includes(p));
-  // an old © year or a phone you cannot tap is too small to write about on its own: only an extra next to a real fix
+  // an old © year or a phone you cannot tap is too small to write about on its own, and old software is nothing a visitor
+  // sees (a letter led by it only frightens): extras next to a real fix
   if (found.every((p) => MINOR_FIXES.includes(p))) return [];
   return found.map((problem) => offerOf(problem, region, ordering, prices));
 }
@@ -131,11 +132,11 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
       raw_code: 'a bit of code showing as text on the homepage',
       placeholder: 'leftover template text on the page',
       broken_media: "some images that don't load",
-      broken_links: 'links that lead to "Page not found"',
+      broken_links: 'links that lead to an error page',
       no_booking: ordering ? 'no way to order online' : 'no way to book online',
       slow: 'slow loading on phones',
       no_mobile: "the layout doesn't fit phones",
-      dated: 'an old copyright year at the bottom, so the website looks abandoned',
+      dated: 'an old copyright year at the bottom',
       no_tel: "the phone number can't be tapped to call",
       outdated_cms: 'outdated software with publicly known holes behind the website',
     },
@@ -235,6 +236,7 @@ export const US_MOMENTS: Record<string, readonly string[]> = {
     'someone about to send you their details is told by the browser that the site is not safe',
     'a customer who clicks your link from Google gets a warning page instead of your site',
   ],
+  unreachable: ['someone who looks you up tonight finds no hours and no address, only a browser error', 'a customer who wants to check whether you are open gets an error page instead of you'],
   no_mobile: [
     'on a phone the text is tiny, so a visitor has to zoom and scroll sideways to find your number',
     'someone checking you on their phone sees a shrunken desktop page and cannot tap anything easily',
@@ -242,21 +244,22 @@ export const US_MOMENTS: Record<string, readonly string[]> = {
   raw_code: ['the first thing a visitor sees is a line of code, which looks like the site is broken'],
   placeholder: [
     'a new customer reads template filler instead of a word about you and wonders if the business is still running',
-    'someone comparing two places sees placeholder text on one of them and trusts the other a bit more',
+    'someone comparing two places reads about the other one and finds template words here',
   ],
   broken_media: [
     'someone deciding whether to come in sees empty boxes where your photos should be',
     'a first-time visitor looks for your work and gets broken-image icons instead',
   ],
   broken_links: [
-    'someone clicks to see more and lands on an error page, and that is often the last click',
-    'a visitor who wants your prices or hours clicks the link and gets "Page not found"',
+    'someone who picked exactly that link out of the whole page has nowhere to go but back',
+    'a first-time visitor who wanted to know more about exactly this ends up on an error page',
+    'someone ready to look closer clicks it and has to guess where the page went, or call and ask',
   ],
 };
 
 /** The moment for this lead's main problem (null when there is none for it). */
 export function momentFor(problem: string, ordering: boolean, leadId: number): string | null {
-  const key = problem === 'no_booking' ? (ordering ? 'order' : 'book') : problem === 'no_https' ? 'cert' : problem;
+  const key = problem === 'no_booking' ? (ordering ? 'order' : 'book') : problem === 'no_https' ? 'cert' : problem === 'legacy' ? 'no_mobile' : problem;
   const list = US_MOMENTS[key];
   return list?.length ? list[leadId % list.length]! : null;
 }
@@ -307,36 +310,33 @@ export function likeness(a: string, b: string): number {
 /** Above this a draft is flagged as a near copy of a recent letter (the letters measured 0.3 apart, 0.9 when copied). */
 export const LIKENESS_LIMIT = 0.6;
 
+/**
+ * Kept short on purpose: the writer reads it whole for every letter. By December it had grown to ten thousand characters
+ * with the lessons of each batch beside it, some of them against each other («the link in every letter», «the visitor who
+ * clicked their ad»), and it no longer fitted the free engines. A lesson that holds is folded in here, then
+ * US_STYLE_REVISED moves and the older notes leave the brief.
+ */
+export const US_STYLE_REVISED = '2026-12-16T22:00:00.000Z';
 export const US_STYLE = [
-  'СТИЛЬ США (16.11, после 85 писем без ответа: письмо продаёт, а не представляется). Ты пишешь как сильный копирайтер холодных писем: владелец малого бизнеса читает письмо 5 секунд на телефоне. Первая фраза решает, дочитает ли он.',
-  'ТЕМА: 2–6 слов, строчными, как записка от человека, а не рассылка: домен или имя + суть («thornestudio.com shows "Not secure"», «ordering on redmereworks.com», «kestrelhouse.com on a phone», «booking at Nick\'s Barber Shop»). Не больше 60 знаков. Тема называет ТЕМУ, а не диагноз: «ordering on <домен>», а не «<домен> no ordering»; без слов no / slow / broken / bad (кроме цитаты "Not secure"). Без «website speed on phones», без заглавных в каждом слове, без «re:», без кликбейта.',
-  'ТЕЛО, по порядку (60–100 слов без подвала, короткие абзацы по 1–2 предложения):',
-  '1) Приветствие одним словом («Hi,» / «Hello,» / «Hi there,»), отдельной строкой.',
-  'ГЛАВНАЯ ПРОБЛЕМА уже выбрана системой (строка ПРЕДЛОЖЕНИЕ): сначала то, что их клиент ВИДИТ сломанным (предупреждение браузера, код или текст-заглушка на странице, битые картинки и ссылки, страница не под телефон, пустой экран при загрузке), потом то, что не видно, но мешает (нет записи/заказа онлайн). Не меняй этот порядок.',
-  'ЦИТАТА: если у лида есть строка «ЧТО ВИДНО», процитируй её в факте дословно, в кавычках («the homepage still says "Your Custom Text Here"», «the "Gallery" link opens "Page not found"»). Цитата — самое убедительное в письме: владелец находит её за 10 секунд. Сколько нашла проверка, столько и пиши: одна битая ссылка — «a link», не «links» и не «other links» (16.11: одну битую ссылку письмо превратило в «other links lead to dead ends»).',
-  '2) ФАКТ про их сайт — ПЕРВОЕ предложение, с доменом. Факт такой, чтобы владелец проверил его сам за 10 секунд (открыть сайт на телефоне, PageSpeed). Скорость: «Google\'s phone test (PageSpeed) gives <домен> <N> out of 100, and the main content takes about <S> seconds to appear on a typical mobile connection», можно добавить «you can check it yourself on Google\'s PageSpeed test» (словами, без адреса). Запись/заказ: предложение начинается прямо с «I couldn\'t find a way to book online on <домен>» или «I couldn\'t find a way to order online on <домен>» (по этим словам система перепроверяет факт перед отправкой; не «When I open …, I couldn\'t find»). Сертификат: слова «"Not secure"» или «certificate». Не начинай с «I noticed that» и не начинай с себя.',
-  '3) ЦЕНА ПРОБЛЕМЫ для них — одно предложение: конкретный момент их клиента в ИХ нише, который логически следует из факта (кофейня: человек на улице ищет кофе рядом и смотрит на пустой экран; торты: кто-то планирует день рождения в 10 вечера и не может заказать до утра; барбер: клиент нашёл вас после закрытия и должен не забыть позвонить завтра; юрист: будущий клиент видит предупреждение безопасности прямо перед тем, как оставить свои данные; салон/студия: записаться можно только звонком в рабочие часы). Общие фразы ЗАПРЕЩЕНЫ (система их ловит): «go elsewhere», «lose customers», «many visitors leave», «can cause», «potential customers». Нужен момент: кто, когда, что делает и что у него не выходит. Не выдумывай статистику и не утверждай как факт, что клиенты ушли: «is unlikely to wait», «has to call», «can\'t order until you open» — да; «you are losing 40 % of customers» — нет.',
-  '   Идея момента дана в строке «МОМЕНТ» у лида: перескажи её своими словами под факт, не дословно.',
-  '   ДЕТАЛИ ПРИМЕРОВ НЕ ПЕРЕНОСИ: в письме про сайт лида может быть только то, что есть в ЕГО проверке. Не пиши «there\'s a menu», «only Instagram», «a contact form» и т.п., если проверка этого не назвала (16.11: «there\'s a menu» попало в письма двум пекарням без меню).',
-  '4) КТО ПИШЕТ — строка «представление» из ГОЛОСА, дословно. В первом письме НЕТ НИ ОДНОЙ ССЫЛКИ (01.12, тест в Gmail: со ссылкой madetobetouched.pages.dev то же письмо ушло в Спам, без неё — во Входящие). Работы покажем, когда ответят.',
-  '5) ПРЕДЛОЖЕНИЕ = результат для них + цена + срок: «I can <offer.what> for <offer.price>, usually in 1–2 days.» Цена ровно offer.price, одна на письмо. Ничего сверх offer.what не обещай.',
-  '6) ВЫБОР: если есть «ЕЩЁ ЗАМЕТИЛА» — одна фраза «I also noticed <пункт> (and <пункт>); happy to fix those too.» без цен, только пункты из этой строки (конструктор сайта — GoDaddy, Wix, Square — это НЕ проблема и не пункт). Нет строки — фразы нет. Потом строка про новый сайт из ГОЛОСА. Так владелец видит всё, что мы нашли, и выбирает сам: починка, всё сразу или новый сайт.',
-  '7) ВОПРОС из ГОЛОСА, дословно, последней строкой. Ответить на него можно одним словом.',
-  'ГОЛОС: строки «представление», «новый сайт», «вопрос» система выбирает так, чтобы соседние письма не совпадали: бери их дословно. Факт и цену проблемы пиши каждый раз своими словами (антиспам-фильтры ловят одинаковые тексты).',
-  'ПУТЬ Б (offer нет: своего сайта нет или проблема не из прайса): факт («I couldn\'t find a website for <Name>, only <Instagram/Yelp/…>» — только если это есть в данных), цена проблемы одним предложением, представление, «I can put together a simple site with your real <menu/services/hours> and <a booking button/an order option>.», короткий вопрос («Interested?»). Без цены, без превью.',
-  'АКТИВНОСТЬ (01.12): у лида есть строка `activity` (живой трафик по Google, реклама, магазин или заказы на сайте, свежие обновления). Очередь уже ставит самых активных первыми: пиши им в первую очередь и делай письмо точным под то, как они пользуются сайтом. Магазин (Shopify, Squarespace Commerce, WooCommerce…): момент клиента — покупатель в их магазине («someone about to buy a pair of frames sees …», «a shopper adding to the cart …»). Живой трафик: можно сказать, что проблема попадается многим («this is the first thing every visitor sees»), но НЕ называй чисел и не пиши, что знаешь их трафик. Сайт без активности и только с «нет записи онлайн» — не пиши, верни «Пропущены: #id — сайт не живой» (такие письма: 0 ответов из 90).',
-  'КОМУ НЕ ПИСАТЬ: страница не их сайта (каталог вроде thenearest.org, Yelp, профиль в соцсети), страница одного филиала сети (адрес вида /locations/…, /shops/…: письмо прочтёт не владелец), крупный бренд с магазинами в разных странах. Такого лида пропусти с причиной.',
-  'ВЁРСТКА (01.12): каждый пункт 1)–7) — свой абзац, пустая строка между ними. Представление и предложение можно в одном абзаце, но тогда «I also noticed…» и строка про новый сайт идут отдельными абзацами. Абзац не длиннее 2 предложений и 40 слов: на телефоне сплошной блок не читают. Никаких строк из данных лида в тексте (цитата «ЧТО ВИДНО» — только внутри предложения о факте, не отдельной строкой в кавычках).',
-  'РЕКЛАМА (16.12): про их рекламу не пиши («your Google ad», «you pay for clicks»): метка рекламы в коде сайта не говорит, что реклама идёт сейчас, проверить это нельзя, и система такое письмо не отправит.',
-  'НЕЛЬЗЯ в первом письме: начинать с себя («Hi, I\'m Lulu…», «Hello from Europe»); любые цены кроме offer.price; тарифы; ЛЮБЫЕ ссылки (портфолио, демо, pages.dev; PageSpeed называй словами: «Google\'s PageSpeed test»); «hosting is free»; комплименты («great work», «love your»); факты о бизнесе, которых нет в данных; давление и срочность («limited offer», «only today»); пустые фразы («I hope this email finds you well», «I wanted to reach out», «just checking»).',
-  'Instagram и контактная форма: 3–4 предложения, начало «Hi! Lulu here, an independent web designer working from Europe.», одна фраза со ссылкой на работы («my work: madetobetouched.pages.dev»), без темы, без подвала, в конце короткий вопрос («Interested?»), без обещания превью.',
-  'Подвал CAN-SPAM (имя, сайт, адрес, «reply "no"») НЕ пиши: система сама добавит его в конец. Текст заканчивай вопросом.',
-  'Домен пиши как имя (ashbyhub.com), не ссылкой. Оценку называй полностью («8 out of 100»). Английский живой, с артиклями, без длинных тире.',
-  'ПРИМЕРЫ (держи структуру, не слова; представление и вопрос у тебя будут из ГОЛОСА; «|» = новый абзац):',
-  '— Subject: thornestudio.com shows "Not secure" | Hi, | When I open thornestudio.com, the browser shows a "Not secure" warning before the page: the site uses a self-signed certificate. A potential client sees that warning right before they would send you their details. | I\'m Lulu, a web designer for small businesses. I can install a proper certificate so browsers stop warning your visitors, for $49, usually in 1–2 days. | I also noticed the layout doesn\'t fit phones; happy to fix that too. | Which one should I start with?',
-  '— Subject: ordering on redmereworks.com | Hi there, | I couldn\'t find a way to order online on redmereworks.com, so every order is a phone call or a message. Someone who wants a cake for Saturday and finds you late on Thursday can only plan to call tomorrow. | I\'m Lulu; I fix and build websites for local shops and studios. I can set up online ordering on your current site, so customers order themselves, for $129, usually in 1–2 days. | A complete new site is the other option, if you\'ve been thinking about one. | Want me to set it up?',
-  '— Subject: kestrelhouse.com on a phone | Hi, | Google\'s phone test (PageSpeed) gives kestrelhouse.com 8 out of 100, and the main content takes about 24 seconds to appear on a typical mobile connection. Someone on the street looking for coffee nearby is unlikely to wait that long; you can check it yourself on Google\'s PageSpeed test. | Lulu here, I build and repair sites for small businesses. I can find what slows your site down on phones, fix it and send you the PageSpeed numbers before and after, for $149, usually in 1–2 days. | I also noticed an old copyright year at the bottom; happy to fix that too. | Should I go ahead? Just reply "yes".',
-  '— (путь Б) Subject: a website for Lumen Salon & Spa | Hi, | I couldn\'t find a website for Lumen Salon & Spa, so someone choosing a salon on their phone can\'t see your services or book a time. | I\'m Lulu, a web designer working with small local businesses. I can put together a simple site with your real menu of services and a booking button. | Interested?',
+  'СТИЛЬ США. Владелец малого бизнеса читает письмо 5 секунд на телефоне: первая фраза решает, дочитает ли он. Письмо держится на одном факте, который он сам найдёт на своём сайте за 10 секунд.',
+  'ИСТОЧНИК. О сайте пиши только то, что есть в данных ЭТОГО лида («ФАКТ», «ПРЕДЛОЖЕНИЕ», «ЕЩЁ ЗАМЕТИЛА», «ЧЕМ ЗАНИМАЕТСЯ»). Перед отправкой каждый факт и каждую цитату заново ищет на экране браузер: чего там нет, с тем письмо не уйдёт. Не усиливай и не умножай: одна ссылка — «the link», не «links». Меню, форма, соцсети, часы работы — только если названы в данных.',
+  'ТЕМА — строка «ТЕМА» из данных, дословно. Нет её — 2–6 слов строчными, до 60 знаков: о чём + домен; без no, slow, broken, bad.',
+  'ТЕЛО: 60–100 слов. Пункты по порядку, каждый — свой абзац в 1–2 предложения (до 40 слов), между абзацами пустая строка.',
+  '1) «Hi,» / «Hello,» / «Hi there,».',
+  '2) ФАКТ — строка «ФАКТ» из данных, дословно, отдельным абзацем: её собрал код из того, что увидел браузер, и по этим же словам она проверяется перед отправкой. Ничего к ней не добавляй и не пиши про «проверку» или «check». Нет строки — одно предложение с доменом из «проверки сайта», без путей и имён файлов.',
+  '3) МОМЕНТ — одно предложение: кто, когда и что у него не выходит из-за этого факта. Идея в строке «МОМЕНТ»: перескажи её под то, чем бизнес занимается на самом деле; нет уверенности — «someone who opens your site». Без статистики и без утверждений, что клиенты ушли: «is unlikely to wait», «has to call», «can\'t order until you open» — да; «go elsewhere», «lose customers», «many visitors», «potential customers», «can cause» — нет.',
+  '4) КТО ПИШЕТ — строка «представление» из ГОЛОСА, дословно.',
+  '5) ПОЧИНКА: «I can <ПРЕДЛОЖЕНИЕ> for <цена>, usually in 1–2 days.» Обещание и цена ровно из строки, одна цена на письмо. С пунктом 4 в одном абзаце, только если вместе до 40 слов.',
+  '6) ВЫБОР: есть «ЕЩЁ ЗАМЕТИЛА» — «I also noticed <пункты>; happy to fix that too.», без цен. Отдельным абзацем — строка про новый сайт из ГОЛОСА.',
+  '7) ВОПРОС из ГОЛОСА, дословно, последней строкой.',
+  'ПУТЬ Б (в данных сказано, что починки из прайса нет): факт, момент, представление, «I can put together a simple site with your real <services/menu/hours> and <a booking button/an order option>.», «Interested?». Без цены и без превью. «I couldn\'t find a website for <Name>» — только если в данных сказано, что сайта нет.',
+  'ПИСЬМА НЕТ, верни «Пропущены: #id — причина»: это не их сайт (каталог, профиль), страница филиала сети, крупный бренд, или факт на экране ничего не портит.',
+  'НЕЛЬЗЯ: ссылки (портфолио, демо; PageSpeed — только словами), другие цены, слова про их рекламу и трафик, оценки сайта («old», «dated», «unprofessional»), страх взлома как главный довод, комплименты, срочность, «I hope this email finds you well», «I wanted to reach out», длинное тире. Конструктор (Wix, GoDaddy, Square) — не проблема.',
+  'Подвал (имя, адрес, «reply "no"») добавит система. Английский живой, с артиклями; домен — именем, не ссылкой. Момент каждый раз своими словами: одинаковые тексты ловит спам-фильтр.',
+  'Instagram и контактная форма: 3–4 предложения, начало «Hi! Lulu here, an independent web designer working from Europe.», без темы и подвала, в конце «Interested?».',
+  'ПРИМЕРЫ (структура, не слова; «|» = новый абзац):',
+  '— Subject: trial lesson page on <домен> | Hi, | The "Trial lesson" link on <домен> opens an error page. | A parent who has just decided to try a first lesson clicks it and has nowhere to sign up. | Lulu here, I build and repair sites for small businesses. I can fix the broken link and check the whole website for others, for $49, usually in 1–2 days. | I also noticed an old copyright year at the bottom; happy to fix that too. | A complete new site is the other option, if you\'ve been thinking about one. | Want me to fix it? A one-word reply is enough.',
+  '— Subject: ordering on <домен> | Hi there, | I couldn\'t find a way to order online on <домен>, so every order is a phone call or a message. | Someone who wants a cake for Saturday and finds you late on Thursday can only plan to call tomorrow. | I\'m Lulu; I fix and build websites for local shops and studios. I can set up online ordering on your current website, so customers order themselves, for $129, usually in 1–2 days. | Should I go ahead? Just reply "yes".',
 ].join('\n');
 
 export const PL_STYLE = [

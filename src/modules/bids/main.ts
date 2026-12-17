@@ -1,4 +1,5 @@
 import { backgroundJobs } from '@main/core/jobs';
+import { dueIn, isPaused, started } from '@main/core/site-pause';
 import { z } from 'zod';
 import { toDayKey } from '@shared/dates';
 import { ru } from '@renderer/i18n/ru';
@@ -15,6 +16,8 @@ import { BidsService } from './service';
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
 const closedTimers = new Set<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>();
+
+const LOOK_MS = 8 * 3_600_000;
 
 export const bidsService = perContext((ctx: AppContext) => new BidsService(ctx));
 
@@ -43,15 +46,18 @@ export default defineModule({
 
   start: (ctx) => {
     bidsService(ctx).linkGigs();
-    // every four hours (and two minutes after start) look at the orders of the offers that are still waiting;
+    // three times a day look at the orders of the offers that are still waiting (sixty pages, so a restart does not
+    // bring the next look forward, and a site that refused us is not asked);
     // an order the client closed becomes «отказ» on the second look that sees it closed (see BidsService.checkClosed)
     const label = 'проверка закрытых заказов по офертам';
-    const look = () =>
-      bidsService(ctx)
+    const look = async () => {
+      if (isPaused(ctx, 'useme')) return;
+      started(ctx, 'bids.closed');
+      await bidsService(ctx)
         .checkClosed('background')
         .then((r) => {
           if (r.suspicious) ctx.health.fail('bids.closed', label, { error: 'почти все заказы выглядят закрытыми сразу', hint: 'похоже, Useme поменял страницу заказа: ничего не отмечено, скажи Глазу', after: 1 });
-          else if (r.stopped) ctx.health.fail('bids.closed', label, { error: 'Useme не пустил к страницам заказов', hint: 'повторит через четыре часа сам; если держится, сообщи Глазу', after: 3 });
+          else if (r.stopped) ctx.health.fail('bids.closed', label, { error: 'Useme не пустил к страницам заказов', hint: 'повторит через восемь часов сам; если держится, сообщи Глазу', after: 3 });
           else ctx.health.ok('bids.closed', label);
           if (r.closed.length) {
             ctx.events.emit({ type: 'data:changed', namespace: 'bids' });
@@ -60,9 +66,10 @@ export default defineModule({
         })
         .catch((error: unknown) => {
           ctx.log.warn('bids: closed-order check failed', error);
-          ctx.health.fail('bids.closed', label, { error: String(error instanceof Error ? error.message : error).slice(0, 160), hint: 'повторит через четыре часа сам; если держится, сообщи Глазу', after: 2 });
+          ctx.health.fail('bids.closed', label, { error: String(error instanceof Error ? error.message : error).slice(0, 160), hint: 'повторит через восемь часов сам; если держится, сообщи Глазу', after: 2 });
         });
-    backgroundJobs.every({ id: 'bids.closed', label: 'Useme: закрытые заказы', firstMs: 120_000, everyMs: 4 * 3_600_000, run: look });
+    };
+    backgroundJobs.every({ id: 'bids.closed', label: 'Useme: закрытые заказы', firstMs: dueIn(ctx, 'bids.closed', LOOK_MS, 120_000), everyMs: LOOK_MS, run: look });
   },
 
   stop: () => {

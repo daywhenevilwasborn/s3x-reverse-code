@@ -5,7 +5,7 @@ import { fixOffers } from '@modules/agents/api';
 import { claimsOf, judge, quotesIn, unreadFacts } from './presend';
 import { LeadsService } from './service';
 import { servesPhones, type SiteProblem, type SiteReport } from './site-check';
-import { type Eyes, needsEyes, PROOF_VERSION, proveReport, throughEyes } from './visitor-eyes';
+import { type Eyes, lookFor, needsEyes, PROOF_VERSION, proveReport, throughEyes } from './visitor-eyes';
 
 const LONG = 'We have been making things by hand in this town for a long time and we love to show people around. '.repeat(5);
 const page = (over: Partial<PageSight> = {}): PageSight => ({ error: null, asked: 'https://x.example/', url: 'https://x.example/', status: 200, title: 'X', about: '', text: LONG, html: '<body></body>', width: 1366, links: [], frames: [], brokenImages: [], phoneOff: false, jquery: null, bootstrap: null, ...over });
@@ -33,7 +33,9 @@ describe('a fault counts only when a visitor can see it (16.12)', () => {
     const r = report({ problems: ['broken_links'], broken: { images: [], links: [{ label: 'Locations', url: 'https://x.example/locations' }, { label: 'Book Trial', url: 'https://x.example/booking' }] } });
     const links = [{ label: 'Book Trial', url: 'https://www.x.example/booking/' }];
     const gone = page({ asked: 'https://x.example/booking', url: 'https://x.example/booking', status: 404, title: 'Page not found', text: 'Oops!' });
-    expect(throughEyes(r, sight({ links }, {}, [gone])).seen?.broken_links).toBe('«Book Trial» → /booking');
+    expect(throughEyes(r, sight({ links, text: `${LONG} BOOK TRIAL` }, {}, [gone])).seen?.broken_links).toBe('«Book Trial» → /booking');
+    // a picture link: its name stands only in the code, so the letter may not quote it as the page's words
+    expect(throughEyes(r, sight({ links }, {}, [gone])).seen?.broken_links).toBe('/booking');
     // the server says 404 and the page is there all the same
     expect(problemsOf(r, sight({ links }, {}, [{ ...gone, title: 'Book a trial', text: LONG }]))).toEqual([]);
     // the link works in a browser
@@ -102,6 +104,54 @@ describe('a fault counts only when a visitor can see it (16.12)', () => {
     expect(problemsOf(report({ problems: ['no_booking'] }), sight({ status: 403 }))).toEqual(['blocked']);
     expect(problemsOf(report({ problems: ['chain'] }), sight())).toEqual(['chain']);
     expect(problemsOf(report({ problems: ['slow'] }), sight({ text: `${LONG} We are permanently closed.` }))).toContain('closed');
+  });
+
+  it('the way in of a school or a gym is a way to book, and a second site proves nothing about the first', () => {
+    const left = (label: string, url = ''): string[] => problemsOf(report({ problems: ['no_booking'] }), sight({ text: LONG, links: [{ label, url }] }));
+    for (const label of ['REGISTER', 'Sign Up', 'Join now', 'Get Started', 'Memberships', 'Claim your free week', 'New Student Special', 'Drop-in', 'APPOINTMENT WITH US!', 'GET A FREE PRICE ESTIMATE', 'VIEW MAIN WEBSITE']) expect([label, left(label)]).toEqual([label, []]);
+    for (const label of ['Our story', 'Join our mailing list', 'Register of works', 'Meet the team']) expect([label, left(label)]).toEqual([label, ['no_booking']]);
+    expect(left('Look here', 'https://x.example/sign-up')).toEqual([]);
+    expect(left('Look here', 'https://x.example/sign-language')).toEqual(['no_booking']);
+    // the site's own page called so is no other site
+    expect(left('Our new website', 'https://x.example/news')).toEqual(['no_booking']);
+  });
+
+  it('an address that works for somebody else gets no letter', () => {
+    const bulgarian = 'Начална страница, контакт, относно нас, архив на блога. '.repeat(8);
+    expect(problemsOf(report({ problems: ['no_booking'] }), sight({ text: bulgarian }))).toContain('hijacked');
+    const radio = Array.from({ length: 6 }, (_, i) => `<a href="/3869${i}-addict-radio.html">x</a>`).join('');
+    expect(problemsOf(report({ problems: ['no_booking'] }), sight({ html: radio }))).toContain('hijacked');
+    expect(problemsOf(report({ problems: ['no_mobile'], evidence: 'записи/заказа нет: смотрел главную и /38024-sea.html, /5504-calais.html, /38696-rock.html' }), sight())).toContain('hijacked');
+    expect(problemsOf(report({ problems: ['no_booking'] }), sight({ links: [{ label: 'Editorial Policy', url: 'https://x.example/policy' }] }))).toContain('hijacked');
+    // the same addresses on the screen are a shop's own goods
+    expect(problemsOf(report({ problems: ['no_booking'] }), sight({ html: radio, links: [{ label: 'Rye loaf', url: 'https://x.example/38690-addict-radio.html' }] }))).not.toContain('hijacked');
+  });
+
+  it('a first page that only lets one choose a city is followed a step further', () => {
+    const look = lookFor(report({ problems: ['no_booking'] }));
+    const links = ['portland', 'san-diego', 'story.pdf'].map((p) => ({ label: p, url: `https://x.example/${p}` }));
+    expect(look.inner!(page({ links: [...links, { label: 'Us', url: 'https://other.example/x' }] }))).toEqual(['https://x.example/portland', 'https://x.example/san-diego']);
+  });
+
+  it('a dead link that no customer follows is no reason for a letter', () => {
+    const dead = (label: string, path: string): SiteProblem[] => {
+      const url = `https://x.example${path}`;
+      const gone = page({ asked: url, url, status: 404, title: 'Page not found', text: 'Oops!' });
+      return problemsOf(report({ problems: ['broken_links'], broken: { images: [], links: [{ label, url }] } }), sight({ links: [{ label, url }] }, {}, [gone]));
+    };
+    expect(dead('Privacy Policy', '/privacy')).toEqual([]);
+    expect(dead('Employees', '/employees')).toEqual([]);
+    expect(dead('Gallery', '/gallery')).toEqual(['broken_links']);
+  });
+
+  it('one place of many is a chain, seen on its screen', () => {
+    const links = [{ label: 'Change your location', url: 'https://x.example/all' }];
+    expect(problemsOf(report({ problems: ['no_mobile'] }), sight({ links }, { links, width: 980 }))).toContain('chain');
+    expect(problemsOf(report({ problems: ['no_mobile'] }), sight({}, { width: 980 }))).toEqual(['no_mobile']);
+    // «Our locations» alone is any business with two doors; with an inner page for an address it is a chain's page
+    const places = { links: [{ label: 'Our Locations', url: 'https://x.example/places' }] };
+    expect(problemsOf(report({ problems: ['no_mobile'] }), sight(places, { width: 980 }))).toEqual(['no_mobile']);
+    expect(problemsOf(report({ problems: ['no_mobile'], url: 'https://x.example/lakeside' }), sight(places, { width: 980 }))).toContain('chain');
   });
 
   it('asks the browser about everything a letter may claim', () => {
@@ -223,11 +273,26 @@ describe('recheckBeforeSend through the browser', () => {
     expect((await svc.site.recheckBeforeSend(lead.id, letter)).reason).toMatch(/не удалось перепроверить/);
   });
 
+  it('judges the waiting stock again when the weights change, without opening any site', async () => {
+    open();
+    const svc = new LeadsService(app.ctx, undefined, async (url) => report({ url, problems: ['slow'] }));
+    const make = (name: string, problems: SiteProblem[], builder: string | null) => {
+      const lead = svc.create({ name, channel: 'email', url: `https://${name.toLowerCase()}.example`, contact: `a@${name.toLowerCase()}.example`, niche: 'boutique' });
+      app.ctx.db.prepare("UPDATE leads SET status = 'queued', screen_state = 'strong', screen_score = 7, screen_detail = ? WHERE id = ?").run(JSON.stringify({ problems, builder, year: null, reachable: true }), lead.id);
+      return lead.id;
+    };
+    const wix = make('Wixy', ['slow', 'outdated_cms'], 'Wix');
+    const own = make('Ownly', ['slow'], null);
+    expect(svc.site.rejudge()).toBe(1);
+    expect(svc.get(wix)).toMatchObject({ status: 'new', screenState: 'weak' });
+    expect(svc.get(own)).toMatchObject({ status: 'queued', screenState: 'strong' });
+  });
+
   it('a queued lead proved by the code alone is looked at again, and leaves the queue when nothing is left', async () => {
     open();
     let problems: SiteProblem[] = ['placeholder'];
     const svc = new LeadsService(app.ctx, undefined, async (url) => report({ url, problems }));
-    const lead = svc.create({ name: 'Quillmark', channel: 'email', url: 'https://ink.example', contact: 'a@ink.example' });
+    const lead = svc.create({ name: 'Quillmark', channel: 'email', url: 'https://x.example', contact: 'a@x.example' });
     await svc.site.analyzeBatch();
     expect(svc.get(lead.id)).toMatchObject({ status: 'queued', screenState: 'strong' });
     lookWith(async () => sight());
@@ -236,6 +301,42 @@ describe('recheckBeforeSend through the browser', () => {
     problems = [];
     expect((await svc.site.analyzeBatch()).checked).toBe(0);
     expect(PROOF_VERSION).toBeGreaterThan(0);
+  });
+
+  it('a slow site is looked at too: one place of a chain gets no letter about its speed', async () => {
+    open();
+    const svc = new LeadsService(app.ctx, undefined, async (url) => report({ url }));
+    const gym = svc.create({ name: 'Ninja Challenge', channel: 'email', url: 'https://ninjalakeside.example', contact: 'a@ninjalakeside.example' });
+    app.ctx.db.prepare('UPDATE leads SET screen_detail = ? WHERE id = ?').run(JSON.stringify({ problems: ['slow'], builder: null, year: null, reachable: true, speed: { score: 20, lcp: 9 } }), gym.id);
+    lookWith(async () => sight({ url: 'https://ninjachallenge.example/locations/lakeside-tx' }));
+    expect((await svc.site.analyzeSite(gym.id)).problems).toContain('chain');
+    lookWith(async () => sight({ url: 'https://ninjalakeside.example/' }));
+    expect((await svc.site.analyzeSite(gym.id)).problems).toEqual(['slow']);
+  });
+
+  it('a lead nobody has seen goes before an old one that is looked at again', async () => {
+    open();
+    const svc = new LeadsService(app.ctx, undefined, async (url) => report({ url, problems: ['placeholder'] }));
+    const old = svc.create({ name: 'Elder', channel: 'email', url: 'https://x.example', contact: 'a@x.example' });
+    const fresh = svc.create({ name: 'Fresh', channel: 'email', url: 'https://x.example/b', contact: 'b@x.example' });
+    app.ctx.db.prepare("UPDATE leads SET screen_state = 'strong', status = 'new' WHERE id = ?").run(old.id);
+    lookWith(async () => sight({ text: 'Lorem ipsum dolor' }));
+    await svc.site.analyzeBatch(1);
+    expect([svc.get(old.id).screenCheckedAt, svc.get(fresh.id).screenCheckedAt].map(Boolean)).toEqual([false, true]);
+  });
+
+  it('a business that moved is followed to its new address; an address that opens a stranger gets no letter', async () => {
+    open();
+    const svc = new LeadsService(app.ctx, undefined, async (url) => report({ url, problems: ['placeholder'] }));
+    const spa = svc.create({ name: 'T Body & Foot Spa', channel: 'email', url: 'https://lakesidespa.example', contact: 'a@lakesidespa.example' });
+    lookWith(async () => sight({ url: 'https://www.tbodyspa.example/', text: 'Lorem ipsum dolor' }));
+    await svc.site.analyzeSite(spa.id);
+    expect(svc.get(spa.id)).toMatchObject({ url: 'https://www.tbodyspa.example/', screenState: 'strong' });
+    expect(svc.get(spa.id).notes).toMatch(/сайт переехал .*lakesidespa\.example → https:\/\/www\.tbodyspa\.example/);
+    const bakery = svc.create({ name: 'River Bakery', channel: 'email', url: 'https://riverbakery.example', contact: 'a@riverbakery.example' });
+    lookWith(async () => sight({ url: 'https://printers.example/shutdown', text: 'Lorem ipsum dolor' }));
+    await svc.site.analyzeSite(bakery.id);
+    expect(svc.get(bakery.id)).toMatchObject({ url: 'https://riverbakery.example', screenState: 'gone' });
   });
 
   it('«no website» is a fact too: it waits until somebody searched for one', async () => {

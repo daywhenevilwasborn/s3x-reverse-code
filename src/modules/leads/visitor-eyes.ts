@@ -1,3 +1,4 @@
+import { moveOf } from './moved';
 import type { PageSight, SiteLook, SiteSight } from '@main/core/context';
 import { compareVersions } from '@shared/web-versions';
 import {
@@ -30,7 +31,7 @@ import {
  */
 
 /** Raised whenever a rule here or in page-sight.ts changes: leads proved under an older number are looked at again. */
-export const PROOF_VERSION = 2;
+export const PROOF_VERSION = 4;
 
 export interface Eyes {
   lookAtSite(url: string, look?: SiteLook): Promise<SiteSight>;
@@ -60,7 +61,9 @@ const ENOUGH_TEXT = 300;
 const NOT_FOUND = /\b404\b|not (?:be )?found|no longer (?:exists?|available)|(?:does|do)(?:n['’]t| not) exist|can(?:['’]t|not) (?:be )?(?:find|found|seem to find)|couldn['’]t find|isn['’]t available|nothing (?:was )?found|page is missing|nie znaleziono|nie istnieje/i;
 const GUARDED = /just a moment|attention required|access denied|verify(?:ing)? (?:that )?you are (?:a )?human|checking your browser|are you (?:a robot|human)|unusual traffic|(?:complete|solve) the captcha|request blocked|403 forbidden/i;
 
-const brokenLinks = (r: SiteReport): { label: string; url: string }[] => (r.broken?.links ?? []).slice(0, 3);
+/** Links no customer follows: a letter about a dead «Privacy Policy» or «Employees» has nobody to feel sorry for. */
+const FOR_NO_CUSTOMER = /privacy|terms|cookie|accessib|sitemap|disclaimer|legal|employee|staff.?login|wp-(?:admin|login)|webmail/i;
+const brokenLinks = (r: SiteReport): { label: string; url: string }[] => (r.broken?.links ?? []).filter((l) => !FOR_NO_CUSTOMER.test(`${l.label} ${l.url}`)).slice(0, 3);
 
 const phoneLayout = ({ sight }: Case): Proof => (sight.phone.width > PHONE_WIDTH ? YES : null);
 
@@ -110,7 +113,13 @@ const PROOF: Record<SiteProblem, (c: Case) => Proof> = {
       if (page.error) return page.error === 'ERR_HTTP_RESPONSE_CODE_FAILURE';
       return (page.status === 404 || page.status === 410) && NOT_FOUND.test(`${page.title}\n${page.text.slice(0, 4000)}`);
     });
-    return left.length ? { said: left.map((l) => `${l.label ? `«${l.label}» → ` : ''}${new URL(l.url).pathname}`).join(', ') } : null;
+    // the name of the link as it stands on the screen; a picture link has none, whatever its code calls it
+    const nameOf = (l: { label: string; url: string }): string => {
+      const names = [...screens.flatMap((s) => s.links.filter((x) => x.url && samePage(x.url, l.url)).map((x) => x.label)), l.label];
+      return names.find((n) => n.trim().length > 1 && n.length <= 40 && screens.some((s) => flat(s.text).includes(flat(n)))) ?? '';
+    };
+    const said = left.map((l) => ({ name: nameOf(l).replace(/[«»"“”]/g, '').trim(), path: new URL(l.url).pathname }));
+    return said.length ? { said: said.map((l) => `${l.name ? `«${l.name}» → ` : ''}${l.path}`).join(', ') } : null;
   },
   no_booking: (c) => (c.sight.computer.text.trim().length >= ENOUGH_TEXT && !bookingSeen(c.sight) ? YES : null),
   outdated_cms: ({ report, sight }) => {
@@ -125,11 +134,69 @@ const PROOF: Record<SiteProblem, (c: Case) => Proof> = {
   },
 };
 
+/** A page whose very address signs one up, whatever its link says («GET 50% OFF YOUR FIRST CLASS» → /sign-up). */
+const WAY_IN = /^https?:\/\/[^/]+\/(?:[\w-]+\/)*(?:sign-?up|register|registration|enroll(?:ment)?|join(?:-now|-us)?|free-trial|trial(?:-class)?)(?:[/?#.]|$)/i;
+
+const MAIN_SITE = /\b(?:main|official|primary|new|current) (?:web ?)?site\b/i;
+
+/**
+ * A button that sends visitors to the business's real site («View main website»): this address is their second one, and
+ * what it lacks is most likely there. The button of houseofhands had no address at all, only a script, so its words count.
+ */
+export function mainSiteElsewhere(sight: SiteSight): string | null {
+  const site = (url: string): string => hostOf(url).replace(/^www\./i, '');
+  const here = site(sight.computer.url);
+  const at = [sight.computer, sight.phone].flatMap((p) => p.links).find((l) => l.label.length <= 60 && MAIN_SITE.test(l.label) && !(/^https?:/i.test(l.url) && site(l.url) === here));
+  return at ? `основной сайт у них другой: кнопка «${at.label}»` : null;
+}
+
+/** «Change your location», «Find a studio near you», «Franchising»: one place of many, its site is a head office's. */
+const MANY_PLACES = /\b(?:change|switch) (?:your |my )?(?:location|studio|store|clinic|gym|school|club|city)\b|\bfind (?:a|your|my)(?: nearest| local)? (?:location|studio|store|clinic|gym|school|club)\b|\b(?:studio|store|location|clinic|gym) (?:finder|locator)\b|\bfranchis(?:e|es|ing)\b/i;
+
+function chainSeen(sight: SiteSight, lead: string): string | null {
+  // the lead's own address is an inner page and the site lists its places: this page is one of them
+  const inner = /^(?:https?:\/\/)?[^/?#]+\/[\w-]{3,}/i.test(lead);
+  const at = sight.computer.links.find((l) => l.label.length <= 40 && (MANY_PLACES.test(l.label) || (inner && /^(?:our |all |view (?:all )?)?(?:locations|studios|schools|clinics|stores)$/i.test(l.label.trim()))));
+  return at ? `похоже на сеть: «${at.label}»` : null;
+}
+
+const NUMBERED = /^\/\d{3,6}-[\w-]+\.html$/;
+
+/**
+ * The address shows a business's name and works for somebody else: a yoga studio of Los Angeles in Bulgarian, a cafe
+ * whose code carries dozens of links to radio pages that no visitor sees, a studio turned into a magazine about yoga.
+ * Nobody there waits for our letter.
+ */
+function takenOver({ computer }: SiteSight, read: string): string | null {
+  const letters = computer.text.match(/\p{L}/gu)?.length ?? 0;
+  const cyrillic = computer.text.match(/\p{Script=Cyrillic}/gu)?.length ?? 0;
+  if (letters > 100 && cyrillic / letters > 0.4) return 'сайт на кириллице: адрес, похоже, уже у других';
+  const magazine = computer.links.find((l) => /^(?:editorial (?:policy|guidelines|team)|write for us|guest posts?|affiliate disclosure|advertise(?: with us)?)$/i.test(l.label.trim()));
+  if (magazine) return `по адресу теперь журнал, а не бизнес: «${magazine.label}»`;
+  const path = (u: string): string => {
+    try {
+      const x = new URL(u, computer.url);
+      return x.hostname === new URL(computer.url).hostname ? x.pathname : '';
+    } catch {
+      return '';
+    }
+  };
+  const inCode = new Set([...computer.html.matchAll(/<a\b[^>]*\bhref=["']([^"']+)/gi)].map((m) => path(m[1]!)).filter((p) => NUMBERED.test(p)));
+  const onScreen = computer.links.some((l) => NUMBERED.test(path(l.url)));
+  // a broken-into site shows such links to robots alone: our reader walked into them, the browser never got them
+  const toRobots = read.match(/\/\d{3,6}-[\w-]+\.html/g) ?? [];
+  if (toRobots.length >= 3 && !onScreen) return `роботам сайт показывает чужие страницы (${toRobots[0]})`;
+  return inCode.size >= 5 && !onScreen ? `в коде спрятаны ${inCode.size} чужих ссылок (${[...inCode][0]})` : null;
+}
+
 /** What the drawn pages let a visitor book, order or buy with: links, buttons drawn by script, widgets. */
 export function bookingSeen(sight: SiteSight): string | null {
+  const elsewhere = mainSiteElsewhere(sight);
+  if (elsewhere) return elsewhere;
   for (const p of [sight.computer, sight.phone, ...sight.inner]) {
     if (p.error) continue;
-    const found = bookingEvidence(p.html, p.url) ?? bookingLabel(p.links.map((l) => l.label)) ?? bookingWords(p.text);
+    const door = p.links.find((l) => WAY_IN.test(l.url));
+    const found = (door && `страница «${door.label.slice(0, 40) || new URL(door.url).pathname}»`) ?? bookingEvidence(p.html, p.url) ?? bookingLabel(p.links.map((l) => l.label)) ?? bookingWords(p.text);
     if (found) return found;
   }
   return null;
@@ -177,12 +244,19 @@ async function knock(host: string, report: SiteReport, eyes: Eyes): Promise<Door
   return { problems: ['blocked'], address: null, why: `отсюда не открывается (${[...new Set(errors)].join(', ')}), но это может быть только для нас` };
 }
 
+/** Another page of the same site, not a file and not a place on this page. */
+const isOwnPage = (url: string, first: string): boolean =>
+  /^https?:/i.test(url) && hostOf(url).replace(/^www\./i, '') === hostOf(first).replace(/^www\./i, '') && !samePage(url, first) && !/\.(?:pdf|jpe?g|png|gif|webp|docx?|zip|mp4)(?:[?#]|$)/i.test(url);
+
 /** Inner pages worth opening in the browser: the dead links, and for «no booking» the pages where booking would be. */
 function innerPages(report: SiteReport, first: PageSight): string[] {
   const out = report.problems.includes('broken_links') ? brokenLinks(report).map((l) => l.url) : [];
   if (report.problems.includes('no_booking') && !bookingEvidence(first.html, first.url) && !bookingLabel(first.links.map((l) => l.label))) {
-    const likely = (u: string): number => (/book|appoint|schedul|reserv|order|shop|store/i.test(u) ? 0 : /service|menu|class|pric|rate|contact/i.test(u) ? 1 : 2);
-    out.push(...secondLookPages(first.html, first.url, 12).sort((a, b) => likely(a) - likely(b)).slice(0, 3));
+    const likely = (u: string): number => (/book|appoint|schedul|reserv|regist|enrol|join|order|shop|store/i.test(u) ? 0 : /service|menu|class|pric|rate|contact/i.test(u) ? 1 : 2);
+    const worth = secondLookPages(first.html, first.url, 12).sort((a, b) => likely(a) - likely(b));
+    // a first page that only lets one choose («Portland | San Diego»): the booking stands a step further, under any name
+    const rest = first.links.filter((l) => l.label && isOwnPage(l.url, first.url) && !worth.some((w) => samePage(w, l.url))).map((l) => l.url);
+    out.push(...[...new Set([...worth, ...rest])].slice(0, 3));
   }
   return out;
 }
@@ -236,14 +310,22 @@ export function throughEyes(report: SiteReport, sight: SiteSight, door: Pick<Doo
     }
   }
   if (!problems.includes('closed') && c.screens.some((s) => closedText(s.text))) problems.push('closed');
-  const booking = hidden.includes('no_booking') ? bookingSeen(sight) : null;
-  const why = [door?.why, booking ? `запись/заказ на экране: ${booking}` : '', hidden.length ? `на экране не подтвердилось: ${hidden.join(', ')}` : ''].filter(Boolean).join('; ');
   const named = name ? namesBusiness(computer.html, name) : undefined;
+  const move = name ? moveOf(report.url, computer.url, name, named) : null;
+  if (move?.kind === 'branch' && !problems.includes('chain')) problems.push('chain');
+  const left = move?.kind === 'stranger' ? `адрес перекидывает на чужой сайт ${move.host}` : null;
+  const taken = problems.includes('hijacked') ? null : (left ?? takenOver(sight, report.evidence ?? ''));
+  if (taken) problems.push('hijacked');
+  const many = problems.includes('chain') ? null : chainSeen(sight, report.url);
+  if (many) problems.push('chain');
+  const booking = hidden.includes('no_booking') ? bookingSeen(sight) : null;
+  const why = [door?.why, move && !left ? `адрес ведёт на ${move.host}` : '', taken ?? '', many ?? '', booking ? `запись/заказ на экране: ${booking}` : '', hidden.length ? `на экране не подтвердилось: ${hidden.join(', ')}` : ''].filter(Boolean).join('; ');
   const screen = [...c.screens, ...sight.inner].flatMap((s) => [s.title, s.text, ...s.links.map((l) => `${l.label} ${l.url}`), ...s.brokenImages]).join('\n');
   return {
     ...settled(report, problems, seen, why),
     // a name in a script-drawn header is seen by the browser only
     ...(named !== undefined ? { nameSeen: named } : {}),
+    ...(move?.kind === 'own' ? { movedTo: move.url } : {}),
     year: copyrightYear(c.screens.map((s) => s.text).join('\n'), nowYear),
     screen: flat(screen),
     about: [computer.title, computer.about].map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' — ').slice(0, 220),

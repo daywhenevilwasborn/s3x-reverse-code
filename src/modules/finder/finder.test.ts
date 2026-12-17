@@ -227,10 +227,25 @@ describe('finder keeps the US letter queue fed (2026-11-04)', () => {
     for (let i = 0; i < 400 && svc.list()[0]?.status !== 'done'; i++) await new Promise((r) => setTimeout(r, 50));
     const second = svc.autoFill();
     expect(second).not.toBeNull();
-    expect(second!.id).not.toBe(first!.id); // the same city, the next three niches
+    expect(second!.id).not.toBe(first!.id); // the same city, the next six niches
     const cells = (app.ctx.db.prepare('SELECT COUNT(*) AS n FROM finder_auto').get() as { n: number }).n;
-    expect(cells).toBe(6);
-  }, 30_000);
+    expect(cells).toBe(12);
+  }, 60_000);
+
+  it('a cell the busy map server refused is searched once more, and only once', async () => {
+    app = createTestApp({ modules: ['leads', 'finder'] });
+    app.http.handler = (url) => (url.includes('overpass') ? Response.json({ elements: [] }) : new Response(''));
+    const { finderService } = await import('./main');
+    const svc = finderService(app.ctx);
+    const first = svc.autoFill()!;
+    svc.cancel(first.id);
+    const [cell] = (app.ctx.db.prepare('SELECT cell FROM finder_auto ORDER BY cell').all() as { cell: string }[]).map((r) => r.cell);
+    for (let i = 0; i < 400 && svc.list()[0]?.status !== 'cancelled'; i++) await new Promise((r) => setTimeout(r, 50));
+    const at = () => (app.ctx.db.prepare('SELECT at FROM finder_auto WHERE cell = ?').get(cell) as { at: string }).at;
+    app.ctx.db.prepare("UPDATE finder_auto SET at = 'retry ' || at WHERE cell = ?").run(cell);
+    expect(svc.autoFill()).not.toBeNull();
+    expect(at()).toMatch(/^again /);
+  }, 60_000);
 
   it('a queue of leads that already got their letter is no queue: the finder still searches (21.11)', async () => {
     app = createTestApp({ modules: ['leads', 'finder', 'agents'] });

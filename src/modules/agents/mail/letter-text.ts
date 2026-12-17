@@ -121,7 +121,7 @@ export function reviewFlags(screenDetail: string, notes: string): string[] {
 }
 
 /** whyNotWrite for a lead's url and its screen_detail JSON (the queue's own filter, asked again when the draft comes). */
-export function notWorthWhy(url: string, screenDetail: string): string | null {
+export function notWorthWhy(url: string, screenDetail: string, name = ''): string | null {
   let d: { problems?: string[]; signals?: SiteSignals } = {};
   try {
     d = JSON.parse(screenDetail || '{}') as typeof d;
@@ -129,7 +129,7 @@ export function notWorthWhy(url: string, screenDetail: string): string | null {
     d = {};
   }
   if (!url) return null;
-  return whyNotWrite(url, d.problems ?? [], activityOf(d.signals).score);
+  return whyNotWrite(url, d.problems ?? [], activityOf(d.signals).score, 'en', name);
 }
 
 /**

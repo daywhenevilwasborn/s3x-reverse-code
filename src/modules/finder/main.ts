@@ -8,6 +8,7 @@ import { leadsService, SUPPLY_FLOOR, writableFirstLetters } from '@modules/leads
 import { finderContract } from './contract';
 import { firmActions, newFirmsPass } from './new-firms';
 import { FinderService } from './service';
+import { fetchDailyFiles } from './sunbiz-fetch';
 import { isSilent } from '@main/core/silence';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
@@ -42,6 +43,11 @@ export default defineModule({
         ctx.log.warn('finder auto-fill failed', error);
       }
       // new Florida companies from the state's files (the mechanic «Новые фирмы»)
+      try {
+        if (!isSilent(ctx) && ctx.settings.get().reverse.mechanics.newFirms) await fetchDailyFiles(ctx);
+      } catch (error) {
+        ctx.log.warn('state files fetch failed', error);
+      }
       try {
         if (!isSilent(ctx)) await newFirmsPass(ctx, finderService(ctx));
       } catch (error) {

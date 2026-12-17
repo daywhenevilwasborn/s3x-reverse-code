@@ -107,3 +107,27 @@ export function summarize(events: AgentEvent[]): TraceSummary {
   if (events.length > 1) s.span = Math.max(0, new Date(events[events.length - 1]!.at).getTime() - new Date(events[0]!.at).getTime());
   return s;
 }
+
+/** Tools whose call leaves something behind (a brief, a card, a task for another agent); the rest only read. */
+const LEAVES_WORK: Record<string, string> = {
+  fo_run: 'проверки ИИ по фирмам',
+  fo_ask: 'вопросы ИИ по фирмам',
+  fo_brief: 'шпаргалки к звонкам',
+  fo_flag: 'отметки на фирмах',
+  altar_submit: 'работы на Алтарь',
+  market_add: 'записи в «Рынок»',
+  office_handoff: 'задачи другим агентам',
+};
+
+/**
+ * The report of a run whose model fell silent after its work was done: what the tools left behind, counted. The call
+ * coach had every brief saved and the task stood «failed» three times, because the last message was empty. Null = the
+ * tools changed nothing, so silence is a failure.
+ */
+export function workLeft(done: readonly string[]): string | null {
+  const lines = Object.entries(LEAVES_WORK)
+    .map(([tool, what]) => ({ what, n: done.filter((x) => x === tool).length }))
+    .filter((x) => x.n > 0)
+    .map((x) => `- ${x.what}: ${x.n}`);
+  return lines.length ? `Работа сделана инструментами, итог словами модель не написала:\n${lines.join('\n')}` : null;
+}

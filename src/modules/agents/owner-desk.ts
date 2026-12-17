@@ -206,6 +206,6 @@ ${outcome}`;
       this.deps.events.emit({ type: 'data:changed', namespace: 'agents' });
       return null;
     }
-    return approve ? this.svc.createTask(row.agentId, row.title, row.brief) : null;
+    return approve ? this.svc.createTask(row.agentId, row.title, row.brief, { duty: true }) : null;
   }
 }

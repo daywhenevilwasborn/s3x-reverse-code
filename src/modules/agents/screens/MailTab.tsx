@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ProofShot } from '@renderer/components/ProofShot';
 import { Badge, Button, Empty, Field, Input, Panel, Toggle } from '@renderer/components/ui';
 import { useQuery } from '@renderer/lib/use-query';
 import { notify } from '@renderer/store/ui';
@@ -100,6 +101,7 @@ function MailboxCard({ box }: { box: MailboxInfo }) {
 function OutboxRow({ it }: { it: OutboxItem }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const photo = useQuery(() => (open ? agents.outboxPhoto({ id: it.id }) : Promise.resolve(null)), [open, it.id], []);
   const send = async () => {
     setBusy(true);
     await run(() => agents.outboxSend({ id: it.id }), '> письмо отправлено');
@@ -123,8 +125,10 @@ function OutboxRow({ it }: { it: OutboxItem }) {
 ${it.body}`).then(() => notify('> скопировано: тема и текст', 'ok'))}>копировать</Button>
         {open_ && <Button small variant="primary" busy={busy} onClick={() => void send()}>отправить сейчас</Button>}
         {(it.status === 'held' || it.status === 'failed') && <Button small variant="ghost" onClick={() => void run(() => agents.outboxRelease({ id: it.id }), '> разрешила автоотправку этого письма')}>разрешить автоотправку</Button>}
+        {open_ && <Button small variant="ghost" onClick={() => void run(() => agents.outboxRewrite({ id: it.id, note: '' }), '> вернула автору: напишет заново')}>переписать</Button>}
         {open_ && <Button small variant="ghost" onClick={() => void run(() => agents.outboxSkip({ id: it.id }), '> письмо снято с очереди')}>не отправлять</Button>}
       </div>
+      {open && <ProofShot photo={photo.data} />}
       {open && <pre className="outrow__body">{it.body}</pre>}
     </div>
   );

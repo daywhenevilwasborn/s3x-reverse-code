@@ -29,6 +29,8 @@ import { DeskError } from '@shared/ipc';
 import { isSilent } from '@main/core/silence';
 import { judgeSeries, type SeriesRun } from './cardinal/stall';
 import { painActions, painPass } from './cardinal/pain-steps';
+import { repairActions, repairPass } from './cardinal/repair-steps';
+import { REPAIR_WORD, type RepairStatus } from './cardinal/repair';
 import { NOT_PLANNED, parsePlan } from './run/recipes';
 import { KIND_TITLE, ledger, WORK_KINDS, type WorkKind } from './run/dispatch';
 import { DEPARTMENT_INFO, ROSTER } from './run/roster';
@@ -42,6 +44,9 @@ import { qualityReport } from './cardinal/quality';
 import { zHttpUrl } from '@shared/schemas';
 import { toDayKey } from '@shared/dates';
 import type { Department } from './contract';
+
+/** when this REVERSE started: an install of a repair counts as done once the app started after it */
+const APP_STARTED_AT = Date.now();
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
@@ -126,6 +131,8 @@ export default defineModule({
         outbox: () => outboxService(ctx).items(),
         outboxSend: ({ id }) => outboxService(ctx).send(id, true),
         outboxSkip: ({ id }) => outboxService(ctx).skip(id),
+        outboxPhoto: ({ id }) => outboxService(ctx).photo(id),
+        outboxRewrite: ({ id, note }) => outboxService(ctx).rewrite(id, note),
         outboxRelease: ({ id }) => outboxService(ctx).release(id),
         outboxReleaseClean: () => outboxService(ctx).releaseClean(),
         feedbackAdd: ({ agentId, taskId, verdict, note }) => svc.addFeedback(agentId, taskId, verdict, note),
@@ -421,6 +428,7 @@ export default defineModule({
         },
       }),
       ...painActions(ctx),
+      ...repairActions(ctx),
       ...nightPrepActions(ctx),
       defineAction({
         kind: 'system.selfdev',
@@ -522,6 +530,24 @@ export default defineModule({
         return {
           counts: Object.fromEntries(t.db.all<{ layer: string; n: number }>('SELECT layer, COUNT(*) AS n FROM archive_items GROUP BY layer').map((r) => [title(r.layer), r.n])),
           items: rows.map((r) => ({ id: r.id, layer: title(r.layer), title: r.title, what: truncate(r.summary, 300), benefit: r.benefit, url: r.url, date: r.source_date, score: r.score, verdict: r.verdict, found_by: r.found_by, checked_by: r.checked_by, quest: r.proposal_id, at: r.created_at })),
+        };
+      },
+    }),
+    defineTool({
+      name: 'repairs',
+      recordType: 'office',
+      description:
+        "The Repairer's journal (mechanic «Ремонтник»): troubles of the pain ladder that code can fix go to the Eye without a window; it fixes them in a worktree, the checks and a second look judge, a passed one is installed at night. Per repair: the trouble, status, cause, what changed, files, checks, the second look's verdict, the commit and the terminal's own verdict. Read it at the start of a terminal session: every repair without eye_verdict waits for the Eye or Llivel (git show <commit>), then `node scripts/repair-review.mjs <id> ok|bad --by Глаз|Лливель --note … [--lesson …]`; «bad» reverts an installed repair and teaches the next ones.",
+      args: z.object({ unjudged: z.boolean().default(false), limit: z.number().int().min(1).max(50).default(15) }),
+      run: (args, t) => {
+        const rows = t.db.all<{ id: number; job: string; label: string; error: string; status: string; commit_sha: string | null; cause: string; summary: string; files: string; checks: string; review_verdict: string | null; review_note: string; eye_verdict: string | null; eye_by: string | null; eye_note: string; created_at: string; installed_at: string | null }>(
+          `SELECT * FROM repairs ${args.unjudged ? "WHERE eye_verdict IS NULL AND status IN ('ready','installing','installed','rejected','failed','nofix')" : ''} ORDER BY id DESC LIMIT ?`,
+          [args.limit],
+        );
+        const lessons = t.db.all<{ lesson: string; by: string; at: string }>('SELECT lesson, by, at FROM repair_lessons ORDER BY id DESC LIMIT 10');
+        return {
+          repairs: rows.map((r) => ({ id: r.id, trouble: r.label, job: r.job, error: r.error, status: REPAIR_WORD[r.status as RepairStatus] ?? r.status, commit: r.commit_sha?.slice(0, 7) ?? null, cause: r.cause, change: r.summary, files: r.files.split('\n').filter(Boolean), checks: r.checks, second_look: r.review_verdict ? `${r.review_verdict}: ${r.review_note}` : r.review_note || null, terminal: r.eye_verdict ? `${r.eye_verdict} (${r.eye_by}): ${r.eye_note}` : 'ждёт проверки', at: r.created_at, installed_at: r.installed_at })),
+          lessons,
         };
       },
     }),
@@ -761,7 +787,10 @@ export default defineModule({
       lastStallCheck.set(ctx, now.getTime());
       try {
         stallCheck(ctx, now);
+        if (!silent && sendsOutside(ctx.team)) outboxService(ctx).watchWriters();
         painPass(ctx, silent);
+        // the Repairer (cardinal/repair.ts): one repair at a time runs on in the background, the pass never waits for it
+        void repairPass(ctx, silent, APP_STARTED_AT).catch((error: unknown) => ctx.log.warn('agents: repair pass failed', error));
         void nightPrep(ctx, now, silent).catch((error: unknown) => ctx.log.warn('agents: night prep failed', error));
       } catch (error) {
         ctx.log.warn('agents: stall check failed', error);
@@ -829,7 +858,7 @@ export function scoutRhythm(ctx: AppContext, svc: ReturnType<typeof agentsServic
   const last = ctx.db.prepare('SELECT MAX(created_at) AS at FROM agent_tasks WHERE agent_id = ?').get(scout.id) as { at: string | null };
   if (last.at && now.getTime() - Date.parse(last.at) < SCOUT_EVERY_HOURS * 3_600_000) return null;
   const pick = scoutPick(ctx);
-  return svc.createTask(scout.id, `${CARDINAL_SCOUT_TITLE}${pick.area.name}`, `Карта Кардинала: область «${pick.area.name}» (${pick.state.value}); направление: ${pick.direction}. Находки со ссылкой — в архив, их проверит сито.`, { kind: 'research' }).id;
+  return svc.createTask(scout.id, `${CARDINAL_SCOUT_TITLE}${pick.area.name}`, `Карта Кардинала: область «${pick.area.name}» (${pick.state.value}); направление: ${pick.direction}. Находки со ссылкой — в архив, их проверит сито.`, { kind: 'research', duty: true }).id;
 }
 
 /** The map's numbers are written once an hour (the latest of the day stays): the progress the map in «Среда» draws. */

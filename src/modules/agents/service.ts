@@ -562,6 +562,12 @@ export class AgentsService {
     return (this.db.prepare(`${AGENT_SQL} ORDER BY a.sort, a.id`).all() as AgentRow[]).map(toAgent);
   }
 
+  /** One agent by its slug: the whole card list was read for it, every mailbox at every look (87 000 times in ten hours). */
+  bySlug(slug: string): AgentInfo | undefined {
+    const row = this.db.prepare(`${AGENT_SQL} WHERE a.slug = ?`).get(slug) as AgentRow | undefined;
+    return row && toAgent(row);
+  }
+
   /** Who runs this agent in the shared team ('' = the main computer). */
   ownerOf(agentId: number): string {
     const row = this.db.prepare('SELECT owner FROM agents WHERE id = ?').get(agentId) as { owner: string } | undefined;
@@ -606,10 +612,15 @@ export class AgentsService {
     return toTask(row);
   }
 
-  createTask(agentId: number, title: string, brief: string, opts: { kind?: string; origin?: string } = {}): AgentTask {
+  /**
+   * A new task. `duty` = the office's own clock gives it (the next letters, the morning circle, a rhythm): it is work, not
+   * an idea, and a remark on its last result is a lesson, never a ban. One «плохо» on one letter once stopped the US
+   * writer for two weeks: every three hours it was answered «you rejected this already» (16.12).
+   */
+  createTask(agentId: number, title: string, brief: string, opts: { kind?: string; origin?: string; duty?: boolean } = {}): AgentTask {
     const agent = this.agent(agentId);
     // «dismiss denylists the fingerprint» (StarNet scout): an idea you rejected within two weeks is not made again
-    const again = this.rejectedTwin(agentId, title);
+    const again = opts.duty ? null : this.rejectedTwin(agentId, title);
     if (again) {
       this.event(agentId, again.id, 'note', `не повторяю: «${title.slice(0, 60)}» ты уже отклонял`, null);
       return again;
@@ -694,12 +705,19 @@ export class AgentsService {
    * The agent's system card. `bare` (the habitat's agent exam) leaves out everything the agent LEARNED — the
    * owner's corrections and praise, the habitat's rules, its «сейчас», the approved samples and its recent work — and
    * keeps what it was GIVEN: role, goal, rules, tools, playbooks and materials. The exam compares the two.
+   * `lean` is the card for one letter: who it is, its rules, what was corrected after the rules were last rewritten. Its
+   * past letters, its numbers and the general playbook are left out: the writer copied them, and they cost more
+   * than the letter (17 thousand tokens each).
    */
-  brief(agentId: number, taskId?: number, readFile?: (rel: string) => string | null, opts: { bare?: boolean; omit?: string[] } = {}): string {
+  brief(agentId: number, taskId?: number, readFile?: (rel: string) => string | null, opts: { bare?: boolean; lean?: boolean; omit?: string[] } = {}): string {
     const agent = this.agent(agentId);
     const bare = opts.bare === true;
-    const bad = bare ? [] : (this.db.prepare("SELECT * FROM agent_feedback WHERE agent_id = ? AND verdict = 'bad' ORDER BY id DESC LIMIT 12").all(agentId) as FeedbackRow[]);
-    const good = bare ? [] : (this.db.prepare("SELECT * FROM agent_feedback WHERE agent_id = ? AND verdict = 'good' ORDER BY id DESC LIMIT 4").all(agentId) as FeedbackRow[]);
+    const lean = opts.lean === true;
+    const stock = ROSTER.find((r) => r.slug === agent.slug);
+    const notes = (verdict: 'bad' | 'good', limit: number): FeedbackRow[] =>
+      bare ? [] : (this.db.prepare('SELECT * FROM agent_feedback WHERE agent_id = ? AND verdict = ? AND created_at >= ? ORDER BY id DESC LIMIT ?').all(agentId, verdict, (lean && stock?.revised) || '', limit) as FeedbackRow[]);
+    const bad = notes('bad', 12);
+    const good = notes('good', 4);
     const parts: string[] = [
       `Ты — «${agent.name}», отдел «${agent.department}» в системе S3X REVERSE.`,
       `Роль: ${agent.role}`,
@@ -730,7 +748,7 @@ export class AgentsService {
       if (trial.length) parts.push(`Новые правила на пробе (держись их; система смотрит, помогают ли они):\n${trial.map((r) => `- ${r.text}`).join('\n')}`);
     }
     // the agent's book of moves (habitat/skills.ts): the praised lines that fit this task, counted per task
-    if (!bare && this.deps.settings.get().reverse.mechanics.skillBook) {
+    if (!bare && !lean && this.deps.settings.get().reverse.mechanics.skillBook) {
       const taskFor = taskId !== undefined ? (() => { const t = this.task(taskId); return `${t.title} ${t.brief}`; })() : '';
       const lines = pickSkills(this.db, agentId, taskFor, good.map((f) => f.note));
       if (lines.length) {
@@ -739,10 +757,10 @@ export class AgentsService {
       }
     }
     // the agent's «сейчас» from the records (agent-now.ts): its numbers, what was caught, its rules and open questions
-    const nowCard = bare ? '' : agentNow(this.db, agentId, this.deps.clock.now());
+    const nowCard = bare || lean ? '' : agentNow(this.db, agentId, this.deps.clock.now());
     if (nowCard) parts.push(nowCard);
     // the work itself the owner rated good: the level, the tone and the length to keep; its facts belong to its own task
-    const samples = good
+    const samples = (lean ? [] : good)
       .filter((f) => f.task_id !== null)
       .slice(0, 2)
       .map((f) => this.db.prepare("SELECT title, result FROM agent_tasks WHERE id = ? AND result <> ''").get(f.task_id) as { title: string; result: string } | undefined)
@@ -751,10 +769,9 @@ export class AgentsService {
       parts.push(
         `Образцы работы, которую Lelouch одобрил (держи тот же уровень, тон и длину; факты из них не переносить):\n${samples.map((t) => `«${t.title}»:\n${t.result.slice(0, 600)}${t.result.length > 600 ? '…' : ''}`).join('\n\n')}`,
       );
-    const stock = ROSTER.find((r) => r.slug === agent.slug);
     const taskText = taskId !== undefined ? (() => { const t = this.task(taskId); return `${t.title} ${t.brief}`; })() : '';
-    for (const p of pickPlaybooks(stock?.playbooks ?? [], taskText)) parts.push(`Плейбук «${p.name}» (рабочий метод):\n${p.text}`);
-    const recent = bare ? [] : this.recent(agentId);
+    for (const p of lean ? [] : pickPlaybooks(stock?.playbooks ?? [], taskText)) parts.push(`Плейбук «${p.name}» (рабочий метод):\n${p.text}`);
+    const recent = bare || lean ? [] : this.recent(agentId);
     if (recent.length) parts.push('Недавно сделано (продолжай с того же места, не повторяй):\n' + recent.map((r) => `- ${r.title}: ${r.result.slice(0, 250)}`).join('\n'));
     if (readFile) {
       for (const rel of agent.files) {
@@ -765,7 +782,7 @@ export class AgentsService {
     // the commander's intent (intent.ts): why, the sign of done, the line not to cross — read from the task's own text
     const intentOn = this.deps.settings.get().reverse.mechanics.intent;
     let intent: Intent | null = null;
-    if (taskId !== undefined) {
+    if (taskId !== undefined && !lean) {
       const task = this.task(taskId);
       if (intentOn) {
         intent = intentOf(task.brief);
@@ -774,7 +791,8 @@ export class AgentsService {
       parts.push(`Задача: ${task.title}`);
       if (task.brief) parts.push(`Подробности: ${task.brief}`);
     }
-    parts.push(intentOn ? closingLine(intent) : 'В конце: что сделано, что осталось, что ждёт решения человека.');
+    // the letter's own ask says how it ends; a report after it went into the letter
+    if (!lean) parts.push(intentOn ? closingLine(intent) : 'В конце: что сделано, что осталось, что ждёт решения человека.');
     const text = parts.join('\n\n');
     // a rule's test (habitat/rule-tests.ts) needs the same card without one rule: every line that carries it goes
     const omit = (opts.omit ?? []).map((o) => o.replace(/\s+/g, ' ').trim().slice(0, 60)).filter((o) => o.length >= 15);

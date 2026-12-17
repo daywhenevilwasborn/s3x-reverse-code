@@ -87,6 +87,30 @@ describe('agents module', () => {
     expect((await api.run({ id: draft.id })).status).toBe('waiting');
   });
 
+  it('passes a request too long for an engine on, remembers the size, and leaves the engine to shorter work', async () => {
+    app = createTestApp({ modules: ['agents'] });
+    const api = app.client(agentsContract);
+    await api.engineSave({ slot: 1, name: 'Small', baseUrl: 'https://small.test/v1', model: 'm', priority: 10, enabled: true, apiKey: 'key-one-1' });
+    await api.engineSave({ slot: 2, name: 'Big', baseUrl: 'https://big.test/v1', model: 'm', priority: 20, enabled: true, apiKey: 'key-two-2' });
+    const asked: string[] = [];
+    app.http.handler = (url, init) => {
+      const small = url.startsWith('https://small.test');
+      asked.push(small ? 'small' : 'big');
+      if (small && String(init?.body).length > 20_000) return new Response('Request too large on tokens per minute (TPM): Limit 8000, Requested 9431', { status: 413 });
+      return Response.json({ model: 'm', choices: [{ message: { content: 'готово' } }] });
+    };
+    const chat = (text: string) => agentRunner(app.ctx).engines.chat(null, [{ role: 'user', content: text }], []);
+    await chat('длинный '.repeat(4000));
+    expect(asked).toEqual(['small', 'big']);
+    // the same length again: the small one is not asked for nothing
+    await chat('длинный '.repeat(4000));
+    expect(asked).toEqual(['small', 'big', 'big']);
+    // and it did not go to rest for an hour: short work is still its own
+    await chat('коротко');
+    expect(asked).toEqual(['small', 'big', 'big', 'small']);
+    expect((await api.engines()).find((e) => e.slot === 1)?.cooldownUntil).toBeNull();
+  });
+
   it('queues a task, keeps outbound agents behind «ждёт да» and puts feedback into the brief', async () => {
     app = createTestApp({ modules: ['agents'] });
     const api = app.client(agentsContract);
@@ -148,6 +172,22 @@ describe('agents module', () => {
     const one = (await api.engines()).find((e) => e.slot === 1)!;
     expect(one.dayReq).toBe(1);
     expect(one.dayTokens).toBe(15);
+  });
+
+  it('a model that falls silent after its work is done has done it; one that only fell silent has failed', async () => {
+    app = createTestApp({ modules: ['agents'] });
+    const api = app.client(agentsContract);
+    const hunter = (await api.overview()).find((a) => a.slug === 'hunter')!;
+    await api.engineSave({ slot: 1, name: 'One', baseUrl: 'https://one.test/v1', model: 'm', priority: 10, enabled: true, apiKey: 'key-one-1' });
+    const say = (message: object) => Response.json({ model: 'm', choices: [{ message }] });
+    const handoff = { content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'office_handoff', arguments: JSON.stringify({ agent: 'letters', title: 'Разбор недели' }) } }] };
+    let hits = 0;
+    app.http.handler = () => (hits++ === 0 ? say(handoff) : say({ content: '' }));
+    const worked = await api.run({ id: (await api.taskCreate({ agentId: hunter.id, title: 'Передать', brief: '' })).id });
+    expect(worked.status).not.toBe('failed');
+    expect(worked.result).toContain('задачи другим агентам: 1');
+    app.http.handler = () => say({ content: '' });
+    expect((await api.run({ id: (await api.taskCreate({ agentId: hunter.id, title: 'Подумать', brief: '' })).id })).status).toBe('failed');
   });
 
   it('keeps brand notes away from client-work agents', () => {

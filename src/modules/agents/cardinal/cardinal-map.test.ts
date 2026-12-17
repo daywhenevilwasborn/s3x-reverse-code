@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { agentsService } from '../main';
 import { scoutRhythm, SCOUT_EVERY_HOURS } from '../main';
-import { areaCard, areaStates, CARDINAL_AREAS, cardinalMapMarkdown, pickArea } from './cardinal-map';
+import { areaCard, areaStates, CARDINAL_AREAS, cardinalMapMarkdown, painArea, pickArea } from './cardinal-map';
 import { cardinalMapOf } from './quality';
 import { CARDINAL_SCOUT_TITLE } from './system-learning';
 import { snapshotAreas } from './cardinal-map';
@@ -95,5 +95,19 @@ describe('the Cardinal’s map (14.12)', () => {
     expect(v.progress.map((p) => p.day)).toEqual(['2026-12-14', '2026-12-15']);
     expect(v.readiness).not.toBeNull();
     expect(v.scout).toMatchObject({ busy: null, held: 'автозапуск офиса выключен' });
+  });
+});
+
+describe('painArea', () => {
+  it('puts every broken job on a part of the map that exists', () => {
+    const keys = new Set(CARDINAL_AREAS.map((a) => a.key));
+    expect(painArea('engine.6')).toBe('engines');
+    expect(painArea('engines')).toBe('engines');
+    expect(painArea('agents.stall.1u2bp1f')).toBe('office');
+    expect(painArea('crux')).toBe('stability');
+    expect(painArea('leads.supply.us')).toBe('stability');
+    expect(painArea('pulse.world-ships')).toBe('stability');
+    expect(painArea('enginesmith')).toBe('stability');
+    for (const job of ['engine.1', 'agents.stall.x', 'backup', 'mail.us', 'gigs.useme']) expect(keys.has(painArea(job))).toBe(true);
   });
 });

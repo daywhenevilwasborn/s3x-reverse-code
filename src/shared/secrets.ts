@@ -54,6 +54,7 @@ export const SECRET_KEYS = [
   'reddit.app',
   'portfolio.secret',
   'telegram.token',
+  'sunbiz.pass',
 ] as const;
 export type SecretKey = (typeof SECRET_KEYS)[number];
 export type SecretStatus = Record<SecretKey, boolean>;
@@ -112,6 +113,7 @@ export const SECRET_SCHEMAS: Record<SecretKey, z.ZodType<string>> = {
   'agents.key.24': token,
   'pulse.aisstream': token,
   'pulse.helius': token,
+  'sunbiz.pass': token,
   // app passwords are often written with spaces
   'mail.pass.us': z.string().trim().min(1, { message: 'required' }).max(500),
   'mail.pass.pl': z.string().trim().min(1, { message: 'required' }).max(500),

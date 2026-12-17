@@ -3,11 +3,13 @@
  * into a letter (or nearly did); the pages are served from this computer, so the exam does not age as live sites do.
  * `code` = what the page's code alone makes the check suspect, `eyes` = what is left once a browser has looked.
  */
+import { writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { app, BrowserWindow, dialog, shell } from 'electron';
+import { join } from 'node:path';
+import { app, BrowserWindow, dialog, nativeImage, shell } from 'electron';
 import type { Logger } from '@main/core/logger';
-import { lookAtSite } from '@main/page-sight';
+import { lookAtSite, photograph } from '@main/page-sight';
 import { hardenApp } from '@main/security';
 import { analyzeHtml, brokenParts, type SiteProblem, type SiteReport } from '@modules/leads/site-check';
 import { signalsOf } from '@modules/leads/signals';
@@ -58,6 +60,11 @@ const TRAPS: Trap[] = [
   { name: 'an old year on the screen', page: doc(`${BOOK}<footer>Copyright © 2009 - 2014 Trap Bakery</footer>`), code: ['dated'], eyes: ['dated'], said: { dated: '© 2014' } },
   { name: 'a shop of tiles with prices, drawn by a script (a bakery)', page: doc(`<div id="s"></div>${script("document.getElementById('s').innerHTML = ['Rye $ 8.50', 'Bun $ 2.95', 'Loaf $ 7.50'].map((x) => '<a href=\"#\">' + x + '</a>').join(' ')")}`), code: ['no_booking'], eyes: [] },
   { name: 'a request form instead of «Book now» (a tattoo parlor)', page: doc('<a href="ask">Tattoo Request</a>'), inner: { ask: { html: doc('<h1>Tell us about it</h1>') } }, code: ['no_booking'], eyes: [] },
+  { name: 'a second site that sends visitors to the main one by a script (a massage studio)', page: doc(`<a style="cursor:pointer" onclick="window.open('https://main.example/', '_newtab')">VIEW MAIN WEBSITE</a>`), code: ['no_booking'], eyes: [] },
+  { name: 'a «book» that is a link without an address', page: doc(`<div id="w"></div>${script("document.getElementById('w').innerHTML = '<' + 'a class=btn>Bo' + 'ok now</' + 'a>'")}`), code: ['no_booking'], eyes: [] },
+  { name: 'a school whose way in is called «Register», one studio of many', page: doc('<a href="join">REGISTER</a> <a href="all">Change your location</a>'), inner: { join: { html: doc('<h1>Classes</h1>') }, all: { html: doc('<h1>Studios</h1>') } }, code: ['no_booking'], eyes: ['chain'] },
+  { name: 'a first page that only lets one choose a city', page: doc('<a href="portland">Portland</a>'), inner: { portland: { html: doc('<a href="x">Book now</a>') } }, code: ['no_booking'], eyes: [] },
+  { name: 'an address taken over: dozens of links nobody sees', page: doc([1, 2, 3, 4, 5, 6].map((n) => `<a style="display:none" href="/4628${n}-rock-channel.html">radio</a>`).join('')), code: ['broken_links', 'no_booking'], eyes: ['no_booking', 'hijacked'] },
   { name: 'no way to order', page: doc('<a href="menu">Menu</a>'), inner: { menu: { html: doc('<h1>Menu</h1>') } }, code: ['no_booking'], eyes: ['no_booking'] },
   { name: 'a button drawn by a script', page: doc(`<div id="w"></div>${script("document.getElementById('w').innerHTML = '<but' + 'ton>Book now</button>'")}`), code: ['no_booking'], eyes: [] },
   { name: 'ordering drawn by a script on an inner page', page: doc('<a href="order">How to order</a>'), inner: { order: { html: doc(`<div id="w"></div>${script("document.getElementById('w').innerHTML = '<but' + 'ton>Order now</button>'")}`) } }, code: ['no_booking'], eyes: [] },
@@ -96,9 +103,41 @@ function watchTheWaysOut(): void {
   app.on('browser-window-created', (_event, win: BrowserWindow) => win.on('show', () => outside.push('окно показалось')));
 }
 
+/** A long page that scrolls smoothly: a green band at the very top, template text far below. */
+const LONG_PAGE = '<!doctype html><meta name="viewport" content="width=device-width"><style>html{scroll-behavior:smooth}body{margin:0}</style><div style="height:120px;background:#00c000"></div><div style="height:2600px"></div><p>Lorem ipsum dolor</p><div style="height:2600px"></div>';
+
+/** The pictures beside the letters: the top of the page is the top, the fault is in its frame, on both screens. */
+async function pictures(url: string): Promise<string[]> {
+  const wrong: string[] = [];
+  for (const screen of ['computer', 'phone'] as const) {
+    for (const text of [undefined, 'lorem ipsum']) {
+      const what = `${screen}, ${text ? 'the template text' : 'the top'}`;
+      const picture = await photograph(url, { screen, ...(text ? { text } : {}) }).catch((e: unknown) => String(e));
+      if (typeof picture === 'string') {
+        wrong.push(`${what}: ${picture}`);
+        continue;
+      }
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `${screen}${text ? '-text' : ''}.jpg`), picture);
+      const bitmap = nativeImage.createFromBuffer(picture).toBitmap();
+      let green = 0;
+      let red = 0;
+      let framed = 0; // points of the words after the frame's upper line
+      for (let i = 0; i < bitmap.length; i += 4) {
+        const [b, g, r] = [bitmap[i]!, bitmap[i + 1]!, bitmap[i + 2]!];
+        if (g > 150 && r < 80 && b < 80) green += 1;
+        if (r > 180 && g < 120 && b < 140) red += 1;
+        if (red > 300 && r < 90 && g < 90 && b < 90) framed += 1;
+      }
+      if (text ? red < 300 || green > 0 || framed < 20 : green < 5000) wrong.push(`${what}: ${green} green and ${red} red points, ${framed} of the words in the frame`);
+    }
+  }
+  return wrong;
+}
+
 async function main(): Promise<number> {
   watchTheWaysOut();
   const server = createServer((req, res) => {
+    if (req.url === '/long') return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(LONG_PAGE);
     const [, n, last = ''] = /^\/(\d+)\/([^?]*)/.exec(req.url ?? '') ?? [];
     const trap = TRAPS[Number(n)];
     const inner = last && trap?.inner?.[last];
@@ -126,6 +165,12 @@ async function main(): Promise<number> {
     const ok = sorted(problems) === sorted(trap.code) && sorted(out.problems) === sorted(trap.eyes) && !said.length;
     if (!ok) wrong += 1;
     console.log(`${ok ? 'ok  ' : 'MISS'} ${trap.name}: the code says ${sorted(problems)}${ok ? '' : ` (expected ${sorted(trap.code)})`}, the eyes say ${sorted(out.problems)}${ok ? '' : ` (expected ${sorted(trap.eyes)}); ${JSON.stringify(out.seen)}; ${out.evidence}`}`);
+  }
+  if (!only || 'pictures'.includes(only)) {
+    asked += 1;
+    const bad = await pictures(`${base}/long`);
+    if (bad.length) wrong += 1;
+    console.log(bad.length ? `MISS pictures: ${bad.join('; ')}` : 'ok   pictures: the top and the framed fault, on a computer and a phone');
   }
   server.close();
   console.log(`\n${asked - wrong}/${asked} right; reached the owner's desktop: ${outside.join(', ') || 'nothing'}`);

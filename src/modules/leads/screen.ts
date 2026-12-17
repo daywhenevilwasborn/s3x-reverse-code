@@ -38,8 +38,8 @@ const WEIGHT: Record<SiteProblem, number> = {
   closed: 0,
   blocked: 0,
   hijacked: 0,
-  // old software with publicly known holes (the «site protection» fix): real, but the owner does not see it
-  outdated_cms: 3,
+  // old software with publicly known holes (the «site protection» fix): real, but nobody sees it, so no letter starts with it
+  outdated_cms: 1,
 };
 
 /** niches where people expect to book or order online: there a missing way to do it is a reason on its own */
@@ -76,7 +76,9 @@ const DEAD: readonly SiteProblem[] = ['unreachable', 'parked'];
 /** `wasReachable`: what the last look said (null = never looked), to tell a site that went down from one that never worked. */
 export function screenOf(report: SiteReport, wasReachable: boolean | null, niche = ''): ScreenResult {
   const problems = report.problems;
-  const weight = (p: SiteProblem): number => (p === 'no_booking' && BOOKING_NICHE.test(niche) ? 4 : WEIGHT[p]);
+  // on a site builder (Squarespace, Wix, Square…) the speed and the age of the code are the platform's: nothing of ours to
+  // sell. Counted as strong, such leads filled the stock, the search slept four days and the writer threw each of them out
+  const weight = (p: SiteProblem): number => (report.builder && (p === 'slow' || p === 'outdated_cms') ? 0 : p === 'no_booking' && BOOKING_NICHE.test(niche) ? 4 : WEIGHT[p]);
   const reachable = !problems.includes('unreachable');
   const dead = problems.some((p) => DEAD.includes(p));
   const score = Math.min(10, problems.reduce((sum, p) => sum + weight(p), 0));

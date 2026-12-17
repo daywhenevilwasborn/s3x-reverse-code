@@ -233,7 +233,7 @@ export class InboxService {
     const writer = all.find((a) => a.slug === writerSlug(box)) ?? all.find((a) => a.slug === writerSlug(region));
     if (writer) {
       try {
-        this.svc.createTask(writer.id, `Ответ лиду #${lead.id}: ${lead.name}`, `Лид ответил на наше письмо: «${snippet.slice(0, 400)}». Черновик ответа, ничего не отправлять.`);
+        this.svc.createTask(writer.id, `Ответ лиду #${lead.id}: ${lead.name}`, `Лид ответил на наше письмо: «${snippet.slice(0, 400)}». Черновик ответа, ничего не отправлять.`, { duty: true });
       } catch {
         // the task could not be made (agent gone): the card and the notice are still there
       }

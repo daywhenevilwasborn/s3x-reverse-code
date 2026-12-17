@@ -559,4 +559,81 @@ describe('the balance of the office (2026-12-09)', () => {
     s.setTaskState(task.id, 'waiting', '## Лид #1: Cafe One\n**Тема:** a website for cafe one');
     expect(svc.nudge()).toBe(1);
   });
+
+  it('gives the next letters although the last ones were rated «плохо»: a remark is a lesson, not a ban (16.12)', async () => {
+    const { api, svc, task } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    const s = agentsService(app.ctx);
+    s.setMeta('autorun', '1');
+    const free = () => app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done', result = '## Лид #1: Cafe One' WHERE status IN ('queued', 'running', 'waiting')").run();
+    free();
+    expect(svc.nudge()).toBe(1);
+    const first = app.ctx.db.prepare('SELECT id, agent_id AS agentId FROM agent_tasks ORDER BY id DESC LIMIT 1').get() as { id: number; agentId: number };
+    s.addFeedback(first.agentId, first.id, 'bad', 'сцена не про их дело');
+    free();
+    // forty minutes after a run that met leads, not three hours; and it is a new task, not the rejected one again
+    app.clock.set('2026-10-15T14:30:00Z');
+    expect(svc.nudge()).toBe(0);
+    app.clock.set('2026-10-15T14:45:00Z');
+    expect(svc.nudge()).toBe(1);
+    const second = app.ctx.db.prepare('SELECT id, status FROM agent_tasks ORDER BY id DESC LIMIT 1').get() as { id: number; status: string };
+    expect(second.id).toBeGreaterThan(first.id);
+    expect(second.status).toBe('queued');
+    expect(task.id).toBeLessThan(first.id);
+  });
+
+  it('says that a writer stands when its mailbox is free and leads wait, and takes it back once it works', async () => {
+    const { api, svc, task } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    const s = agentsService(app.ctx);
+    s.setMeta('autorun', '1');
+    const stands = () => app.ctx.health.broken().filter((b) => b.job === 'writer.us');
+    app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done' WHERE agent_id = (SELECT agent_id FROM agent_tasks WHERE id = ?)").run(task.id);
+    s.setTaskState(task.id, 'done', '## Лид #1: Cafe One');
+    app.clock.set('2026-10-15T22:00:00Z');
+    svc.watchWriters();
+    expect(stands()).toHaveLength(0); // eight hours: a night is not a standstill
+    app.clock.set('2026-10-16T03:00:00Z');
+    svc.watchWriters();
+    expect(stands()[0]!.lastError).toContain('13 ч ни одного письма');
+    expect(stands()[0]!.lastError).toContain('1 лидов');
+    s.setTaskState(task.id, 'done', '## Лид #1: Cafe One');
+    svc.watchWriters();
+    expect(stands()).toHaveLength(0);
+  });
+});
+
+describe('a draft sent back to its writer (17.12)', () => {
+  it('frees the lead, keeps the remark for the writer, and forgets it once the letter is written again', async () => {
+    const { api, leads, svc, lead, task } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    const s = agentsService(app.ctx);
+    svc.ingest(task.id, 'us', draft(lead.id, 'a website for cafe one', GOOD), () => false);
+    s.setTaskState(task.id, 'waiting', draft(lead.id, 'a website for cafe one', GOOD));
+    await leads.update({ id: lead.id, patch: { status: 'new' } });
+    const [row] = await api.outbox();
+    expect(await api.outboxRewrite({ id: row!.id, note: 'сцена не про кофейню' })).toEqual([]);
+    expect((await leads.get({ id: lead.id })).lead.status).toBe('queued');
+    expect(svc.decidedFor(lead.id)).toBeNull();
+    expect(svc.rewrites().get(lead.id)).toBe('сцена не про кофейню');
+    expect(s.task(task.id).status).toBe('done'); // nothing of it waits any more
+    expect(s.brief(s.task(task.id).agentId)).toContain('сцена не про кофейню');
+    await expect(api.outboxRewrite({ id: row!.id, note: '' })).rejects.toThrow(/ушло или снято/);
+
+    svc.ingest(task.id, 'us', draft(lead.id, 'a website for cafe one', GOOD), () => false);
+    expect(svc.rewrites().size).toBe(0);
+    expect(await api.outbox()).toHaveLength(1);
+  });
+
+  it('marks words in quotes that no check has seen on the site, and talk of «the check»', async () => {
+    const { api, leads, svc, lead, task } = await setup();
+    await leads.update({ id: lead.id, patch: { notes: 'site-check видно broken_links: «Gift Cards» → /gift' } });
+    const text = (q: string) => `Hi,\n\nThe "${q}" link on example.com opens an error page.\n\nShall I take care of it?`;
+    svc.ingest(task.id, 'us', draft(lead.id, 'gift cards on example.com', text('/gift-cards')), () => false);
+    expect((await api.outbox())[0]!.issues.join(' ')).toContain('цитирует «/gift-cards»');
+    svc.ingest(task.id, 'us', draft(lead.id, 'gift cards on example.com', `${text('Gift Cards')} The check reported it.`), () => false);
+    const issues = (await api.outbox())[0]!.issues.join(' ');
+    expect(issues).not.toContain('цитирует');
+    expect(issues).toContain('рассказывает о «проверке»');
+  });
 });

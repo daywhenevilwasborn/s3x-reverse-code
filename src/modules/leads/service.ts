@@ -128,7 +128,7 @@ export function snapshotOf(candidates: LeadCandidate[], sent: ChannelCounts, tod
   };
 }
 
-export type LeadsServiceDeps = Pick<AppContext, 'db' | 'clock' | 'settings' | 'activity' | 'http'> & Partial<Pick<AppContext, 'secrets' | 'health' | 'platform'>>;
+export type LeadsServiceDeps = Pick<AppContext, 'paths' | 'db' | 'clock' | 'settings' | 'activity' | 'http'> & Partial<Pick<AppContext, 'secrets' | 'health' | 'platform'>>;
 
 interface LeadFields {
   name: string;

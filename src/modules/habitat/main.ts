@@ -5,7 +5,7 @@ import { migrationsFromFiles } from '@main/db/migrate';
 import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { DeskError } from '@shared/ipc';
-import { agentRunner, agentsService, painSignals } from '@modules/agents/api';
+import { agentRunner, agentsService, painArea, painSignals } from '@modules/agents/api';
 import { habitatContract, type KeyId } from './contract';
 import { seedHabitatDemo } from './demo';
 import { HabitatService, type Ask } from './service';
@@ -110,7 +110,7 @@ export default defineModule({
         chronicleRecord: ({ ref }) => chronicleRecord(ctx.db, ref),
         cardinalMap: () => ({
           ...cardinalMapView(ctx.db, ctx.clock.now()),
-          pain: painSignals(ctx).map((p) => ({ id: p.id, label: p.label, heavy: p.heavy, hours: p.hours, level: p.level, error: p.error, hint: p.hint, fix: p.fix && { title: p.fix.title, url: p.fix.url } })),
+          pain: painSignals(ctx).map((p) => ({ id: p.id, label: p.label, area: painArea(p.job), heavy: p.heavy, hours: p.hours, level: p.level, error: p.error, hint: p.hint, fix: p.fix && { title: p.fix.title, url: p.fix.url } })),
         }),
         modeSet: ({ mode }) => svc.setMode(mode),
         ruleAct: ({ id, act }) => svc.ruleAct(id, act),

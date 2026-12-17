@@ -91,7 +91,7 @@ export class SiteService {
     if (child && child.exitCode === null && child.pid) {
       if (process.platform === 'win32') {
         // the whole tree: npm → node → next
-        await new Promise<void>((resolve) => execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => resolve()));
+        await new Promise<void>((resolve) => execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => resolve()));
       } else {
         child.kill();
       }
@@ -103,7 +103,7 @@ export class SiteService {
 
   dispose(): void {
     if (this.child && this.child.exitCode === null && this.child.pid && process.platform === 'win32') {
-      execFile('taskkill', ['/pid', String(this.child.pid), '/T', '/F'], () => undefined);
+      execFile('taskkill', ['/pid', String(this.child.pid), '/T', '/F'], { windowsHide: true }, () => undefined);
     } else {
       this.child?.kill();
     }

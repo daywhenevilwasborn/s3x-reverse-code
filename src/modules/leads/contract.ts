@@ -146,6 +146,9 @@ export interface SiteAnalysis {
   /** the country of the business as its own site says it (ISO code), when the site says it */
   country?: string;
   countryWhy?: string;
+  /** Google's phone test, when it was measured */
+  speed?: { score: number; lcp: number };
+  certKind?: 'self_signed' | 'expired' | 'mismatch' | 'other';
   /** the exact text, images or links behind a visible problem, quoted for the letter */
   seen?: Partial<Record<SiteProblem, string>>;
   /** what the business says it is: its page's title and description */

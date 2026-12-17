@@ -10,7 +10,7 @@ import { canWriteFirst } from '@shared/domain';
 import { truncate } from '@shared/text';
 import { extractEmail, isAcceptAll } from '@shared/email';
 import type { AppContext } from '@main/core/context';
-import { leadsService, quoteOf, unreadFacts } from '@modules/leads/api';
+import { leadsService, quoteOf, quotesIn, unreadFacts } from '@modules/leads/api';
 import type { AgentsService } from '../service';
 import { imapOf } from './inbox';
 import { countryOfCity } from '@modules/finder/api';
@@ -64,11 +64,18 @@ export const PRESETS: Record<string, { host: string; port: number; secure: boole
 
 const passKey = mailPassKey;
 const MAX_FAILS = 3;
+/** agent_meta: leads whose draft was sent back (JSON, lead id → remark) */
+const REWRITES = 'letters.rewrite';
 /** Pause between two letters of ONE mailbox (3 minutes, plus a minute every other letter so it is not a metronome). */
 const MIN_GAP_MIN = 3;
 const HOLD_MS = 3 * 3_600_000;
 /** The words of a writer's run that found nobody to write to (recipes.ts lettersBatch: «empty» and «exhausted»). */
 const NO_LEADS = /нет подходящих лидов|не осталось лидов/;
+/** The next run of a writer: soon after one that met leads, later after one that met none (an engine was down, the day was full). */
+const NUDGE_AFTER_WORK_MS = 40 * 60_000;
+const NUDGE_AFTER_NOTHING_MS = 3 * 3_600_000;
+/** A writer with a free mailbox and leads waiting that finished nothing for this long stands, whatever the reason. */
+const WRITER_STANDS_MS = 12 * 3_600_000;
 /** How long such a writer rests unless new leads come (the day's circle still starts it every morning). */
 const EMPTY_REST_MS = 12 * 3_600_000;
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/;
@@ -170,7 +177,7 @@ export class OutboxService {
   }
 
   private writer(id: MailboxId) {
-    return this.svc.overview().find((a) => a.slug === writerSlug(id));
+    return this.svc.bySlug(writerSlug(id));
   }
 
   /** The last letters of this mailbox's writer the owner decided on: released or sent = approved, skipped = rejected. */
@@ -304,8 +311,9 @@ export class OutboxService {
 
   /**
    * The writer of an extra mailbox gets its task by itself (only with autorun on): the day's circle starts the first writer
-   * of each country, and the others start on the next free leads whenever their mailbox has room. One nudge per mailbox per
-   * three hours, so a writer that found no leads is not asked again every minute.
+   * of each country, and the others start on the next free leads whenever their mailbox has room. After a run that met
+   * leads the next one comes in forty minutes (three letters a run, half of them declined: at one run in three hours a day
+   * of 25 ended with five); after one that met none, in three hours.
    */
   nudge(): number {
     if (this.svc.meta('autorun') !== '1') return 0;
@@ -323,13 +331,19 @@ export class OutboxService {
       }
       const busy = this.db.prepare("SELECT 1 FROM agent_tasks WHERE agent_id = ? AND status IN ('queued', 'running') LIMIT 1").get(agent.id);
       const last = Number(this.svc.meta(`nudge.${r.id}`) || 0);
-      if (busy || now.getTime() - last < 3 * 3_600_000) continue;
+      if (busy || now.getTime() - last < (this.foundLeads(agent.id) ? NUDGE_AFTER_WORK_MS : NUDGE_AFTER_NOTHING_MS)) continue;
       if (this.restsWithoutLeads(agent.id, now)) continue;
       this.svc.setMeta(`nudge.${r.id}`, String(now.getTime()));
-      this.svc.createTask(agent.id, `Письма следующим лидам (${this.label(r.id)})`, `Очередь дошла до ящика «${this.label(r.id)}»: письма следующим свободным лидам, только для этого ящика. Ничего не отправлять.`);
+      this.svc.createTask(agent.id, `Письма следующим лидам (${this.label(r.id)})`, `Очередь дошла до ящика «${this.label(r.id)}»: письма следующим свободным лидам, только для этого ящика. Ничего не отправлять.`, { duty: true });
       made += 1;
     }
     return made;
+  }
+
+  /** The writer's last run met leads (it wrote, or read their sites and declined): there is more where they came from. */
+  private foundLeads(agentId: number): boolean {
+    const last = this.db.prepare('SELECT status, result FROM agent_tasks WHERE agent_id = ? ORDER BY id DESC LIMIT 1').get(agentId) as { status: string; result: string } | undefined;
+    return !!last && (last.status === 'done' || last.status === 'waiting') && /^## Лид #|^Пропущены: #/m.test(last.result);
   }
 
   /**
@@ -345,6 +359,39 @@ export class OutboxService {
     if (!last || !NO_LEADS.test(last.result)) return false;
     if (now.getTime() - Date.parse(last.updated_at) >= EMPTY_REST_MS) return false;
     return !this.db.prepare('SELECT 1 FROM leads WHERE created_at > ? LIMIT 1').get(last.updated_at);
+  }
+
+  /**
+   * Writers that should be writing and are not: the mailbox has room, leads wait in the queue, and no run of the writer
+   * has ended in twelve hours. It looks at the outcome and not at a cause, because the cause is what nobody thought of
+   * (16.12: one remark blocked every new task, the office looked healthy and no letter was written all day).
+   */
+  watchWriters(): void {
+    if (this.svc.meta('autorun') !== '1') return;
+    const now = this.ctx.clock.now();
+    for (const r of this.rows()) {
+      const job = `writer.${r.id}`;
+      const label = `автор писем · ${this.label(r.id)}`;
+      const agent = this.writer(r.id);
+      const bad = this.ctx.health.broken().some((b) => b.job === job);
+      if (!agent || this.draftRoom(r.id).room === 0 || this.restsWithoutLeads(agent.id, now)) {
+        if (bad) this.ctx.health.retire(job, 'писать сейчас некуда или некому: автор отдыхает по делу');
+        continue;
+      }
+      const last = (this.db.prepare("SELECT MAX(updated_at) AS at FROM agent_tasks WHERE agent_id = ? AND status IN ('done', 'waiting')").get(agent.id) as { at: string | null }).at;
+      if (last === null) continue; // hired just now
+      const hours = Math.floor((now.getTime() - Date.parse(last)) / 3_600_000);
+      if (hours * 3_600_000 < WRITER_STANDS_MS) {
+        if (bad) this.ctx.health.ok(job, label);
+        continue;
+      }
+      const queued = (this.db.prepare("SELECT COUNT(*) AS n FROM leads WHERE status = 'queued' AND channel = 'email' AND language = ?").get(r.region === 'us' ? 'en' : 'pl') as { n: number }).n;
+      if (queued === 0) continue;
+      this.ctx.health.fail(job, label, {
+        error: `${hours} ч ни одного письма, хотя ящик свободен и в очереди ${queued} лидов`,
+        hint: 'открой автора в Офисе: последняя задача и её журнал покажут, на чём он встал',
+      });
+    }
   }
 
   mailboxes(): MailboxInfo[] {
@@ -585,9 +632,13 @@ export class OutboxService {
       issues.push(...reviewFlags(detail, lead.notes), ...factFlags(detail, `${d.subject}\n${d.body}`));
       const unread = region === 'us' && leads.site.hasOwnSite(lead) ? unreadFacts(d.body) : [];
       if (unread.length) issues.push(`НЕ ДОКАЗАНО: такой факт о сайте проверить нечем${quoteOf(unread[0]!)}`);
+      // words in quotes are read by the owner as words of his page: only those the check wrote down may stand there
+      const strange = region === 'us' ? quotesIn(d.body).find((q) => !`${lead.notes} ${lead.name}`.toLowerCase().includes(q.toLowerCase())) : undefined;
+      if (strange) issues.push(`НЕ ДОКАЗАНО: письмо цитирует «${strange.slice(0, 60)}», а проверка таких слов на сайте не записала`);
+      if (region === 'us' && /\b(?:the|our|site|website) check\b|\bour (?:scan|audit)\b/i.test(d.body)) issues.push('письмо рассказывает о «проверке»: человек просто открыл сайт');
       // a lead the queue would no longer offer (not their site, a chain's branch, only «no booking» on a dead site)
       if (region === 'us') {
-        const notWorth = notWorthWhy(lead.url, detail);
+        const notWorth = notWorthWhy(lead.url, detail, `${lead.name} ${lead.city}`);
         if (notWorth) issues.push(`не стоит письма: ${notWorth}`);
       }
       const existing = this.db.prepare('SELECT id, status, issues FROM agent_outbox WHERE lead_id = ? ORDER BY id DESC').get(lead.id) as { id: number; status: string; issues: string } | undefined;
@@ -603,6 +654,7 @@ export class OutboxService {
       } else {
         this.db.prepare('INSERT INTO agent_outbox (region, mailbox, lead_id, task_id, to_addr, subject, body, status, issues, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(region, box, lead.id, taskId, to, d.subject, d.body, status, issues.join('\n'), this.now());
       }
+      this.written(lead.id);
       added += 1;
     }
     if (added > 0) this.svc.appendLog(taskId, `в очередь отправки добавлено писем: ${added}`, 'result');
@@ -661,6 +713,50 @@ export class OutboxService {
     this.db.prepare("UPDATE agent_outbox SET status = 'skipped' WHERE id = ? AND status IN ('ready', 'held', 'failed')").run(id);
     this.closeTask(id);
     return this.items();
+  }
+
+  /**
+   * Sends a draft back to its writer: the draft goes, the lead stays open and is written to again in the next run. «Не
+   * отправлять» says no to the LEAD (one business, one letter), so a weak letter to a good lead had no way back: it went
+   * out as it was or the lead was lost. The remark goes with the lead's data and into the writer's lessons.
+   */
+  rewrite(id: number, remark = ''): OutboxItem[] {
+    const row = this.db.prepare("SELECT lead_id, region, mailbox, subject FROM agent_outbox WHERE id = ? AND status IN ('ready', 'held', 'failed')").get(id) as { lead_id: number; region: Region; mailbox: string | null; subject: string } | undefined;
+    if (!row) throw new DeskError('CONFLICT', 'это письмо уже ушло или снято');
+    const leads = leadsService(this.ctx);
+    const lead = leads.get(row.lead_id);
+    const note = remark.trim().slice(0, 500);
+    this.closeTask(id, true);
+    this.db.transaction(() => {
+      this.svc.setMeta(REWRITES, JSON.stringify({ ...Object.fromEntries(this.rewrites()), [lead.id]: note || 'напиши заново, строго по стилю' }));
+      this.db.prepare('DELETE FROM agent_outbox WHERE id = ?').run(id);
+      this.db.prepare('DELETE FROM agent_lead_holds WHERE lead_id = ?').run(lead.id);
+      if (lead.status !== 'queued' && canWriteFirst(lead)) leads.update(lead.id, { status: 'queued' });
+    })();
+    const writer = this.writer((row.mailbox ?? row.region) as MailboxId);
+    if (writer && note) this.svc.addFeedback(writer.id, undefined, 'bad', note);
+    this.note(`${lead.name}: черновик «${row.subject}» вернулся автору${note ? `: ${note}` : ''}`);
+    return this.items();
+  }
+
+  /** What the owner of the site will see where this letter points (leads/site-photo.ts). */
+  photo(id: number): { image: string; caption: string; at: string } | null {
+    const row = this.db.prepare('SELECT lead_id FROM agent_outbox WHERE id = ?').get(id) as { lead_id: number } | undefined;
+    return row ? leadsService(this.ctx).site.photos.of(row.lead_id) : null;
+  }
+
+  /** Leads whose draft was sent back and not yet written again, with the reviewer's remark. */
+  rewrites(): Map<number, string> {
+    try {
+      return new Map(Object.entries(JSON.parse(this.svc.meta(REWRITES) || '{}') as Record<string, string>).map(([id, note]) => [Number(id), note]));
+    } catch {
+      return new Map();
+    }
+  }
+
+  private written(leadId: number): void {
+    const left = this.rewrites();
+    if (left.delete(leadId)) this.svc.setMeta(REWRITES, JSON.stringify(Object.fromEntries(left)));
   }
 
   /**
@@ -729,11 +825,11 @@ export class OutboxService {
     return rows.length;
   }
 
-  private closeTask(outboxId: number): void {
+  private closeTask(outboxId: number, leaving = false): void {
     const t = this.db.prepare('SELECT task_id FROM agent_outbox WHERE id = ?').get(outboxId) as { task_id: number | null } | undefined;
     if (!t?.task_id) return;
     const open = (this.db.prepare("SELECT COUNT(*) AS n FROM agent_outbox WHERE task_id = ? AND status IN ('ready', 'held', 'failed')").get(t.task_id) as { n: number }).n;
-    if (open > 0) return;
+    if (open > (leaving ? 1 : 0)) return;
     try {
       if (this.svc.task(t.task_id).status === 'waiting') this.svc.setTask(t.task_id, 'done');
     } catch {

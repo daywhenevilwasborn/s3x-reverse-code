@@ -303,10 +303,10 @@ async function questionScout(ctx: AppContext, emit: (kind: string, text: string)
 
 /** One sieve task at a time: a new one only when none waits or works. */
 export function queueSieve(ctx: AppContext, svc: AgentsService): number | null {
-  const sieve = svc.overview().find((a) => a.slug === SIEVE_SLUG);
+  const sieve = svc.bySlug(SIEVE_SLUG);
   if (!sieve) return null;
   if (ctx.db.prepare("SELECT 1 FROM agent_tasks WHERE agent_id = ? AND status IN ('queued', 'running')").get(sieve.id)) return null;
-  return svc.createTask(sieve.id, 'Сито: проверить новые находки', 'Находки разведчика и терминалов в сырье архива: польза, источник, дубли, чужой текст.', { kind: 'quick' }).id;
+  return svc.createTask(sieve.id, 'Сито: проверить новые находки', 'Находки разведчика и терминалов в сырье архива: польза, источник, дубли, чужой текст.', { kind: 'quick', duty: true }).id;
 }
 
 /** The scout's finds go to the archive as raw; an address that is not in what was read is not taken. */
@@ -406,12 +406,12 @@ export function systemSieveRecipe(ctx: AppContext, emit: (kind: string, text: st
 export function earlyQuests(ctx: AppContext, svc: AgentsService): number | null {
   if (!selfdevOn(svc)) return null;
   if (archiveOf(ctx).unusedKnowledge(QUEST_EARLY).length < QUEST_EARLY) return null;
-  const hq = svc.overview().find((a) => a.slug === 'llivel');
+  const hq = svc.bySlug('llivel');
   if (!hq) return null;
   const since = new Date(ctx.clock.now().getTime() - 3 * 86_400_000).toISOString();
   const recent = ctx.db.prepare("SELECT 1 FROM agent_tasks WHERE agent_id = ? AND title LIKE 'Квесты саморазвития%' AND (status IN ('queued', 'running') OR created_at >= ?)").get(hq.id, since);
   if (recent) return null;
-  return svc.createTask(hq.id, `Квесты саморазвития: знаний набралось ${QUEST_EARLY}+`, QUEST_BRIEF, { kind: 'plan' }).id;
+  return svc.createTask(hq.id, `Квесты саморазвития: знаний набралось ${QUEST_EARLY}+`, QUEST_BRIEF, { kind: 'plan', duty: true }).id;
 }
 
 /** The sieve's verdicts move the finds through the archive's layers. */

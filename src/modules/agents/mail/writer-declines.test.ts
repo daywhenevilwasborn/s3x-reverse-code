@@ -121,7 +121,7 @@ describe('a writer’s own «no» is kept (11.12)', () => {
     // and no letter came out: nothing waits for «да», the task is simply done
     expect(recipe?.nothing).toBe(true);
     expect(recipe?.final).toContain('Gym Quiet: только «нет онлайн-записи» у сайта без признаков жизни');
-    expect(recipe?.final).toContain('Gym Squared: сайт на конструкторе Squarespace, старое ПО шаблона там в руках платформы');
+    expect(recipe?.final).toContain('Gym Squared: на сайте только старое ПО, которого посетитель не видит');
     expect(status(dead).status).toBe('new');
     expect(status(builder).status).toBe('new');
   });
