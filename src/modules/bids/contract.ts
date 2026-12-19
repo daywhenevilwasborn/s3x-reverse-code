@@ -98,6 +98,8 @@ export interface ClosedCheck {
   pending: number;
   /** Useme (Cloudflare) refused the pages, so the look stopped early instead of knocking again */
   stopped: boolean;
+  /** Useme showed Cloudflare's browser check: only a person's browser gets in, so the look waits a day (not an error) */
+  walled: boolean;
   /** nearly every order looked closed at once: more likely Useme changed its page, so nothing was marked */
   suspicious: boolean;
 }

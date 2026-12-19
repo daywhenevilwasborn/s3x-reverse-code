@@ -838,8 +838,10 @@ export const ru = {
     empty: '> нет оферт. Отправили заявку на площадке: запишите её здесь.',
     silent: 'молчит',
     checkClosed: 'Проверить закрытые',
-    closedResult: (r: { checked: number; closed: readonly unknown[]; failed: number; pending: number; stopped: boolean; suspicious: boolean }) =>
-      r.suspicious
+    closedResult: (r: { checked: number; closed: readonly unknown[]; failed: number; pending: number; stopped: boolean; walled: boolean; suspicious: boolean }) =>
+      r.walled
+        ? '> Useme пускает только браузер (проверка Cloudflare): страницы заказов программе закрыты, обходить не будем. Закрытые заказы отмечай руками; REVERSE спросит снова через сутки'
+        : r.suspicious
         ? `> проверено: ${r.checked} · почти все заказы выглядят закрытыми сразу: похоже, Useme поменял страницу, ничего не отмечено`
         : `> проверено: ${r.checked}${r.closed.length ? ` · закрыто: ${r.closed.length} (стали «отказ»)` : ' · закрытых нет'}${r.pending ? ` · похоже на закрытые: ${r.pending} (подтвержу следующей проверкой, через пару часов)` : ''}${r.failed ? ` · не открылось: ${r.failed}` : ''}${r.stopped ? ' · Useme перестал пускать, проверка остановлена: повторю позже' : ''}`,
     meta: (waiting: number, silent: number, waitingNet: number, wonNet: number) =>

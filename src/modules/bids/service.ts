@@ -1,4 +1,4 @@
-import { refused } from '@main/core/site-pause';
+import { isChallenge, refused, walled } from '@main/core/site-pause';
 import { addDays, toDayKey, type DayKey } from '@shared/dates';
 import { DeskError } from '@shared/ipc';
 import { usemePayout } from '@shared/payout';
@@ -248,7 +248,7 @@ export class BidsService {
     const rows = this.db
       .prepare("SELECT id, title, url, closed_seen_at AS closedSeenAt FROM bids WHERE platform = 'useme' AND status = 'sent' AND url LIKE '%/jobs/%' ORDER BY id")
       .all() as { id: number; title: string; url: string; closedSeenAt: string | null }[];
-    const result: ClosedCheck = { checked: 0, failed: 0, closed: [], pending: 0, stopped: false, suspicious: false };
+    const result: ClosedCheck = { checked: 0, failed: 0, closed: [], pending: 0, stopped: false, walled: false, suspicious: false };
     const today = this.today();
     const seenClosed: typeof rows = [];
     let open = 0;
@@ -266,11 +266,13 @@ export class BidsService {
       if (index > 0) await this.deps.clock.wait(pause());
       let status: number;
       let html = '';
+      let challenge = false;
       try {
         const response = await this.deps.http(row.url, { headers: { 'user-agent': FEED_UA }, signal: AbortSignal.timeout(20_000), redirect: 'follow' });
         status = response.status;
-        if (status === 200 || status === 503) html = await response.text();
+        if (status === 200 || status === 503 || status === 403) html = await response.text();
         else await response.body?.cancel().catch(() => undefined);
+        challenge = status !== 200 && isChallenge(response, html);
       } catch (error) {
         result.failed += 1;
         this.deps.log.warn(`bids: could not look at ${row.url}`, error);
@@ -280,6 +282,13 @@ export class BidsService {
         result.checked += 1;
         markLost(row, 'removed');
         continue;
+      }
+      if (challenge) {
+        // the browser check: nothing was seen and nothing is marked; the look waits a day instead of failing
+        result.walled = true;
+        walled(this.deps, 'useme');
+        this.deps.log.info(`bids: Useme shows Cloudflare's browser check (HTTP ${status}); the closed-order look waits a day`);
+        break;
       }
       const page = status === 200 ? readUsemeJobPage(html, usemeJobId(row.url)) : null;
       if (status === 403 || status === 429 || page?.state === 'blocked' || (status === 503 && readUsemeJobPage(html).state === 'blocked')) {

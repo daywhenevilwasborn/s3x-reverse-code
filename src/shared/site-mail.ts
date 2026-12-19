@@ -186,3 +186,26 @@ export function sparesOf(notes: string): string[] | null {
 /** The words of an auto-reply that say the address itself is dead («no longer valid», «not monitored»). */
 export const DEAD_ADDRESS =
   /(?:no longer (?:valid|in use|active|used|monitored|being monitored|checked|in service|available|operational)|(?:is|are) not (?:being )?(?:monitored|checked|in use)|not (?:actively )?monitored|this (?:e-?mail )?(?:address|account|inbox|mailbox) (?:has been|was|is) (?:deactivated|disabled|discontinued|closed|retired|deleted|inactive)|(?:e-?mail )?address has changed|our (?:new )?e-?mail (?:address )?(?:is|has changed)|please (?:use|send (?:it|your (?:message|email)) to|contact us at|refer to) (?:our|the) (?:new|website|web site|contact)|adres (?:jest )?nieaktywny|adres nie jest (?:już )?(?:używany|aktywny|obsługiwany)|skrzynka (?:nie jest|jest) (?:już )?(?:nieaktywna|nieobsługiwana))/i;
+
+/** Consumer boxes of an internet provider or Yahoo/AOL kind: no server answers whether the box exists, and an owner
+ *  who left one on a site years ago has often lost it (Gmail is not here: those boxes live on). */
+const STALE_PRONE = ['yahoo.com', 'ymail.com', 'rocketmail.com', 'aol.com', 'hotmail.com', 'msn.com', 'live.com', 'icloud.com', 'me.com', 'mac.com', 'comcast.net', 'att.net', 'sbcglobal.net', 'verizon.net', 'bellsouth.net', 'cox.net', 'earthlink.net', 'charter.net'];
+
+/**
+ * Why this address may well be dead before a letter goes, or null. Two letters bounced this way:
+ * a Yahoo box on a site last touched in 2012 (Elm House, 17.12) and a box on a near-twin of the site's domain,
+ * petracoffee.com for petrascoffee.com (15.12). `years` are the copyright years the site check wrote down.
+ */
+export function doubtfulMail(addr: string, siteUrl: string, years: readonly number[], nowYear: number): string | null {
+  const dom = (addr.split('@')[1] ?? '').toLowerCase();
+  const host = siteHost(siteUrl);
+  if (!dom || !host) return null;
+  if (!ownMail(addr, siteUrl)) return `адрес на чужом домене (${dom}, а сайт ${host}): опечатка или чужой ящик? глянь адрес на сайте`;
+  const last = years.length ? Math.max(...years) : null;
+  if (STALE_PRONE.includes(dom) && last !== null && nowYear - last >= 10)
+    return `ящик ${dom} проверить нельзя, а сайт не трогали с ${last}: адрес мог давно умереть, глянь на сайте, нет ли другого`;
+  return null;
+}
+
+/** The copyright years a site check wrote into the notes («© 2012»). */
+export const copyrightYears = (notes: string): number[] => [...notes.matchAll(/©\s*(\d{4})/g)].map((m) => Number(m[1]));

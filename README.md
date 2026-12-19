@@ -23,12 +23,24 @@ The interface is in Russian; code, comments and docs are in English.
 
 | | |
 | --- | --- |
-| TypeScript / TSX | ~116 000 lines, 27 feature modules |
-| Tests | 1 019 tests in 155 files, run on **both** database engines in CI |
+| TypeScript / TSX | ~122 000 lines, 27 feature modules |
+| Tests | 1 213 tests in 182 files, run on **both** database engines in CI |
 | Rust core | backtests and a lead value model, compiled to WebAssembly, with parity tests against the TypeScript originals |
 | SQL | per-module migrations, versioned, applied on start |
 | Lint | oxlint, zero errors, part of CI |
-| History | 640+ commits since October 2026 (the public copy is a snapshot without history) |
+| History | 720+ commits since October 2026 in a private repository; this public copy keeps that history as milestones |
+
+## How it is made
+
+One developer, working with an AI pair programmer. I decide what the app should do, design each feature, set the rules
+the code keeps (module boundaries, no real network in tests, every outbound action behind a click) and review every
+change; the code itself is written together with [Claude Code](https://claude.com/claude-code), which is why commits
+carry its `Co-Authored-By` line. The test suite on two database engines, the lint gate and CI are what keep that
+honest.
+
+The app is used every day on real work. In this public copy the names, sites and addresses of real businesses that
+appear in tests are replaced with made-up ones, and working notes and internal documents are left out; the code is
+otherwise the same as in the private repository.
 
 ## Architecture
 

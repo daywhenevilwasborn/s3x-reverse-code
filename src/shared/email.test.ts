@@ -28,6 +28,17 @@ Diagnostic-Code: smtp; 550 High probability of spam`;
     expect(parseBounce(text)).toEqual({ reason: 'spam_filter', address: 'sales@petalpressflorist.com' });
   });
 
+  it('reads Yahoo «mailbox not found» as a dead mailbox, not a spam filter (Elm House, 17.12)', () => {
+    const text = `This is the mail system at Proton Mail.
+The most common reasons for undelivered email are wrong recipient address or wrong configuration on the recipient mail server.
+<frankie@yahoo.com>: host mta7.am0.yahoodns.net[98.136.96.76] said: 552 1
+    Requested mail action aborted, mailbox not found (in reply to end of DATA command)
+X-Postfix-Sender: rfc822; studio.northlight@proton.me
+Final-Recipient: rfc822; frankie@yahoo.com
+Diagnostic-Code: smtp; 552 1 Requested mail action aborted, mailbox not found`;
+    expect(parseBounce(text)).toEqual({ reason: 'no_user', address: 'frankie@yahoo.com' });
+  });
+
   it('reads a full mailbox and falls back to the first foreign address', () => {
     expect(parseBounce('552 5.2.2 mailbox full for owner@shop.example')).toEqual({ reason: 'mailbox_full', address: 'owner@shop.example' });
     expect(parseBounce('something odd happened').address).toBeNull();

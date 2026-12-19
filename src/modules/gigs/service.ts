@@ -1,4 +1,4 @@
-import { isPaused, isRefusal, refused } from '@main/core/site-pause';
+import { isChallenge, isPaused, isRefusal, refused, walled, wallGone } from '@main/core/site-pause';
 import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
 import type { AppContext } from '@main/core/context';
@@ -46,7 +46,11 @@ const FETCH_TIMEOUT_MS = 20_000;
 const KEEP_DAYS = 45;
 const MAX_BODY = 6_000_000;
 
-type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'state'> & Partial<Pick<AppContext, 'health' | 'secrets'>>;
+type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'state'> & Partial<Pick<AppContext, 'health' | 'secrets' | 'notifier'>>;
+
+/** A feed that now answers programs with Cloudflare's browser check (see site-pause.ts `walled`). */
+class Walled extends Error {}
+export const WALL_NOTE = 'сайт пускает только браузер (проверка Cloudflare); не обходим — заказы оттуда смотрим в браузере, REVERSE спрашивает раз в сутки';
 
 /** Reddit wants a unique, descriptive agent; no user name in it (it stays on this machine's requests only). */
 const REDDIT_UA = 'windows:s3x-reverse:v0.1 (personal desk, reads public posts)';
@@ -203,6 +207,11 @@ export class GigsService {
             signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
           });
           if (!response.ok) {
+            const page = isRefusal(response.status) || response.status === 503 ? await response.text().catch(() => '') : '';
+            if (source.minGapMs && isChallenge(response, page)) {
+              if (i > 0) break;
+              throw new Walled(`HTTP ${response.status}`);
+            }
             if (isRefusal(response.status) && source.minGapMs) refused(this.deps, source.id);
             // a later page failing keeps what the earlier ones gave
             if (i > 0) break;
@@ -223,7 +232,20 @@ export class GigsService {
         tx();
         mark.run(source.id, now, null);
         this.deps.health?.ok(`gigs.${source.id}`, `лента заказов ${source.id}`);
+        if (source.minGapMs && wallGone(this.deps, source.id)) {
+          this.deps.notifier?.show({ title: `${source.label}: снова открыто`, body: 'Сайт опять пускает REVERSE: лента заказов читается сама.', kind: 'system', tone: 'ok' });
+        }
       } catch (error) {
+        if (error instanceof Walled) {
+          // a wall is not a broken job: one quiet note, the row in «Стабильность» goes, and the next look is a day later
+          mark.run(source.id, null, WALL_NOTE);
+          this.deps.health?.retire(`gigs.${source.id}`, WALL_NOTE);
+          if (walled(this.deps, source.id)) {
+            this.deps.log.info(`gig feed ${source.id}: Cloudflare's browser check (${error.message}); asked again in a day`);
+            this.deps.notifier?.show({ title: `${source.label}: только через браузер`, body: `С сегодняшнего дня ${WALL_NOTE}.`, kind: 'system', tone: 'info' });
+          }
+          continue;
+        }
         const message = error instanceof Error ? error.message : String(error);
         errors.push({ source: source.id, message });
         mark.run(source.id, null, message.slice(0, 200));

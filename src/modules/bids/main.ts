@@ -56,7 +56,9 @@ export default defineModule({
       await bidsService(ctx)
         .checkClosed('background')
         .then((r) => {
-          if (r.suspicious) ctx.health.fail('bids.closed', label, { error: 'почти все заказы выглядят закрытыми сразу', hint: 'похоже, Useme поменял страницу заказа: ничего не отмечено, скажи Глазу', after: 1 });
+          // Useme's browser check is a wall, not a broken job: the gigs feed says so once (see gigs/service.ts)
+          if (r.walled) ctx.health.retire('bids.closed', 'Useme пускает только браузер');
+          else if (r.suspicious) ctx.health.fail('bids.closed', label, { error: 'почти все заказы выглядят закрытыми сразу', hint: 'похоже, Useme поменял страницу заказа: ничего не отмечено, скажи Глазу', after: 1 });
           else if (r.stopped) ctx.health.fail('bids.closed', label, { error: 'Useme не пустил к страницам заказов', hint: 'повторит через восемь часов сам; если держится, сообщи Глазу', after: 3 });
           else ctx.health.ok('bids.closed', label);
           if (r.closed.length) {

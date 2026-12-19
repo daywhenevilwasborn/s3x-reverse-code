@@ -9,6 +9,7 @@ import { DeskError } from '@shared/ipc';
 import { canWriteFirst } from '@shared/domain';
 import { truncate } from '@shared/text';
 import { extractEmail, isAcceptAll } from '@shared/email';
+import { copyrightYears, doubtfulMail } from '@shared/site-mail';
 import type { AppContext } from '@main/core/context';
 import { leadsService, quoteOf, quotesIn, unreadFacts } from '@modules/leads/api';
 import type { AgentsService } from '../service';
@@ -620,6 +621,9 @@ export class OutboxService {
       // the domain says OK to any made-up address (catch-all): usually it delivers, but once it bounced,
       // so such a letter waits for the owner's look instead of leaving by itself
       if (isAcceptAll(lead.emailState, lead.emailDetail)) issues.push('сервер принимает любой адрес (catch-all): проверка ящика ничего не значит, глянь адрес на сайте');
+      // an address that is probably dead (a stale consumer box on an old site, a box on a near-twin domain) waits for a look
+      const doubt = lead.emailState === 'ok' ? null : doubtfulMail(to, lead.url, copyrightYears(lead.notes), new Date().getFullYear());
+      if (doubt) issues.push(doubt);
       // a near copy of a recent letter: spam filters group such letters, so it waits for a rewrite (0.89–1.0 alike)
       // the shape of the letters that went out: one far shorter or far longer waits for the owner's look
       const shape = lengthIssue(d.body, (this.db.prepare("SELECT body FROM agent_outbox WHERE region = ? AND status = 'sent' ORDER BY id DESC LIMIT 12").all(region) as { body: string }[]).map((r) => r.body));

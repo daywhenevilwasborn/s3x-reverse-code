@@ -198,6 +198,39 @@ describe('gigs service', () => {
     expect(asked()).toBe(2);
   });
 
+  it("meets Cloudflare's browser check as a wall: one quiet note, nothing broken, asked again a day later", async () => {
+    app = createTestApp({ modules: ['gigs'] });
+    const wall = (): Response => new Response('<html><head><title>Just a moment...</title></head></html>', { status: 403, headers: { 'cf-mitigated': 'challenge' } });
+    app.http.handler = (url) => (url.startsWith('https://useme.com/') ? wall() : new Response('down', { status: 503 }));
+    const asked = (): number => app.http.calls.filter((c) => c.url.startsWith('https://useme.com/')).length;
+    const notes = () => app.notifier.shown.filter((n) => n.title.startsWith('Useme'));
+    const client = app.client(gigsContract);
+
+    await client.refresh();
+    expect(asked()).toBe(1);
+    expect(notes()).toHaveLength(1);
+    expect(app.ctx.health.list().some((h) => h.job === 'gigs.useme')).toBe(false);
+    expect((await client.sources()).find((s) => s.id === 'useme')!.lastError).toContain('только браузер');
+    // not four hours later (an ordinary refusal would be asked again after three)
+    app.clock.advanceMinutes(4 * 60);
+    await client.refresh();
+    expect(asked()).toBe(1);
+    // a day later it asks once more; still a wall, so still no second note and nothing broken
+    app.clock.advanceMinutes(21 * 60);
+    await client.refresh();
+    expect(asked()).toBe(2);
+    expect(notes()).toHaveLength(1);
+    expect(app.ctx.health.list().some((h) => h.job === 'gigs.useme')).toBe(false);
+
+    // the wall is gone: the feed reads again and says so once
+    app.clock.advanceMinutes(25 * 60);
+    app.http.handler = (url) => (url.startsWith('https://useme.com/pl/jobs/') && !url.includes('page=') ? new Response(useme(146702, 'Strona dla piekarni', 3)) : new Response('down', { status: 503 }));
+    await client.refresh();
+    expect((await client.list({ source: 'useme' })).map((g) => g.title)).toContain('Strona dla piekarni');
+    expect(notes()).toHaveLength(2);
+    expect(notes()[1]!.title).toContain('снова открыто');
+  });
+
   it('drafts an offer for an order and records the sent offer in Bids', async () => {
     app = createTestApp({ modules: ['gigs', 'bids'] });
     app.http.handler = (url) => (url.startsWith('https://useme.com/pl/jobs/') && !url.includes('page=') ? new Response(useme(146700, 'Sklep internetowy WooCommerce', 20, '3 000 - 5 000 PLN')) : new Response('down', { status: 503 }));

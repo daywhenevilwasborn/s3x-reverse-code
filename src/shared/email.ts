@@ -32,7 +32,9 @@ const OWN_DOMAINS = ['proton.me', 'protonmail.com', 'protonmail.ch', 'pm.me'];
 export function parseBounce(text: string): ParsedBounce {
   const t = text.toLowerCase();
   let reason: BounceReason = 'other';
-  if (/(5\.1\.1|5\.1\.10|user unknown|no such user|does not exist|doesn'?t exist|unknown user|recipient (?:address )?rejected|no mailbox|invalid (?:recipient|address)|account (?:has been )?disabled)/.test(t)) {
+  // Yahoo says «552 1 Requested mail action aborted, mailbox not found» (17.12 Elm House): it was read as a spam
+  // filter, so the dead address stayed «blocked» instead of «bad» and the site's other address never got the letter
+  if (/(5\.1\.1|5\.1\.10|user unknown|no such user|does not exist|doesn'?t exist|unknown user|recipient (?:address )?rejected|no mailbox|mailbox not found|(?:user|recipient|address) not found|address couldn'?t be found|invalid (?:recipient|address)|account (?:has been )?disabled)/.test(t)) {
     reason = 'no_user';
   } else if (/(spam|blocked|blacklist|blocklist|dnsbl|reputation|policy|rejected as|high probability|denied)/.test(t)) {
     reason = 'spam_filter';

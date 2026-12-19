@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { isPaused } from '@main/core/site-pause';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { bidsContract } from './contract';
 
@@ -140,6 +141,18 @@ describe('bids module', () => {
     app.clock.set('2026-10-20T17:00:00');
     expect(await bids.checkClosed()).toMatchObject({ closed: [], pending: 1 });
     expect((await bids.list({})).find((b) => b.id === bid.id)!.status).toBe('sent');
+  });
+
+  it("waits a day at Useme's browser check: nothing marked, nothing counted as refused", async () => {
+    const bids = boot();
+    app.http.handler = () => new Response('<html><head><title>Just a moment...</title></head></html>', { status: 403, headers: { 'cf-mitigated': 'challenge' } });
+    for (let i = 1; i <= 2; i++) await bids.create({ title: `Zlecenie ${i}`, url: `https://useme.com/pl/jobs/zlecenie,90000${i}/` });
+    expect(await bids.checkClosed()).toMatchObject({ checked: 0, walled: true, stopped: false, closed: [], pending: 0 });
+    expect(app.http.calls).toHaveLength(1);
+    app.clock.advanceMinutes(20 * 60);
+    expect(isPaused(app.ctx, 'useme')).toBe(true);
+    app.clock.advanceMinutes(5 * 60);
+    expect(isPaused(app.ctx, 'useme')).toBe(false);
   });
 
   it('stops at once when Useme refuses the pages, and marks nothing when nearly every order looks closed at once', async () => {

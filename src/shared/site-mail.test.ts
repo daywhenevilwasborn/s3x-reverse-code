@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contactPages, DEAD_ADDRESS, mailsOnPage, mailTier, rankMails, spareLine, sparesOf, unescapeMail } from './site-mail';
+import { contactPages, DEAD_ADDRESS, mailsOnPage, mailTier, rankMails, spareLine, sparesOf, unescapeMail, copyrightYears, doubtfulMail } from './site-mail';
 
 describe('addresses a site shows (14.12)', () => {
   it('reads an address out of JSON text without the «n» of «\\n» (ninfo@ bounced three times in November)', () => {
@@ -53,5 +53,21 @@ describe('addresses a site shows (14.12)', () => {
     expect(DEAD_ADDRESS.test('This inbox is not monitored. Please call us.')).toBe(true);
     expect(DEAD_ADDRESS.test('Thanks for your email! I am out of the office until Monday and will reply when I am back.')).toBe(false);
     expect(DEAD_ADDRESS.test('We received your message and will get back to you within 24 hours.')).toBe(false);
+  });
+});
+
+describe('an address that is probably dead (17.12)', () => {
+  it('holds a Yahoo box on a site untouched since 2012 (Elm House bounced)', () => {
+    const years = copyrightYears('legacy; © 2012\n2809 South 6th Street');
+    expect(years).toEqual([2012]);
+    expect(doubtfulMail('frankie@yahoo.com', 'http://www.cresswellstudio.com/', years, 2026)).toMatch(/2012/);
+  });
+  it('holds a box on a near-twin of the site domain (Petra bounced)', () => {
+    expect(doubtfulMail('robin@petracoffee.com', 'http://www.petrascoffee.com/home.html', [], 2026)).toMatch(/чужом домене/);
+  });
+  it('lets the usual addresses go', () => {
+    expect(doubtfulMail('frankie@yahoo.com', 'cresswellstudio.com', [2024], 2026)).toBeNull();
+    expect(doubtfulMail('shop@gmail.com', 'oldshop.com', [2009], 2026)).toBeNull();
+    expect(doubtfulMail('info@shop.com', 'https://www.shop.com/', [2010], 2026)).toBeNull();
   });
 });
