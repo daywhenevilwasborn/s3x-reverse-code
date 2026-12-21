@@ -2,7 +2,9 @@ import { backgroundJobs } from '@main/core/jobs';
 import { dueIn, isPaused, started, wallSince } from '@main/core/site-pause';
 import { z } from 'zod';
 import { toDayKey } from '@shared/dates';
+import { zId } from '@shared/schemas';
 import { ru } from '@renderer/i18n/ru';
+import { defineAction } from '@main/core/actions';
 import type { AppContext } from '@main/core/context';
 import { perContext } from '@main/core/per-context';
 import { migrationsFromFiles } from '@main/db/migrate';
@@ -10,7 +12,7 @@ import { likePattern } from '@main/db/util';
 import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { defineTool } from '@main/system/tool-types';
-import { BID_STATUSES, bidsContract } from './contract';
+import { BID_STATUSES, bidsContract, type ClosedUndo } from './contract';
 import { BidsService } from './service';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
@@ -66,13 +68,62 @@ export default defineModule({
         summary: () => svc.summary(),
         outcomes: () => svc.outcomesWithInsights(),
         checkClosed: async () => {
+          // the wall is known and Useme was asked today: no use knocking again, the screen offers the paste at once
+          if (isPaused(ctx, 'useme') && wallSince(ctx, 'useme')) return { checked: 0, failed: 0, closed: [], pending: 0, stopped: false, walled: true, suspicious: false };
           const result = await svc.checkClosed('manual');
           if (result.closed.length) ctx.events.emit({ type: 'data:changed', namespace: 'bids' });
           return result;
         },
+        closeByNotices: ({ pasted }) => {
+          const result = svc.closeByNotices(pasted);
+          if (result.closed.length) ctx.events.emit({ type: 'data:changed', namespace: 'bids' });
+          return result;
+        },
+        reopen: ({ undo }) => {
+          const back = svc.reopen(undo);
+          if (back) ctx.events.emit({ type: 'data:changed', namespace: 'bids' });
+          return back;
+        },
         create: (input) => svc.create(input),
         update: ({ id, patch }) => svc.update(id, patch),
         remove: ({ id }) => svc.remove(id),
+      }),
+    ];
+  },
+
+  actionKinds: (ctx) => {
+    const svc = bidsService(ctx);
+    const changed = () => ctx.events.emit({ type: 'data:changed', namespace: 'bids' });
+    const sync = (p: { notices: string; ids: number[]; open: number[] }) => {
+      const r = svc.closeByNotices(p.notices, p.ids);
+      const opened = svc.stillOpen(p.open);
+      if (r.closed.length || opened.length) changed();
+      return { undo: { bids: r.undo, opened }, message: [ru.bids.noticesSaid(r), opened.length ? ru.bids.reopened(opened.length) : ''].filter(Boolean).join(' ') };
+    };
+    return [
+      defineAction({
+        kind: 'bids.closed',
+        module: 'bids',
+        outbound: false,
+        assistant: true,
+        schema: z.object({
+          notices: z.string().max(200_000).default('').describe('text of Useme → Powiadomienia → Zlecenia i oferty: lines «Zlecenie <title> zostało zamknięte. YYYY-MM-DD»'),
+          ids: z.array(zId).max(100).default([]).describe('offers (list_bids ids) whose order is closed, when no text names it: the client renamed it, or Useme sent no notice'),
+          open: z.array(zId).max(100).default([]).describe('offers marked lost whose order Useme still lists as open («Wysłane oferty»): waiting again'),
+        }),
+        describe: (p) => ru.actionKinds.bidsClosed(p.notices, p.ids.length + p.open.length),
+        execute: (p) => sync(p).message,
+        autonomy: {
+          level: 1,
+          run: sync,
+          undo: (data) => {
+            const { bids, opened = [] } = data as { bids: ClosedUndo[]; opened?: ClosedUndo[] };
+            const back = svc.reopen(bids);
+            for (const o of opened) svc.update(o.id, { status: 'lost', notes: o.notes });
+            changed();
+            return ru.bids.reopened(back);
+          },
+        },
       }),
     ];
   },

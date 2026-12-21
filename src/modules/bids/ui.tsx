@@ -10,7 +10,7 @@ import { relativeDay, todayKey } from '@renderer/lib/format';
 import { useQuery } from '@renderer/lib/use-query';
 import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
-import { BID_CURRENCIES, BID_PLATFORMS, BID_STATUSES, SILENT_AFTER_DAYS, bidsContract, type Bid, type BidCurrency, type BidPlatform, type BidStatus } from './contract';
+import { BID_CURRENCIES, BID_PLATFORMS, BID_STATUSES, SILENT_AFTER_DAYS, bidsContract, type Bid, type BidCurrency, type BidPlatform, type BidStatus, type NoticesResult } from './contract';
 import { useArrival, useChanged } from '@renderer/lib/use-changed';
 
 const bids = api(bidsContract);
@@ -99,6 +99,76 @@ function BidModal({ open, bid, onClose }: { open: boolean; bid: Bid | null; onCl
   );
 }
 
+const USEME_NOTICES = 'https://useme.com/pl/notifications/nots/jobs-offers/';
+const USEME_CLOSED = 'https://useme.com/pl/dashboard/offers/closed/';
+
+/** Useme lets in only a person's browser: the owner opens his notifications there and pastes the page here. */
+function NoticesModal({ onClose }: { onClose: () => void }) {
+  const [result, setResult] = useState<NoticesResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const t = ru.bids.notices;
+  const said = (e: unknown) => notify(errorText(e), 'warn');
+  const read = (pasted: string) => {
+    if (!pasted.trim()) return;
+    setBusy(true);
+    bids.closeByNotices({ pasted }).then(setResult).catch(said).finally(() => setBusy(false));
+  };
+  const undo = (r: NoticesResult) =>
+    void bids
+      .reopen({ undo: r.undo })
+      .then((n) => {
+        setResult(null);
+        notify(ru.bids.reopened(n));
+      })
+      .catch(said);
+  return (
+    <Modal open title={t.title} onClose={onClose}>
+      <div className="stack">
+        <p className="muted" style={{ margin: 0 }}>{t.why}</p>
+        <div className="row row--wrap" style={{ gap: 8 }}>
+          <Button variant="primary" onClick={() => void shell.openExternal({ url: USEME_NOTICES }).catch(said)}>{t.open} ↗</Button>
+          <Button onClick={() => void shell.openExternal({ url: USEME_CLOSED }).catch(said)}>{t.openList} ↗</Button>
+        </div>
+        <p className="muted" style={{ margin: 0 }}>{t.how}</p>
+        <Textarea
+          rows={2}
+          value=""
+          readOnly={busy}
+          autoFocus
+          placeholder={t.paste}
+          onChange={() => undefined}
+          onPaste={(e) => {
+            e.preventDefault();
+            // copied HTML keeps the exact day of every notice, plain text only «2 dni temu»
+            read(e.clipboardData.getData('text/html') || e.clipboardData.getData('text/plain'));
+          }}
+        />
+        {result && (
+          <div className="stack">
+            <div className="mono">{result.notices ? ru.bids.noticesSaid(result) : t.none}</div>
+            {result.closed.map((c) => (
+              <div key={c.id} className="dim">{c.title}</div>
+            ))}
+            {result.unknown.length > 0 && (
+              <div>
+                <div className="warn">{t.unknown}</div>
+                {result.unknown.map((title, i) => (
+                  <div key={i} className="dim">{title}</div>
+                ))}
+              </div>
+            )}
+            {result.undo.length > 0 && (
+              <div>
+                <Button small variant="ghost" onClick={() => undo(result)}>{t.undo}</Button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 function BidsScreen({ params }: ScreenProps) {
   const [filter, setFilter] = useState<BidStatus[]>([]);
   const [editing, setEditing] = useState<Bid | null>(null);
@@ -107,11 +177,15 @@ function BidsScreen({ params }: ScreenProps) {
   const summary = useQuery(() => bids.summary(), [], ['bids']);
   const items = list.data ?? [];
   const [checking, setChecking] = useState(false);
+  const [pasting, setPasting] = useState(false);
   const checkClosed = () => {
     setChecking(true);
     bids
       .checkClosed()
-      .then((r) => notify(ru.bids.closedResult(r), r.suspicious || r.stopped || r.walled ? 'warn' : r.closed.length ? 'ok' : undefined))
+      .then((r) => {
+        if (r.walled) setPasting(true);
+        else notify(ru.bids.closedResult(r), r.suspicious || r.stopped ? 'warn' : r.closed.length ? 'ok' : undefined);
+      })
       .catch((e: unknown) => notify(errorText(e), 'warn'))
       .finally(() => setChecking(false));
   };
@@ -195,6 +269,7 @@ function BidsScreen({ params }: ScreenProps) {
                         {b.status === 'sent' && <Button small variant="ghost" onClick={() => setStatus(b, 'chosen')}>{ru.bids.statuses.chosen}</Button>}
                         {(b.status === 'sent' || b.status === 'chosen') && <Button small variant="ghost" onClick={() => setStatus(b, 'lost')}>{ru.bids.statuses.lost}</Button>}
                         {b.status === 'chosen' && <Button small variant="ghost" onClick={() => setStatus(b, 'won')}>{ru.bids.statuses.won}</Button>}
+                        {b.status === 'lost' && <Button small variant="ghost" onClick={() => setStatus(b, 'sent')}>{ru.bids.statuses.sent}</Button>}
                       </div>
                     </td>
                     <td onClick={(e) => e.stopPropagation()}>
@@ -210,6 +285,7 @@ function BidsScreen({ params }: ScreenProps) {
           </table>
         )}
       </div>
+      {pasting && <NoticesModal onClose={() => setPasting(false)} />}
       <BidModal open={adding || editing !== null} bid={editing} onClose={() => { setAdding(false); setEditing(null); }} />
     </div>
   );

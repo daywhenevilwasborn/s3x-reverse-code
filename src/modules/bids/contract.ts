@@ -104,12 +104,37 @@ export interface ClosedCheck {
   suspicious: boolean;
 }
 
+/** An offer as it was before its order's closing was written down: enough to put it back. */
+export interface ClosedUndo {
+  id: number;
+  notes: string;
+  followUpOn: DayKey | null;
+}
+
+/** What a pasted page of Useme's own notices («Zlecenie … zostało zamknięte») changed. */
+export interface NoticesResult {
+  /** closings found in the pasted text */
+  notices: number;
+  closed: { id: number; title: string }[];
+  /** closings of offers that were already finished */
+  known: number;
+  /** closings that belong to no single waiting offer: the client renamed the order, or two offers share the title */
+  unknown: string[];
+  undo: ClosedUndo[];
+}
+
+export const zClosedUndo = z.array(z.object({ id: zId, notes: z.string().max(3000), followUpOn: zDayKey.nullable() })).min(1).max(200);
+
 export const bidsContract = defineContract('bids', {
   list: query(z.object({ statuses: z.array(z.enum(BID_STATUSES)).max(5).optional() }).prefault({})).returns<Bid[]>(),
   summary: query(NoInput).returns<BidSummary>(),
   outcomes: query(NoInput).returns<BidOutcomes>(),
   /** Opens the public page of every waiting Useme offer and marks the ones whose order is gone, has run out, or was closed by the client. */
   checkClosed: mutation(NoInput).returns<ClosedCheck>(),
+  /** Reads the notifications page the owner copied from his Useme account and marks the offers whose orders it says are closed. */
+  closeByNotices: mutation(z.object({ pasted: z.string().min(1).max(2_000_000) })).returns<NoticesResult>(),
+  /** Puts the offers closed by a paste back to waiting. */
+  reopen: mutation(z.object({ undo: zClosedUndo })).returns<number>(),
   create: mutation(BidCreateSchema).returns<Bid>(),
   update: mutation(z.object({ id: zId, patch: BidPatchSchema })).returns<Bid>(),
   remove: mutation(z.object({ id: zId })).returns<void>(),

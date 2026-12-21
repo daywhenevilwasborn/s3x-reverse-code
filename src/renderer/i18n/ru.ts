@@ -280,6 +280,7 @@ export const ru = {
     signalDraft: (platform: string, text: string) => ({ title: `Черновик сигнала · ${platform}`, preview: text }),
     taskCreate: (title: string, due: string | null) => ({ title: `Новая задача «${title}»${due ? ` · до ${due}` : ''}`, preview: title }),
     taskComplete: (id: number, title: string) => ({ title: `Закрыть задачу #${id} «${title}»`, preview: title }),
+    bidsClosed: (notices: string, ids: number) => ({ title: ids ? `Закрытые заказы Useme → «отказ» · названных прямо: ${ids}` : 'Закрытые заказы Useme → «отказ»', preview: notices.slice(0, 400) }),
     noteCreate: (title: string, body: string) => ({ title: `Новая заметка «${title}»`, preview: body.slice(0, 400) }),
     projectStage: (id: number, title: string, stage: string) => ({
       title: `Проект #${id} «${title}»: этап → ${projectStage[stage] ?? stage}`,
@@ -839,12 +840,24 @@ export const ru = {
     empty: '> нет оферт. Отправили заявку на площадке: запишите её здесь.',
     silent: 'молчит',
     checkClosed: 'Проверить закрытые',
-    closedResult: (r: { checked: number; closed: readonly unknown[]; failed: number; pending: number; stopped: boolean; walled: boolean; suspicious: boolean }) =>
-      r.walled
-        ? '> Useme пускает только браузер (проверка Cloudflare): страницы заказов программе закрыты, обходить не будем. Закрытые заказы отмечай руками; REVERSE спросит снова через сутки'
-        : r.suspicious
+    closedResult: (r: { checked: number; closed: readonly unknown[]; failed: number; pending: number; stopped: boolean; suspicious: boolean }) =>
+      r.suspicious
         ? `> проверено: ${r.checked} · почти все заказы выглядят закрытыми сразу: похоже, Useme поменял страницу, ничего не отмечено`
         : `> проверено: ${r.checked}${r.closed.length ? ` · закрыто: ${r.closed.length} (стали «отказ»)` : ' · закрытых нет'}${r.pending ? ` · похоже на закрытые: ${r.pending} (подтвержу следующей проверкой, через пару часов)` : ''}${r.failed ? ` · не открылось: ${r.failed}` : ''}${r.stopped ? ' · Useme перестал пускать, проверка остановлена: повторю позже' : ''}`,
+    notices: {
+      title: 'Закрытые заказы с Useme',
+      why: 'Useme пускает только браузер, поэтому REVERSE туда не заходит. О закрытых заказах Useme пишет тебе в уведомлениях, но не обо всех: остальные есть в списке закрытых оферт. Принеси обе страницы сюда.',
+      open: 'Уведомления',
+      openList: 'Закрытые оферты',
+      how: 'На каждой странице Useme: Ctrl+A, Ctrl+C, потом Ctrl+V в поле ниже. Страницы можно вставлять одну за другой.',
+      paste: 'Ctrl+V сюда',
+      none: '> в этом тексте нет закрытых заказов. Нужны «Powiadomienia → Zlecenia i oferty» или «Oferty → Zamknięte oferty»',
+      unknown: 'Не нашёл оферту с таким названием (клиент мог его поменять), отметь в списке сам:',
+      undo: 'Вернуть в «ждём ответа»',
+    },
+    noticesSaid: (r: { notices: number; closed: readonly unknown[]; known: number; unknown: readonly string[] }) =>
+      `> закрытий: ${r.notices} · стали «отказ»: ${r.closed.length}${r.known ? ` · были отмечены раньше: ${r.known}` : ''}${r.unknown.length ? ` · не узнал: ${r.unknown.length}` : ''}`,
+    reopened: (n: number) => `> снова ждут ответа: ${n}`,
     meta: (waiting: number, silent: number, waitingNet: number, wonNet: number) =>
       `ждём: ${waiting}${silent ? ` · молчат: ${silent}` : ''} · на кону ≈ ${waitingNet.toLocaleString(uiLocale())} PLN на руки${wonNet ? ` · получено ≈ ${wonNet.toLocaleString(uiLocale())} PLN` : ''}`,
     payout: (commission: string, tax: string, net: string) => `Useme: комиссия ${commission} · налог ${tax} · на руки ≈ ${net}`,

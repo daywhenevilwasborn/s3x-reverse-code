@@ -112,7 +112,7 @@ describe('the Repairer: its git', () => {
       rmSync(link, { force: true, recursive: true });
       rmSync(root, { force: true, recursive: true });
     }
-  });
+  }, 30_000); // a dozen real git processes: a second alone, over 5 s while both engines' suites run side by side
 });
 
 describe('the Repairer: the whole way', () => {

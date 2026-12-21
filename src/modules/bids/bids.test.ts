@@ -78,7 +78,7 @@ describe('bids module', () => {
     expect(o.byPlatform).toEqual([{ key: 'useme', sent: 3, chosen: 1, lost: 1 }]);
   });
 
-  it('marks a waiting Useme offer as lost when its order was taken down or its deadline has passed, and leaves open ones alone', async () => {
+  it('marks a waiting Useme offer as lost when its deadline has passed or its order is still gone a day later, and leaves open ones alone', async () => {
     const bids = boot();
     app.http.handler = (url) => {
       if (url.includes('/gone,1')) return new Response('nope', { status: 404 });
@@ -90,8 +90,13 @@ describe('bids module', () => {
     const open = await bids.create({ title: 'Open', url: 'https://useme.com/pl/jobs/open,300003/' });
     const hand = await bids.create({ title: 'By hand', platform: 'fiverr', url: 'https://fiverr.com/x' });
     const r = await bids.checkClosed();
-    expect(r).toMatchObject({ checked: 3, failed: 0 });
-    expect(r.closed.map((c) => [c.id, c.reason])).toEqual([[gone.id, 'removed'], [old.id, 'expired']]);
+    expect(r).toMatchObject({ checked: 3, failed: 0, pending: 1 });
+    expect(r.closed.map((c) => [c.id, c.reason])).toEqual([[old.id, 'expired']]);
+    // an edited order is hidden until Useme has looked at it again: hours are not enough, a day is
+    app.clock.set('2026-10-20T19:00:00');
+    expect(await bids.checkClosed()).toMatchObject({ closed: [], pending: 1 });
+    app.clock.set('2026-10-21T11:00:00');
+    expect((await bids.checkClosed()).closed.map((c) => [c.id, c.reason])).toEqual([[gone.id, 'removed']]);
     const list = await bids.list({});
     const status = (id: number) => list.find((b) => b.id === id)!.status;
     expect([status(gone.id), status(old.id), status(open.id), status(hand.id)]).toEqual(['lost', 'lost', 'sent', 'sent']);

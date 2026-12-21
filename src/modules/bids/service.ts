@@ -6,7 +6,8 @@ import { nowIso } from '@main/core/clock';
 import type { AppContext } from '@main/core/context';
 import { defined, hasTable } from '@main/db/util';
 import { offerKindOf } from '@modules/gigs/api';
-import { SILENT_AFTER_DAYS, type ClosedCheck, type ClosedReason, type BidOutcomeRow, type BidOutcomes, type Bid, type BidCreate, type BidPatch, type BidStatus, type BidSummary } from './contract';
+import { SILENT_AFTER_DAYS, type ClosedCheck, type ClosedReason, type ClosedUndo, type NoticesResult, type BidOutcomeRow, type BidOutcomes, type Bid, type BidCreate, type BidPatch, type BidStatus, type BidSummary } from './contract';
+import { readClosedNotices, titleKey } from './useme-notices';
 import { readUsemeJobPage, usemeJobId } from './useme-page';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'activity' | 'http' | 'log' | 'state'>;
@@ -15,6 +16,8 @@ const FEED_UA = 'S3X-REVERSE/0.1 (personal desk; reads public feeds)';
 
 /** An order must look closed on two looks at least this far apart before its offer becomes «отказ». */
 export const CLOSED_CONFIRM_HOURS = 2;
+/** A page that is gone (404) may be back tomorrow: an order its client edits goes through moderation again. */
+export const GONE_CONFIRM_HOURS = 24;
 
 interface Row {
   id: number;
@@ -228,7 +231,9 @@ export class BidsService {
 
   /**
    * Looks at the public page of every waiting Useme offer's order (`sent` only: «выбрали нас» is never touched).
-   * - page gone (404/410) or listing deadline passed → «отказ» at once;
+   * - listing deadline passed → «отказ» at once;
+   * - page gone (404/410) → «отказ» only when it is still gone GONE_CONFIRM_HOURS later: an offer of December was ended
+   *   by one 404 while its order waited for moderation, and Useme still had it open three weeks later;
    * - the order stopped taking offers (its «Dodaj ofertę» link is gone, see useme-page.ts) → «отказ» only when a
    *   second look at least CLOSED_CONFIRM_HOURS later sees the same: a client who edits an order can send it back to
    *   moderation for a while, and one odd page must not end an offer;
@@ -250,14 +255,12 @@ export class BidsService {
       .all() as { id: number; title: string; url: string; closedSeenAt: string | null }[];
     const result: ClosedCheck = { checked: 0, failed: 0, closed: [], pending: 0, stopped: false, walled: false, suspicious: false };
     const today = this.today();
-    const seenClosed: typeof rows = [];
+    const seenClosed: { row: (typeof rows)[number]; reason: 'removed' | 'closed' }[] = [];
     let open = 0;
     const setSeen = this.db.prepare('UPDATE bids SET closed_seen_at = ? WHERE id = ?');
     const markLost = (row: { id: number; title: string }, reason: ClosedReason) => {
-      const bid = this.get(row.id);
       const why = reason === 'removed' ? 'заказ снят с площадки' : reason === 'expired' ? 'срок заказа на Useme истёк' : 'заказ на Useme закрыт, оферты больше не принимаются';
-      this.update(row.id, { status: 'lost', notes: `${bid.notes}${bid.notes ? ' | ' : ''}${today}: ${why} (автопроверка)` });
-      setSeen.run(null, row.id);
+      this.markLost(this.get(row.id), `${why} (автопроверка)`);
       result.closed.push({ id: row.id, title: row.title, reason });
     };
     const pause = () => (pace === 'manual' ? 3_000 : 6_000) + Math.floor(Math.random() * 1_500);
@@ -280,7 +283,7 @@ export class BidsService {
       }
       if (status === 404 || status === 410) {
         result.checked += 1;
-        markLost(row, 'removed');
+        seenClosed.push({ row, reason: 'removed' });
         continue;
       }
       if (challenge) {
@@ -309,7 +312,7 @@ export class BidsService {
         continue;
       }
       result.checked += 1;
-      if (page.state === 'closed') seenClosed.push(row);
+      if (page.state === 'closed') seenClosed.push({ row, reason: 'closed' });
       else {
         open += 1;
         if (row.closedSeenAt) setSeen.run(null, row.id);
@@ -321,15 +324,82 @@ export class BidsService {
       return result;
     }
     const now = this.deps.clock.now().getTime();
-    for (const row of seenClosed) {
+    for (const { row, reason } of seenClosed) {
+      const gap = (reason === 'removed' ? GONE_CONFIRM_HOURS : CLOSED_CONFIRM_HOURS) * 3_600_000;
       const first = row.closedSeenAt ? Date.parse(row.closedSeenAt) : Number.NaN;
-      if (Number.isFinite(first) && now - first >= CLOSED_CONFIRM_HOURS * 3_600_000) markLost(row, 'closed');
+      if (Number.isFinite(first) && now - first >= gap) markLost(row, reason);
       else {
         if (!row.closedSeenAt) setSeen.run(nowIso(this.deps.clock), row.id);
         result.pending += 1;
       }
     }
     return result;
+  }
+
+  /**
+   * The closings Useme announced in the owner's account, pasted by him (see useme-notices.ts). A notice names the order
+   * by its title only, so it counts for the one waiting offer with that title, sent no later than the day of the
+   * closing. No such offer, or two of them: nothing is guessed, the title goes back to the owner. `ids` are offers he
+   * or the Eye matched by hand (a client can rename an order).
+   */
+  closeByNotices(pasted: string, ids: readonly number[] = []): NoticesResult {
+    const today = this.today();
+    const notices = readClosedNotices(pasted, today);
+    const result: NoticesResult = { notices: notices.length, closed: [], known: 0, unknown: [], undo: [] };
+    const orderTitle = hasTable(this.db, 'gigs') ? '(SELECT g.title FROM gigs g WHERE g.id = b.gig_id)' : 'NULL';
+    const offers = this.db.prepare(`SELECT b.id, b.title, b.status, b.sent_on AS sentOn, ${orderTitle} AS orderTitle FROM bids b WHERE b.platform = 'useme'`).all() as {
+      id: number;
+      title: string;
+      status: BidStatus;
+      sentOn: DayKey;
+      orderTitle: string | null;
+    }[];
+    const byTitle = new Map<string, typeof offers>();
+    for (const o of offers) for (const key of new Set([titleKey(o.title), titleKey(o.orderTitle ?? '')])) if (key) byTitle.set(key, [...(byTitle.get(key) ?? []), o]);
+
+    const close = (id: number, on: DayKey | null): void => {
+      const bid = this.get(id);
+      if (bid.status !== 'sent') return;
+      result.undo.push({ id, notes: bid.notes, followUpOn: bid.followUpOn });
+      result.closed.push({ id, title: bid.title });
+      this.markLost(bid, `заказ на Useme закрыт${on ? ` ${on}` : ''} (уведомление Useme)`);
+    };
+    this.db.transaction(() => {
+      for (const { title, on } of notices) {
+        const same = byTitle.get(titleKey(title)) ?? [];
+        const waiting = same.filter((o) => this.get(o.id).status === 'sent');
+        // without a day, a finished offer under the same title may be the one the notice is about
+        const fits = on ? waiting.filter((o) => o.sentOn <= on) : same.length === 1 ? waiting : [];
+        if (fits.length === 1) close(fits[0]!.id, on);
+        else if (same.length > 0 && fits.length === 0 && (on || waiting.length === 0)) result.known += 1;
+        else result.unknown.push(title);
+      }
+      for (const id of ids) close(id, null);
+    })();
+    return result;
+  }
+
+  /** Offers marked «отказ» whose orders Useme still lists as open: waiting again. Returns those that changed, as they were. */
+  stillOpen(ids: readonly number[]): ClosedUndo[] {
+    const lost = ids.map((id) => this.get(id)).filter((b) => b.status === 'lost');
+    for (const b of lost) this.update(b.id, { status: 'sent', notes: `${b.notes}${b.notes ? ' | ' : ''}${this.today()}: на Useme заказ открыт, снова ждём` });
+    return lost.map((b) => ({ id: b.id, notes: b.notes, followUpOn: null }));
+  }
+
+  /** Puts offers closed by mistake back to waiting, as they were. Returns how many were still closed. */
+  reopen(undo: readonly ClosedUndo[]): number {
+    let back = 0;
+    for (const { id, notes, followUpOn } of undo) {
+      if (this.find(id)?.status !== 'lost') continue;
+      this.update(id, { status: 'sent', notes, followUpOn });
+      back += 1;
+    }
+    return back;
+  }
+
+  private markLost(bid: Bid, why: string): void {
+    this.update(bid.id, { status: 'lost', notes: `${bid.notes}${bid.notes ? ' | ' : ''}${this.today()}: ${why}` });
+    this.db.prepare('UPDATE bids SET closed_seen_at = NULL WHERE id = ?').run(bid.id);
   }
 
   /**
