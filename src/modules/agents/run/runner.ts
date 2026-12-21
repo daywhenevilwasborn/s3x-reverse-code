@@ -32,6 +32,13 @@ import { applyLearning } from '../cardinal/system-learning';
 import { applyReview, gitOf, REVIEW_SLUG } from './code-review';
 import { LoopBreaker, callKey, echoedCalls, looksLikeToolMarkup, textToolCalls, type TurnCall } from './guards';
 import { RunnerEngines } from './runner-engines';
+import type { UiLanguage } from '@shared/domain';
+
+const RESULT_LANGUAGE: Record<UiLanguage, string> = {
+  ru: '',
+  pl: '\n\nJĘZYK: cały wynik pisz po polsku (nagłówki, wnioski, listy). Nazwy własne i cytaty zostaw w oryginale.',
+  en: '\n\nLANGUAGE: write the whole result in English (headings, conclusions, lists). Leave proper names and quotes in the original.',
+};
 
 export type AgentRunnerDeps = Pick<AppContext, 'clock' | 'http' | 'secrets' | 'log'>;
 type FullCtx = AppContext;
@@ -250,9 +257,8 @@ ${steps.length + 1}. Лливель: итог по цели${dropped.length ? `
       const truth = wired.length
         ? `Подключённые инструменты (других у тебя НЕТ, не пиши, что пользовалась чем-то ещё): ${wired.join(', ')}.`
         : 'Инструментов в этом шаге нет: работай только с данными из задачи и не пиши, что что-то искала или открывала.';
-      // the owner switched the interface to Polish (e.g. for a demo): results come in Polish too
-      const inPolish = this.ctx.settings.get().app.uiLanguage === 'pl';
-      const langLine = inPolish ? '\n\nJĘZYK: cały wynik pisz po polsku (nagłówki, wnioski, listy). Nazwy własne i cytaty zostaw w oryginale.' : '';
+      // the owner switched the interface to another language (e.g. for a demo): results come in it too
+      const langLine = RESULT_LANGUAGE[this.ctx.settings.get().app.uiLanguage];
       let messages: ChatMessage[] = [
         { role: 'system', content: `${system}
 

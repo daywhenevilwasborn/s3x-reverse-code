@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Badge, Button, ConfirmButton, Empty, Field, Input, Meter, Modal, NumberInput, Panel, ScreenHeader, Select, Textarea } from '@renderer/components/ui';
+import { uiLocale } from '@renderer/i18n/language';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
@@ -15,7 +16,7 @@ const usd = (n: number | null | undefined): string => (n === null || n === undef
 const amt = (n: number, cur: string): string => `${n.toFixed(2)} ${cur}`;
 const CAT: Record<Category, string> = { ai: 'ИИ', mail: 'почта', tools: 'инструменты', domain: 'домен', work: 'работа', other: 'прочее' };
 const PERIOD = { month: 'в месяц', year: 'в год', once: 'разово' } as const;
-const short = (iso: string): string => new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const short = (iso: string): string => new Date(iso).toLocaleString(uiLocale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const kTok = (n: number): string => (n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
 
 const blank = (today: string): MoneyItemInput => ({ kind: 'expense', name: '', amount: 0, currency: 'PLN', period: 'month', startOn: today, priceChangeOn: null, after: null, endOn: null, category: 'other', notes: '' });

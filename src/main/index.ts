@@ -35,6 +35,7 @@ import { createTray, type TrayHandle } from './tray';
 import { createMainWindow, isAppUrl, RENDERER_DEV_URL } from './window';
 import { PresenceOverlay } from './overlay';
 import { BrowserPanel } from './browser';
+import { loadUiLanguage } from '@renderer/i18n/language';
 
 const safeStorageCipher: Cipher = {
   isAvailable: () => safeStorage.isEncryptionAvailable(),
@@ -264,8 +265,12 @@ async function start(): Promise<void> {
     updater?.configure(t.updateFeedUrl, t.updateEveryMin);
   };
   configureUpdates();
+  // the tray and the notifications speak the interface language too
+  const speak = () => void loadUiLanguage(ctx.settings.section('app').uiLanguage).then(refreshTray, (error: unknown) => log.warn('interface language failed to load', error));
+  speak();
   ctx.events.on('settings:changed', ({ section }) => {
     if (section === 'team') configureUpdates();
+    if (section === 'app') speak();
   });
   required = checkVersionFloor(ctx, opened, app.getVersion());
   stopTeam = startTeamLoops(ctx, opened, app.getVersion(), (version) => {

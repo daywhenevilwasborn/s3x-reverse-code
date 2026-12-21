@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Markdown } from '@renderer/components/Markdown';
@@ -8,6 +8,7 @@ import { notesContract } from './contract';
 import type { GalaxyNote, MemoryGalaxy } from './galaxy';
 import './galaxy.css';
 import { useNow } from '@renderer/lib/use-now';
+import { uiLocale } from '@renderer/i18n/language';
 
 /**
  * The memory as a galaxy (the «Second Brain» reference, in our own
@@ -416,7 +417,7 @@ export function MemoryGalaxyView({ onOpenVault }: { onOpenVault: (path: string) 
   const matches = find.trim().length >= 2 ? (data?.notes ?? []).filter((n) => `${n.title} ${n.description}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 8) : [];
   const clusterTitle = (id: string) => data?.clusters.find((c) => c.id === id)?.title ?? id;
   const connected = useMemo(() => [...(data?.notes ?? [])].map((n) => ({ n, d: n.links.length + (backlinks.get(n.id)?.length ?? 0) })).sort((a, b) => b.d - a.d).slice(0, 6), [data, backlinks]);
-  const day = new Date(now).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+  const day = new Date(now).toLocaleDateString(uiLocale(), { weekday: 'long', day: 'numeric', month: 'long' });
 
   const go = (id: string) => {
     const n = byId.get(id);
@@ -446,10 +447,12 @@ export function MemoryGalaxyView({ onOpenVault }: { onOpenVault: (path: string) 
             <>
               за неделю изменилось {week.length}:{' '}
               {week.slice(0, 3).map((n, i) => (
-                <button type="button" key={n.id} onClick={() => go(n.id)}>
-                  {n.title}
-                  {i < Math.min(3, week.length) - 1 ? ', ' : ''}
-                </button>
+                <Fragment key={n.id}>
+                  {i > 0 ? ', ' : ''}
+                  <button type="button" onClick={() => go(n.id)}>
+                    {n.title}
+                  </button>
+                </Fragment>
               ))}
               {week.length > 3 ? '…' : ''}
             </>
@@ -503,7 +506,7 @@ export function MemoryGalaxyView({ onOpenVault }: { onOpenVault: (path: string) 
         <aside className="mgx__note">
           <div className="mgx__note-head">
             <span>
-              {clusterTitle(picked.cluster)} · {picked.source === 'memory' ? 'память' : 'Obsidian'} · {new Date(picked.mtimeMs).toLocaleDateString('ru-RU')}
+              {clusterTitle(picked.cluster)} · {picked.source === 'memory' ? 'память' : 'Obsidian'} · {new Date(picked.mtimeMs).toLocaleDateString(uiLocale())}
             </span>
             <button type="button" onClick={() => api3.current?.pick(null)} aria-label="закрыть">
               ×
@@ -572,7 +575,7 @@ export function MemoryGalaxyView({ onOpenVault }: { onOpenVault: (path: string) 
               {week.slice(0, 6).map((n) => (
                 <button type="button" key={n.id} className="mgx__row" onClick={() => go(n.id)}>
                   <span>{n.title}</span>
-                  <small>{new Date(n.mtimeMs).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}</small>
+                  <small>{new Date(n.mtimeMs).toLocaleDateString(uiLocale(), { day: 'numeric', month: 'short' })}</small>
                 </button>
               ))}
             </div>

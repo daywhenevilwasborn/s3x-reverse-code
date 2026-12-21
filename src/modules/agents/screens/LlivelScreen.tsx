@@ -11,6 +11,7 @@ import { useQuery } from '@renderer/lib/use-query';
 import { useLlivel, type Persona } from '@renderer/store/llivel';
 import { useSessions } from '@renderer/store/sessions';
 import { agentsContract } from '../contract';
+import { tr } from '@renderer/i18n/language';
 
 const agents = api(agentsContract);
 
@@ -199,7 +200,7 @@ export function LlivelScreen() {
             options={[1, 1.15, 1.3, 1.5, 1.75].map((r) => ({ value: String(r), label: `×${r}` }))}
             onChange={(r) => useLlivel.getState().setRate(Number(r))}
           />
-          <label className="llivel__speak mono" title={info.data ? `${info.data.tts.voice}. ${info.data.stt.note}` : ''}>
+          <label className="llivel__speak mono" title={info.data ? `${tr(info.data.tts.voice)}. ${tr(info.data.stt.note)}` : ''}>
             <input type="checkbox" checked={speakBack} onChange={(e) => useLlivel.getState().setSpeakBack(e.target.checked)} /> голос
           </label>
         </div>

@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input } from '@renderer/components/ui';
+import { uiLocale } from '@renderer/i18n/language';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
@@ -12,7 +13,7 @@ import { useNow } from '@renderer/lib/use-now';
 const pulse = api(pulseContract);
 const t = ru.pulse.world.map;
 
-const fmt = (n: number | null | undefined, d = 0): string => (n === null || n === undefined ? '—' : n.toLocaleString('ru-RU', { maximumFractionDigits: d }));
+const fmt = (n: number | null | undefined, d = 0): string => (n === null || n === undefined ? '—' : n.toLocaleString(uiLocale(), { maximumFractionDigits: d }));
 const signed = (n: number | null | undefined): string => (n === null || n === undefined ? '—' : `${n > 0 ? '+' : n < 0 ? '−' : ''}${fmt(Math.abs(n), 1)}%`);
 const tone = (n: number | null | undefined) => (n === null || n === undefined ? '' : n > 0 ? 'pulse__up' : n < 0 ? 'pulse__down' : '');
 const ago = (s: number) => (s < 90 ? `${Math.round(s)} с` : s < 5400 ? `${Math.round(s / 60)} мин` : `${Math.round(s / 3600)} ч`);

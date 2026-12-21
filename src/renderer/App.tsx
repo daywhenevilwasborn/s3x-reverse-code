@@ -322,7 +322,7 @@ export function App() {
     if (maximized) document.documentElement.dataset.max = '';
     else delete document.documentElement.dataset.max;
   }, [maximized]);
-  useEffect(() => setUiLanguage(uiLang), [uiLang, ready]);
+  useEffect(() => void setUiLanguage(uiLang), [uiLang, ready]);
   useEffect(() => {
     if (!ready) return;
     void useUniverse.getState().load();

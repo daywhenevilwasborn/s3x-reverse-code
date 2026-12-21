@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { THEME_COLOR_TOKENS, THEME_SIZE_TOKENS, type ThemeOverrides } from '@shared/theme';
 import { Badge, Button, ColorInput, ConfirmButton, Empty, Field, Input, NumberInput, Panel, Select, Toggle } from '@renderer/components/ui';
+import { uiLocale } from '@renderer/i18n/language';
 import { ru } from '@renderer/i18n/ru';
 import { cx } from '@renderer/lib/cx';
 import { errorText } from '@renderer/lib/errors';
@@ -9,6 +10,7 @@ import { useQuery } from '@renderer/lib/use-query';
 import { useApp } from '@renderer/store/app';
 import { notify } from '@renderer/store/ui';
 import { settingsApi, attempt, useSection, SaveBar } from './section-parts';
+import type { UiLanguage } from '@shared/domain';
 
 // Settings of the app: language, start and tray, skin and controls, camera, the link guard; the theme tokens; «О программе».
 
@@ -20,8 +22,8 @@ export function AppSection() {
   return (
     <>
       <div className="stack">
-        <Field label="Язык интерфейса · Język interfejsu">
-          <Select value={v.uiLanguage} options={[{ value: 'ru', label: 'Русский' }, { value: 'pl', label: 'Polski' }]} onChange={(x) => s.set('uiLanguage', x as 'ru' | 'pl')} />
+        <Field label="Язык интерфейса · Interface language">
+          <Select value={v.uiLanguage} options={[{ value: 'ru', label: 'Русский' }, { value: 'pl', label: 'Polski' }, { value: 'en', label: 'English' }]} onChange={(x) => s.set('uiLanguage', x as UiLanguage)} />
         </Field>
         <Field label={ru.settings.app.skin}>
           <Select value={v.skin} options={[{ value: 'chrome', label: ru.settings.app.skinChrome }, { value: 'chrome-thin', label: ru.settings.app.skinChromeThin }, { value: 'classic', label: ru.settings.app.skinClassic }]} onChange={(x) => s.set('skin', x as 'chrome' | 'chrome-thin' | 'classic')} />
@@ -107,7 +109,7 @@ function LinkGuardPanel({ trusted }: { trusted: string[] }) {
                 {st.clients.length ? `: ${st.clients.map((c) => `${c.name}${c.trusted ? '' : ' ⚠'}`).join(', ')}` : ''}
               </span>
             </span>
-            {st.autoOffAt && <span className="dim mono">&gt; {t.autoOffAt(new Date(st.autoOffAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</span>}
+            {st.autoOffAt && <span className="dim mono">&gt; {t.autoOffAt(new Date(st.autoOffAt).toLocaleString(uiLocale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</span>}
           </>
         )}
         {strangerPaths.map((p) => (
@@ -131,7 +133,7 @@ function LinkGuardPanel({ trusted }: { trusted: string[] }) {
         ) : (
           (st?.events ?? []).slice(0, 15).map((e, i) => (
             <span key={`${e.at}-${i}`} className={cx('mono', LINK_EVENT_TONE[e.kind])}>
-              {new Date(e.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })} · {e.text}
+              {new Date(e.at).toLocaleString(uiLocale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })} · {e.text}
             </span>
           ))
         )}

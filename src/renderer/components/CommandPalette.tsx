@@ -11,6 +11,7 @@ import { useApp } from '../store/app';
 import { useNav } from '../store/nav';
 import { useUi } from '../store/ui';
 import { useTitle } from '../store/title';
+import { tr } from '@renderer/i18n/language';
 
 const app = api(appContract);
 
@@ -69,7 +70,7 @@ export function CommandPalette() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLocaleLowerCase('ru-RU');
-    const list = q ? commands.filter((c) => `${c.title} ${c.keywords ?? ''}`.toLocaleLowerCase('ru-RU').includes(q)) : commands;
+    const list = q ? commands.filter((c) => `${c.title} ${tr(c.title)} ${c.keywords ?? ''}`.toLocaleLowerCase('ru-RU').includes(q)) : commands;
     return list.slice(0, 12);
   }, [commands, query]);
 

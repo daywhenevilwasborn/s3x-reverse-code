@@ -1,5 +1,6 @@
 import { useDeferredValue, useState } from 'react';
 import { Badge, Empty } from '@renderer/components/ui';
+import { uiLocale } from '@renderer/i18n/language';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
@@ -87,7 +88,7 @@ export function LabView({ onOpenToken }: { onOpenToken: (id: number) => void }) 
 
       <div className="pulse-lab__ladder">
         <div>
-          <b>{b ? b.tried.toLocaleString('ru-RU') : '—'}</b>
+          <b>{b ? b.tried.toLocaleString(uiLocale()) : '—'}</b>
           <span>{t.step.tried}</span>
           <em>{b ? t.perHour(b.triedHour) : ''}</em>
         </div>

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { tr } from '@renderer/i18n/language';
 
 // The cathedral's textures, all drawn on a canvas in code: marble, the department banners, floating labels, glows and
 // the hologram of a station; and a seeded random so the same world comes out every time.
@@ -67,11 +68,11 @@ export function labelSprite(text: string, sub?: string): THREE.Sprite {
     g.textAlign = 'center';
     g.fillStyle = 'rgba(232,236,241,0.92)';
     g.font = '500 64px "Cormorant Garamond", Georgia, serif';
-    g.fillText(text.toUpperCase().split('').join(' '), 512, 86);
+    g.fillText(tr(text).toUpperCase().split('').join(' '), 512, 86);
     if (sub) {
       g.fillStyle = 'rgba(153,162,173,0.85)';
       g.font = '400 30px ui-monospace, Consolas, monospace';
-      g.fillText(sub, 512, 150);
+      g.fillText(tr(sub), 512, 150);
     }
   });
   const m = new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: true });

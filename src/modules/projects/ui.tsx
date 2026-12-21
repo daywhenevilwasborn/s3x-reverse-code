@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
 import { CURRENCY_SUGGESTIONS, PAYMENT_STATUSES, PROJECT_KINDS, PROJECT_STAGES, type PaymentStatus, type ProjectKind, type ProjectStage } from '@shared/domain';
 import { Badge, Button, Chip, ConfirmButton, DateInput, Drawer, Empty, Field, Input, LogLine, NumberInput, ScreenHeader, Select, Tabs, Textarea, Toggle } from '@renderer/components/ui';
+import { uiLocale } from '@renderer/i18n/language';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
@@ -282,7 +283,7 @@ function ClientDrawer({ client, onClose }: { client: Client | 'new' | null; onCl
 
 const money = (amount: number, currency: string): string => {
   try {
-    return new Intl.NumberFormat('ru-RU', { style: 'currency', currency, maximumFractionDigits: 2 }).format(amount);
+    return new Intl.NumberFormat(uiLocale(), { style: 'currency', currency, maximumFractionDigits: 2 }).format(amount);
   } catch {
     return `${amount.toFixed(2)} ${currency}`;
   }

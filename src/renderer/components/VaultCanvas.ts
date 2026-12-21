@@ -1,4 +1,5 @@
 import { bounds, createSim, reheat, stepSim, type Sim } from '@shared/force';
+import { tr } from '@renderer/i18n/language';
 
 export interface CanvasNode {
   id: string;
@@ -369,7 +370,7 @@ export class VaultCanvas {
         ctx.stroke();
       }
       const showLabel = n.star || n.id === this.selected || n.id === this.hover || n.hot || (this.nodes.size <= 28 && !faded) || (near.has(n.id) && active !== null && this.nodes.size <= 80);
-      if (showLabel) labels.push({ x: p.x, y: p.y + p.r + 11 / view.k, text: n.star ? `${n.label} · ${n.degree}` : n.label, strong: n.id === this.selected || n.id === this.hover });
+      if (showLabel) labels.push({ x: p.x, y: p.y + p.r + 11 / view.k, text: n.star ? `${tr(n.label)} · ${n.degree}` : tr(n.label), strong: n.id === this.selected || n.id === this.hover });
     }
     ctx.restore();
     ctx.globalAlpha = 1;

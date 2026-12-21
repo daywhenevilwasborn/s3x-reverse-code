@@ -7,6 +7,7 @@ import { notify } from '@renderer/store/ui';
 import { pluralRu } from '@shared/text';
 import { agentsContract, type AgentEvent } from '../contract';
 import { summarize } from '../run/trace';
+import { uiLocale } from '@renderer/i18n/language';
 
 /**
  * The journal of one task: what the agent chose, called and got back, step by step.
@@ -114,7 +115,7 @@ function Row({ e }: { e: AgentEvent }) {
             {m.model ? <span className="trace__dim"> · {m.model}</span> : null}
           </span>
           <span className="trace__meta">
-            {typeof m.tokens === 'number' && <span className="mono">{m.tokens.toLocaleString('ru-RU')} ток.</span>}
+            {typeof m.tokens === 'number' && <span className="mono">{m.tokens.toLocaleString(uiLocale())} ток.</span>}
             {typeof m.ms === 'number' && <span className="mono">{secs(m.ms)}</span>}
           </span>
         </div>
@@ -166,7 +167,7 @@ export function TaskTrace({ taskId, log }: { taskId: number; log: string }) {
         </span>
         {sum.tokens > 0 && (
           <span>
-            <b>{sum.tokens.toLocaleString('ru-RU')}</b> {pluralRu(sum.tokens, 'токен', 'токена', 'токенов')}
+            <b>{sum.tokens.toLocaleString(uiLocale())}</b> {pluralRu(sum.tokens, 'токен', 'токена', 'токенов')}
           </span>
         )}
         {sum.span > 0 && (

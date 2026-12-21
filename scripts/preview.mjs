@@ -23,6 +23,8 @@ const demo = !process.argv.includes('--empty');
 // what the preview shows ends up in screenshots: a made-up memory instead of the one on this computer
 process.env.REVERSE_MEMORY = join(tmpdir(), 'reverse-sample-memory');
 makeSampleMemory(process.env.REVERSE_MEMORY);
+// nor the clip workers of this computer (modules/agents/twitch.ts): a folder that is not there hides their column
+process.env.TWITCH_CLIPS_DIR = join(tmpdir(), 'reverse-no-clips');
 
 const CSP = [
   "default-src 'self'",

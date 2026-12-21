@@ -20,6 +20,11 @@ export function canWriteFirst(lead: { status: string; lastContactOn: string | nu
 export const LANGUAGES = ['pl', 'en', 'ru'] as const;
 export type Language = (typeof LANGUAGES)[number];
 
+/** The interface: Russian is written in the code, Polish and English come from the dictionaries (renderer/i18n). */
+export const UI_LANGUAGES = ['ru', 'pl', 'en'] as const;
+export type UiLanguage = (typeof UI_LANGUAGES)[number];
+export const UI_LOCALE: Record<UiLanguage, string> = { ru: 'ru-RU', pl: 'pl-PL', en: 'en-GB' };
+
 export const TEMPLATE_PURPOSES = ['initial', 'followup'] as const;
 export type TemplatePurpose = (typeof TEMPLATE_PURPOSES)[number];
 

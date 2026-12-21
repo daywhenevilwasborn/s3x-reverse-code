@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { UI_LANGUAGES } from './domain';
 import { zUrlOrEmpty } from './schemas';
 import { isHttpUrl } from './text';
 
@@ -94,8 +95,8 @@ export const AppBehaviorSettingsSchema = z.object({
   controls: z.enum(['live', 'image']).default('live'),
   /** «Посмотри на меня»: lets the app take one camera frame when asked. Off by default; without it the app has no camera access at all. */
   camera: z.boolean().default(false),
-  /** Interface language: Russian (the source) or Polish (a live layer over it, renderer/lib/live-translate.ts). Agents answer in it too. */
-  uiLanguage: z.enum(['ru', 'pl']).default('ru'),
+  /** Interface language: Russian (the source), Polish or English (a live layer over it, renderer/lib/live-translate.ts). Agents answer in it too. */
+  uiLanguage: z.enum(UI_LANGUAGES).default('ru'),
   /** «Тишина»: everything REVERSE does by itself that acts or spends is held (see main/core/silence.ts) */
   silence: z.boolean().default(false),
 });

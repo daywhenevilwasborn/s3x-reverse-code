@@ -1,4 +1,5 @@
 import { Empty } from '@renderer/components/ui';
+import { uiLocale } from '@renderer/i18n/language';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
@@ -11,11 +12,11 @@ import type { CryptoBoard } from './crypto';
 const pulse = api(pulseContract);
 const t = ru.pulse.crypto;
 
-const num = (n: number | null | undefined, d = 1) => (n === null || n === undefined ? '—' : n.toLocaleString('ru-RU', { maximumFractionDigits: d }));
+const num = (n: number | null | undefined, d = 1) => (n === null || n === undefined ? '—' : n.toLocaleString(uiLocale(), { maximumFractionDigits: d }));
 const pct = (n: number | null | undefined) => (n === null || n === undefined ? '—' : `${n > 0 ? '+' : n < 0 ? '−' : ''}${num(Math.abs(n), 2)}%`);
 const tone = (n: number | null | undefined) => (n === null || n === undefined ? '' : n > 0 ? 'pulse__up' : n < 0 ? 'pulse__down' : '');
 const stat = (n: number | null, mean: number | null, z: number | null) => (n ? `${n} · ${pct(mean)} · ${num(z, 2)}` : '—');
-const when = (ms: number | null) => (ms === null ? '—' : new Date(ms).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
+const when = (ms: number | null) => (ms === null ? '—' : new Date(ms).toLocaleString(uiLocale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
 
 /**
  * Who moves together (after the constellation of companies on the fund's site): the coins on a ring, a

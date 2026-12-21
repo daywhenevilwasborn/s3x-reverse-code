@@ -10,6 +10,13 @@ import type { ChatMessage, ChatProvider, ToolCall } from './provider';
 import { extractiveSummarizer, FOLD_EVERY, splitHistory, type Summarizer } from './summarize';
 import type { ToolContext } from './tool-types';
 import { moduleTools, PROPOSE_ACTION, proposeActionSpec, ProposeArgsSchema, toolSpec } from './tools';
+import type { UiLanguage } from '@shared/domain';
+
+const ANSWER_LANGUAGE: Record<UiLanguage, string> = {
+  ru: '',
+  pl: '\n\nJĘZYK: odpowiadaj po polsku, nawet jeśli dane w bazie są po rosyjsku (tytuły zadań możesz streścić po polsku).',
+  en: '\n\nLANGUAGE: answer in English, even when the data in the base is in Russian (you may retell task titles in English).',
+};
 
 /** Minimal persistence the loop needs (implemented by the system module's ChatStore). */
 export interface ConversationStore<Entry extends { id: number; role: 'user' | 'assistant'; content: string }> {
@@ -90,8 +97,8 @@ ${gap}`.slice(-2400);
       role: 'system',
       content:
         buildSystemPrompt(voiceText(settings.voice, persona.read().text), { today, weekday: weekdayIndex(today), time: toTimeOfDay(now), tools: specs.map((s) => s.name), summary, focus: context ? `${context.screen}${context.id ? ` #${context.id}` : ''}` : null }) +
-        // the interface is in Polish (e.g. for a demo): the answer follows it
-        (ctx.settings.get().app.uiLanguage === 'pl' ? '\n\nJĘZYK: odpowiadaj po polsku, nawet jeśli dane w bazie są po rosyjsku (tytuły zadań możesz streścić po polsku).' : ''),
+        // the interface is in another language (e.g. for a demo): the answer follows it
+        ANSWER_LANGUAGE[ctx.settings.get().app.uiLanguage],
     },
     ...recent.map((e) => ({ role: e.role, content: e.content })),
     { role: 'user', content: text },

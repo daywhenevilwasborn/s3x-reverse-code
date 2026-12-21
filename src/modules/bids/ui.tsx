@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
 import { usemePayout } from '@shared/payout';
 import { Badge, Button, Chip, DateInput, Empty, Field, Input, Modal, NumberInput, ScreenHeader, Select, Textarea } from '@renderer/components/ui';
+import { uiLocale } from '@renderer/i18n/language';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
@@ -29,7 +30,7 @@ interface Form {
 
 const blank = (): Form => ({ title: '', platform: 'useme', client: '', url: '', price: 0, currency: 'PLN', days: null, sentOn: todayKey(), notes: '' });
 
-const money = (n: number, cur: string) => `${Math.round(n).toLocaleString('ru-RU')} ${cur}`;
+const money = (n: number, cur: string) => `${Math.round(n).toLocaleString(uiLocale())} ${cur}`;
 
 const tone = (s: BidStatus): 'ok' | 'warn' | 'accent' | 'default' => (s === 'won' ? 'ok' : s === 'chosen' ? 'accent' : s === 'lost' ? 'warn' : 'default');
 

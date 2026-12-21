@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
 import { settingsContract } from '@modules/settings/contract';
 import { Badge, Button, Empty, Field, Input, NumberInput, Panel, ScreenHeader, Select, Tabs } from '@renderer/components/ui';
+import { uiLocale } from '@renderer/i18n/language';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
@@ -31,7 +32,7 @@ const untilText = (iso: string): string => {
 
 function dayTime(iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(uiLocale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
 /** One pinned holder: the pass card as on the site, and what the profile says. */

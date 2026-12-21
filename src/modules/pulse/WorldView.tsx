@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Empty } from '@renderer/components/ui';
+import { uiLocale } from '@renderer/i18n/language';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
@@ -13,7 +14,7 @@ import { WorldMapView } from './WorldMapView';
 const pulse = api(pulseContract);
 const t = ru.pulse.world;
 
-const fmt = (n: number | null | undefined, d = 0): string => (n === null || n === undefined ? '—' : n.toLocaleString('ru-RU', { maximumFractionDigits: d }));
+const fmt = (n: number | null | undefined, d = 0): string => (n === null || n === undefined ? '—' : n.toLocaleString(uiLocale(), { maximumFractionDigits: d }));
 const signed = (n: number | null | undefined, unit = '%'): string => (n === null || n === undefined ? '—' : `${n > 0 ? '+' : ''}${fmt(n, 1)}${unit}`);
 const tone = (n: number | null | undefined) => (n === null || n === undefined ? '' : n > 0 ? 'pulse__up' : n < 0 ? 'pulse__down' : '');
 

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { cx } from '../lib/cx';
 import { swapIn } from '../lib/swap';
 import { useChanged } from '../lib/use-changed';
+import { uiLocale } from '@renderer/i18n/language';
 
 /**
  * The app's own dropdowns and pickers. The native ones open a list, a calendar or a colour box drawn by
@@ -295,8 +296,8 @@ export function DateInput({ value, onChange, placeholder = 'дата', className
     } else if (e.key === 'Tab') close(false);
   };
   const t = dayKey(today());
-  const title = month.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }).replace(/\s*г\.?$/, '');
-  const label = chosen ? chosen.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).replace(/\s*г\.?$/, '') : placeholder;
+  const title = month.toLocaleDateString(uiLocale(), { month: 'long', year: 'numeric' }).replace(/\s*г\.?$/, '');
+  const label = chosen ? chosen.toLocaleDateString(uiLocale(), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).replace(/\s*г\.?$/, '') : placeholder;
   return (
     <>
       <button ref={btn} type="button" className={cx('input', 'pickfield', !chosen && 'is-empty', open && 'is-open', className)} disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={() => (open ? close() : show())} onKeyDown={onKey}>

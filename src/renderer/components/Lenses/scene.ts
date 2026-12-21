@@ -4,6 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { LensData } from '@modules/journal/contract';
 import { LENS_GUIDE, LENS_HUD } from './hud';
+import { uiLocale } from '@renderer/i18n/language';
 
 /** A point or a direction: x, y, z. */
 type Vec = number[];
@@ -95,7 +96,7 @@ export function mountLenses(root: HTMLElement, D: LensData): () => void {
   const N = E.length;
   const START = Date.parse(D.start);
   const NOW = Date.parse(D.end);
-  const fmt = (n: number) => Math.round(n).toLocaleString('ru-RU');
+  const fmt = (n: number) => Math.round(n).toLocaleString(uiLocale());
   const dd = (d: Date) => `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
 
   // ---------- randomness, colours ----------

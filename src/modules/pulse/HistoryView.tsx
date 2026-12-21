@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Badge, Button, Empty } from '@renderer/components/ui';
+import { uiLocale } from '@renderer/i18n/language';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
@@ -109,7 +110,7 @@ export function HistoryView() {
           {t.stories} <b>{d.coverage.tokens}</b>
         </span>
         <span>
-          {t.candles} <b>{d.coverage.candles.toLocaleString('ru-RU')}</b>
+          {t.candles} <b>{d.coverage.candles.toLocaleString(uiLocale())}</b>
         </span>
         <span>
           {t.waiting} <b>{d.coverage.waiting}</b>

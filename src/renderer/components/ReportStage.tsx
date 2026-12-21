@@ -10,6 +10,7 @@ import { parseReport, type Block, type Report } from '../lib/report';
 import { speak, stopSpeaking } from '../lib/voice';
 import { swapIn } from '../lib/swap';
 import { openBrowser } from './BrowserPanel';
+import { uiLocale } from '@renderer/i18n/language';
 
 const agents = api(agentsContract);
 
@@ -208,7 +209,7 @@ function History({ past, onPick }: { past: StageReport[]; onPick: (r: StageRepor
         <button key={r.id} type="button" className="hudblock hudhistory__item" onClick={() => onPick(r)}>
           <div className="hudblock__head mono">
             <span>{r.who === 'eye' ? '𓂀 ГЛАЗ' : '♠ ЛЛИВЕЛЬ'}</span>
-            <span>{new Date(r.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+            <span>{new Date(r.at).toLocaleString(uiLocale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
           </div>
           <h3 className="hudblock__title">{r.title}</h3>
         </button>

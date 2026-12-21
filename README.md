@@ -7,24 +7,24 @@ tasks, notes, and an office of AI agents that research, draft and check work. Pe
 and nothing leaves the computer without a click.
 
 Electron 44 · React 19 · TypeScript 7 (strict) · SQLite on two engines · a Rust core compiled to WebAssembly.
-The interface is in Russian; code, comments and docs are in English.
+The interface speaks English, Polish and Russian; code, comments and docs are in English.
 
 ![The agents' office](docs/screens/office.jpg)
 
-| Habitat: the system's own state | Pulse: a strategy lab |
+| Habitat: the system's own state | Pulse: the world around the market |
 | --- | --- |
 | ![habitat](docs/screens/habitat.jpg) | ![pulse](docs/screens/pulse.jpg) |
 | **Leads** | **Memory: notes as a graph** |
 | ![leads](docs/screens/leads.jpg) | ![memory](docs/screens/memory.jpg) |
 
-*Screenshots use made-up demo data (Settings → Данные → «Загрузить демо-данные»).*
+*Screenshots use made-up demo data (Settings → Data → “Load demo data”).*
 
 ## In numbers
 
 | | |
 | --- | --- |
 | TypeScript / TSX | ~122 000 lines, 27 feature modules |
-| Tests | 1 214 tests in 182 files, run on **both** database engines in CI |
+| Tests | 1 224 tests in 183 files, run on **both** database engines in CI |
 | Rust core | backtests and a lead value model, compiled to WebAssembly, with parity tests against the TypeScript originals |
 | SQL | per-module migrations, versioned, applied on start |
 | Lint | oxlint, zero errors, part of CI |

@@ -8,6 +8,7 @@ import { LlivelOrb } from '@renderer/components/LlivelOrb';
 import { type AgentEvent, type AgentInfo } from '../contract';
 import { useNow } from '@renderer/lib/use-now';
 import { agents, STATUS_LABEL, keyFree, KIND_MARK, clock, SOURCE_RE, truncateText, run } from './office-parts';
+import { tr } from '@renderer/i18n/language';
 
 // What the office is doing: the live strip, engine meters, the Twitch column, the away card, pipelines, the report wall and the event feed.
 
@@ -75,7 +76,7 @@ export function LiveStrip({ list, feed, onPick }: { list: AgentInfo[]; feed: Age
         <LlivelOrb size={38} showLabel />
         <span>
           {q.length > 0
-            ? `в очереди ${q.length}: ${q.slice(0, 3).map((t) => `${t.agentName} · ${truncateText(t.title, 40)}`).join(' / ')}${q.length > 3 ? ' …' : ''} — запустятся в течение минуты`
+            ? `в очереди ${q.length}: ${q.slice(0, 3).map((t) => `${tr(t.agentName)} · ${truncateText(tr(t.title), 40)}`).join(' / ')}${q.length > 3 ? ' …' : ''} — запустятся в течение минуты`
             : 'сейчас никто не работает, очередь пуста'}
           {w > 0 ? ` · ждут тебя: ${w}` : ''}
         </span>
@@ -91,9 +92,9 @@ export function LiveStrip({ list, feed, onPick }: { list: AgentInfo[]; feed: Age
         return (
           <button key={t.id} type="button" className="workcard" onClick={() => agent && onPick(agent.id)}>
             <span className="workcard__head mono">
-              <span className="live__dot" /> {t.agentName} // {truncateText(t.title, 44)}
+              <span className="live__dot" /> {t.agentName} // {truncateText(tr(t.title), 44)}
             </span>
-            <span className="workcard__now">{truncateText(f.last, 120)}</span>
+            <span className="workcard__now">{truncateText(tr(f.last), 120)}</span>
             <span className="workcard__bar">
               <span style={{ width: `${Math.min(100, Math.max(6, Math.round((f.steps / 5) * 100)))}%` }} />
             </span>
@@ -133,7 +134,7 @@ export function TwitchColumn() {
         <div key={w.name} className="twitchcol__card">
           <div className="twitchcol__name">{w.name}</div>
           <div className="twitchcol__role">{w.role}</div>
-          <div className="twitchcol__last">{truncateText(w.last, 140)}</div>
+          <div className="twitchcol__last">{truncateText(tr(w.last), 140)}</div>
           {w.lastAt && <div className="twitchcol__at mono">{w.lastAt}</div>}
         </div>
       ))}
@@ -192,7 +193,7 @@ export function AwayCard() {
               <ul className="awaycard__list">
                 {a.top.slice(0, 6).map((t, i) => (
                   <li key={i}>
-                    <b>{t.agent}</b> {truncateText(t.title, 80)} <span className="mono dim">{STATUS_LABEL[t.status]}</span>
+                    <b>{t.agent}</b> {truncateText(tr(t.title), 80)} <span className="mono dim">{STATUS_LABEL[t.status]}</span>
                   </li>
                 ))}
               </ul>
@@ -225,7 +226,7 @@ export function PipelinesTab() {
               <span key={i} className="pipe__stagewrap">
                 <span className={cx('pipe__stage', `pipe__stage--${st.status}`)} title={st.title}>
                   <b>{mark(st.status)}</b> {st.agentName}
-                  <small>{truncateText(st.title, 34)}</small>
+                  <small>{truncateText(tr(st.title), 34)}</small>
                 </span>
                 {i < p.stages.length - 1 && <span className="pipe__arrow">→</span>}
               </span>
@@ -266,7 +267,7 @@ export function ReportWall({ onOpenAgent }: { onOpenAgent: (id: number) => void 
               <span>{STATUS_LABEL[t.status]}</span>
             </header>
             <h3 className="block__title">{t.title}</h3>
-            {expanded ? <pre className="block__full">{t.result}</pre> : <p className="block__text">{truncateText(plain, 260)}</p>}
+            {expanded ? <pre className="block__full">{t.result}</pre> : <p className="block__text">{truncateText(tr(plain), 260)}</p>}
             <footer className="block__foot mono">
               <span>{t.result.split('\n').length} строк · источников {urls.size}</span>
               <span className="block__actions">

@@ -6,6 +6,7 @@ import { type AgentEvent, type AgentInfo, type Department } from '../contract';
 import { DEPARTMENT_INFO } from '../run/roster';
 import { useLatest } from '@renderer/lib/use-latest';
 import { mark, KIND_MARK } from './office-parts';
+import { tr } from '@renderer/i18n/language';
 
 // The flat map of the office: one room per department along the loop, agents as dots, live hand-offs as links; pan and zoom.
 
@@ -103,6 +104,7 @@ function AgentDot({ agent, x, y, selected, onPick, doing }: { agent: AgentInfo; 
   const queued = agent.open - agent.waiting - agent.running;
   const state = agent.running > 0 ? 'running' : agent.waiting > 0 ? 'waiting' : queued > 0 ? 'queued' : 'idle';
   const lv = levelOf(agent);
+  const name = tr(agent.name);
   return (
     <g className={cx('agent', `agent--${state}`, selected && 'agent--selected')} transform={`translate(${x} ${y})`} onClick={onPick}>
       <title>{`${agent.name}: ${agent.role} · ⟡${lv.layer.code} ${lv.title} · ${lv.xp} XP`}</title>
@@ -111,11 +113,11 @@ function AgentDot({ agent, x, y, selected, onPick, doing }: { agent: AgentInfo; 
       <text className="agent__mark">{mark(agent.name)}</text>
       <text className="agent__lv" x={15} y={-13}>{lv.level}</text>
       <text className="agent__name" y={32}>
-        {agent.name.length > 13 ? `${agent.name.slice(0, 12)}…` : agent.name}
+        {name.length > 13 ? `${name.slice(0, 12)}…` : name}
       </text>
       {doing && (
         <text className="agent__doing" y={44}>
-          {`${KIND_MARK[doing.kind] ?? '·'} ${doing.text.slice(0, 26)}`}
+          {`${KIND_MARK[doing.kind] ?? '·'} ${tr(doing.text).slice(0, 26)}`}
         </text>
       )}
       {agent.open > 0 && (

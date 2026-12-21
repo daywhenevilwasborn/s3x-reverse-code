@@ -19,6 +19,8 @@ import { NglEyes, type NglMood } from './NglEyes';
 import { PresenceOrb } from './PresenceOrb';
 import { useOrb } from './LlivelOrb';
 import { useRecent } from '../lib/use-now';
+import { tr } from '@renderer/i18n/language';
+import { truncate } from '@shared/text';
 
 const NAME: Record<Persona, string> = { llivel: 'Лливель', eye: 'Глаз' };
 const SIGIL: Record<Persona, string> = { llivel: '♠', eye: '𓂀' };
@@ -61,7 +63,7 @@ export function TaskCard() {
         </span>
         <span>{clock(elapsed)}</span>
       </div>
-      <div className="taskcard__title">{task.title.length > 64 ? `${task.title.slice(0, 63)}…` : task.title}</div>
+      <div className="taskcard__title">{truncate(tr(task.title), 64)}</div>
       <div className="taskcard__now mono">{task.note}</div>
       <div className="taskcard__bar" aria-hidden>
         {Array.from({ length: segs }, (_, i) => (

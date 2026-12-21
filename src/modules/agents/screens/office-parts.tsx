@@ -2,6 +2,7 @@ import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
 import { notify } from '@renderer/store/ui';
 import { agentsContract, type AgentTaskStatus } from '../contract';
+import { tr, uiLocale } from '@renderer/i18n/language';
 
 // Shared by the office screen and its parts: the typed client, labels, small text helpers, and `run` (an action with a toast).
 
@@ -24,11 +25,11 @@ export const isCliUrl = (url: string): boolean => url.startsWith('claude-cli://'
 
 export const keyFree = (url: string): boolean => isLocalUrl(url) || isCliUrl(url);
 
-export const mark = (name: string): string => [...name][0]?.toUpperCase() ?? '·';
+export const mark = (name: string): string => [...tr(name)][0]?.toUpperCase() ?? '·';
 
 export const KIND_MARK: Record<string, string> = { start: '▶', step: '·', engine: '◆', tool: '⚙', say: '✎', wait: '⏳', handoff: '→', result: '✓', error: '!' };
 
-export const clock = (iso: string): string => new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+export const clock = (iso: string): string => new Date(iso).toLocaleTimeString(uiLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 export const SOURCE_RE = /https?:\/\/[^\s"')]+|(?:demos|reverse|site)\/[\w./-]+|⚡Llivel\/[\w ./-]+\.md/g;
 

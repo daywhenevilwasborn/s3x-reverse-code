@@ -7,6 +7,7 @@
  */
 import { BRAND } from '@shared/brand';
 import { pluralRu } from '@shared/text';
+import { uiLocale } from './language';
 
 const count = (n: number, one: string, few: string, many: string): string => `${n} ${pluralRu(n, one, few, many)}`;
 type P = Record<string, string | number | boolean | null>;
@@ -845,7 +846,7 @@ export const ru = {
         ? `> проверено: ${r.checked} · почти все заказы выглядят закрытыми сразу: похоже, Useme поменял страницу, ничего не отмечено`
         : `> проверено: ${r.checked}${r.closed.length ? ` · закрыто: ${r.closed.length} (стали «отказ»)` : ' · закрытых нет'}${r.pending ? ` · похоже на закрытые: ${r.pending} (подтвержу следующей проверкой, через пару часов)` : ''}${r.failed ? ` · не открылось: ${r.failed}` : ''}${r.stopped ? ' · Useme перестал пускать, проверка остановлена: повторю позже' : ''}`,
     meta: (waiting: number, silent: number, waitingNet: number, wonNet: number) =>
-      `ждём: ${waiting}${silent ? ` · молчат: ${silent}` : ''} · на кону ≈ ${waitingNet.toLocaleString('ru-RU')} PLN на руки${wonNet ? ` · получено ≈ ${wonNet.toLocaleString('ru-RU')} PLN` : ''}`,
+      `ждём: ${waiting}${silent ? ` · молчат: ${silent}` : ''} · на кону ≈ ${waitingNet.toLocaleString(uiLocale())} PLN на руки${wonNet ? ` · получено ≈ ${wonNet.toLocaleString(uiLocale())} PLN` : ''}`,
     payout: (commission: string, tax: string, net: string) => `Useme: комиссия ${commission} · налог ${tax} · на руки ≈ ${net}`,
     statuses: { sent: 'ждём ответа', chosen: 'выбрали нас', won: 'выполнено', lost: 'отказ', withdrawn: 'снята' } as Record<string, string>,
     platforms: { useme: 'Useme', fiverr: 'Fiverr', upwork: 'Upwork', freelancer: 'Freelancer', pph: 'PeoplePerHour', other: 'Другое' } as Record<string, string>,
@@ -1912,7 +1913,7 @@ export const ru = {
       keyAsk: 'Ключ Helius (helius.dev → API Keys) — для чтения сделок; без него работает медленнее через общий узел и без поиска кандидатов.',
       keyPlaceholder: 'ключ Helius',
       keySave: 'сохранить',
-      keyOn: (n: number) => `Helius подключён · запросов сегодня ${n.toLocaleString('ru-RU')} (бесплатно — около 33 000 в день)`,
+      keyOn: (n: number) => `Helius подключён · запросов сегодня ${n.toLocaleString(uiLocale())} (бесплатно — около 33 000 в день)`,
       addPlaceholder: 'адрес или ссылка на кошелёк (GMGN, Solscan, Birdeye)',
       addHint: 'Можно вставить ссылку gmgn.ai/sol/address/…, несколько адресов через пробел или список с именами: «адрес имя; адрес имя» — REVERSE разберёт сам',
       labelPlaceholder: 'имя (необязательно)',
@@ -1930,7 +1931,7 @@ export const ru = {
       verdict: { copy: 'копия держит плюс', watch: 'наблюдаю — копиям нужно набраться', trap: 'ловушка — копировать не стоит' },
       copiesTitle: 'Учебные копии',
       noCopies: 'Копий ещё нет — они открываются на свежие покупки отслеживаемых кошельков.',
-      gapShort: (g: number) => `вход ${g > 0 ? '+' : ''}${g.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%`,
+      gapShort: (g: number) => `вход ${g > 0 ? '+' : ''}${g.toLocaleString(uiLocale(), { maximumFractionDigits: 1 })}%`,
       open: 'открыта',
     },
     crypto: {
@@ -1989,9 +1990,9 @@ export const ru = {
       views: { overview: 'Обзор', map: 'Карта' },
       map: {
         modes: { ships: 'Суда', sky: 'Небо', night: 'Ночь' },
-        shipsNow: (n: number, world: boolean) => `на карте сейчас ${n.toLocaleString('ru-RU')} судов — ${world ? 'Балтика и проливы мира' : 'Балтика (открытый AIS Финляндии)'}; кружки — проливы мира по дням`,
+        shipsNow: (n: number, world: boolean) => `на карте сейчас ${n.toLocaleString(uiLocale())} судов — ${world ? 'Балтика и проливы мира' : 'Балтика (открытый AIS Финляндии)'}; кружки — проливы мира по дням`,
         skyNow: (n: number, priv: number, min: number | null) =>
-          n ? `в воздухе ${n.toLocaleString('ru-RU')} бортов, из них частных ${priv.toLocaleString('ru-RU')} · снимок OpenSky ${min === null ? '' : `${min} мин назад`}, дальше каждый летит по своему курсу` : 'снимок неба ещё не пришёл (OpenSky, раз в 16 минут)',
+          n ? `в воздухе ${n.toLocaleString(uiLocale())} бортов, из них частных ${priv.toLocaleString(uiLocale())} · снимок OpenSky ${min === null ? '' : `${min} мин назад`}, дальше каждый летит по своему курсу` : 'снимок неба ещё не пришёл (OpenSky, раз в 16 минут)',
         nightNote: 'ночная Земля со спутника: где горит свет, там люди, заводы, порты',
         chokepoints: 'Проливы',
         balticLive: 'Балтика вживую →',
@@ -2007,7 +2008,7 @@ export const ru = {
           findPlane: 'найти борт по позывному',
           zoomIn: 'Приблизить',
           zoomOut: 'Отдалить',
-          zoom: (z: number) => `масштаб ${z.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}`,
+          zoom: (z: number) => `масштаб ${z.toLocaleString(uiLocale(), { maximumFractionDigits: 1 })}`,
           speed: 'скорость',
           course: 'курс',
           altitude: 'высота',
@@ -2044,7 +2045,7 @@ export const ru = {
       about:
         'Поиск стратегий не останавливается. Каждую минуту собираются новые стратегии из кубиков (возраст монеты, объём, рост за минуты, откат от пика, окно капитализации, проверка; выход — тейк, стоп, трейлинг, срок) и проверяются на всей истории. Лучшие торгуют учебными сделками вперёд — на живом рынке, каждый сигнал, без дневного стопа и без денег. К демо-счёту пускают только те, кто доказал плюс вперёд.',
       step: { tried: 'стратегий проверено на истории', shadow: 'торгуют учебными сделками', admitted: 'допущены к демо-счёту' },
-      perHour: (n: number) => `+${n.toLocaleString('ru-RU')} за час`,
+      perHour: (n: number) => `+${n.toLocaleString(uiLocale())} за час`,
       learning: (open: number, today: number) => `открыто ${open} · сегодня ${today}`,
       rule: (min: number, bar: number) => `нужно ≥ ${min} учебных сделок в плюс и сила ≥ ${bar}`,
       curveEmpty: 'Кривая появится через пару десятков минут работы.',

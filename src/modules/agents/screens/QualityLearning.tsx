@@ -7,6 +7,7 @@ import { notify } from '@renderer/store/ui';
 import { agents } from './office-parts';
 // types only: quality.ts is main-process code (the archive reads node:crypto)
 import type { QualityReport } from '../cardinal/quality';
+import { tr } from '@renderer/i18n/language';
 
 // «What the system learned»: the layers of what it knows (raw → checked → knowledge → rule), the rules' tests,
 // the red team, the quests and the owner's decisions on them, and the switch of self-development.
@@ -204,7 +205,7 @@ export function Learning({ r, onChanged }: { r: QualityReport; onChanged: () => 
               всего {l.spend.calls} · из них Claude {l.spend.claude}
               {l.spend.all ? ` · ${Math.round((l.spend.calls / l.spend.all) * 100)} % всех запросов офиса (${l.spend.all})` : ''}
             </span>
-            <span className="q-item__text">{l.spend.parts.length ? l.spend.parts.map((p) => `${p.label} ${p.calls}${p.claude ? ` (Claude ${p.claude})` : ''}`).join(' · ') : 'за неделю Кардинал ещё ничего не тратил'}</span>
+            <span className="q-item__text">{l.spend.parts.length ? l.spend.parts.map((p) => `${tr(p.label)} ${p.calls}${p.claude ? ` (Claude ${p.claude})` : ''}`).join(' · ') : 'за неделю Кардинал ещё ничего не тратил'}</span>
           </div>
         </div>
       </div>

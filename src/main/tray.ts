@@ -1,5 +1,6 @@
 import { Menu, Tray, nativeImage, type NativeImage } from 'electron';
 import { trayEyeState, type TrayEye } from '@shared/eye';
+import { tr } from '@renderer/i18n/language';
 import { ru } from '@renderer/i18n/ru';
 import alert16 from '../../resources/tray/alert-16.png?asset';
 import alert32 from '../../resources/tray/alert-32.png?asset';
@@ -34,21 +35,21 @@ export interface TrayHandle {
 /** Tray icon: keeps the app (scheduler, feeds, webhook) alive while the window is closed. */
 export function createTray(handlers: { open: () => void; openPending: () => void; openSignals: () => void; quit: () => void }): TrayHandle {
   const tray = new Tray(eyeImage('idle'));
-  tray.setToolTip(ru.tray.tooltip);
+  tray.setToolTip(tr(ru.tray.tooltip));
   tray.on('click', handlers.open);
   tray.on('double-click', handlers.open);
 
   const render = (pending: number, unreadSignals: number, eye: TrayEye) => {
     tray.setImage(eyeImage(eye));
-    tray.setToolTip(ru.tray.tooltipState[eye] ?? ru.tray.tooltip);
+    tray.setToolTip(tr(ru.tray.tooltipState[eye] ?? ru.tray.tooltip));
     tray.setContextMenu(
       Menu.buildFromTemplate([
-        { label: ru.tray.open, click: handlers.open },
+        { label: tr(ru.tray.open), click: handlers.open },
         { type: 'separator' },
-        { label: ru.tray.pending(pending), click: handlers.openPending, enabled: pending > 0 },
-        { label: ru.tray.signals(unreadSignals), click: handlers.openSignals, enabled: unreadSignals > 0 },
+        { label: tr(ru.tray.pending(pending)), click: handlers.openPending, enabled: pending > 0 },
+        { label: tr(ru.tray.signals(unreadSignals)), click: handlers.openSignals, enabled: unreadSignals > 0 },
         { type: 'separator' },
-        { label: ru.tray.quit, click: handlers.quit },
+        { label: tr(ru.tray.quit), click: handlers.quit },
       ]),
     );
   };

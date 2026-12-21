@@ -17,6 +17,7 @@ import { notify } from '@renderer/store/ui';
 import { signalsContract } from './contract';
 import { SignalLog } from './SignalLog';
 import { useArrival } from '@renderer/lib/use-changed';
+import { tr } from '@renderer/i18n/language';
 
 const signals = api(signalsContract);
 const shell = api(shellContract);
@@ -161,7 +162,7 @@ function Sources() {
         </div>
         <div className="stack stack--tight" style={{ marginTop: 'var(--space-3)' }}>
           <span className="dim">{ru.signals.curlTitle}</span>
-          <pre className="code-block">{curl}</pre>
+          <pre className="code-block">{curl.split('\n').map(tr).join('\n')}</pre>
         </div>
       </Panel>
     </div>

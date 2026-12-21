@@ -1,11 +1,24 @@
 import { diffDays, toDayKey, type DayKey } from '@shared/dates';
+import { uiLocale } from '../i18n/language';
 import { ru } from '../i18n/ru';
 
-const dayFmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });
-const dayYearFmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });
-const longFmt = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
-const timeFmt = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
-const monthFmt = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' });
+const FORMATS = {
+  day: { day: 'numeric', month: 'short' },
+  dayYear: { day: 'numeric', month: 'short', year: 'numeric' },
+  long: { weekday: 'long', day: 'numeric', month: 'long' },
+  time: { hour: '2-digit', minute: '2-digit' },
+  month: { month: 'long', year: 'numeric' },
+} satisfies Record<string, Intl.DateTimeFormatOptions>;
+
+/** making a formatter is slow and lists use many: one per kind and language */
+const made = new Map<string, Intl.DateTimeFormat>();
+function format(kind: keyof typeof FORMATS, date: Date): string {
+  const locale = uiLocale();
+  const id = `${locale} ${kind}`;
+  let f = made.get(id);
+  if (!f) made.set(id, (f = new Intl.DateTimeFormat(locale, FORMATS[kind])));
+  return f.format(date);
+}
 
 export const todayKey = (): DayKey => toDayKey(new Date());
 
@@ -14,11 +27,11 @@ const keyToDate = (key: DayKey): Date => new Date(`${key}T12:00:00`);
 export function formatDay(key: DayKey | null | undefined): string {
   if (!key) return ru.common.none;
   const date = keyToDate(key);
-  return (date.getFullYear() === new Date().getFullYear() ? dayFmt : dayYearFmt).format(date).replace('.', '');
+  return format(date.getFullYear() === new Date().getFullYear() ? 'day' : 'dayYear', date).replace('.', '');
 }
 
-export const formatLongDay = (key: DayKey): string => longFmt.format(keyToDate(key));
-export const formatMonth = (key: DayKey): string => monthFmt.format(keyToDate(key));
+export const formatLongDay = (key: DayKey): string => format('long', keyToDate(key));
+export const formatMonth = (key: DayKey): string => format('month', keyToDate(key));
 
 /** "сегодня", "завтра", "через 3 дня", "2 дня назад", or a date beyond two weeks. */
 export function relativeDay(key: DayKey | null | undefined, today: DayKey = todayKey()): string {
@@ -35,20 +48,20 @@ export function relativeDay(key: DayKey | null | undefined, today: DayKey = toda
 export function formatTime(iso: string | null | undefined): string {
   if (!iso) return '';
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '' : timeFmt.format(date);
+  return Number.isNaN(date.getTime()) ? '' : format('time', date);
 }
 
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return ru.common.none;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return ru.common.none;
-  return `${formatDay(toDayKey(date))} ${timeFmt.format(date)}`;
+  return `${formatDay(toDayKey(date))} ${format('time', date)}`;
 }
 
 export function formatMoney(amount: number | null, currency: string): string {
   if (amount === null) return ru.common.none;
   try {
-    return new Intl.NumberFormat('ru-RU', { style: 'currency', currency, maximumFractionDigits: 2 }).format(amount);
+    return new Intl.NumberFormat(uiLocale(), { style: 'currency', currency, maximumFractionDigits: 2 }).format(amount);
   } catch {
     return `${amount} ${currency}`;
   }

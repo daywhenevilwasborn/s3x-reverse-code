@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useState, type CSSProperties, type KeyboardEv
 import { cx } from '@renderer/lib/cx';
 import type { HabitatState, HabitatUnit } from './contract';
 import { bandOf, pixelSigil } from './glyph';
+import { tr, uiLocale } from '@renderer/i18n/language';
 
 /**
  * The habitat itself: S3X://SYSTEM seen from above. The core in the middle, the departments as sectors around it,
@@ -142,6 +143,7 @@ const Unit = memo(function Unit({ p, selected, waiting, onPick }: { p: Placed; s
     }
   };
   const steady = u.stability === null ? 'мало задач, чтобы судить' : `с толком ${Math.round(u.stability * 100)} % за 14 дней`;
+  const name = tr(u.name);
   return (
     <g transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}>
       <g
@@ -164,7 +166,7 @@ const Unit = memo(function Unit({ p, selected, waiting, onPick }: { p: Placed; s
         {waiting && <path className="hab-unit__flag" d="M14 -19 l4.5 4.5 l-4.5 4.5 l-4.5 -4.5 Z" />}
         {selected && <path className="hab-unit__brackets" d="M-19 -13 V-19 H-13 M13 -19 H19 V-13 M19 13 V19 H13 M-13 19 H-19 V13" />}
         <text className="hab-unit__name" y={30}>
-          {u.name.length > 22 ? `${u.name.slice(0, 21)}…` : u.name}
+          {name.length > 22 ? `${name.slice(0, 21)}…` : name}
         </text>
       </g>
     </g>
@@ -204,8 +206,8 @@ function WorldClock({ phase }: { phase: 'day' | 'night' }) {
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
-  const hms = now.toLocaleTimeString('ru-RU', { hour12: false });
-  const day = now.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const hms = now.toLocaleTimeString(uiLocale(), { hour12: false });
+  const day = now.toLocaleDateString(uiLocale(), { day: '2-digit', month: '2-digit', year: 'numeric' });
   return (
     <div className="hab-world__clock" aria-hidden="true">
       <span className="hab-world__time">{hms}</span>

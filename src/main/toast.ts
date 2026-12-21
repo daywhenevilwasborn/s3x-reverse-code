@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain, screen } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { tr } from '@renderer/i18n/language';
 import { cardBox, pushToast, stackToasts, toastSpec, TOAST_SIZE, type ToastInput } from '@shared/toast';
 import type { NavTarget } from '@shared/types';
 import type { Notifier } from './core/context';
@@ -53,9 +54,9 @@ export class ToastNotifier implements Notifier {
     const spec = toastSpec(input);
     const query = new URLSearchParams({
       tone: spec.tone,
-      label: spec.label,
-      title: spec.title,
-      meta: spec.meta,
+      label: tr(spec.label),
+      title: tr(spec.title),
+      meta: tr(spec.meta),
       skin: chrome ? 'chrome' : 'classic',
       look: spec.look,
       alarm: spec.alarm ? '1' : '',

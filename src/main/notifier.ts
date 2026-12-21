@@ -1,4 +1,5 @@
 import { Notification, nativeImage } from 'electron';
+import { tr } from '@renderer/i18n/language';
 import type { ToastInput } from '@shared/toast';
 import type { NavTarget } from '@shared/types';
 import icon from '../../resources/icon.png?asset';
@@ -21,8 +22,8 @@ export class ElectronNotifier implements Notifier {
       return;
     }
     const toast = new Notification({
-      title: notification.title,
-      body: notification.body,
+      title: tr(notification.title),
+      body: tr(notification.body),
       icon: nativeImage.createFromPath(icon),
       silent: false,
     });

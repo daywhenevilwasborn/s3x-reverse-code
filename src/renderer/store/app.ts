@@ -7,6 +7,7 @@ import { settingsContract } from '@modules/settings/contract';
 import { signalsContract } from '@modules/signals/contract';
 import { systemContract } from '@modules/system/contract';
 import { api } from '../lib/api';
+import { loadUiLanguage } from '../i18n/language';
 
 const appApi = api(appContract);
 const actionsApi = api(actionsContract);
@@ -61,7 +62,12 @@ export const useApp = create<AppState>((set, get) => ({
     try {
       const [info, modules] = await Promise.all([appApi.info(), appApi.modules()]);
       set({ info, modules });
-      if (modules.includes('settings')) set({ settings: await settingsApi.get() });
+      if (modules.includes('settings')) {
+        const settings = await settingsApi.get();
+        // the words come first: the screens write their dates and numbers in this language
+        await loadUiLanguage(settings.app.uiLanguage).catch(() => false);
+        set({ settings });
+      }
       await Promise.all([get().refreshCounts(), get().reloadProvider()]);
       set({ ready: true });
     } catch {

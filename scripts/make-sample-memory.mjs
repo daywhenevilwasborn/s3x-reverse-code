@@ -1,18 +1,18 @@
 // node scripts/make-sample-memory.mjs <dir>
 // A made-up shared memory (an index, theme shelves and notes that link each other) for the demo preview and the
-// screenshots: the preview must never read the real memory of the computer it runs on.
+// screenshots: the preview must never read the real memory of the computer it runs on. In English, as the pictures are.
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const DAY = 86_400_000;
 const SHELVES = [
-  ['work', 'Рабочий процесс', 34, ['Проверка перед отправкой', 'Чек-лист запуска', 'Отчёт недели', 'Порядок веток', 'Разбор ошибки']],
-  ['design', 'Дизайн-система', 38, ['Палитра', 'Сетка', 'Состояния кнопок', 'Ритм анимаций', 'Типографика']],
-  ['sites', 'Сайты-примеры', 30, ['Кофейня «Ziarno»', 'Пекарня «Zakwas»', 'Студия йоги', 'Портфолио фотографа', 'Магазин керамики']],
-  ['code', 'Код и архитектура', 42, ['Границы модулей', 'Миграции', 'Два движка базы', 'Ядро на Rust', 'Очередь подтверждений']],
-  ['agents', 'Агенты', 32, ['Экзамен', 'Лестница доверия', 'Уроки', 'Защита от чужих команд', 'Бюджет запросов']],
-  ['research', 'Исследования', 26, ['Шейдеры', 'Доставляемость писем', 'Доступность', 'Скорость страниц', 'Поиск по заметкам']],
-  ['refs', 'Справочник', 20, ['Горячие клавиши', 'Команды сборки', 'Форматы файлов', 'Часовые пояса', 'Словарь терминов']],
+  ['work', 'Workflow', 34, ['Check before sending', 'Launch checklist', 'Weekly report', 'Order of branches', 'What went wrong']],
+  ['design', 'Design system', 38, ['Palette', 'Grid', 'Button states', 'Rhythm of motion', 'Typography']],
+  ['sites', 'Example sites', 30, ['Ziarno coffee shop', 'Zakwas bakery', 'Yoga studio', 'Photographer portfolio', 'Ceramics shop']],
+  ['code', 'Code and architecture', 42, ['Module boundaries', 'Migrations', 'Two database engines', 'A core in Rust', 'Queue of confirmations']],
+  ['agents', 'Agents', 32, ['Exam', 'Ladder of trust', 'Lessons', 'Guard against injected commands', 'Request budget']],
+  ['research', 'Research', 26, ['Shaders', 'Email deliverability', 'Accessibility', 'Page speed', 'Search in notes']],
+  ['refs', 'Reference', 20, ['Keyboard shortcuts', 'Build commands', 'File formats', 'Time zones', 'Glossary']],
 ];
 
 export function makeSampleMemory(dir, now = Date.now()) {
@@ -27,7 +27,7 @@ export function makeSampleMemory(dir, now = Date.now()) {
     const near = notes.filter((x) => x.shelf === n.shelf && x !== n);
     const links = Array.from({ length: 1 + Math.floor(rnd() * 3) }, () => (rnd() < 0.7 ? pick(near) : pick(notes)).slug);
     const file = join(dir, `${n.slug}.md`);
-    writeFileSync(file, `---\nname: ${n.slug}\ndescription: ${n.title}\n---\n\nПример заметки «${n.title}».\n\n${links.map((l) => `[[${l}]]`).join(' ')}\n`);
+    writeFileSync(file, `---\nname: ${n.slug}\ndescription: ${n.title}\n---\n\nA sample note: ${n.title}.\n\n${links.map((l) => `[[${l}]]`).join(' ')}\n`);
     const at = new Date(now - Math.floor(rnd() * 60) * DAY);
     utimesSync(file, at, at);
   }

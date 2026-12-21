@@ -25,6 +25,8 @@
     "eval:eyes": "node evals/site-eyes/run.mjs",
     "look": "node evals/site-eyes/run.mjs --look",
     "preview:web": "node scripts/preview.mjs",
+    "i18n": "node scripts/i18n-scan.mjs",
+    "screens": "node scripts/take-screens.mjs",
     "ui:check": "node scripts/ui-check.cjs",
     "smoke:main": "electron scripts/smoke-main.cjs",
     "build": "npm run typecheck && electron-vite build",

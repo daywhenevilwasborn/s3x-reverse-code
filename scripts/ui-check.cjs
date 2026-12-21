@@ -7,6 +7,9 @@
 //   picture   a live control or glass that lost its mark while its old picture shows again (pressing the microphone
 //             showed the old lit photo);
 //   errors    page errors and console errors.
+// With `--lang en` (or pl) the interface is switched to that language first, in the look the pictures are taken in
+// (chrome-thin), every tab of every section is opened too, and one more thing is checked:
+//   russian   a text on the screen that is still Russian (no translation in i18n/en-dict.json or pl-dict.json).
 // It prints one line per finding and writes report.md with the screenshots next to it. Dev only, not part of a build.
 const { chromium } = require('D:/desk-eye/node_modules/playwright-core');
 const fs = require('fs');
@@ -17,6 +20,11 @@ const path = require('path');
 // checks every page at a desktop and a phone size: the same covered / clipped / errors, plus a page wider than the
 // phone (sideways scroll), images that did not load, and links to the page itself that lead nowhere (#missing-id).
 const args = process.argv.slice(2);
+const langAt = args.indexOf('--lang');
+const LANG = langAt >= 0 ? args.splice(langAt, 2)[1] : null;
+// `--part 1/2`: only every second section, so that two runs side by side cover everything in half the time
+const partAt = args.indexOf('--part');
+const [PART, PARTS] = partAt >= 0 ? args.splice(partAt, 2)[1].split('/').map(Number) : [1, 1];
 const siteAt = args.indexOf('--site');
 const SITE = siteAt >= 0 ? args[siteAt + 1].replace(/\/$/, '') : null;
 const PAGES = SITE ? (args.slice(siteAt + 2).length ? args.slice(siteAt + 2) : ['/']) : [];
@@ -113,6 +121,23 @@ function inspect() {
   return out;
 }
 
+/** runs in the page (--lang): what is still Russian on the screen as it is now */
+function inspectLanguage() {
+  const out = [];
+  const RU = /[а-яё]/i;
+  const skip = 'script, style, textarea, input, [contenteditable="true"], [data-no-translate], [aria-hidden="true"]';
+  const say = (what, text) => out.push(['russian', `${what} «${text.trim().replace(/\s+/g, ' ').slice(0, 220)}»`]);
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const el = n.parentElement;
+    if (!RU.test(n.data) || !el || el.closest(skip) || el.getClientRects().length === 0) continue;
+    say(`${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0]}`, n.data);
+  }
+  for (const el of document.querySelectorAll('[title], [placeholder], [aria-label]'))
+    for (const a of ['title', 'placeholder', 'aria-label']) if (RU.test(el.getAttribute(a) || '') && !el.closest('[data-no-translate]')) say(`[${a}]`, el.getAttribute(a));
+  return out;
+}
+
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch({
@@ -158,7 +183,8 @@ function inspect() {
     console.log(`\n${total} замечаний · ${path.join(OUT, 'report.md')}`);
     return;
   }
-  for (const [w, h] of SIZES) {
+  // a language is a matter of words, not of the window: one size is enough
+  for (const [w, h] of LANG ? SIZES.slice(0, 1) : SIZES) {
     const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
     const errors = new Set();
     page.on('pageerror', (e) => errors.add(e.message.slice(0, 200)));
@@ -166,6 +192,11 @@ function inspect() {
       if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.add(m.text().slice(0, 200));
     });
     await page.goto(URL, { waitUntil: 'load' });
+    if (LANG) {
+      const set = await page.evaluate((uiLanguage) => window.desk.invoke('settings.update', { section: 'app', patch: { uiLanguage, skin: 'chrome-thin' } }), LANG);
+      if (!set.ok) throw new Error(`the language did not switch: ${set.error.message}`);
+      await page.reload({ waitUntil: 'load' });
+    }
     await page.waitForTimeout(6000);
     // the title screen stands over everything until one goes in (space), as a person would
     for (let i = 0; i < 20 && (await page.evaluate(() => 'title' in document.documentElement.dataset)); i++) {
@@ -176,6 +207,7 @@ function inspect() {
     const sections = await page.evaluate(() => [...document.querySelectorAll('nav a, nav button, .rail a, .rail button')].map((e) => (e.textContent || e.title || '').trim()).filter(Boolean));
     report.push(`## ${w}×${h}`, '');
     for (const [i, sec] of sections.entries()) {
+      if (i % PARTS !== PART - 1) continue;
       await page.evaluate((nm) => {
         const b = [...document.querySelectorAll('nav a, nav button, .rail a, .rail button')].find((e) => (e.textContent || e.title || '').trim() === nm);
         b && b.click();
@@ -184,6 +216,16 @@ function inspect() {
       const shot = `${w}_${String(i + 1).padStart(2, '0')}.jpg`;
       await page.screenshot({ path: path.join(OUT, shot), type: 'jpeg', quality: 70 });
       const found = await page.evaluate(inspect);
+      if (LANG) {
+        found.push(...(await page.evaluate(inspectLanguage)));
+        const tabs = await page.locator('main [role="tab"]').count();
+        for (let t = 0; t < tabs; t++) {
+          await page.locator('main [role="tab"]').nth(t).click({ timeout: 2000 }).catch(() => {});
+          await page.waitForTimeout(900);
+          await page.screenshot({ path: path.join(OUT, shot.replace('.jpg', `_${String(t + 1).padStart(2, '0')}.jpg`)), type: 'jpeg', quality: 70 });
+          found.push(...(await page.evaluate(inspectLanguage)));
+        }
+      }
       const uniq = [...new Map(found.map((f) => [f.join(' '), f])).values()];
       total += uniq.length;
       report.push(`### ${sec} — ${uniq.length ? `${uniq.length} замечаний` : 'чисто'} ([снимок](${shot}))`);
