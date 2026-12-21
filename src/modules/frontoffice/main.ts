@@ -119,11 +119,9 @@ export default defineModule({
           const wait = nextAskIn(ai.fails);
           ai.until = now.getTime() + wait;
           const at = new Date(ai.until).toTimeString().slice(0, 5);
-          // «limit 0»: the key has no such quota at all (a free key and a search-grounded model) — waiting will not help
-          const none = /limit 0\b/.test(text);
           ctx.health.fail('frontoffice.ai', 'ревизор ИИ (фронт-офис)', {
             error: text,
-            hint: none ? 'у ключа Gemini нет квоты на ответы с поиском Google (limit 0): нужен ключ с этой квотой или другая модель — ожидание не поможет' : `лимит ассистента: следующая попытка в ${at}, ничего не теряется`,
+            hint: `лимит ассистента: следующая попытка в ${at}, ничего не теряется`,
             after: Math.round(wait / 60_000),
           });
         } else {

@@ -89,7 +89,25 @@ function plausibleName(s: string): boolean {
   if (s.split(' ').length > 9) return false;
   if (/^(note|tip|tips|why|how|what|contact|call|address|phone|website|hours|services?|pros|cons|rating|reviews?|location|summary|conclusion|recommendation|key|important|price|cost|emergency|availability|open)\b/i.test(s)) return false;
   if (/[.!?]$/.test(s) && s.split(' ').length > 4) return false;
+  // «Top-rated pool service companies in Fort Lauderdale», «Recommended Provider in Tampa», «24/7 emergency service»
+  if (/^recommended\b|\b(companies|providers|contractors) (in|near|for|serving)\b|^24.7 [a-z ]+$/i.test(s)) return false;
   return /[A-Za-z]/.test(s);
+}
+
+/** The «Company» column of the answer's tables, or nothing when it has no such table («Feature | Details» is about one company). */
+function namesInTables(answer: string): string[] {
+  const cells = (line: string): string[] => line.trim().replace(/^\||\|$/g, '').split('|').map(clean);
+  const lines = answer.split('\n');
+  const out: string[] = [];
+  for (let i = 1; i < lines.length; i += 1) {
+    if (!/^\s*\|?\s*:?-{2,}[\s|:-]*$/.test(lines[i]!) || !lines[i]!.includes('|')) continue;
+    const column = cells(lines[i - 1]!).findIndex((h) => /\b(company|companies|business|provider|contractor|firm|name)\b/i.test(h));
+    for (let k = i + 1; column >= 0 && k < lines.length && lines[k]!.includes('|'); k += 1) {
+      const name = cells(lines[k]!)[column] ?? '';
+      if (name.length >= 3 && name.length <= 90 && /[A-Za-z]/.test(name)) out.push(name);
+    }
+  }
+  return out;
 }
 
 /**
@@ -106,8 +124,12 @@ export function namesIn(answer: string): string[] {
     seen.add(key);
     out.push(s);
   };
+  // a table of companies is the whole answer: the bold words and lists around it are its headings and advice
+  const table = [...new Set(namesInTables(answer))];
+  if (table.length) return table;
   for (const m of answer.matchAll(/\*\*([^*\n]{3,80})\*\*/g)) add(m[1]!);
   for (const line of answer.split('\n')) {
+    if (line.includes('|')) continue;
     const m = /^\s*(?:[-*•]|\d+[.)])\s+(.+)$/.exec(line);
     if (!m) continue;
     const head = m[1]!.replace(/\*\*/g, '').split(/\s[–—-]\s|:\s|\s\(|,\s/)[0] ?? '';

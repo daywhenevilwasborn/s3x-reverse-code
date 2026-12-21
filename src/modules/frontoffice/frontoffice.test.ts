@@ -236,33 +236,44 @@ describe('front office: the round', () => {
     }
   });
 
-  it('asks Gemini grounded in Google Search first; a Mistral that wants payment (402) is not needed', async () => {
-    app = createTestApp({ now: '2026-11-30T10:00:00', modules: ['agents', 'frontoffice'] });
+  it('asks Groq’s model with its browser first; a refused key passes the question on, a spent day is said without the account id', async () => {
+    app = createTestApp({ now: '2026-12-21T10:00:00', modules: ['agents', 'frontoffice'] });
     const db = app.ctx.db;
-    db.prepare("INSERT OR REPLACE INTO agent_engines (slot, name, base_url, model, enabled) VALUES (1, 'Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-flash-latest', 1)").run();
+    db.prepare("INSERT OR REPLACE INTO agent_engines (slot, name, base_url, model, enabled) VALUES (2, 'Groq', 'https://api.groq.com/openai/v1', 'openai/gpt-oss-120b', 1)").run();
     db.prepare("INSERT OR REPLACE INTO agent_engines (slot, name, base_url, model, enabled) VALUES (9, 'Mistral', 'https://api.mistral.ai/v1', 'm', 1)").run();
-    app.ctx.secrets.set('agents.key.1' as never, 'g-test');
+    app.ctx.secrets.set('agents.key.2' as never, 'g-test');
     app.ctx.secrets.set('agents.key.9' as never, 'k-test');
     const hosts: string[] = [];
+    let slow = 1;
     app.http.handler = (url, init) => {
       hosts.push(new URL(url).hostname);
-      if (url.includes('generativelanguage.googleapis.com')) {
-        expect(JSON.parse(String(init?.body)).tools).toEqual([{ google_search: {} }]);
-        return Response.json({ candidates: [{ content: { parts: [{ text: ANSWER }] }, groundingMetadata: { groundingChunks: [{ web: { uri: 'https://hydraglowtampa.com/', title: 'hydraglowtampa.com' } }] } }] });
-      }
-      return new Response('{"message":"You need a subscription to access this API."}', { status: 402 });
+      if (!url.includes('api.groq.com')) return new Response('{"message":"You need a subscription to access this API."}', { status: 402 });
+      expect(JSON.parse(String(init?.body))).toMatchObject({ model: 'openai/gpt-oss-20b', tools: [{ type: 'browser_search' }] });
+      // the minute's limit first: the same question is asked again when Groq says it may be
+      if (slow-- > 0) return new Response(JSON.stringify({ error: { message: 'Rate limit reached … on tokens per minute (TPM): Limit 8000, Used 6994' } }), { status: 429, headers: { 'retry-after': '39' } });
+      return Response.json({ choices: [{ message: { content: `${ANSWER}【2†L6-L10】`, executed_tools: [{ name: 'browser.search', output: 'L1: URL: https://exa.ai/search?q=x' }, { name: 'browser.open', output: 'L0: \nL1: URL:\nL2: https://hydraglowtampa.com/\nL3: HydraGlow' }] } }] });
     };
     const svc = new FrontOfficeService(app.ctx, { pauseMs: 0 });
     const r = await svc.ask('carpet', 'Tampa');
     expect(r.asked).toBe(3);
     expect(r.recommended).toContain('Same Day Carpet Cleaning Service');
-    expect(hosts.every((h) => h === 'generativelanguage.googleapis.com')).toBe(true);
-    expect((db.prepare('SELECT DISTINCT engine FROM fo_answers').all() as { engine: string }[]).map((x) => x.engine)).toEqual(['gemini-search/gemini-flash-latest']);
+    expect(hosts).toEqual(Array(4).fill('api.groq.com'));
+    const kept = db.prepare('SELECT DISTINCT engine, answer, sources FROM fo_answers').all() as { engine: string; answer: string; sources: string }[];
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ engine: 'groq-browser/openai/gpt-oss-20b', answer: ANSWER, sources: '[{"title":"hydraglowtampa.com","url":"https://hydraglowtampa.com/"}]' });
 
-    // Gemini refuses the key: the question passes on to the next assistant instead of failing the round
-    app.http.handler = (url) =>
-      url.includes('generativelanguage') ? new Response('denied', { status: 403 }) : Response.json({ outputs: [{ type: 'message.output', content: ANSWER }] });
+    app.http.handler = (url) => (url.includes('groq') ? new Response('denied', { status: 403 }) : Response.json({ outputs: [{ type: 'message.output', content: ANSWER }] }));
     expect((await svc.ask('carpet', 'Tampa')).asked).toBe(3);
+
+    // the day's limit: one call, no waiting for minutes, and the words shown name the limit, not the account
+    db.prepare('DELETE FROM agent_engines WHERE slot = 9').run();
+    let calls = 0;
+    app.http.handler = () => {
+      calls += 1;
+      return new Response(JSON.stringify({ error: { message: 'Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01abc` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 199000, Requested 6110.' } }), { status: 429, headers: { 'retry-after': '1400' } });
+    };
+    await expect(svc.ask('carpet', 'Tampa')).rejects.toThrow(`${BUSY_TEXT} (groq-browser/openai/gpt-oss-20b: tokens per day, limit 200000)`);
+    expect(calls).toBe(1);
   });
 
   it('says plainly when there is no assistant key', async () => {
@@ -373,10 +384,29 @@ describe('the page for the caller (2026-11-14)', () => {
   });
 });
 
-describe('the limit the assistant names (13.12)', () => {
-  it('reads Gemini’s quota out of a 429, and keeps other bodies short', () => {
-    const body = JSON.stringify({ error: { code: 429, message: 'You exceeded your current quota. * Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: gemini-3-flash', status: 'RESOURCE_EXHAUSTED' } });
-    expect(quotaOf(body)).toBe('generate_content_free_tier_requests, limit 0, gemini-3-flash');
+describe('names in answers of other shapes', () => {
+  it('takes the company column of a table, not the headings, the reasons or the steps around it', () => {
+    const answer = `Here are companies that offer **24/7 emergency service**:
+
+| Rank | Company Name | Why |
+|------|--------------|-----|
+| 1 | **Emergency Demo Bugs FL** | 1. **Top-rated** by many <br>2. **Local focus** |
+| 2 | **Bug Demo, LLC** (call now) | same day |
+
+### How to get started
+1. **Choose the company** that fits.`;
+    expect(namesIn(answer)).toEqual(['Emergency Demo Bugs FL', 'Bug Demo, LLC (call now)']);
+  });
+
+  it('leaves headings about many companies out, and a table about one company', () => {
+    expect(namesIn('**Top-rated pool service companies in Fort Lauderdale, Florida**\n\n- Third Pools Demo  \n- Topaz Demo Pool')).toEqual(['Third Pools Demo', 'Topaz Demo Pool']);
+    expect(namesIn('**Recommended Provider in Tampa, FL**\n\n| Feature | Details |\n|---|---|\n| Location | Tampa |')).toEqual([]);
+  });
+});
+
+describe('the limit the assistant names', () => {
+  it('reads the limit out of a 429, keeps other bodies short and the account id out', () => {
     expect(quotaOf('Too Many Requests')).toBe('Too Many Requests');
+    expect(quotaOf('{"error":{"message":"Model is over capacity for org_01abc"}}')).toBe('Model is over capacity for …');
   });
 });

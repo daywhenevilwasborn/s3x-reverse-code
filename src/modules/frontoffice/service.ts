@@ -12,9 +12,15 @@ import { brandPart, compactName, domainRoot, gapsOf, isDirectory, mentioned, nam
 type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'secrets'> & Partial<Pick<AppContext, 'platform'>>;
 
 const ENGINE = 'mistral-medium-latest';
-const GEMINI_MODEL = 'gemini-flash-latest';
+/**
+ * Groq's open model with a browser on Groq's side. The small one: the office writes with its big sister, and each model
+ * has its own free limit. Gemini is no voice here: a free key has no Google search with any model it may use.
+ */
+const GROQ_MODEL = 'openai/gpt-oss-20b';
+/** Only the shape of the answer, never whom to name: the small model likes tables, bold headings and «how to get started» lists. */
+const LIST_PLEASE = 'When you recommend companies, write each one as its own list line: "- **Company name** - why". No tables, no headings, no steps, and no other bold text.';
 
-/** An assistant that answers with a web search: Gemini grounded in Google Search, or Mistral with its web search. */
+/** An assistant that answers with a web search: Groq's model with its browser, or Mistral with its web search. */
 interface Assistant {
   label: string;
   key: string;
@@ -23,13 +29,13 @@ interface Assistant {
 
 /** The assistant said «too many requests» even after the short retries: the free tier is spent for now. */
 export class AssistantBusyError extends Error {
-  /** what the service said about its limit (Gemini names the quota: «…free_tier_requests, limit: 0, model: …») */
+  /** what the service said about its limit («tokens per minute, limit 8000») */
   constructor(readonly detail = '') {
     super(`assistant is over its limit (429)${detail ? `: ${detail}` : ''}`);
   }
 }
 
-/** The limit a 429 names, short: «limit 0» means the key has no such quota at all, waiting will not help. */
+/** The limit a refusal names, short: «tokens per minute, limit 8000». Groq's own words also carry the account's id. */
 export function quotaOf(body: string): string {
   let msg = '';
   try {
@@ -37,11 +43,9 @@ export function quotaOf(body: string): string {
   } catch {
     msg = body;
   }
-  const metric = /metric:\s*([\w./-]+)/i.exec(msg)?.[1] ?? '';
-  const limit = /limit:\s*(\d+)/i.exec(msg)?.[1];
-  const model = /model:\s*([\w.-]+)/i.exec(msg)?.[1] ?? '';
-  if (metric || limit !== undefined) return [metric.split('/').pop(), limit !== undefined ? `limit ${limit}` : '', model].filter(Boolean).join(', ');
-  return msg.replace(/\s+/g, ' ').trim().slice(0, 160);
+  const limit = /\bon ((?:tokens|requests) per \w+)[^:]*:\s*Limit (\d+)/i.exec(msg);
+  if (limit) return `${limit[1]}, limit ${limit[2]}`;
+  return msg.replace(/\borg_\w+/g, '…').replace(/\s+/g, ' ').trim().slice(0, 160);
 }
 /** what the background and the button say when the whole round hit the limit (main.ts reads it to wait longer) */
 export const BUSY_TEXT = 'ассистент упёрся в лимит — подожду и спрошу позже';
@@ -158,12 +162,12 @@ export class FrontOfficeService {
 
   /**
    * The assistants with a web search that have a key, in order. Mistral took the API off its free plan (HTTP 402
-   * «you need a subscription»), so Gemini grounded in Google Search asks first; Mistral stays as a second voice if paid.
+   * «you need a subscription»), so Groq's model asks first; Mistral stays as a second voice if paid.
    */
   private assistants(): Assistant[] {
     const out: Assistant[] = [];
-    const g = this.keyFor('generativelanguage.googleapis.com');
-    if (g) out.push({ label: `gemini-search/${GEMINI_MODEL}`, key: g, ask: (k, p) => this.askGemini(k, p) });
+    const g = this.keyFor('api.groq.com');
+    if (g) out.push({ label: `groq-browser/${GROQ_MODEL}`, key: g, ask: (k, p) => this.askGroq(k, p) });
     const m = this.keyFor('api.mistral.ai');
     if (m) out.push({ label: `mistral-web/${ENGINE}`, key: m, ask: (k, p) => this.askOnce(k, p) });
     return out;
@@ -177,32 +181,35 @@ export class FrontOfficeService {
     }
   }
 
-  /** One question to Gemini grounded in Google Search: its words and the pages the search gave it. */
-  private async askGemini(key: string, prompt: string): Promise<{ answer: string; sources: { title: string; url: string }[] }> {
-    const backoff = [4, 10, 21].map((k) => (this.pause ? k * this.pause : 0));
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      const res = await this.ctx.http(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
+  /** One question to Groq's model with its browser: its words and the pages it opened. */
+  private async askGroq(key: string, prompt: string): Promise<{ answer: string; sources: { title: string; url: string }[] }> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const res = await this.ctx.http('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], tools: [{ google_search: {} }] }),
-        signal: AbortSignal.timeout(60_000),
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+        // «low»: the model reads a page or two instead of a long walk that spends the minute's tokens
+        body: JSON.stringify({ model: GROQ_MODEL, messages: [{ role: 'system', content: LIST_PLEASE }, { role: 'user', content: prompt }], tools: [{ type: 'browser_search' }], tool_choice: 'required', reasoning_effort: 'low', max_completion_tokens: 2048 }),
+        signal: AbortSignal.timeout(90_000),
       });
-      if (res.status === 429 && attempt < 3) {
-        await this.wait(backoff[attempt]!);
+      if (res.status === 429) {
+        const detail = quotaOf(await res.text().catch(() => ''));
+        // the minute's limit: Groq says in how many seconds it is free again; a longer wait is the day's limit
+        const seconds = Number(res.headers.get('retry-after')) || 60;
+        if (attempt === 2 || seconds > 90) throw new AssistantBusyError(detail);
+        await this.wait(this.pause ? (seconds + 1) * 1000 : 0);
         continue;
       }
-      if (res.status === 429) throw new AssistantBusyError(quotaOf(await res.text().catch(() => '')));
-      if (!res.ok) throw new Error(`assistant HTTP ${res.status}`);
-      const j = (await res.json()) as {
-        candidates?: { content?: { parts?: { text?: string }[] }; groundingMetadata?: { groundingChunks?: { web?: { uri?: string; title?: string } }[] } }[];
-      };
-      const c = j.candidates?.[0];
-      const answer = (c?.content?.parts ?? []).map((p) => p.text ?? '').join('');
+      if (!res.ok) throw new Error(`assistant HTTP ${res.status}: ${quotaOf(await res.text().catch(() => ''))}`);
+      const j = (await res.json()) as { choices?: { message?: { content?: string | null; executed_tools?: { name?: string; output?: string | null }[] } }[] };
+      const message = j.choices?.[0]?.message;
       const sources: { title: string; url: string }[] = [];
-      for (const ch of c?.groundingMetadata?.groundingChunks ?? []) {
-        const url = ch.web?.uri;
-        if (url && !sources.some((s) => s.url === url)) sources.push({ title: String(ch.web?.title ?? '').slice(0, 160), url });
+      for (const tool of message?.executed_tools ?? []) {
+        // a page the model opened starts with its address («L1: URL: https://…», on the next line when it is long)
+        const url = tool.name === 'browser.open' ? /URL:\s*(?:L\d+:\s*)?(https?:\/\/\S+)/.exec(tool.output ?? '')?.[1] : undefined;
+        if (url && !sources.some((s) => s.url === url)) sources.push({ title: new URL(url).hostname.replace(/^www\./, ''), url });
       }
+      // «【2†L6-L10】» are the browser's page marks; its hyphens and spaces that do not break would hide a name from the comparison
+      const answer = (message?.content ?? '').replace(/【[^】]*】/g, '').replace(/[\u2010\u2011]/g, '-').replace(/[\u00a0\u202f]/g, ' ');
       return { answer, sources };
     }
     throw new AssistantBusyError();
@@ -261,7 +268,7 @@ export class FrontOfficeService {
     const niche = nicheOf(nicheId);
     if (!niche) throw new DeskError('VALIDATION', `unknown niche ${nicheId}`);
     const list = this.assistants();
-    if (!list.length) throw new DeskError('UNAVAILABLE', 'нет ключа Gemini или Mistral в движках офиса (Агенты → Движки)');
+    if (!list.length) throw new DeskError('UNAVAILABLE', 'нет ключа Groq или Mistral в движках офиса (Агенты → Движки)');
     const at = this.now();
     const put = this.db.prepare('INSERT INTO fo_answers (niche, city, prompt, engine, answer, names, sources, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     let asked = 0;

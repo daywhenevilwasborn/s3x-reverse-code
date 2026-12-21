@@ -1194,9 +1194,14 @@ async function foHunt(c: Ctx): Promise<Recipe> {
 /** The front office auditor: asks the assistant again where the answers are older than a week and says who came in and who fell out. */
 async function foAudit(c: Ctx): Promise<Recipe> {
   const week = new Date(c.ctx.clock.now().getTime() - 7 * 86_400_000).toISOString();
-  const stale = c.ctx.db.prepare('SELECT niche, city, MAX(at) AS at FROM fo_answers GROUP BY niche, city HAVING MAX(at) < ? ORDER BY MAX(at) LIMIT 3').all(week) as { niche: string; city: string; at: string }[];
+  const markets = c.ctx.db.prepare('SELECT niche, city, MAX(at) AS at FROM fo_answers GROUP BY niche, city ORDER BY MAX(at)').all() as { niche: string; city: string; at: string }[];
+  // markets named in the brief («pest / Tampa») are asked again whatever their age; otherwise the three oldest
+  const named = markets.filter((m) => c.taskBrief.includes(`${m.niche} / ${m.city}`));
+  const stale = (named.length ? named : markets.filter((m) => m.at < week)).slice(0, 3);
   const namesAt = (niche: string, city: string, at: string): Set<string> =>
     new Set((c.ctx.db.prepare('SELECT names FROM fo_answers WHERE niche = ? AND city = ? AND at = ?').all(niche, city, at) as { names: string }[]).flatMap((r) => JSON.parse(r.names) as string[]));
+  const engineAt = (niche: string, city: string, at: string): string =>
+    (c.ctx.db.prepare('SELECT engine FROM fo_answers WHERE niche = ? AND city = ? AND at = ? ORDER BY id LIMIT 1').get(niche, city, at) as { engine: string } | undefined)?.engine ?? '';
   const lines: string[] = [];
   for (const m of stale) {
     const before = namesAt(m.niche, m.city, m.at);
@@ -1209,7 +1214,9 @@ async function foAudit(c: Ctx): Promise<Recipe> {
     const after = namesAt(m.niche, m.city, last);
     const came = [...after].filter((n) => !before.has(n));
     const left = [...before].filter((n) => !after.has(n));
-    lines.push(`- ${m.niche} / ${m.city}: вошли ${came.length ? came.slice(0, 5).join(', ') : 'никто'}; выпали ${left.length ? left.slice(0, 5).join(', ') : 'никто'}`);
+    const was = engineAt(m.niche, m.city, m.at);
+    const now = engineAt(m.niche, m.city, last);
+    lines.push(`- ${m.niche} / ${m.city}: вошли ${came.length ? came.slice(0, 5).join(', ') : 'никто'}; выпали ${left.length ? left.slice(0, 5).join(', ') : 'никто'}${was !== now ? ` (раньше отвечал ${was}, теперь ${now}: разница может быть в ассистенте, а не в рынке)` : ''}`);
   }
   const body = stale.length ? lines.join('\n') : '- все рынки спрошены меньше недели назад: менять нечего';
   return { ask: null, evidence: body, final: `**Ревизия ИИ-ответов**\n\n${body}` };

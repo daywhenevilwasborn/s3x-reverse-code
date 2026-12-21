@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { isPaused } from '@main/core/site-pause';
+import { isPaused, refused, walled } from '@main/core/site-pause';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { bidsContract } from './contract';
+import { lookAtClosedOrders } from './main';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -153,6 +154,19 @@ describe('bids module', () => {
     expect(isPaused(app.ctx, 'useme')).toBe(true);
     app.clock.advanceMinutes(5 * 60);
     expect(isPaused(app.ctx, 'useme')).toBe(false);
+  });
+
+  it('takes its old alarm off the board when the orders feed was the one that met the wall; an ordinary refusal keeps it', async () => {
+    boot();
+    const alarm = () => app.ctx.health.broken().some((b) => b.job === 'bids.closed');
+    app.ctx.health.fail('bids.closed', 'проверка закрытых заказов по офертам', { error: 'Useme не пустил к страницам заказов', after: 1 });
+    refused(app.ctx, 'useme');
+    await lookAtClosedOrders(app.ctx);
+    expect(alarm()).toBe(true);
+    walled(app.ctx, 'useme');
+    await lookAtClosedOrders(app.ctx);
+    expect(alarm()).toBe(false);
+    expect(app.http.calls).toHaveLength(0);
   });
 
   it('stops at once when Useme refuses the pages, and marks nothing when nearly every order looks closed at once', async () => {
