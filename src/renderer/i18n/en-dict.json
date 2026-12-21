@@ -262,6 +262,8 @@
 "> задача отменена": "> task cancelled",
 "> задачи на сегодня": "> tasks for today",
 "> заказ на Useme закрылся без нас": "> a Useme job was closed without us",
+"> Useme пишет: заказ закрыт, а оферту не узнаю": "> Useme writes: a job is closed, but I can’t tell which offer it was",
+"«{0}»: найди её в «Офертах» и поставь «отказ», если это она": "“{0}”: find it in Offers and set “refused” if this is the one",
 "> заказы на Useme закрылись без нас: {0}": "> Useme jobs closed without us: {0}",
 "> закрытий: {0} · стали «отказ»: {1}{2}{3}": "> closings: {0} · now “refused”: {1}{2}{3}",
 "> замерено": "> measured",

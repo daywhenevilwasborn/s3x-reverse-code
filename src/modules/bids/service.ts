@@ -7,7 +7,8 @@ import type { AppContext } from '@main/core/context';
 import { defined, hasTable } from '@main/db/util';
 import { offerKindOf } from '@modules/gigs/api';
 import { SILENT_AFTER_DAYS, type ClosedCheck, type ClosedReason, type ClosedUndo, type NoticesResult, type BidOutcomeRow, type BidOutcomes, type Bid, type BidCreate, type BidPatch, type BidStatus, type BidSummary } from './contract';
-import { readClosedNotices, titleKey } from './useme-notices';
+import { readClosedMail, type NamedOffer } from './useme-mail';
+import { readClosedNotices, titleKey, type ClosedNotice } from './useme-notices';
 import { readUsemeJobPage, usemeJobId } from './useme-page';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'activity' | 'http' | 'log' | 'state'>;
@@ -35,6 +36,20 @@ interface Row {
   gig_id: number | null;
   created_at: string;
   updated_at: string;
+}
+
+interface UsemeOffer extends NamedOffer {
+  status: BidStatus;
+  sentOn: DayKey;
+}
+
+export interface MailClosings {
+  notices: string;
+  ids: number[];
+  /** the offers that will become «отказ» */
+  titles: string[];
+  /** closings that belong to no single offer */
+  unknown: string[];
 }
 
 const daysBetween = (from: DayKey, to: DayKey): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
@@ -343,40 +358,76 @@ export class BidsService {
    * or the Eye matched by hand (a client can rename an order).
    */
   closeByNotices(pasted: string, ids: readonly number[] = []): NoticesResult {
-    const today = this.today();
-    const notices = readClosedNotices(pasted, today);
-    const result: NoticesResult = { notices: notices.length, closed: [], known: 0, unknown: [], undo: [] };
+    const notices = readClosedNotices(pasted, this.today());
+    const { closing, known, unknown } = this.matchNotices(notices);
+    const result: NoticesResult = { notices: notices.length, closed: [], known, unknown, undo: [] };
+    this.db.transaction(() => {
+      for (const { id, on } of [...closing, ...ids.map((id) => ({ id, on: null }))]) {
+        const bid = this.get(id);
+        if (bid.status !== 'sent') continue;
+        result.undo.push({ id, notes: bid.notes, followUpOn: bid.followUpOn });
+        result.closed.push({ id, title: bid.title });
+        this.markLost(bid, `заказ на Useme закрыт${on ? ` ${on}` : ''} (уведомление Useme)`);
+      }
+    })();
+    return result;
+  }
+
+  private matchNotices(notices: readonly ClosedNotice[]): { closing: { id: number; on: DayKey | null }[]; known: number; unknown: string[] } {
+    const byTitle = new Map<string, UsemeOffer[]>();
+    const offers = this.usemeOffers();
+    for (const o of offers) for (const key of new Set(o.titles.map(titleKey))) if (key) byTitle.set(key, [...(byTitle.get(key) ?? []), o]);
+    const closing = new Map<number, DayKey | null>();
+    let known = 0;
+    const unknown: string[] = [];
+    for (const { title, on } of notices) {
+      const same = byTitle.get(titleKey(title)) ?? [];
+      const waiting = same.filter((o) => o.status === 'sent' && !closing.has(o.id));
+      // without a day, a finished offer under the same title may be the one the notice is about
+      const fits = on ? waiting.filter((o) => o.sentOn <= on) : same.length === 1 ? waiting : [];
+      if (fits.length === 1) closing.set(fits[0]!.id, on);
+      else if (same.length > 0 && fits.length === 0 && (on || waiting.length === 0)) known += 1;
+      else unknown.push(title);
+    }
+    return { closing: [...closing].map(([id, on]) => ({ id, on })), known, unknown };
+  }
+
+  /** Every Useme offer under each title it may be called by: its own and its order's. */
+  private usemeOffers(): UsemeOffer[] {
     const orderTitle = hasTable(this.db, 'gigs') ? '(SELECT g.title FROM gigs g WHERE g.id = b.gig_id)' : 'NULL';
-    const offers = this.db.prepare(`SELECT b.id, b.title, b.status, b.sent_on AS sentOn, ${orderTitle} AS orderTitle FROM bids b WHERE b.platform = 'useme'`).all() as {
+    const rows = this.db.prepare(`SELECT b.id, b.title, b.url, b.status, b.sent_on AS sentOn, ${orderTitle} AS orderTitle FROM bids b WHERE b.platform = 'useme'`).all() as {
       id: number;
       title: string;
+      url: string;
       status: BidStatus;
       sentOn: DayKey;
       orderTitle: string | null;
     }[];
-    const byTitle = new Map<string, typeof offers>();
-    for (const o of offers) for (const key of new Set([titleKey(o.title), titleKey(o.orderTitle ?? '')])) if (key) byTitle.set(key, [...(byTitle.get(key) ?? []), o]);
+    return rows.map((r) => ({ id: r.id, status: r.status, sentOn: r.sentOn, number: usemeJobId(r.url), titles: [r.title, ...(r.orderTitle ? [r.orderTitle] : [])] }));
+  }
 
-    const close = (id: number, on: DayKey | null): void => {
-      const bid = this.get(id);
-      if (bid.status !== 'sent') return;
-      result.undo.push({ id, notes: bid.notes, followUpOn: bid.followUpOn });
-      result.closed.push({ id, title: bid.title });
-      this.markLost(bid, `заказ на Useme закрыт${on ? ` ${on}` : ''} (уведомление Useme)`);
+  /**
+   * What a letter of Useme (useme-mail.ts) closes: the payload for `bids.closed` and the offers it will end. Changes
+   * nothing. Null: the letter is not about a closing.
+   */
+  mailClosings(mail: { subject: string; text: string; on: DayKey | null }): MailClosings | null {
+    const offers = this.usemeOffers();
+    const read = readClosedMail(mail, offers);
+    if (!read) return null;
+    const { closing, known, unknown } = this.matchNotices(read.notices);
+    // the title comes first: a number or a second title in the letter may belong to another order it advertises
+    const byName = closing.length > 0 || known > 0;
+    const found = byName ? [] : offers.filter((o) => (read.byNumber.length ? read.byNumber : read.byTitle).includes(o.id));
+    const waiting = found.filter((o) => o.status === 'sent');
+    // two offers of one title, one of them finished: the letter may be about either; an order's number leaves no doubt
+    const ids = waiting.length === 1 && (read.byNumber.length > 0 || found.length === 1) ? [waiting[0]!.id] : [];
+    const settled = byName || ids.length > 0 || (found.length > 0 && waiting.length === 0);
+    return {
+      notices: read.notices.map((n) => `Zlecenie ${n.title} zostało zamknięte. ${n.on ?? ''}`.trim()).join('\n'),
+      ids,
+      titles: [...closing.map((c) => c.id), ...ids].map((id) => this.get(id).title),
+      unknown: read.notices.length > 1 ? unknown : settled ? [] : [read.notices[0]?.title ?? mail.subject],
     };
-    this.db.transaction(() => {
-      for (const { title, on } of notices) {
-        const same = byTitle.get(titleKey(title)) ?? [];
-        const waiting = same.filter((o) => this.get(o.id).status === 'sent');
-        // without a day, a finished offer under the same title may be the one the notice is about
-        const fits = on ? waiting.filter((o) => o.sentOn <= on) : same.length === 1 ? waiting : [];
-        if (fits.length === 1) close(fits[0]!.id, on);
-        else if (same.length > 0 && fits.length === 0 && (on || waiting.length === 0)) result.known += 1;
-        else result.unknown.push(title);
-      }
-      for (const id of ids) close(id, null);
-    })();
-    return result;
   }
 
   /** Offers marked «отказ» whose orders Useme still lists as open: waiting again. Returns those that changed, as they were. */

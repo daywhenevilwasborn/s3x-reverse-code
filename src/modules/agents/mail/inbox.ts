@@ -1,12 +1,15 @@
 /**
  * Replies to our letters, read from the sending mailbox (IMAP, read-only: messages are fetched with PEEK and never
  * moved, flagged or deleted). A reply marks the lead «replied» and shows a card; a "no" opts the lead out for good
- * (CAN-SPAM); a delivery failure goes to the bounce handling. Nothing is ever sent from here.
+ * (CAN-SPAM); a delivery failure goes to the bounce handling. Mail of Useme that the owner's private mailbox forwards
+ * here goes to his offers (bids/useme-mail.ts). Nothing is ever sent from here.
  */
 import { ImapFlow } from 'imapflow';
 import type { AppContext } from '@main/core/context';
+import { isUsemeMail, usemeMail } from '@modules/bids/api';
 import { leadsService } from '@modules/leads/api';
 import { contactsIn, isAutoReply, pickSecond } from './autoreply';
+import { mailText } from './mime-text';
 import { asMailbox, regionOf, writerSlug, type MailboxId, type Region } from './outbox-types';
 import type { AgentsService } from '../service';
 import { OutboxService } from './outbox';
@@ -16,13 +19,18 @@ export type InboxKind = 'bounce' | 'optout' | 'autoreply' | 'reply' | 'ignore';
 
 const EMAIL = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/;
 
+/** An answer sent as HTML only: its lines, without the letter it quotes. */
+const wordsOf = (html: string): string =>
+  html
+    .replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<blockquote\b[\s\S]*$/i, '')
+    .replace(/<br\b[^>]*>|<\/(?:p|div|li|tr)>/gi, '\n')
+    .replace(/&nbsp;/gi, ' ');
+
 /** The reader's own text of a message: what is above the quoted letter, headers and quoting dropped. */
 export function ownText(raw: string): string {
-  const at = raw.search(/\r?\n\r?\n/);
-  const body = (at >= 0 ? raw.slice(at) : raw)
-    .replace(/=\r?\n/g, '')
-    .replace(/=([0-9A-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
-    .replace(/<[^>]+>/g, ' ');
+  const { plain, html } = mailText(raw);
+  const body = (plain.trim() ? plain : wordsOf(html)).replace(/<[^>]+>/g, ' ');
   const lines: string[] = [];
   for (const line of body.split(/\r?\n/)) {
     if (/^\s*>/.test(line)) continue;
@@ -147,7 +155,7 @@ export class InboxService {
         const from = m.envelope?.from?.[0]?.address ?? '';
         const subject = m.envelope?.subject ?? '';
         const raw = m.source ? m.source.toString('utf8') : '';
-        if (await this.handle((asMailbox(id) ?? region), { from, subject, raw })) handled += 1;
+        if (await this.handle((asMailbox(id) ?? region), { from, subject, raw, at: new Date(m.envelope?.date ?? this.ctx.clock.now()) })) handled += 1;
       }
       if (maxUid > lastUid) this.svc.setMeta(f.key, String(maxUid));
     } finally {
@@ -173,7 +181,13 @@ export class InboxService {
 
   /** One message: true when it was about one of our leads. */
   /** `box` = the mailbox the message arrived in: its own writer drafts the answer. */
-  async handle(box: MailboxId, m: { from: string; subject: string; raw: string }): Promise<boolean> {
+  async handle(box: MailboxId, m: { from: string; subject: string; raw: string; at?: Date | undefined }): Promise<boolean> {
+    // Useme's own mail, forwarded here by the owner's private mailbox: about his offers, never about a lead
+    const { plain, html } = mailText(m.raw);
+    if (isUsemeMail(m.from, plain || html)) {
+      usemeMail(this.ctx, { from: m.from, subject: m.subject, text: html || plain, at: m.at ?? this.ctx.clock.now() });
+      return false;
+    }
     const region = regionOf(box);
     const leads = leadsService(this.ctx);
     const text = ownText(m.raw);

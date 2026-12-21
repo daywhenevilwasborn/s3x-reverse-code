@@ -230,6 +230,10 @@ export const ru = {
       title: titles.length === 1 ? '> заказ на Useme закрылся без нас' : `> заказы на Useme закрылись без нас: ${titles.length}`,
       body: `${titles.slice(0, 2).join(' · ')}${titles.length > 2 ? ` и ещё ${titles.length - 2}` : ''} → «отказ». Если Useme написал, что выбрали нас, поставь «выбрали нас»`.slice(0, 240),
     }),
+    bidsMailUnknown: (title: string) => ({
+      title: '> Useme пишет: заказ закрыт, а оферту не узнаю',
+      body: `«${title}»: найди её в «Офертах» и поставь «отказ», если это она`.slice(0, 240),
+    }),
     followUpsDue: (n: number) => ({
       title: '> follow-up',
       body: `${count(n, 'лид ждёт', 'лида ждут', 'лидов ждут')} повторного сообщения сегодня`,

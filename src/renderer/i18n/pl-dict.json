@@ -262,6 +262,8 @@
 "> задача отменена": "> zadanie anulowane",
 "> задачи на сегодня": "> zadania na dziś",
 "> заказ на Useme закрылся без нас": "> zlecenie na Useme zamknięto bez nas",
+"> Useme пишет: заказ закрыт, а оферту не узнаю": "> Useme pisze: zlecenie zamknięte, ale nie rozpoznaję oferty",
+"«{0}»: найди её в «Офертах» и поставь «отказ», если это она": "«{0}»: znajdź ją w «Ofertach» i ustaw «odmowa», jeśli to ona",
 "> заказы на Useme закрылись без нас: {0}": "> zlecenia na Useme zamknięte bez nas: {0}",
 "> закрытий: {0} · стали «отказ»: {1}{2}{3}": "> zamknięć: {0} · teraz „odmowa”: {1}{2}{3}",
 "> замерено": "> zmierzono",

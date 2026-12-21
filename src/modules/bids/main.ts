@@ -14,6 +14,7 @@ import { defineModule } from '@main/module-types';
 import { defineTool } from '@main/system/tool-types';
 import { BID_STATUSES, bidsContract, type ClosedUndo } from './contract';
 import { BidsService } from './service';
+import { sentByUseme } from './useme-mail';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
@@ -54,6 +55,28 @@ export async function lookAtClosedOrders(ctx: AppContext): Promise<void> {
       ctx.log.warn('bids: closed-order check failed', error);
       ctx.health.fail('bids.closed', label, { error: String(error instanceof Error ? error.message : error).slice(0, 160), hint: 'повторит через восемь часов сам; если держится, сообщи Глазу', after: 2 });
     });
+}
+
+/** What the last letter of Useme was and what became of it; the text only when it was not understood (for the Eye). */
+const LAST_MAIL = 'bids.mail.last';
+
+/**
+ * A letter of Useme that the owner's mailbox forwarded to one REVERSE reads: an order he made an offer for is closed.
+ * The change goes the Eye's way (`bids.closed`): the journal keeps it with its undo, and at autonomy 0 it waits for a click.
+ */
+export function usemeMail(ctx: AppContext, mail: { from: string; subject: string; text: string; at: Date }): void {
+  const r = bidsService(ctx).mailClosings({ subject: mail.subject, text: mail.text, on: sentByUseme(mail.from) ? toDayKey(mail.at) : null });
+  const outcome = r === null ? 'other' : r.titles.length ? 'closed' : r.unknown.length ? 'unknown' : 'known';
+  const sample = outcome === 'other' || outcome === 'unknown' ? mail.text.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/https?:\/\/\S+/g, '<link>').replace(/\s+/g, ' ').trim().slice(0, 1500) : '';
+  ctx.state.set(LAST_MAIL, JSON.stringify({ at: mail.at.toISOString(), subject: mail.subject.slice(0, 200), outcome, sample }));
+  ctx.log.info(`bids: a letter of Useme: ${outcome}`);
+  if (!r) return;
+  ctx.health.ok('bids.mail', 'письма Useme о закрытых заказах');
+  if (r.titles.length) {
+    const action = ctx.actions.propose({ kind: 'bids.closed', payload: { notices: r.notices, ids: r.ids }, source: 'assistant', note: 'письмо Useme' });
+    if (action.status === 'done') ctx.notifier.show({ ...ru.toasts.bidsClosed(r.titles), kind: 'followUps', target: { screen: 'bids' } });
+  }
+  if (r.unknown.length) ctx.notifier.show({ ...ru.toasts.bidsMailUnknown(r.unknown[0]!), kind: 'followUps', target: { screen: 'bids' } });
 }
 
 export default defineModule({
