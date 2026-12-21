@@ -66,6 +66,8 @@ export const REPAIR_WORD: Record<RepairStatus, string> = {
 
 /** a trouble only the owner can end: a key, a password, money, a site's guard; code cannot */
 export const OWNER_ONLY = /(парол|ключ|секрет|оплат|капч|captcha|cloudflare|не пускает|не пустил|войди|логин|\b40[13]\b|включи)/i;
+/** an engine's or a site's allowance is used up: it comes back by itself, no code can bring it sooner */
+export const OUT_OF_QUOTA = /(quota|лимит|rate.?limit|too many requests|\b429\b)/i;
 /** jobs the Repairer never takes: sending mail, the mailboxes, backups (heavy — the owner at once), the engines' outages
  * and the lead stock (a measure, not a bug) */
 export const NOT_FOR_REPAIR = /^(mail\.|inbox\.|autosend|backup|engine|leads\.supply)/;
@@ -78,7 +80,8 @@ export const FORBIDDEN_PATH =
 export function repairable(s: Pick<PainSignal, 'job' | 'error' | 'hint' | 'level' | 'hours' | 'heavy'>): boolean {
   if (s.heavy || NOT_FOR_REPAIR.test(s.job)) return false;
   if (s.level !== 'system' || s.hours < REPAIR.afterH) return false;
-  return !OWNER_ONLY.test(`${s.error} ${s.hint}`);
+  const said = `${s.error} ${s.hint}`;
+  return !OWNER_ONLY.test(said) && !OUT_OF_QUOTA.test(said);
 }
 
 /** A change the Repairer may install: allowed files only and small. Returns why not, or null. Pure. */

@@ -24,7 +24,7 @@ The interface is in Russian; code, comments and docs are in English.
 | | |
 | --- | --- |
 | TypeScript / TSX | ~122 000 lines, 27 feature modules |
-| Tests | 1 213 tests in 182 files, run on **both** database engines in CI |
+| Tests | 1 214 tests in 182 files, run on **both** database engines in CI |
 | Rust core | backtests and a lead value model, compiled to WebAssembly, with parity tests against the TypeScript originals |
 | SQL | per-module migrations, versioned, applied on start |
 | Lint | oxlint, zero errors, part of CI |
@@ -131,4 +131,5 @@ citations, proposals instead of actions), which run against any OpenAI-compatibl
 
 ## Licence
 
-All rights reserved. The code is published for viewing only; see [LICENSE](LICENSE).
+All rights reserved. The code is published for viewing only; see [LICENSE](LICENSE). Pictures, maps and fonts made by
+others are credited in [NOTICE.md](NOTICE.md).

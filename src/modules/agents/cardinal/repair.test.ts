@@ -1,11 +1,13 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { painPass } from './pain-steps';
 import { changeProblem, nightWindow, parseFix, parseReview, repairable, Repairs } from './repair';
 import { repairPass, reviewsFolder } from './repair-steps';
-import type { RepairWorld } from './repair-world';
+import { realWorld, type RepairWorld } from './repair-world';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -53,6 +55,7 @@ describe('the Repairer: what it may take and keep', () => {
     expect(repairable({ ...base, level: 'job' })).toBe(false);
     expect(repairable({ ...base, error: 'Google не пускает ключ (403)' })).toBe(false);
     expect(repairable({ ...base, error: 'Useme не пустил к страницам' })).toBe(false);
+    expect(repairable({ ...base, error: 'ассистент упёрся в лимит (gemini-search: You exceeded your current quota)' })).toBe(false);
     expect(repairable({ ...base, job: 'mail.us' })).toBe(false);
     expect(repairable({ ...base, job: 'leads.supply.us' })).toBe(false);
     expect(repairable({ ...base, heavy: true })).toBe(false);
@@ -76,6 +79,39 @@ describe('the Repairer: what it may take and keep', () => {
     expect(parseReview('выглядит нормально').verdict).toBe('bad');
     expect(nightWindow(new Date('2026-12-18T04:00:00'))).toBe(true);
     expect(nightWindow(new Date('2026-12-18T14:00:00'))).toBe(false);
+  });
+});
+
+describe('the Repairer: its git', () => {
+  it('sees the change and commits it, the linked node_modules stays out', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'repair-git-'));
+    const repo = join(root, 'repo');
+    const link = join(repo, 'node_modules');
+    const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, stdio: 'pipe' }).trim();
+    try {
+      mkdirSync(repo);
+      mkdirSync(join(root, 'deps', 'pkg'), { recursive: true });
+      writeFileSync(join(root, 'deps', 'pkg', 'index.js'), 'x');
+      git('init', '-q');
+      git('config', 'user.name', 'test');
+      git('config', 'user.email', 'test@example.com');
+      writeFileSync(join(repo, '.gitignore'), 'node_modules/\n');
+      writeFileSync(join(repo, 'a.ts'), 'one\n');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'base');
+      const base = git('rev-parse', 'HEAD');
+      symlinkSync(join(root, 'deps'), link, 'junction');
+      writeFileSync(join(repo, 'a.ts'), 'two\n');
+      writeFileSync(join(repo, 'b.ts'), 'new\n');
+
+      const w = realWorld(repo);
+      expect(await w.changes(repo, base)).toMatchObject({ files: ['a.ts', 'b.ts'], lines: 3 });
+      await w.commit(repo, 'fix');
+      expect(git('show', '--name-only', '--format=', 'HEAD').split('\n')).toEqual(['a.ts', 'b.ts']);
+    } finally {
+      rmSync(link, { force: true, recursive: true });
+      rmSync(root, { force: true, recursive: true });
+    }
   });
 });
 

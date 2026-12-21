@@ -95,6 +95,9 @@ function claudeResult(out: string): string {
   return out;
 }
 
+/** Everything the Eye changed. The linked node_modules stays out through .gitignore; naming it here, even as an exclude, makes git refuse. */
+const stageAll = (dir: string): Promise<string> => git(dir, ['add', '-A']);
+
 const FIX_TOOLS = ['Read', 'Edit', 'Write', 'Grep', 'Glob', 'Bash(npm run typecheck*)', 'Bash(npx vitest run*)', 'Bash(npx oxlint*)', 'Bash(git diff*)', 'Bash(git status*)', 'Bash(git log*)'];
 
 export function realWorld(repo: string = REPO_DIR): RepairWorld {
@@ -119,7 +122,7 @@ export function realWorld(repo: string = REPO_DIR): RepairWorld {
     },
 
     async changes(dir, base) {
-      await git(dir, ['add', '-A', '--', '.', ':(exclude)node_modules']);
+      await stageAll(dir);
       const files = (await git(dir, ['diff', '--cached', '--name-only', base])).split('\n').map((f) => f.trim()).filter(Boolean);
       const stat = await git(dir, ['diff', '--cached', '--numstat', base]);
       const lines = stat.split('\n').reduce((n, l) => n + l.split('\t').slice(0, 2).reduce((a, x) => a + (Number(x) || 0), 0), 0);
@@ -145,7 +148,7 @@ export function realWorld(repo: string = REPO_DIR): RepairWorld {
     },
 
     async commit(dir, message) {
-      await git(dir, ['add', '-A', '--', '.', ':(exclude)node_modules']);
+      await stageAll(dir);
       await git(dir, ['commit', '-q', '-m', message]);
       return (await git(dir, ['rev-parse', 'HEAD'])).trim();
     },

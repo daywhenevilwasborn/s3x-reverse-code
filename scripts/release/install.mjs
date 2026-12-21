@@ -70,3 +70,9 @@ if (copied.status >= 8 || !same) {
 const commit = execFileSync('git', ['log', '--oneline', '-1'], { cwd: root, encoding: 'utf8', windowsHide: true }).trim();
 spawn(exe, [], { detached: true, stdio: 'ignore' }).unref();
 say(`installed and started: ${commit}`);
+// the public copy is updated by a separate tool with its own leak gate (AGENTS.md); here only a reminder
+const synced = join(process.env.REVERSE_PUBLIC_TOOLS ?? 'D:/reverse-public-tools', 'state.json');
+if (existsSync(synced)) {
+  const since = spawnSync('git', ['rev-list', '--count', `${JSON.parse(readFileSync(synced, 'utf8')).synced}..HEAD`], { cwd: root, encoding: 'utf8', windowsHide: true });
+  if (Number(since.stdout) > 0) say(`the public copy is ${since.stdout.trim()} commits behind (AGENTS.md, «The public copy»)`);
+}

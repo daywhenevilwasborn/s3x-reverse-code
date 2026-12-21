@@ -1,4 +1,4 @@
-Copyright (c) 2026 S3X. All rights reserved.
+Copyright (c) 2026 Lelouch, S3X (github.com/daywhenevilwasborn). All rights reserved.
 
 The source code in this repository is published for viewing only, for example so
 that a reviewer or a prospective employer can read how it is built.
@@ -7,5 +7,10 @@ No licence is granted to copy, modify, merge, publish, distribute, sublicense,
 sell, run as a service or otherwise use this code or any part of it, in source or
 compiled form, without prior written permission from the copyright holder.
 
-Third-party packages, fonts and other components keep their own licences; see the
-licence files and notices that come with them.
+GitHub's Terms of Service let other GitHub users view and fork a public repository
+on GitHub; nothing beyond that is granted here.
+
+The software is shown "as is", without warranty of any kind.
+
+Third-party packages, fonts, pictures and other components keep their own licences;
+see NOTICE.md and the licence files that come with them.

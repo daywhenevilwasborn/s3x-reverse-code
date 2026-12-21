@@ -33,7 +33,10 @@ export interface MemoryGalaxy {
 /** where the shared memory lives on this computer (the Eye's folder is a link to the same place) */
 export const MEMORY_DIRS = ['D:/.claude/projects/C--Users-me/memory', 'D:/claude-eye/projects/C--Users-me/memory', `${process.env.USERPROFILE ?? 'C:/Users/me'}/.claude/projects/C--Users-me/memory`];
 
+/** REVERSE_MEMORY points at another folder: the demo preview gets a made-up memory, never the real one */
 export function memoryDir(): string {
+  const own = process.env['REVERSE_MEMORY'];
+  if (own) return own;
   return MEMORY_DIRS.find((d) => existsSync(d) && statSync(d).isDirectory()) ?? '';
 }
 
