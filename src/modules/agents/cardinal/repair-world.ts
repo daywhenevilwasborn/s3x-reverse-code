@@ -95,8 +95,15 @@ function claudeResult(out: string): string {
   return out;
 }
 
-/** Everything the Eye changed. The linked node_modules stays out through .gitignore; naming it here, even as an exclude, makes git refuse. */
-const stageAll = (dir: string): Promise<string> => git(dir, ['add', '-A']);
+/**
+ * Everything the Eye changed, without the linked node_modules. An exclude in `git add` is refused where .gitignore covers
+ * the link already (Windows: a junction is a folder); on Linux the link is a file, .gitignore's «node_modules/» misses it
+ * and it is staged: so it is taken out of the index afterwards.
+ */
+async function stageAll(dir: string): Promise<void> {
+  await git(dir, ['add', '-A']);
+  await git(dir, ['rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', 'node_modules']);
+}
 
 const FIX_TOOLS = ['Read', 'Edit', 'Write', 'Grep', 'Glob', 'Bash(npm run typecheck*)', 'Bash(npx vitest run*)', 'Bash(npx oxlint*)', 'Bash(git diff*)', 'Bash(git status*)', 'Bash(git log*)'];
 
