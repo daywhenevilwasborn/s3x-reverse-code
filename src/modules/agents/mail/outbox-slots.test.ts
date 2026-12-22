@@ -69,4 +69,34 @@ describe('the send-time test (14.12)', () => {
     expect(v.find((x) => x.axis === 'время' && x.label.startsWith('после'))?.sent).toBe(2);
     expect(v.find((x) => x.axis === 'цена')).toMatchObject({ label: 'с ценой починки', sent: 4 });
   });
+
+  it('sends the busiest site first, inside the same half of the test (22.12)', async () => {
+    app = createTestApp({ now: '2026-10-15T16:10:00Z', modules: ['agents', 'leads', 'templates'] }); // Thu 18:10 Warsaw: odd leads first
+    const api = app.client(agentsContract);
+    const leads = app.client(leadsContract);
+    const sent: { to: string }[] = [];
+    setMailerFactory(() => ({ verify: async () => undefined, sendMail: async (m) => void sent.push(m) }));
+    await api.mailboxSave({ region: 'us', preset: 'proton', host: '127.0.0.1', port: 1025, secure: false, user: 'me@proton.me', fromName: 'Lulu', fromEmail: 'me@proton.me', perDay: 4, enabled: true, password: 'x y z' });
+    await api.mailboxVerify({ region: 'us' });
+    await api.mailboxAuto({ region: 'us', on: true });
+    const ids: number[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const l = await leads.create({ name: `Cafe ${i}`, channel: 'email', contact: `o${i}@example.com`, city: 'Austin, TX', niche: 'cafe', language: 'en', url: '' });
+      ids.push(l.id);
+    }
+    // the last odd lead is the busy one: Google sees visits and it pays for ads
+    const odd = ids.filter((id) => id % 2 === 1);
+    const busy = odd.at(-1)!;
+    app.ctx.db.prepare('UPDATE leads SET screen_detail = ? WHERE id = ?').run(JSON.stringify({ problems: [], signals: { traffic: 'yes', googleAds: true, words: 300 } }), busy);
+    await leads.enqueue({ ids });
+    const letters = (await api.overview()).find((a) => a.slug === 'letters')!;
+    const task = await api.taskCreate({ agentId: letters.id, title: 'Письма США', brief: '' });
+    agentsService(app.ctx).setTaskState(task.id, 'waiting', 'drafts');
+    const svc = new OutboxService(app.ctx, agentsService(app.ctx));
+    for (const id of ids) svc.ingest(task.id, 'us', draft(id), () => false);
+    for (const o of await api.outbox()) await api.outboxRelease({ id: o.id });
+    await svc.tick();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.to).toBe(`o${ids.indexOf(busy)}@example.com`);
+  });
 });

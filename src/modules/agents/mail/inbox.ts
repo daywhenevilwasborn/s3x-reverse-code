@@ -133,7 +133,10 @@ export class InboxService {
       const folders: { path: string; key: string; days: number }[] = [{ path: 'INBOX', key: `inbox.${id}.uid`, days: 21 }];
       // the Spam folder too. 101 letters, 0 answers, and the reader had looked in INBOX only: a lead's answer
       // or a bounce the mailbox filed as spam was never seen. Its first read looks back to the first letters (45 days).
-      const junk = (await client.list()).find((f) => f.specialUse === '\\Junk');
+      // Proton Bridge may not flag its «Spam» with \Junk: then the folder is found by its name
+      const boxes = await client.list();
+      const junk = boxes.find((f) => f.specialUse === '\\Junk') ?? boxes.find((f) => /^(?:spam|junk|bulk mail)$/i.test(f.path));
+      this.svc.setMeta(`inbox.${id}.folders`, ['INBOX', junk?.path ?? '(спама нет)'].join(', '));
       if (junk) folders.push({ path: junk.path, key: `inbox.${id}.junk.uid`, days: 45 });
       for (const f of folders) handled += await this.readFolder(client, f, id, region);
     } finally {

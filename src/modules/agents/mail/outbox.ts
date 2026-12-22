@@ -11,7 +11,7 @@ import { truncate } from '@shared/text';
 import { extractEmail, isAcceptAll } from '@shared/email';
 import { copyrightYears, doubtfulMail } from '@shared/site-mail';
 import type { AppContext } from '@main/core/context';
-import { leadsService, quoteOf, quotesIn, unreadFacts } from '@modules/leads/api';
+import { activityOf, leadsService, parseDetail, quoteOf, quotesIn, unreadFacts } from '@modules/leads/api';
 import type { AgentsService } from '../service';
 import { imapOf } from './inbox';
 import { countryOfCity } from '@modules/finder/api';
@@ -22,6 +22,7 @@ import { forgetPassword, mailPassKey, NO_PASSWORD_HERE, passwordReadable } from 
 import { letterTopic } from '../cardinal/quality';
 import type { MailboxInfo, OutboxItem } from './outbox-types';
 import { mailerFor, type Mailer } from './mailer';
+import { plainLinkWords } from './letter-facts';
 import { warmupCap, windowText, sendSlotOf, inWindow } from './send-window';
 import { withPortfolio, withTag, withoutLinks, portfolioLeft, tidySubject, usDashes, reviewFlags, notWorthWhy, factFlags, parseDraft, declinesOf, lengthIssue } from './letter-text';
 
@@ -892,13 +893,15 @@ export class OutboxService {
     }
     // US letters go without the portfolio link (with it Gmail put the letter in Spam), also the ones queued before;
     // Polish ones get the lead's link as before. What is kept is what was sent.
-    const body = item.region === 'us' ? withoutLinks(item.body) : withTag(item.body, item.lead_id);
+    let body = item.region === 'us' ? withoutLinks(item.body) : withTag(item.body, item.lead_id);
     if (item.region === 'us' && portfolioLeft(body)) {
       const why = 'в письме осталась ссылка pages.dev (письма со ссылкой Gmail кладёт в Спам): убери её из текста';
       this.db.prepare("UPDATE agent_outbox SET status = 'held', issues = ? WHERE id = ?").run(why, id);
       throw new DeskError('CONFLICT', `не отправлено: ${why}`);
     }
-    const subject = tidySubject(item.subject);
+    const plain = item.region === 'us' ? plainLinkWords(tidySubject(item.subject), body) : { subject: tidySubject(item.subject), body };
+    const subject = plain.subject;
+    if (plain.body !== body) body = plain.body;
     if (body !== item.body || subject !== item.subject) {
       this.db.prepare('UPDATE agent_outbox SET body = ?, subject = ? WHERE id = ?').run(body, subject, id);
       item.body = body;
@@ -987,6 +990,21 @@ export class OutboxService {
    * same time as the others (two US mailboxes send twice as much in the same hour), each with its own pause between
    * its letters and its own day. Poland works the same way in its own hours.
    */
+  /**
+   * The ready letter to send next: the busiest site first (Google sees visits, ads, a shop, upkeep: activityOf), then
+   * the oldest. By id alone, 96 of the first 159 US letters went to sites with no sign of life, and the owner had asked
+   * to write first to those who would answer. `parity` keeps the send-time test: that half of the leads goes first.
+   */
+  private nextToSend(mailbox: string, parity: 0 | 1 | null): { id: number } | undefined {
+    const rows = this.db
+      .prepare("SELECT o.id, o.lead_id AS leadId, l.screen_detail AS detail FROM agent_outbox o LEFT JOIN leads l ON l.id = o.lead_id WHERE o.mailbox = ? AND o.status = 'ready'")
+      .all(mailbox) as { id: number; leadId: number; detail: string | null }[];
+    const rank = (r: { leadId: number; detail: string | null }): number => activityOf(parseDetail(r.detail ?? '')?.signals).score;
+    const ranked = rows.map((r) => ({ id: r.id, first: parity !== null && r.leadId % 2 === parity ? 1 : 0, busy: rank(r) }));
+    ranked.sort((a, b) => b.first - a.first || b.busy - a.busy || a.id - b.id);
+    return ranked[0] ? { id: ranked[0].id } : undefined;
+  }
+
   async tick(): Promise<number> {
     let sent = 0;
     const now = this.ctx.clock.now();
@@ -1010,11 +1028,7 @@ export class OutboxService {
         const split = region === 'us';
         const early = split && sendSlotOf(now) === 'early';
         if (early && today >= Math.ceil(cap / 2)) continue;
-        const next = (
-          split
-            ? this.db.prepare("SELECT id FROM agent_outbox WHERE mailbox = ? AND status = 'ready' ORDER BY (lead_id % 2 = ?) DESC, id LIMIT 1").get(box.id, early ? 0 : 1)
-            : this.db.prepare("SELECT id FROM agent_outbox WHERE mailbox = ? AND status = 'ready' ORDER BY id LIMIT 1").get(box.id)
-        ) as { id: number } | undefined;
+        const next = this.nextToSend(box.id, split ? (early ? 0 : 1) : null);
         if (!next) continue;
         const last = this.db.prepare("SELECT MAX(sent_at) AS t FROM agent_outbox WHERE mailbox = ? AND status = 'sent'").get(box.id) as { t: string | null };
         if (last.t && now.getTime() - new Date(last.t).getTime() < (MIN_GAP_MIN + (today % 2)) * 60_000) continue;

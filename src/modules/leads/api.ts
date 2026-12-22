@@ -9,4 +9,5 @@ export { activityOf, whyNotWrite } from './signals-shared';
 export type { SiteSignals } from './signals-shared';
 export type { CertKind, SiteProblem, SiteReport, SiteSpeed } from './site-check';
 export { SUPPLY_FLOOR, writableFirstLetters } from './supply';
+export { parseDetail } from './screen';
 export { leadsService } from './main';

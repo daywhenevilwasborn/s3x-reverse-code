@@ -37,6 +37,20 @@ interface DeadLink {
 }
 
 /** «Gallery» → /gallery-2, /massage → the links as a person names them. */
+/**
+ * Can these words stand as the name of a page («Journal», «Shop accessories»)? A button's words cannot: «Learn more page on…»,
+ * «The follow this link for more info! link on…», «The learn more about our used and link…» went out as subjects, and a
+ * glued address slug («on rampbeginners») went into a letter. Such a label is still quoted in the letter's fact, where it
+ * is what the owner sees on the button, but the subject and the page's name say only «a link».
+ */
+export function namelike(words: string): boolean {
+  const w = words.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!w.length || w.length > 4 || /[!?]/.test(words)) return false;
+  if (/^(?:learn|read|see|view|more|click|follow|find|discover|explore|check|get|go|here|this|on|in|at|to|our|the|and|or|of|for)$/.test(w[0]!)) return false;
+  if (/^(?:and|or|our|the|of|for|to|a|an|with|your)$/.test(w.at(-1)!)) return false;
+  return w.every((x) => x.length <= 14);
+}
+
 export function deadLinks(seen: string): DeadLink[] {
   return seen
     .split(/,\s+(?=«|\/)/)
@@ -45,7 +59,7 @@ export function deadLinks(seen: string): DeadLink[] {
     .map((m) => {
       const last = (m[2] ?? '').split('/').filter(Boolean).pop() ?? '';
       const words = last.replace(/\.\w+$/, '').replace(/[-_]+/g, ' ').replace(/\s+\d+$/, '').trim().toLowerCase();
-      return { label: (m[1] ?? '').trim(), topic: /^[a-z][a-z ]{2,30}$/.test(words) ? words : '' };
+      return { label: (m[1] ?? '').trim(), topic: /^[a-z][a-z ]{2,30}$/.test(words) && namelike(words) ? words : '' };
     });
 }
 
@@ -65,18 +79,19 @@ const CERT_WHY: Record<CertKind, string> = {
 function linkFact(seen: string, d: string): { facts: string[]; subjects: string[]; what?: string } {
   const links = deadLinks(seen);
   const named = links.filter((l) => l.label);
+  const name = (l: DeadLink): boolean => namelike(l.label);
   const [a, b] = named;
   if (a && b) {
     return {
       facts: [`The "${a.label}" and "${b.label}" links on ${d} both open an error page.`, `On ${d}, the "${a.label}" and "${b.label}" links both lead to an error page.`],
-      subjects: [`${a.label.toLowerCase()} and ${b.label.toLowerCase()} on ${d}`, `${a.label.toLowerCase()} page on ${d}`, `links on ${d}`],
+      subjects: [...(name(a) && name(b) ? [`${a.label.toLowerCase()} and ${b.label.toLowerCase()} on ${d}`] : []), ...(name(a) ? [`${a.label.toLowerCase()} page on ${d}`] : []), `links on ${d}`],
     };
   }
   const what = links.length === 1 ? { what: 'fix that link and check the rest of the website for others like it' } : {};
   if (a) {
     return {
       facts: [`The "${a.label}" link on ${d} opens an error page.`, `On ${d}, the "${a.label}" link leads to an error page.`, `I clicked "${a.label}" on ${d} and got an error page.`],
-      subjects: [`${a.label.toLowerCase()} page on ${d}`, `the ${a.label.toLowerCase()} link on ${d}`],
+      subjects: name(a) ? [`${a.label.toLowerCase()} page on ${d}`, `the ${a.label.toLowerCase()} link on ${d}`, `a link on ${d}`] : [`a link on ${d}`],
       ...what,
     };
   }
@@ -154,7 +169,8 @@ export function letterFact(input: FactInput): LetterFact | null {
   const subjects = v.subjects.filter((s) => s.length <= SUBJECT_MAX);
   return {
     fact: v.facts[input.salt % v.facts.length]!,
-    subject: subjects.length ? subjects[input.salt % subjects.length]! : v.subjects.at(-1)!.slice(0, SUBJECT_MAX),
+    // a long domain makes every subject long: the shortest goes whole, never cut inside the domain («…greatbasinbicycl»)
+    subject: subjects.length ? subjects[input.salt % subjects.length]! : [...v.subjects].sort((x, y) => x.length - y.length)[0]!,
     ...(v.what ? { what: v.what } : {}),
   };
 }
@@ -200,3 +216,15 @@ export function pinFact(draft: string, ready: Pick<LetterFact, 'fact' | 'subject
     .trim();
   return `${head}${at[0].trimEnd()}\n${[hello.trim() || 'Hi,', ready.fact, own, after].filter(Boolean).join('\n\n')}`;
 }
+
+/**
+ * A letter drafted before the names were checked keeps a button's words as a page name: «The learn more about our used and
+ * link on ravellane.com», «Read more page on…», «…to the on rampbeginners page, opens…». Said plainly, at the last step.
+ */
+export function plainLinkWords(subject: string, body: string): { subject: string; body: string } {
+  const m = /^(?:the )?(.+?) (?:link|page) on ([a-z0-9-]+(?:\.[a-z0-9-]+)+)\s*$/i.exec(subject.trim());
+  const subj = m && !/^(?:a|an)$/i.test(m[1]!) && !namelike(m[1]!.replace(/^(?:a|an|links?)\s+/i, '')) ? `A link on ${m[2]}` : subject;
+  const text = body.replace(/One of the links on (\S+), to the ([^,]+?) page, opens an error page instead\./g, (all, d: string, page: string) => (namelike(page) ? all : `One of the links on ${d} opens an error page.`));
+  return { subject: subj, body: text };
+}
+
