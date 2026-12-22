@@ -86,6 +86,12 @@ const toCase = (r: CaseRow): LessonCase => {
 };
 
 /** The rule's case: the run its lesson came from, else the agent's newest frozen run. */
+/** The agent's other frozen cases, newest first: the regression set a new rule is replayed on (habitat/rule-tests.ts). */
+export function otherCases(db: Db, agentId: number, exceptTask: number, n: number): LessonCase[] {
+  if (!hasTable(db, 'agent_lesson_cases') || n <= 0) return [];
+  return (db.prepare('SELECT * FROM agent_lesson_cases WHERE agent_id = ? AND task_id <> ? ORDER BY created_at DESC, task_id DESC LIMIT ?').all(agentId, exceptTask, n) as CaseRow[]).map(toCase);
+}
+
 export function caseFor(db: Db, agentId: number, taskId: number | null): LessonCase | null {
   if (!hasTable(db, 'agent_lesson_cases')) return null;
   const own = taskId !== null ? (db.prepare('SELECT * FROM agent_lesson_cases WHERE task_id = ? AND agent_id = ?').get(taskId, agentId) as CaseRow | undefined) : undefined;

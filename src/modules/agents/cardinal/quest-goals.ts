@@ -11,7 +11,8 @@ import { systemDrives, type Drive } from './drives';
  * a broken job that works again (`job:<id>`) or a deficit back at its set point (`drive:<id>`). Once its goal is
  * reached and has held a day, the quest is closed — even if it still waits for the owner's «да», because the work it
  * asked for is no longer needed. Each closing is a system change in the decision journal with its undo; an undone
- * closing turns the goal off, so the system does not close that quest again.
+ * closing turns the goal off, so the system does not close that quest again. Two waiting quests with one goal: the
+ * older is taken off for the newer (`mech.quest.merge`, undone the same way).
  */
 export const GOAL_HOLD_MS = 24 * 3_600_000;
 
@@ -80,11 +81,37 @@ export function questGoalActions(ctx: AppContext): ActionKind[] {
         },
       },
     }),
+    defineAction({
+      kind: 'mech.quest.merge',
+      module: 'agents',
+      outbound: false,
+      assistant: false,
+      schema: z.object({ quest: z.number().int().positive(), by: z.number().int().positive(), title: z.string().max(200) }),
+      describe: (p) => ({ title: `Квест #${p.quest} снят: его заменил #${p.by} с той же целью`, preview: p.title }),
+      execute: (p) => p.title,
+      autonomy: {
+        level: 4,
+        run: (p) => {
+          ctx.db.prepare("UPDATE agent_proposals SET status = 'dismissed' WHERE id = ? AND status = 'proposed'").run(p.quest);
+          ctx.db.prepare("UPDATE archive_quests SET done_at = ?, closed_by = 'merged', note = ? WHERE proposal_id = ?").run(ctx.clock.now().toISOString(), `заменён квестом #${p.by} с той же целью`, p.quest);
+          ctx.events.emit({ type: 'data:changed', namespace: 'agents' });
+          return { message: `квест #${p.quest} снят: его заменил #${p.by}`, undo: { quest: p.quest } };
+        },
+        undo: (data) => {
+          const { quest } = data as { quest: number };
+          ctx.db.prepare("UPDATE agent_proposals SET status = 'proposed' WHERE id = ?").run(quest);
+          ctx.db.prepare("UPDATE archive_quests SET done_at = NULL, closed_by = '', note = '', goal = 'off' WHERE proposal_id = ?").run(quest);
+          ctx.events.emit({ type: 'data:changed', namespace: 'agents' });
+          return `квест #${quest} снова ждёт тебя`;
+        },
+      },
+    }),
   ];
 }
 
 interface OpenQuest {
   id: number;
+  status: string;
   title: string;
   why: string;
   goal: string;
@@ -112,7 +139,7 @@ export function questGoalPass(ctx: AppContext, now: Date): number {
   if (!hasTable(ctx.db, 'archive_quests') || !hasTable(ctx.db, 'agent_proposals')) return 0;
   const open = ctx.db
     .prepare(
-      `SELECT p.id, p.title, p.why, q.goal, q.goal_seen_at AS seen, q.created_at AS at FROM archive_quests q JOIN agent_proposals p ON p.id = q.proposal_id
+      `SELECT p.id, p.status, p.title, p.why, q.goal, q.goal_seen_at AS seen, q.created_at AS at FROM archive_quests q JOIN agent_proposals p ON p.id = q.proposal_id
         WHERE q.done_at IS NULL AND q.who IN ('office', 'terminal') AND p.status IN ('proposed', 'approved') AND q.goal NOT IN ('none', 'off')`,
     )
     .all() as OpenQuest[];
@@ -123,12 +150,23 @@ export function questGoalPass(ctx: AppContext, now: Date): number {
   const setGoal = ctx.db.prepare('UPDATE archive_quests SET goal = ? WHERE proposal_id = ?');
   const setSeen = ctx.db.prepare('UPDATE archive_quests SET goal_seen_at = ? WHERE proposal_id = ?');
   let closed = 0;
-  for (const q of open) {
+  for (const q of open)
     if (!q.goal) {
       q.goal = goalFromText(ctx.db, `${q.title}\n${q.why}`, allDrives());
       setGoal.run(q.goal, q.id);
-      if (q.goal === 'none') continue;
     }
+  // two quests still waiting for the owner with one goal: the newer one stays, the older is taken off (a newer quest
+  // knows more); one the owner already said «да» to is never taken off
+  const newest = new Map<string, number>();
+  for (const q of open) if (parseGoal(q.goal)) newest.set(q.goal, Math.max(newest.get(q.goal) ?? 0, q.id));
+  const merged = new Set<number>();
+  for (const q of open) {
+    const by = newest.get(q.goal);
+    if (!by || by === q.id || q.status !== 'proposed') continue;
+    if (ctx.actions.systemChange('mech.quest.merge', { quest: q.id, by, title: truncate(q.title, 200) }) !== null) merged.add(q.id);
+  }
+  for (const q of open) {
+    if (q.goal === 'none' || merged.has(q.id)) continue;
     const why = reached(ctx.db, parseGoal(q.goal), q.at, drive);
     if (!why) {
       if (q.seen) setSeen.run(null, q.id);

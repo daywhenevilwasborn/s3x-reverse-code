@@ -38,6 +38,7 @@ export function AppSection() {
         <Toggle checked={v.closeToTray} onChange={(x) => s.set('closeToTray', x)} label={ru.settings.app.closeToTray} />
         <Toggle checked={v.startHidden} onChange={(x) => s.set('startHidden', x)} label={ru.settings.app.startHidden} />
         <Toggle checked={v.autostart} onChange={(x) => s.set('autostart', x)} label={ru.settings.app.autostart} />
+        <Toggle checked={v.passGate} onChange={(x) => s.set('passGate', x)} label={ru.settings.app.passGate} />
         {about.data && !about.data.autostartSupported && <span className="dim mono">&gt; {ru.settings.app.autostartNote}</span>}
         <Toggle checked={v.reducedMotion} onChange={(x) => s.set('reducedMotion', x)} label={ru.settings.app.reducedMotion} />
         <Toggle checked={v.camera} onChange={(x) => s.set('camera', x)} label={ru.settings.app.camera} />

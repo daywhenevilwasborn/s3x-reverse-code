@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTitle } from '../../store/title';
+import { useApp } from '../../store/app';
 import { TitleScreen } from './TitleScreen';
 import { PassGate } from './PassGate';
 import './title.css';
@@ -14,7 +15,7 @@ const MIN_MS = 2400;
  * Earth leads nowhere else here; enter with space, Enter or a mouse button). Over everything while REVERSE starts:
  * the bar fills with the real start (the app's state is in, `ready`), never faster than MIN_MS; when it is full the
  * screen waits for the way in, then fades and REVERSE comes in. Opened again from inside, the bar is full at once.
- * At the start the way in goes through the pass gate (PassGate.tsx): his S3X pass swiped through the reader.
+ * At the start the way in goes through the pass gate (PassGate.tsx) when it is switched on: his S3X pass swiped through the reader.
  */
 export function TitleGate({ ready }: { ready: boolean }) {
   const open = useTitle((s) => s.open);
@@ -24,6 +25,8 @@ export function TitleGate({ ready }: { ready: boolean }) {
   const readyRef = useLatest(ready);
   // after the hole, at the start: the pass gate; opened again from inside REVERSE, straight back in
   const [atGate, setAtGate] = useState(false);
+  // the pass gate is his switch (Settings → tray and start); off: from the title screen straight in
+  const passGate = useApp((s) => s.settings?.app.passGate ?? false);
 
   // every opening starts the bar over; coming back from inside REVERSE it is full at once
   if (useChanged(open ? (returning ? 'back' : 'start') : 'closed') && open) setProgress(returning ? 1 : 0);
@@ -64,5 +67,5 @@ export function TitleGate({ ready }: { ready: boolean }) {
     useTitle.getState().hide();
   };
   if (atGate) return <PassGate onDone={enter} />;
-  return <TitleScreen progress={progress} onEnter={() => (returning ? enter() : setAtGate(true))} />;
+  return <TitleScreen progress={progress} onEnter={() => (returning || !passGate ? enter() : setAtGate(true))} />;
 }

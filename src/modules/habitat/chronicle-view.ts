@@ -246,7 +246,7 @@ export function chronicleRecord(db: Db, ref: string): ChronicleRecord {
     const q = hasTable(db, 'archive_quests') ? (db.prepare('SELECT closed_by AS closedBy, note FROM archive_quests WHERE proposal_id = ?').get(id) as { closedBy: string; note: string } | undefined) : undefined;
     add('план', r.brief);
     add('почему', r.why);
-    add('статус', q?.closedBy === 'goal' ? 'закрыт сам: цель достигнута' : q?.closedBy === 'terminal' ? 'закрыт терминалом: уже сделано' : r.status === 'approved' ? 'ты одобрил' : r.status === 'dismissed' ? 'снят' : 'ждёт тебя на Алтаре');
+    add('статус', q?.closedBy === 'goal' ? 'закрыт сам: цель достигнута' : q?.closedBy === 'terminal' ? 'закрыт терминалом: уже сделано' : q?.closedBy === 'merged' ? 'снят сам: заменён новым с той же целью' : r.status === 'approved' ? 'ты одобрил' : r.status === 'dismissed' ? 'снят' : 'ждёт тебя на Алтаре');
     if (q?.closedBy) add('чем', q.note);
     return { ref, title: r.title, lines, url: null };
   }

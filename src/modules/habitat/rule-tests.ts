@@ -16,7 +16,7 @@ import { nowIso } from '@main/core/clock';
 import { hasTable } from '@main/db/util';
 import type { ChatMessage } from '@main/system/provider';
 import { truncate } from '@shared/text';
-import { type AgentsService, caseFor, checkFacts, COMMON_RULES, type LessonCase, modelFree, unsupportedLinks } from '@modules/agents/api';
+import { type AgentsService, caseFor, checkFacts, COMMON_RULES, type LessonCase, modelFree, otherCases, unsupportedLinks } from '@modules/agents/api';
 import type { Write } from './agent-exam';
 import type { RuleTestView } from './contract';
 
@@ -72,8 +72,12 @@ export const VERDICT_WORDS: Record<RuleVerdict, string> = {
   unanswered: 'без ответа',
 };
 
+/** A rule on trial is also replayed on this many other cases of its agent: a rule that fixes one case can break another */
+export const REGRESSION_CASES = 2;
+
 interface RuleRow {
   id: number;
+  status: string;
   agent_id: number;
   text: string;
   proposal_id: number | null;
@@ -102,7 +106,7 @@ export class RuleTests {
   private rules(): RuleRow[] {
     return this.db
       .prepare(
-        `SELECT r.id, r.agent_id, r.text, r.proposal_id, p.task_id, p.brief FROM habitat_rules r LEFT JOIN agent_proposals p ON p.id = r.proposal_id
+        `SELECT r.id, r.status, r.agent_id, r.text, r.proposal_id, p.task_id, p.brief FROM habitat_rules r LEFT JOIN agent_proposals p ON p.id = r.proposal_id
           WHERE r.status IN ('trial', 'proven') ORDER BY (r.status = 'trial') DESC, r.id DESC LIMIT ${MAX_RULES}`,
       )
       .all()
@@ -161,10 +165,30 @@ export class RuleTests {
         }
         const w = issuesIn(withAns.text, c, withCard);
         const b = issuesIn(bareAns.text, c, bareCard);
-        const verdict = verdictOf(w.count, b.count);
-        sum[verdict] += 1;
+        let verdict = verdictOf(w.count, b.count);
         const own = c.taskId === r.task_id ? `случай задачи #${c.taskId}` : `случай: запуск #${c.taskId} (исходный не сохранился)`;
-        const note = `${own}; с правилом ${w.count ? w.note : 'чисто'}, без него ${b.count ? b.note : 'чисто'}`;
+        let note = `${own}; с правилом ${w.count ? w.note : 'чисто'}, без него ${b.count ? b.note : 'чисто'}`;
+        // the regression set: a rule on trial that holds on its own case is replayed on the agent's other cases; a mistake
+        // there with the rule and none without it means the rule breaks something else (22.12)
+        if (verdict !== 'broken' && r.status === 'trial') {
+          const checked: number[] = [];
+          for (const o of otherCases(this.db, r.agent_id, c.taskId, REGRESSION_CASES)) {
+            const ow = await this.write(this.messages(withCard, o));
+            const ob = ow ? await this.write(this.messages(bareCard, o)) : null;
+            if (!ow || !ob) continue;
+            const wi = issuesIn(ow.text, o, withCard);
+            const bi = issuesIn(ob.text, o, bareCard);
+            checked.push(o.taskId);
+            if (wi.count > bi.count) {
+              verdict = 'broken';
+              note += `; ломает другой случай #${o.taskId}: с правилом ${wi.note}, без него ${bi.count ? bi.note : 'чисто'}`;
+              w.note = `на другом случае #${o.taskId}: ${wi.note}`;
+              break;
+            }
+          }
+          if (verdict !== 'broken' && checked.length) note += `; другие случаи (${checked.map((t) => `#${t}`).join(', ')}) не сломаны`;
+        }
+        sum[verdict] += 1;
         put.run(runId, r.id, c.taskId, verdict, w.count, b.count, note, withAns.model, truncate(withAns.text, 4000), truncate(bareAns.text, 4000), nowIso(this.ctx.clock));
         if (verdict === 'broken')
           this.db

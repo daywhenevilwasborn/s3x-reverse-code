@@ -117,4 +117,41 @@ describe('a quest closes itself when its goal is reached (22.12)', () => {
     def.autonomy!.undo(msg.undo);
     expect(row(t, q)).toMatchObject({ status: 'proposed', doneAt: null, closedBy: '' });
   });
+
+  it('two waiting quests with one goal: the older is taken off for the newer; one with «да» is kept', () => {
+    app = createTestApp({ now: '2026-12-22T10:00:00Z', modules: ['agents', 'leads'] });
+    const t = app;
+    const old = quest(t, 'Цель: Разобрать 143 письма без ответа', 'квест S3X://SYSTEM (дефицит: Отдача мира: 0 %): тишина', 'office', 'proposed', '2026-12-16T10:00:00Z');
+    const kept = quest(t, 'Цель: Разобрать письма прошлой недели', 'квест S3X://SYSTEM (дефицит: Отдача мира: 0 %): тишина', 'office', 'approved', '2026-12-17T10:00:00Z');
+    const fresh = quest(t, 'Цель: Разобрать 153 письма без ответа', 'квест S3X://SYSTEM (дефицит: Отдача мира: 0 %): тишина', 'office', 'proposed', '2026-12-19T21:00:00Z');
+    questGoalPass(t.ctx, t.clock.now());
+    expect(row(t, old)).toMatchObject({ status: 'dismissed', closedBy: 'merged', goal: 'drive:outcome' });
+    expect(row(t, old).note).toBe(`заменён квестом #${fresh} с той же целью`);
+    expect(row(t, kept)).toMatchObject({ status: 'approved', closedBy: '' });
+    expect(row(t, fresh)).toMatchObject({ status: 'proposed', closedBy: '' });
+    const entry = t.ctx.db.prepare("SELECT id FROM decision_journal WHERE kind = 'mech.quest.merge'").get() as { id: number };
+    t.ctx.actions.undo(entry.id);
+    expect(row(t, old)).toMatchObject({ status: 'proposed', closedBy: '', goal: 'off' });
+    questGoalPass(t.ctx, t.clock.now());
+    expect(row(t, old).status).toBe('proposed');
+  });
+
+  it('a terminal answers a waiting quest for the owner, with why; the undo puts it back and removes the goal not started', async () => {
+    app = createTestApp({ now: '2026-12-22T10:00:00Z', modules: ['agents'] });
+    const t = app;
+    const office = quest(t, 'Цель: Разобрать 153 письма без ответа', 'квест S3X://SYSTEM: тишина', 'office');
+    const costly = quest(t, 'Квест для терминала: Измерить пользу навыков', 'квест S3X://SYSTEM: нет данных');
+    const def = t.ctx.actions.definition('archive.quest_decide')!;
+    expect(() => def.execute({ quest: office, approve: true, why: 'x', from: '' } as never)).toThrow(/только терминал/);
+    const yes = def.autonomy!.run({ quest: office, approve: true, why: 'разбор на бесплатных движках', from: 'eye' } as never);
+    expect(yes.message).toMatch(/да \(eye за тебя\); цель Офису — задача #\d+/);
+    const task = (yes.undo as { task: number }).task;
+    expect(t.ctx.db.prepare('SELECT status FROM agent_tasks WHERE id = ?').get(task)).toEqual({ status: 'queued' });
+    const no = def.autonomy!.run({ quest: costly, approve: false, why: 'тратит лимит Pro', from: 'eye' } as never);
+    expect(no.message).toContain('нет (eye за тебя)');
+    expect((t.ctx.db.prepare('SELECT status, why FROM agent_proposals WHERE id = ?').get(costly) as { status: string; why: string })).toMatchObject({ status: 'dismissed', why: expect.stringContaining('ответ терминала (eye) за тебя: нет — тратит лимит Pro') });
+    def.autonomy!.undo(yes.undo);
+    expect(row(t, office).status).toBe('proposed');
+    expect(t.ctx.db.prepare('SELECT id FROM agent_tasks WHERE id = ?').get(task)).toBeUndefined();
+  });
 });

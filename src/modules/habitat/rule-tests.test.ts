@@ -115,4 +115,34 @@ describe('every rule gets its own test (14.12)', () => {
     const doubts = app.ctx.db.prepare("SELECT text FROM habitat_log WHERE kind = 'doubt'").all() as { text: string }[];
     expect(doubts.some((d) => d.text.startsWith('тест правила не пройден'))).toBe(true);
   });
+
+  it('a rule on trial that holds on its own case but breaks another case of its agent does not hold (22.12)', async () => {
+    app = createTestApp({ now: '2026-12-14T23:30:00Z', modules: ['agents', 'habitat'] });
+    const agents = agentsService(app.ctx);
+    const habitat = new HabitatService(app.ctx, agents, async () => null);
+    const guard = idOf('security');
+    const older = task(guard);
+    freezeCase(app.ctx.db, { taskId: older, agentId: guard, what: 'ссылки без источника: 1', ask: 'Аудит зависимостей', materials: `\n### scan({})\n{"report":"${READ}"}`, pages: [], answer: '' }, '2026-12-13T20:00:00Z');
+    const own = task(guard);
+    freezeCase(app.ctx.db, { taskId: own, agentId: guard, what: 'ссылки без источника: 2', ask: 'Аудит кода', materials: `\n### scan({})\n{"report":"${READ}"}`, pages: [], answer: `см. ${INVENTED}` }, '2026-12-14T20:00:00Z');
+    const rule = habitat.lessonRestore(lesson(guard, RULE_LINKS, 'ссылки без источника: 2', own));
+    // on its own case the rule helps; on the dependencies audit it makes the agent invent a link it did not before
+    const write: Write = async (messages) => {
+      const ruled = messages[0]!.content.includes(RULE_LINKS.slice(0, 40));
+      const deps = messages[1]!.content.includes('Аудит зависимостей');
+      return { text: ruled === deps ? `Находка: ${INVENTED}` : `Находка: ${READ}`, model: 'm' };
+    };
+    const sum = await new RuleTests(app.ctx, agents, write).run();
+    expect(sum?.broken).toBe(1);
+    const t = app.ctx.db.prepare('SELECT verdict, note FROM habitat_rule_tests WHERE rule_id = ? ORDER BY id DESC').get(rule.id) as { verdict: string; note: string };
+    expect(t.verdict).toBe('broken');
+    expect(t.note).toContain(`ломает другой случай #${older}`);
+
+    // an engine that is clean everywhere with the rule: the other case is named as checked
+    const clean: Write = async (messages) => ({ text: messages[0]!.content.includes(RULE_LINKS.slice(0, 40)) ? `Находка: ${READ}` : `Находка: ${INVENTED}`, model: 'm' });
+    await new RuleTests(app.ctx, agents, clean).run();
+    const t2 = app.ctx.db.prepare('SELECT verdict, note FROM habitat_rule_tests WHERE rule_id = ? ORDER BY id DESC').get(rule.id) as { verdict: string; note: string };
+    expect(t2.verdict).toBe('holds');
+    expect(t2.note).toContain(`другие случаи (#${older}) не сломаны`);
+  });
 });

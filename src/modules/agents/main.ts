@@ -30,6 +30,7 @@ import { isSilent } from '@main/core/silence';
 import { judgeSeries, type SeriesRun } from './cardinal/stall';
 import { painActions, painPass } from './cardinal/pain-steps';
 import { questGoalActions, questGoalPass } from './cardinal/quest-goals';
+import { questAutostartActions, questAutostartPass } from './cardinal/quest-autostart';
 import { repairActions, repairPass } from './cardinal/repair-steps';
 import { REPAIR_WORD, type RepairStatus } from './cardinal/repair';
 import { NOT_PLANNED, parsePlan } from './run/recipes';
@@ -278,6 +279,21 @@ export default defineModule({
         .run(ctx.clock.now().toISOString(), truncate(`${early ? 'уже сделано, закрыт без «да»: ' : ''}${p.note}${by}`, 1000), early ? 'terminal' : '', p.quest);
       return { message: `квест #${p.quest} ${early ? 'закрыт как уже сделанный' : 'сделан'}: ${truncate(q.title, 120)}`, prev: q.status };
     };
+    // the owner's answer to a quest, given by a terminal he asked to answer for him (22.12): the same path as his click on
+    // the Altar, with why in the quest's record; the undo puts it back to waiting (an office goal not started is removed)
+    const decideQuest = (p: { quest: number; approve: boolean; why: string; from: string }): { message: string; task: number | null } => {
+      const q = ctx.db.prepare('SELECT q.who, p.status, p.title FROM archive_quests q JOIN agent_proposals p ON p.id = q.proposal_id WHERE q.proposal_id = ?').get(p.quest) as
+        | { who: string; status: string; title: string }
+        | undefined;
+      if (!q) throw new Error(`нет квеста #${p.quest} (archive_quests)`);
+      if (q.who === 'lesson') throw new Error(`#${p.quest} — урок: его решают ключи и ты`);
+      if (q.status !== 'proposed') throw new Error(`квест #${p.quest} уже решён`);
+      const from = p.from.trim().toLowerCase();
+      if (from !== 'llivel' && from !== 'eye') throw new Error('ответить за владельца может только терминал (from: llivel или eye)');
+      const task = svc.ownerDesk.proposalAct(p.quest, p.approve);
+      ctx.db.prepare("UPDATE agent_proposals SET why = trim(why || ' · ' || ?) WHERE id = ?").run(truncate(`ответ терминала (${from}) за тебя: ${p.approve ? 'да' : 'нет'} — ${p.why}`, 400), p.quest);
+      return { message: `квест #${p.quest}: ${p.approve ? 'да' : 'нет'} (${from} за тебя)${task ? `; цель Офису — задача #${task.id}` : ''}`, task: task?.id ?? null };
+    };
     const setSelfdev = (on: boolean): string => {
       svc.setMeta('selfdev', on ? '1' : '0');
       return on ? 'саморазвитие S3X://SYSTEM включено: разведчик, сито и квесты работают' : 'стоп саморазвитию: разведчик, сито и квесты стоят, остальной Офис работает';
@@ -444,8 +460,39 @@ export default defineModule({
           },
         },
       }),
+      defineAction({
+        kind: 'archive.quest_decide',
+        module: 'agents',
+        outbound: false,
+        assistant: true,
+        // the owner asked a terminal to answer the Altar's quests for him: «да» or «нет» with why, journaled, undone in the journal
+        schema: z.object({
+          quest: z.number().int().positive().describe('the quest id (archive_quests), still waiting'),
+          approve: z.boolean().describe('true = «да», false = «нет»'),
+          why: z.string().trim().min(1).max(300).describe('why this answer, in one line'),
+          from: z.string().trim().max(20).describe("who answers: 'llivel' or 'eye'"),
+        }),
+        describe: (p) => ({ title: `Квест #${p.quest}: ${p.approve ? 'да' : 'нет'} за владельца`, preview: p.why }),
+        execute: (p) => decideQuest(p).message,
+        autonomy: {
+          level: 2,
+          run: (p) => {
+            const r = decideQuest(p);
+            return { message: r.message, undo: { quest: p.quest, task: r.task } };
+          },
+          undo: (data) => {
+            const { quest, task } = data as { quest: number; task: number | null };
+            if (task) svc.deleteQueuedTask(task);
+            ctx.db.prepare("UPDATE agent_proposals SET status = 'proposed' WHERE id = ?").run(quest);
+            ctx.db.prepare('UPDATE archive_quests SET task_id = NULL WHERE proposal_id = ?').run(quest);
+            ctx.events.emit({ type: 'data:changed', namespace: 'agents' });
+            return `квест #${quest} снова ждёт тебя на Алтаре`;
+          },
+        },
+      }),
       ...painActions(ctx),
       ...questGoalActions(ctx),
+      ...questAutostartActions(ctx, svc),
       ...repairActions(ctx),
       ...nightPrepActions(ctx),
       defineAction({
@@ -620,7 +667,7 @@ export default defineModule({
             id: r.id,
             kind: r.who === 'lesson' ? `урок агенту «${r.agent}»` : r.who === 'office' ? 'квест для Офиса' : 'квест для терминала',
             title: r.title,
-            decision: r.closed_by === 'goal' ? 'закрыт сам: цель достигнута' : r.closed_by === 'terminal' ? 'закрыт терминалом: уже сделано' : r.status === 'proposed' ? 'ждёт' : r.status === 'approved' ? 'да' : 'нет',
+            decision: r.closed_by === 'goal' ? 'закрыт сам: цель достигнута' : r.closed_by === 'terminal' ? 'закрыт терминалом: уже сделано' : r.closed_by === 'merged' ? 'снят сам: заменён новым с той же целью' : r.status === 'proposed' ? 'ждёт' : r.status === 'approved' ? 'да' : 'нет',
             goal: r.goal,
             plan: truncate(r.brief, 800),
             why: r.why,
@@ -810,6 +857,8 @@ export default defineModule({
         painPass(ctx, silent);
         // a quest whose goal is reached and held a day closes itself (cardinal/quest-goals.ts)
         questGoalPass(ctx, now);
+        // a cheap office quest that waited a day is taken by the office itself (cardinal/quest-autostart.ts)
+        questAutostartPass(ctx, now);
         // the Repairer (cardinal/repair.ts): one repair at a time runs on in the background, the pass never waits for it
         void repairPass(ctx, silent, APP_STARTED_AT).catch((error: unknown) => ctx.log.warn('agents: repair pass failed', error));
         void nightPrep(ctx, now, silent).catch((error: unknown) => ctx.log.warn('agents: night prep failed', error));

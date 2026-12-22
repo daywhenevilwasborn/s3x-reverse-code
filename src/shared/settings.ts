@@ -76,6 +76,8 @@ export const AppBehaviorSettingsSchema = z.object({
   closeToTray: z.boolean().default(true),
   startHidden: z.boolean().default(false),
   autostart: z.boolean().default(false),
+  /** the way in after the title screen goes through the S3X://PASS reader (Title/PassGate.tsx); off = straight in (22.12: off until he turns it on) */
+  passGate: z.boolean().default(false),
   /** Local debugging port 127.0.0.1:9222 so Llivel can see and drive the running app; the app restarts to apply it. */
   llivelLink: z.boolean().default(false),
   /** Programs (full .exe paths) the port guard lets connect without an alarm; Claude Code is trusted on its own. */
@@ -171,6 +173,8 @@ export const MechanicsSchema = z.object({
   eliteMap: z.boolean().default(true),
   /** a quest whose goal is reached and held a day closes itself, «да» or not (agents/cardinal/quest-goals.ts) */
   questGoals: z.boolean().default(true),
+  /** a cheap quest for the office that waited a day is taken by the office itself, one a day (agents/cardinal/quest-autostart.ts) */
+  questAutostart: z.boolean().default(true),
 });
 export type Mechanics = z.infer<typeof MechanicsSchema>;
 

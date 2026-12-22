@@ -170,5 +170,6 @@ export function chronicle(db: Db, now: Date, weeks = 4, perWeek = PER_WEEK): Chr
 export function questWord(status: string, closedBy: string): string {
   if (closedBy === 'goal') return ' — закрыт сам: цель достигнута';
   if (closedBy === 'terminal') return ' — закрыт терминалом: уже сделано';
+  if (closedBy === 'merged') return ' — снят сам: его заменил новый с той же целью';
   return status === 'approved' ? ' — ты одобрил' : status === 'dismissed' ? ' — снят' : '';
 }
