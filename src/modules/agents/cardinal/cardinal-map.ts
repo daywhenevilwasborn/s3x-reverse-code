@@ -9,6 +9,7 @@
  */
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
+import { computeUse, core } from '@main/native/core';
 import { takenFurther } from './taken-further';
 import { systemDrives } from './drives';
 import { EXAM_MIN, questExam } from './self-exam';
@@ -313,7 +314,7 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
     short: 'Ядро Rust',
     name: 'Вычисления и ядро Rust',
     why: 'Система будет считать всё больше: стратегии, модели ценности, экзамены. Тяжёлое на Rust не подвешивает программу и считается в разы быстрее.',
-    now: 'native/s3x-core: ядро Rust в WASM; лаборатория Пульса и модель ценности лидов уже на нём; запасной путь на TypeScript с проверкой совпадения чисел.',
+    now: 'native/s3x-core: ядро Rust в WASM; лаборатория Пульса, отчёт по истории и модель ценности лидов на нём; запасной путь на TypeScript с проверкой совпадения чисел; main/native/core.ts считает, где прошёл каждый расчёт.',
     grow: [
       'перенос новых тяжёлых расчётов на ядро',
       'параллельные расчёты в отдельном потоке',
@@ -324,7 +325,22 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
       'wasm-bindgen best practices large data transfer',
       'small machine learning models in Rust',
     ],
-    measure: () => ({ value: 'показателя пока нет: растёт по мере новых расчётов', deficit: null, target: 'тяжёлое считается на ядре' }),
+    measure() {
+      // where the heavy calculations ran since the start: a core that does not load sends all of them to the slower twin
+      const target = 'тяжёлые расчёты идут на ядре (100 %)';
+      const loaded = process.env.S3X_CORE === 'off' ? null : core() ? 'yes' : 'no';
+      const uses = computeUse();
+      const onCore = uses.reduce((n, u) => n + u.core, 0);
+      const all = uses.reduce((n, u) => n + u.core + u.ts, 0);
+      if (loaded === 'no') return { value: 'ядро не загрузилось: всё считается на запасном TypeScript (медленнее)', deficit: 1, target };
+      if (!all) return NO_DATA(target);
+      const slow = uses.filter((u) => u.ts > 0).map((u) => `${u.task} ${u.ts}`);
+      return {
+        value: `на ядре ${Math.round((onCore / all) * 100)} % расчётов с запуска (${uses.map((u) => u.task).join(', ')})${slow.length ? `; на запасном пути: ${slow.join(', ')}` : ''}`,
+        deficit: clamp((all - onCore) / all),
+        target,
+      };
+    },
   },
   {
     key: 'self',

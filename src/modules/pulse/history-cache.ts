@@ -1,6 +1,7 @@
 import { Breather } from '@main/core/breathe';
 import type { Db } from '@main/db/connection';
 import { loadStoriesSoft, reportSteps, type BacktestReport, type Friction, type Story } from './backtest';
+import { noteCompute } from '@main/native/core';
 import { CoreHistory } from './core-backtest';
 
 /**
@@ -46,6 +47,7 @@ export async function runBacktestsSoft(db: Db, o: { now: Date; solUsd: number | 
   const air = new Breather();
   const h = await sharedHistory(db, o.now.getTime(), 0, air);
   const core = h.core;
+  noteCompute('отчёт Пульса по истории', !!core);
   const g = reportSteps(db, h.stories, o, core ? (s, from, to, solUsd) => core.flat(s, from, to, solUsd, o.fr) : undefined);
   for (let r = g.next(); ; r = g.next()) {
     if (r.done) return r.value;

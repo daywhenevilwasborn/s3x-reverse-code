@@ -9,7 +9,7 @@
  * AUC); the queue may use it only when that is at least USEFUL_AUC — and that step is the owner's to switch on.
  */
 import type { Db } from '@main/db/connection';
-import { core, out, put } from '@main/native/core';
+import { core, noteCompute, out, put } from '@main/native/core';
 import { hasTable } from '@main/db/util';
 
 export const MIN_POSITIVES = 8;
@@ -111,6 +111,7 @@ export function scoreTs(w: number[], x: number[], cols: number): number[] {
 /** Fit on the core when it has the model, else here. */
 export function fit(x: number[], y: number[], cols: number, posWeight: number): { w: number[]; engine: 'rust' | 'ts' } {
   const c = core();
+  noteCompute('модель ценности лидов', !!c?.value_fit);
   if (c?.value_fit) {
     const n = c.value_fit(put(c, x), x.length, put(c, y), y.length, cols, L2, ITERS, LR, posWeight);
     return { w: out(c, n), engine: 'rust' };

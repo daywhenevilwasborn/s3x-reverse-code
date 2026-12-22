@@ -4,6 +4,7 @@ import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
+import { noteCompute } from '@main/native/core';
 import type { CoreHistory } from './core-backtest';
 import { flatPcts, STRATEGIES, VARIANTS, type Friction, type Story, type Strategy } from './backtest';
 import { type Genome, type Family, familyOf, pick, randomGenome, mutate, cross, genomeId, FAMILY_NAME, toStrategy } from './lab-genome';
@@ -98,6 +99,7 @@ interface Split {
 
 /** flatPcts on the train or the valid part of a split, on the core when it is there (same numbers, core-backtest.test.ts) */
 function pcts(s: Strategy, sp: Pick<Split, 'train' | 'valid' | 'core'>, part: 'train' | 'valid', solUsd: number, fr: Friction): number[] {
+  noteCompute('лаборатория Пульса', !!sp.core);
   if (!sp.core) return flatPcts(s, sp[part], solUsd, fr);
   const cut = sp.train.length;
   return part === 'train' ? sp.core.flat(s, 0, cut, solUsd, fr) : sp.core.flat(s, cut, cut + sp.valid.length, solUsd, fr);

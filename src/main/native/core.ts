@@ -57,3 +57,23 @@ export function put(x: CoreExports, data: Float64Array | number[]): number {
 export function out(x: CoreExports, n: number): number[] {
   return n ? Array.from(new Float64Array(x.memory.buffer, x.out_ptr(), n)) : [];
 }
+
+/** Where each heavy calculation ran since the start: on the core or on its TypeScript twin (the Cardinal's map, «Ядро Rust»). */
+const used = new Map<string, { core: number; ts: number }>();
+
+/** One calculation of `task` done, on the core or not. Cheap: a counter. */
+export function noteCompute(task: string, onCore: boolean): void {
+  const u = used.get(task) ?? { core: 0, ts: 0 };
+  if (onCore) u.core += 1;
+  else u.ts += 1;
+  used.set(task, u);
+}
+
+export function computeUse(): { task: string; core: number; ts: number }[] {
+  return [...used].map(([task, u]) => ({ task, ...u })).sort((a, b) => a.task.localeCompare(b.task));
+}
+
+/** For tests: the counters from zero. */
+export function resetComputeUse(): void {
+  used.clear();
+}

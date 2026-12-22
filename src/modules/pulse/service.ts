@@ -114,6 +114,17 @@ const LIMIT_ALARM_MS = 48 * 3_600_000;
 
 /** tokens that never traded seriously are forgotten after a day; the rest are history to learn from */
 const FORGET_AFTER_MS = 24 * 3_600_000;
+/**
+ * The coins whose prices the refresh asks for: followed and lab-traded ones first, then the oldest-updated living ones.
+ * Asked in parts, each from its own index (migration 023): as one OR the whole table was read, 750 ms of a frozen window.
+ */
+export const REFRESH_PICK_SQL = `SELECT t.mint FROM pulse_tokens t
+  WHERE t.id IN (SELECT id FROM pulse_tokens WHERE tracked = 1
+                 UNION SELECT id FROM pulse_tokens WHERE first_seen_at >= ? AND COALESCE(vol_h24, 0) >= 1000
+                 UNION SELECT id FROM pulse_tokens WHERE stage = 'migrated' AND COALESCE(vol_h24, 0) >= 20000
+                 UNION SELECT token_id FROM pulse_shadow WHERE status = 'open')
+    AND t.rugged = 0
+  ORDER BY (t.id IN (SELECT token_id FROM pulse_shadow WHERE status = 'open')) DESC, t.tracked DESC, t.updated_at ASC LIMIT ?`;
 const FORGET_BELOW_VOL24 = 5_000;
 const KEEP_EVENTS = 3_000;
 /** price stories read per minute: GeckoTerminal answers 429 to bursts long before its published limit */
@@ -439,13 +450,7 @@ export class PulseService {
   private async refreshPrices(): Promise<number> {
     const since = new Date(this.nowMs() - FORGET_AFTER_MS).toISOString();
     // the coins of open learning trades first: their exits need the live price
-    const list = this.db
-      .prepare(
-        `SELECT mint FROM pulse_tokens WHERE rugged = 0 AND (tracked = 1 OR (first_seen_at >= ? AND COALESCE(vol_h24, 0) >= 1000) OR (stage = 'migrated' AND COALESCE(vol_h24, 0) >= 20000)
-           OR id IN (SELECT token_id FROM pulse_shadow WHERE status = 'open'))
-         ORDER BY (id IN (SELECT token_id FROM pulse_shadow WHERE status = 'open')) DESC, tracked DESC, updated_at ASC LIMIT ?`,
-      )
-      .all(since, REFRESH_BATCHES * 30) as { mint: string }[];
+    const list = this.db.prepare(REFRESH_PICK_SQL).all(since, REFRESH_BATCHES * 30) as { mint: string }[];
     let n = 0;
     for (let i = 0; i < list.length; i += 30) {
       const batch = list.slice(i, i + 30).map((r) => r.mint);

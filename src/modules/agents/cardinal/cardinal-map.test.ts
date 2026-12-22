@@ -7,6 +7,7 @@ import { cardinalMapOf } from './quality';
 import { CARDINAL_SCOUT_TITLE } from './system-learning';
 import { snapshotAreas } from './cardinal-map';
 import { cardinalMapView } from '@modules/habitat/cardinal-view';
+import { core, noteCompute, resetComputeUse } from '@main/native/core';
 
 let app: TestApp | null = null;
 afterEach(() => {
@@ -126,5 +127,16 @@ describe('painArea', () => {
     quest('approved', '2026-12-13T10:00:00Z');
     quest('proposed', '2026-12-20T10:00:00Z');
     expect(terminals()).toMatchObject({ value: 'квестов терминалу за 30 дней: 4, сделано 1; ждут «да» дольше недели: 1; одобрены и не сделаны за неделю: 1', deficit: 0.5 });
+  });
+  it('the core’s part says how much of the heavy work ran on the core since the start', () => {
+    app = createTestApp({ now: '2026-12-22T10:00:00Z', modules: ['agents'] });
+    expect(core()).not.toBeNull();
+    resetComputeUse();
+    const compute = () => areaStates(app!.ctx.db, app!.clock.now()).find((a) => a.key === 'compute')!.state;
+    expect(compute().deficit).toBeNull();
+    for (let i = 0; i < 3; i += 1) noteCompute('лаборатория Пульса', true);
+    noteCompute('модель ценности лидов', false);
+    expect(compute()).toMatchObject({ value: 'на ядре 75 % расчётов с запуска (лаборатория Пульса, модель ценности лидов); на запасном пути: модель ценности лидов 1', deficit: 0.25 });
+    resetComputeUse();
   });
 });
