@@ -3,7 +3,7 @@ import { nowIso } from '@main/core/clock';
 import type { ChatMessage } from '@main/system/provider';
 import { DeskError } from '@shared/ipc';
 import { pluralRu, truncate } from '@shared/text';
-import { type AgentsService, DEPARTMENT_INFO, outcomeOf, supersededLesson } from '@modules/agents/api';
+import { type AgentsService, DEPARTMENT_INFO, modelFree, outcomeOf, supersededLesson } from '@modules/agents/api';
 import { lastTestOf } from './rule-tests';
 import {
   KEYS,
@@ -461,6 +461,19 @@ export class HabitatService {
     let proven = 0;
     let rolled = 0;
     for (const r of rules) {
+      // an agent whose work code does with no model never reads the rule: it can neither help nor be tested
+      if (modelFree(this.db, r.agent_id) && r.decided_by !== 'guard') {
+        const note = 'агент работает без языковой модели: правило в его карточке никто не читает, урок — изменение кода (квест для терминала)';
+        if (r.source === 'owner') {
+          this.db.prepare("UPDATE habitat_rules SET decided_by = 'guard', note = ?, updated_at = ? WHERE id = ?").run(`под вопросом: ${note} — снять или оставить решаешь ты`, this.now(), r.id);
+          this.log('doubt', `твоё правило «${truncate(r.text, 110)}» под вопросом: ${note}. Решение — в «Среде»`, r.agent_id, `rule:${r.id}`);
+        } else {
+          this.db.prepare("UPDATE habitat_rules SET status = 'rolled', decided_at = ?, decided_by = 'guard', note = ?, updated_at = ? WHERE id = ?").run(this.now(), note, this.now(), r.id);
+          this.log('rolled', `страж снял правило «${truncate(r.text, 110)}»: ${note}`, r.agent_id, `rule:${r.id}`);
+        }
+        rolled += 1;
+        continue;
+      }
       const s = this.runsOf(r.agent_id, r.trial_from);
       if (s.runs !== r.runs || s.useful !== r.useful || s.bad !== r.bad) this.db.prepare('UPDATE habitat_rules SET runs = ?, useful = ?, bad = ?, updated_at = ? WHERE id = ?').run(s.runs, s.useful, s.bad, this.now(), r.id);
       // a rule the guard already put to the owner waits for him (his own rules are never taken out by the guard)

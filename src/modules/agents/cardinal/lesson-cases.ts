@@ -42,6 +42,19 @@ export function freezeCase(db: Db, c: Omit<LessonCase, 'createdAt'>, at: string)
   );
 }
 
+/** the log line of a run whose recipe did the whole work (agents/run/runner.ts) */
+export const NO_MODEL_LOG = 'готово без языковой модели';
+
+/**
+ * An agent whose work code does with no model (a recipe answers all of it): a rule on its card is read by nobody, so it
+ * cannot help or be tested — such a lesson is a change to the code. Judged by its last finished runs, at least two.
+ */
+export function modelFree(db: Db, agentId: number): boolean {
+  if (!hasTable(db, 'agent_tasks')) return false;
+  const runs = db.prepare("SELECT log FROM agent_tasks WHERE agent_id = ? AND status IN ('done', 'waiting') ORDER BY id DESC LIMIT 3").all(agentId) as { log: string | null }[];
+  return runs.length >= 2 && runs.every((r) => (r.log ?? '').includes(NO_MODEL_LOG));
+}
+
 /** An agent with a rule on trial or proven, and no case of its own yet: its next run is frozen for the rule's test. */
 export function needsCase(db: Db, agentId: number): boolean {
   if (!hasTable(db, 'agent_lesson_cases') || !hasTable(db, 'habitat_rules')) return false;

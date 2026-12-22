@@ -1,6 +1,6 @@
 import { runsAgent } from '@main/core/team';
 import { checkFacts, factBlock } from './fact-check';
-import { freezeCase, needsCase } from '../cardinal/lesson-cases';
+import { freezeCase, needsCase, NO_MODEL_LOG } from '../cardinal/lesson-cases';
 import { DeskError } from '@shared/ipc';
 import { truncate } from '@shared/text';
 import type { AppContext } from '@main/core/context';
@@ -60,7 +60,8 @@ export const COMMON_RULES = [
 /** Links in an answer that nothing the agent read or was given contains: the cheapest sign of an invented source. */
 export function unsupportedLinks(answer: string, evidence: string): string[] {
   const seen = new Set<string>();
-  for (const m of answer.matchAll(/https?:\/\/[^\s)>\]"'«»]+/g)) {
+  // a link has a real host: «'http://'» or «http://${host}/» quoted from code is code, not a link the model made up
+  for (const m of answer.matchAll(/https?:\/\/(?:[\p{L}\d-]+\.)+\p{L}{2,}(?::\d+)?(?:[/?#][^\s)>\]"'`«»]*)?/gu)) {
     const url = m[0].replace(/[.,;:!?]+$/, '');
     if (!evidence.includes(url) && !evidence.includes(url.replace(/\/+$/, ''))) seen.add(url);
   }
@@ -201,7 +202,7 @@ ${steps.length + 1}. Лливель: итог по цели${dropped.length ? `
         this.svc.appendLog(taskId, `рецепт не сработал: ${truncate(error instanceof Error ? error.message : String(error), 160)}`, 'error');
       }
       if (recipe && recipe.ask === null) {
-        this.svc.appendLog(taskId, 'готово без языковой модели', 'result');
+        this.svc.appendLog(taskId, NO_MODEL_LOG, 'result');
         this.svc.setTaskState(taskId, agent.outbound && !recipe.nothing ? 'waiting' : 'done', recipe.final ?? recipe.evidence);
         this.outbox(taskId, agent.name, task.title, recipe.final ?? recipe.evidence);
         this.queueLetters(taskId, agent.slug, recipe.final ?? recipe.evidence, tainted());

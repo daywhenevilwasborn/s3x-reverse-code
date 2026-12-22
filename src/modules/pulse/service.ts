@@ -105,6 +105,13 @@ const CREATOR_FILL_PER_TICK = 2;
 const REFRESH_BATCHES = 6;
 /** a snapshot per token at most this often */
 const SNAPSHOT_EVERY_MS = 5 * 60_000;
+/** a free source's «too many requests» (HTTP 429, or ArcGIS's error object with HTTP 200) */
+export const RATE_LIMITED = /too many requests|rate limit|HTTP 429/i;
+/** how long a limited source rests before it is asked again */
+export const LIMIT_REST_MS = 6 * 3_600_000;
+/** a limit that lasts this long is no pause any more: the source is marked broken */
+const LIMIT_ALARM_MS = 48 * 3_600_000;
+
 /** tokens that never traded seriously are forgotten after a day; the rest are history to learn from */
 const FORGET_AFTER_MS = 24 * 3_600_000;
 const FORGET_BELOW_VOL24 = 5_000;
@@ -212,7 +219,7 @@ export class PulseService {
     if (!this.running) return;
     const t = now.getTime();
     for (const s of SOURCES) {
-      if ((this.due.get(s.id) ?? 0) > t || this.busy.has(s.id)) continue;
+      if ((this.due.get(s.id) ?? 0) > t || this.busy.has(s.id) || (this.restUntil.get(s.id) ?? 0) > t) continue;
       this.due.set(s.id, t + s.everyMin * 60_000 - 5_000);
       await this.run(s.id);
       const sooner = s.soonerMin?.(this.ctx.db) ?? null;
@@ -235,6 +242,11 @@ export class PulseService {
     }
   }
 
+  /** a source that said «too many requests» rests (no query) until then; asking again at once only prolongs the limit */
+  private readonly restUntil = new Map<string, number>();
+  /** when a source's limit began, for the alarm when it never ends */
+  private readonly limitedSince = new Map<string, number>();
+
   private async run(id: string): Promise<void> {
     const def = SOURCES.find((s) => s.id === id)!;
     if (this.busy.has(id)) return;
@@ -245,6 +257,7 @@ export class PulseService {
       this.db
         .prepare('INSERT INTO pulse_sources (id, last_at, last_ok_at, last_error, items) VALUES (?, ?, ?, NULL, ?) ON CONFLICT(id) DO UPDATE SET last_at = excluded.last_at, last_ok_at = excluded.last_ok_at, last_error = NULL, items = pulse_sources.items + excluded.items')
         .run(id, at, at, items);
+      this.limitedSince.delete(id);
       this.ctx.health.ok(`pulse.${id}`, def.label);
     } catch (error) {
       const message = String(error instanceof Error ? error.message : error).slice(0, 160);
@@ -252,6 +265,14 @@ export class PulseService {
         .prepare('INSERT INTO pulse_sources (id, last_at, last_error) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET last_at = excluded.last_at, last_error = excluded.last_error')
         .run(id, at, message);
       this.event(id, 'error', `${def.label}: ${message}`);
+      const t = this.nowMs();
+      // a free source's limit is a pause, not a breakage: it rests, and only a limit that never ends is an alarm
+      if (RATE_LIMITED.test(message) && t - (this.limitedSince.get(id) ?? t) < LIMIT_ALARM_MS) {
+        if (!this.limitedSince.has(id)) this.limitedSince.set(id, t);
+        this.restUntil.set(id, t + LIMIT_REST_MS);
+        this.ctx.health.retire(`pulse.${id}`, `источник просит подождать (лимит запросов): отдых ${LIMIT_REST_MS / 3_600_000} ч`);
+        return;
+      }
       this.ctx.health.fail(`pulse.${id}`, def.label, { error: message, hint: 'источник Пульса не ответил; если повторяется — он мог сменить адрес или лимиты', after: 5 });
     } finally {
       this.busy.delete(id);

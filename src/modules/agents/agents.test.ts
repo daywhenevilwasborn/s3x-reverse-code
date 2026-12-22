@@ -219,6 +219,9 @@ describe('agents module', () => {
     const evidence = 'tool result: https://real.example/page and more';
     expect(unsupportedLinks('Смотри https://real.example/page, а ещё (https://made-up.example/x).', evidence)).toEqual(['https://made-up.example/x']);
     expect(unsupportedLinks('без ссылок', evidence)).toEqual([]);
+    // code quoted by an audit is not a link: no host, or a host made at run time
+    expect(unsupportedLinks("строка `url.startsWith('http://')`, затем `http://${start.hostname}/`.", evidence)).toEqual([]);
+    expect(unsupportedLinks('см. `https://made-up.example/a`.', evidence)).toEqual(['https://made-up.example/a']);
   });
 
   it('retells tool steps as plain text for engines that cannot replay foreign function calls', () => {

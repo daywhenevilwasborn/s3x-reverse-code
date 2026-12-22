@@ -12,6 +12,7 @@ import { webRead, webSearch, type SearchHit } from '../run/web-research';
 import { injectionIn, injectionNote } from '../run/injection';
 import { MAX_TRIES, QUESTION_TASK, Questions, queueQuestionScout, type SystemQuestion } from './questions';
 import { painSignals } from './pain-steps';
+import { modelFree } from './lesson-cases';
 
 /**
  * S3X://SYSTEM learns by itself: a scout on Claude Sonnet looks into one topic a
@@ -536,6 +537,18 @@ export function applyQuests(ctx: AppContext, svc: AgentsService, taskId: number,
     const agent = team.find((a) => a.slug === str(o['agent']).toLowerCase());
     if (!rule || !agent || agent.slug === 'llivel' || agent.slug === 'eye') continue;
     const cards = ids(o['cards']).filter((id) => usable.has(id));
+    // an agent whose work code does with no model reads no card: its lesson is a change to the code, a quest for the terminal
+    if (modelFree(ctx.db, agent.id)) {
+      const full = truncate(`${TERMINAL_QUEST}урок в код агента «${agent.name}»: ${rule}`, 200);
+      const why = truncate(`урок S3X://SYSTEM для агента без модели (правило в карточке никто не прочтёт): ${str(o['why']) || 'без пояснения'}${cardsLine(cards)}`, 400);
+      const ins = ctx.db.prepare('INSERT OR IGNORE INTO agent_proposals (fingerprint, agent_id, title, brief, why, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(`quest:${norm(full)}`, hq.id, full, truncate(rule, 2000), why, at);
+      if (!ins.changes) continue;
+      const pid = Number(ins.lastInsertRowid);
+      mark.run(pid, 'terminal', JSON.stringify(cards), at);
+      archive.use(cards, pid);
+      terminal += 1;
+      continue;
+    }
     const pid = svc.ownerDesk.proposeLessonId(agent.id, taskId, rule, `урок S3X://SYSTEM: ${str(o['why']) || 'без пояснения'}${cardsLine(cards)}`);
     if (pid === null) continue;
     mark.run(pid, 'lesson', JSON.stringify(cards), at);

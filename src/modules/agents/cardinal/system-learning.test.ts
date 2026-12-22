@@ -5,6 +5,7 @@ import { localTools } from '@main/local-api';
 import { agentsContract } from '../contract';
 import { agentsService } from '../main';
 import { Archive, confirmed, fingerprintOf, normUrl } from './archive';
+import { NO_MODEL_LOG } from './lesson-cases';
 import { CARDINAL_SCOUT_TITLE, jsonFrom, QUEST_BRIEF, SCOUT_SLUG, SIEVE_SLUG, TERMINAL_QUEST } from './system-learning';
 import { scoutRhythm } from '../main';
 
@@ -144,8 +145,15 @@ describe('S3X://SYSTEM learns by itself: scout → sieve → quests → the Alta
       lessons: [
         { agent: 'letters', rule: 'Проверяй тему письма на спам-слова', why: 'сигналы', cards: [] },
         { agent: 'eye', rule: 'не про него', why: '', cards: [] },
+        // the analyst's work is done by code with no model: a rule on its card would be read by nobody
+        { agent: 'analyst', rule: 'Сравнивай наклон, а не средние', why: 'заслуга квеста', cards: [] },
       ],
     })}\n\`\`\``;
+    const analyst = svc.bySlug('analyst')!;
+    for (let i = 0; i < 2; i += 1) {
+      const t = svc.createTask(analyst.id, 'Цифры недели', '', {});
+      app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done', log = ? WHERE id = ?").run(`старт\n${NO_MODEL_LOG}\n`, t.id);
+    }
     const questTask = svc.createTask(hq.id, 'Квесты саморазвития (еженедельно)', QUEST_BRIEF, { kind: 'plan' });
     await api.run({ id: questTask.id });
     const proposals = app.ctx.db.prepare('SELECT p.id, p.title, p.kind, q.who FROM agent_proposals p JOIN archive_quests q ON q.proposal_id = p.id ORDER BY p.id').all() as { id: number; title: string; kind: string; who: string }[];
@@ -153,6 +161,7 @@ describe('S3X://SYSTEM learns by itself: scout → sieve → quests → the Alta
       ['terminal', `${TERMINAL_QUEST}Защиты REVERSE хуками Claude Code`],
       ['office', 'Цель: Памятка агентам про хуки'],
       ['lesson', 'Проверяй тему письма на спам-слова'],
+      ['terminal', `${TERMINAL_QUEST}урок в код агента «${analyst.name}»: Сравнивай наклон, а не средние`],
     ]);
     const terminalQuest = proposals[0]!;
     const officeQuest = proposals[1]!;

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
+import { RATE_LIMITED } from './service';
 import { collectAttention, collectBets, collectShips, collectSky, matchNarratives, parseAttention, parseBets, parseShips, parseSky, worldBoard } from './world';
 
 let app: TestApp;
@@ -90,5 +91,17 @@ describe('the world', () => {
     expect(text).toMatch(/Ормузский пролив −95%/);
     expect(text).toMatch(/PENGU ↔ «Pudgy Penguins»/);
     expect(text).toMatch(/Ставки сдвинулись/);
+  });
+  it('stops asking PortWatch at its first «too many requests»: asking again in seconds only prolongs the limit', async () => {
+    app = createTestApp({ now: '2026-11-30T14:00:00Z', modules: ['pulse'] });
+    let asked = 0;
+    app.http.handler = (url) => {
+      if (!url.includes('arcgis')) return new Response('nope', { status: 404 });
+      asked += 1;
+      return Response.json({ error: { code: 400, message: 'Unable to perform query. Too many requests.' } });
+    };
+    await expect(collectShips(app.ctx)).rejects.toThrow(/Too many requests/);
+    expect(asked).toBe(1);
+    expect(RATE_LIMITED.test('PortWatch: 2026-12-01…2026-12-23: Unable to perform query. Too many requests.')).toBe(true);
   });
 });

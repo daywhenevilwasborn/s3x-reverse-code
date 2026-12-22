@@ -16,7 +16,7 @@ import { nowIso } from '@main/core/clock';
 import { hasTable } from '@main/db/util';
 import type { ChatMessage } from '@main/system/provider';
 import { truncate } from '@shared/text';
-import { type AgentsService, caseFor, checkFacts, COMMON_RULES, type LessonCase, unsupportedLinks } from '@modules/agents/api';
+import { type AgentsService, caseFor, checkFacts, COMMON_RULES, type LessonCase, modelFree, unsupportedLinks } from '@modules/agents/api';
 import type { Write } from './agent-exam';
 
 export const RULE_TESTS_EVERY_DAYS = 7;
@@ -104,7 +104,9 @@ export class RuleTests {
         `SELECT r.id, r.agent_id, r.text, r.proposal_id, p.task_id, p.brief FROM habitat_rules r LEFT JOIN agent_proposals p ON p.id = r.proposal_id
           WHERE r.status IN ('trial', 'proven') ORDER BY (r.status = 'trial') DESC, r.id DESC LIMIT ${MAX_RULES}`,
       )
-      .all() as RuleRow[];
+      .all()
+      // a rule of an agent that answers with no model has nothing to replay: the guard sends it to the code
+      .filter((r) => !modelFree(this.db, (r as RuleRow).agent_id)) as RuleRow[];
   }
 
   due(): boolean {

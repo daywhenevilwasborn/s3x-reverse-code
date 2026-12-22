@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { altarContract } from '@modules/altar/contract';
 import { agentsService } from '@modules/agents/main';
+import { modelFree, NO_MODEL_LOG } from '@modules/agents/api';
 import { loadDemoData, removeDemoData } from '@modules/settings/main';
 import { habitatContract, type KeyId } from './contract';
 import { bandOf, classCode, hash32, pixelSigil, unitCode } from './glyph';
@@ -278,6 +279,29 @@ describe('habitat: the loop (2026-12-11)', () => {
     expect(svc.screen.state(null).lessons[0]!.pair).toBe('split');
     expect(statusOf(p)).toBe('proposed');
     expect(await svc.reviewPending()).toBe(0);
+  });
+
+  it('the guard sends a rule of an agent that works with no model to the code: nobody reads it there', () => {
+    app = createTestApp({ now: '2026-12-20T10:00:00', modules: ['agents', 'habitat'] });
+    const svc = new HabitatService(app.ctx, agentsService(app.ctx), keys().ask);
+    const analyst = idOf('analyst');
+    const now = app.clock.now().toISOString();
+    for (let i = 0; i < 2; i += 1)
+      app.ctx.db
+        .prepare("INSERT INTO agent_tasks (agent_id, title, brief, status, result, log, created_at, updated_at) VALUES (?, 'Цифры недели', '', 'done', 'цифры', ?, ?, ?)")
+        .run(analyst, `старт: Цифры недели\n${NO_MODEL_LOG}\n`, now, now);
+    const put = app.ctx.db.prepare("INSERT INTO habitat_rules (agent_id, text, why, status, source, trial_from, created_at, updated_at) VALUES (?, ?, 'урок', 'trial', ?, ?, ?, ?)");
+    const fromKeys = Number(put.run(analyst, 'Сравнивай наклон, а не средние', 'keys', now, now, now).lastInsertRowid);
+    const his = Number(put.run(analyst, 'Пиши «не проверено», если снимков мало', 'owner', now, now, now).lastInsertRowid);
+    expect(svc.evaluateTrials()).toEqual({ proven: 0, rolled: 2 });
+    const rules = new Map(svc.screen.state(null).rules.map((r) => [r.id, r]));
+    expect(rules.get(fromKeys)).toMatchObject({ status: 'rolled', decidedBy: 'guard' });
+    expect(rules.get(fromKeys)!.note).toMatch(/без языковой модели/);
+    // his own rule is put to him, not taken out
+    expect(rules.get(his)).toMatchObject({ status: 'trial', decidedBy: 'guard' });
+    expect(svc.evaluateTrials()).toEqual({ proven: 0, rolled: 0 });
+    // an agent that answers with a model keeps its rule on trial
+    expect(modelFree(app.ctx.db, idOf('hunter'))).toBe(false);
   });
 
   it('the guard keeps a rule that does no harm and rolls back one after which the agent does worse', async () => {

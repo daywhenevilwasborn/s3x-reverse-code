@@ -247,6 +247,8 @@ export async function collectShips(ctx: AppContext): Promise<number> {
         // ArcGIS answers its errors with HTTP 200 and an error object: that is a failure, not «no ships»
         if (j?.error) why = j.error.message ?? 'ошибка';
         else got = parseShips(j);
+        // a limit is not the random refusal: asking again in seconds only prolongs it, and the other windows wait too
+        if (/too many requests/i.test(why)) break;
       } catch (e) {
         // a real failure (no answer, an HTTP error) is not the random refusal: no waiting for it
         why = (e as Error).message;
@@ -255,6 +257,7 @@ export async function collectShips(ctx: AppContext): Promise<number> {
     }
     if (got) rows.push(...got);
     else failed.push(`${from}…${to}: ${why}`);
+    if (!got && /too many requests/i.test(why)) break;
   }
   if (!rows.length && failed.length) throw new Error(`PortWatch: ${failed[0]}`);
   if (failed.length) ctx.log.warn(`pulse: PortWatch — не пришли окна ${failed.join('; ')}`);
