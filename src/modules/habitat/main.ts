@@ -127,6 +127,14 @@ export default defineModule({
           return svc.exam.latestRun();
         },
         sleepNow: () => svc.night.sleep(),
+        ruleTestsRun: () => {
+          const tests = ruleTests(ctx);
+          if (tests.isRunning()) return { started: false, why: 'тесты правил уже идут' };
+          if (svc.exam.examRunning() || agentExam(ctx).isRunning() || redTeam(ctx).isRunning()) return { started: false, why: 'идёт экзамен или учения: тесты подождут их конца' };
+          if (!agentRunner(ctx).engines.anyReady()) throw new DeskError('UNAVAILABLE', 'ни один движок сейчас не отвечает: тесты подождут');
+          void tests.run().catch((error: unknown) => ctx.log.warn('habitat: the rule tests failed', error));
+          return { started: true, why: '' };
+        },
       }),
     ];
   },

@@ -9,9 +9,13 @@
  */
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
-import { outcomeOf } from '../run/dispatch';
+import { takenFurther } from './taken-further';
 import { systemDrives } from './drives';
 import { EXAM_MIN, questExam } from './self-exam';
+
+/** the office's bars: a decided task taken further, and work no record downstream can judge */
+const TAKEN_BAR = 0.6;
+const UNSEEN_BAR = 0.5;
 
 export interface AreaState {
   /** the number as shown («полезных 81 %», «нет данных») */
@@ -48,9 +52,11 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
     key: 'office',
     short: 'Офис',
     name: 'Офис агентов и распределитель',
-    why: 'Агенты делают работу системы. Если задача кончается «ничего не сделала» или срывом, система крутится вхолостую и тратит лимиты.',
-    now: 'agents/runner.ts гоняет задачу по шагам с инструментами; dispatch.ts выбирает движок по виду работы; levels.ts и trust.ts дают самостоятельность по заслугам; recipes.ts собирают данные кодом до вызова модели.',
+    why: 'Агенты делают работу системы. Если её результат никуда не дошёл (письмо не ушло, находку отсеяли, отчёт никто не взял), система крутится вхолостую и тратит лимиты.',
+    now: 'agents/runner.ts гоняет задачу по шагам с инструментами; dispatch.ts выбирает движок по виду работы; levels.ts и trust.ts дают самостоятельность по заслугам; recipes.ts собирают данные кодом до вызова модели; taken-further.ts смотрит, что стало с работой дальше.',
     grow: [
+      'у каждой работы свой свидетель: кто и как берёт результат дальше',
+      'работу, которую никто не берёт, реже ставить',
       'планирование задачи до первого шага (план → шаги → проверка плана)',
       'разбор срывов: почему задача кончилась впустую и какое правило это закроет',
       'параллельные под-агенты на длинных задачах вместо одного длинного разговора',
@@ -64,13 +70,17 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
       'Anthropic building effective agents patterns',
     ],
     measure(db, now) {
-      if (!hasTable(db, 'agent_tasks')) return NO_DATA('полезных ≥ 80 %');
-      const rows = db
-        .prepare("SELECT status, substr(result, 1, 600) AS result FROM agent_tasks WHERE engine_slot IS NOT NULL AND updated_at >= ? AND status IN ('done', 'waiting', 'failed')")
-        .all(iso(now, 14)) as { status: string; result: string }[];
-      if (rows.length < 10) return NO_DATA('полезных ≥ 80 %');
-      const useful = rows.filter((r) => outcomeOf(r.status, r.result) === 'useful').length / rows.length;
-      return { value: `полезных задач ${pct(useful)} из ${rows.length} за 14 дней`, deficit: clamp((0.8 - useful) / 0.4), target: 'полезных ≥ 80 %' };
+      // not «the model answered» (the trader's 44 «не вхожу» were all useful by that), but what came of the work after
+      const target = `дошло до дела ≥ ${pct(TAKEN_BAR)} решённых, без свидетеля ≤ ${pct(UNSEEN_BAR)}`;
+      if (!hasTable(db, 'agent_tasks')) return NO_DATA(target);
+      const f = takenFurther(db, iso(now, 14));
+      const all = f.taken + f.dropped + f.waiting + f.unseen;
+      const decided = f.taken + f.dropped;
+      if (all < 10 || decided < 5) return NO_DATA(target);
+      const taken = f.taken / decided;
+      const unseen = f.unseen / all;
+      const deficit = Math.max(clamp((TAKEN_BAR - taken) / TAKEN_BAR), clamp((unseen - UNSEEN_BAR) / UNSEEN_BAR));
+      return { value: `дошло до дела ${pct(taken)} из ${decided} решённых; без свидетеля ${f.unseen} из ${all} задач за 14 дней`, deficit, target };
     },
   },
   {
@@ -266,7 +276,7 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
     short: 'Терминалы',
     name: 'Терминалы и MCP-дверь',
     why: 'Лливель и Глаз работают с REVERSE из Claude Code через MCP-дверь: ставят задачи, читают офис, приносят находки. Новые возможности Claude Code и MCP прямо меняют, что система может.',
-    now: 'MCP-сервер reverse: чтение офиса и propose_action (запись только через подтверждение владельца); мост сессий; терминальные квесты на Алтаре.',
+    now: 'MCP-сервер reverse: чтение офиса и propose_action (запись только через подтверждение владельца); мост сессий; терминальные квесты на Алтаре: показатель — решены ли они и сделаны ли за неделю.',
     grow: [
       'хуки Claude Code, которые делают защиты REVERSE кодом',
       'новые возможности Claude Code и Agent SDK для офиса',
@@ -281,7 +291,22 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
       'Claude Agent SDK release notes',
       'MCP server security authorization best practices',
     ],
-    measure: () => ({ value: 'показателя пока нет: смотрим новое по выходу версий', deficit: null, target: 'знать новое в течение недели' }),
+    measure(db, now) {
+      // the terminals' part of the loop: a quest for the terminal is offered, the owner says «да», we do it and mark it
+      const target = 'квест терминалу решён и сделан за неделю';
+      if (!hasTable(db, 'archive_quests') || !hasTable(db, 'agent_proposals')) return NO_DATA(target);
+      const rows = db
+        .prepare("SELECT p.status, q.created_at AS at, q.done_at AS doneAt FROM archive_quests q JOIN agent_proposals p ON p.id = q.proposal_id WHERE q.who = 'terminal' AND q.created_at >= ?")
+        .all(iso(now, 30)) as { status: string; at: string; doneAt: string | null }[];
+      if (!rows.length) return NO_DATA(target);
+      const weekAgo = iso(now, 7);
+      const done = rows.filter((r) => r.doneAt).length;
+      const waiting = rows.filter((r) => r.status === 'proposed' && r.at <= weekAgo).length;
+      const undone = rows.filter((r) => r.status === 'approved' && !r.doneAt && r.at <= weekAgo).length;
+      const stuck = waiting + undone;
+      const parts = [`квестов терминалу за 30 дней: ${rows.length}, сделано ${done}`, waiting ? `ждут «да» дольше недели: ${waiting}` : '', undone ? `одобрены и не сделаны за неделю: ${undone}` : ''];
+      return { value: parts.filter(Boolean).join('; '), deficit: clamp(stuck / rows.length), target };
+    },
   },
   {
     key: 'compute',

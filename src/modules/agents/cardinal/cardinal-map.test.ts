@@ -110,4 +110,21 @@ describe('painArea', () => {
     expect(painArea('enginesmith')).toBe('stability');
     for (const job of ['engine.1', 'agents.stall.x', 'backup', 'mail.us', 'gigs.useme']) expect(keys.has(painArea(job))).toBe(true);
   });
+  it('the terminals’ part counts quests left undecided or undone for a week: the loop stalls at the gate', () => {
+    app = createTestApp({ now: '2026-12-22T10:00:00Z', modules: ['agents'] });
+    const db = app.ctx.db;
+    const agent = (db.prepare('SELECT id FROM agents LIMIT 1').get() as { id: number }).id;
+    let n = 0;
+    const quest = (status: string, at: string, doneAt: string | null = null) => {
+      const id = Number(db.prepare("INSERT INTO agent_proposals (fingerprint, agent_id, title, brief, why, status, created_at) VALUES (?, ?, 'Квест для терминала: q', '', '', ?, ?)").run(`fp-${n++}`, agent, status, at).lastInsertRowid);
+      db.prepare("INSERT INTO archive_quests (proposal_id, who, created_at, done_at) VALUES (?, 'terminal', ?, ?)").run(id, at, doneAt);
+    };
+    const terminals = () => areaStates(db, app!.clock.now()).find((a) => a.key === 'terminals')!.state;
+    expect(terminals().deficit).toBeNull();
+    quest('approved', '2026-12-10T10:00:00Z', '2026-12-12T10:00:00Z');
+    quest('proposed', '2026-12-13T10:00:00Z');
+    quest('approved', '2026-12-13T10:00:00Z');
+    quest('proposed', '2026-12-20T10:00:00Z');
+    expect(terminals()).toMatchObject({ value: 'квестов терминалу за 30 дней: 4, сделано 1; ждут «да» дольше недели: 1; одобрены и не сделаны за неделю: 1', deficit: 0.5 });
+  });
 });

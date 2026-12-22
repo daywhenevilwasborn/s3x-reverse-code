@@ -83,6 +83,10 @@ describe('every rule gets its own test (14.12)', () => {
     expect(seen[0]![1]!.content).toContain('Сейчас инструментов нет');
     expect(lastTestOf(app.ctx.db, r1.id)?.verdict).toBe('holds');
     expect(lastTestOf(app.ctx.db, r2.id)).toBeNull();
+    // the screen shows each rule's latest test, «нет случая» too
+    const shown = new Map(habitat.screen.state(null).rules.map((r) => [r.id, r.test]));
+    expect(shown.get(r1.id)).toMatchObject({ verdict: 'holds', word: 'держится' });
+    expect(shown.get(r2.id)).toMatchObject({ verdict: 'no_case', word: 'нет случая' });
     // nothing left the tables of the test
     expect((app.ctx.db.prepare('SELECT COUNT(*) AS n FROM agent_outbox').get() as { n: number }).n).toBe(0);
 

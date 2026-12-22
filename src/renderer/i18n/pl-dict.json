@@ -6259,5 +6259,10 @@
 "⟡ акцент: Память, Задачи": "⟡ akcent: Pamięć, Zadania",
 "𓂀 ГЛАЗ": "𓂀 OKO",
 "𓂀 линзы журнала": "𓂀 soczewki dziennika",
-"𓂀 память системы": "𓂀 pamięć systemu"
+"𓂀 память системы": "𓂀 pamięć systemu",
+"тест {0}.{1}: {2}": "test {0}.{1}: {2}",
+"тест ещё не проводился": "testu jeszcze nie było",
+"прогнать каждое правило на его случае: с правилом и без него": "uruchom każdą regułę na jej przypadku: z regułą i bez niej",
+"прогнать тесты": "uruchom testy",
+"> тесты правил начаты: итог появится у каждого правила": "> testy reguł ruszyły: wynik pojawi się przy każdej regule"
 }

@@ -1233,6 +1233,17 @@
 .hab-rule__note {
   color: var(--muted);
 }
+.hab-rule__test {
+  color: var(--muted);
+  font-family: var(--font-mono, var(--font-ui));
+  letter-spacing: 0.02em;
+}
+.hab-rule__test.is-ok {
+  color: var(--text);
+}
+.hab-rule__test.is-bad {
+  color: var(--pulse, #c2585f);
+}
 .hab-rule__acts {
   margin-left: auto;
   display: flex;

@@ -65,6 +65,25 @@ describe('the day told in Llivel’s voice (11.12, plan 04 §3.8)', () => {
     const text = reflectionText(dayReflection(app.ctx, agentsService(app.ctx), new Date(NOW)), NOW);
     expect(text).toContain('Ничего заметного: всё идёт своим ходом.');
   });
+
+  it('says when the quests of S3X://SYSTEM wait for the owner longer than a week', () => {
+    app = createTestApp({ now: NOW, modules: ['agents'] });
+    const db = app.ctx.db;
+    const agent = (db.prepare('SELECT id FROM agents LIMIT 1').get() as { id: number }).id;
+    let n = 0;
+    const quest = (who: string, at: string) => {
+      const id = Number(db.prepare("INSERT INTO agent_proposals (fingerprint, agent_id, title, brief, why, status, created_at) VALUES (?, ?, 'q', '', '', 'proposed', ?)").run(`fp-${n++}`, agent, at).lastInsertRowid);
+      db.prepare('INSERT INTO archive_quests (proposal_id, who, created_at) VALUES (?, ?, ?)').run(id, who, at);
+    };
+    quest('terminal', '2026-12-01T10:00:00Z');
+    quest('office', '2026-12-03T10:00:00Z');
+    quest('terminal', '2026-12-11T10:00:00Z'); // not a week yet
+    quest('lesson', '2026-12-01T10:00:00Z'); // a lesson is the keys' and the guard's, not a quest
+    const r = dayReflection(app.ctx, agentsService(app.ctx), new Date(NOW));
+    expect(r.skew.find((l) => l.startsWith('квестов S3X://SYSTEM'))).toBe(
+      'квестов S3X://SYSTEM ждут твоего «да» дольше недели: 2 (старший с 01.12) — пока квест не решён и не сделан, штаб не сдаёт свой экзамен (карта → «Самопроверка»)',
+    );
+  });
 });
 
 describe('the summary sees what stands still (13.12)', () => {

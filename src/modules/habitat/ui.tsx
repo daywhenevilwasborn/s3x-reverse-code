@@ -101,6 +101,12 @@ export function HabitatScreen() {
             busy={busy}
             onAct={(id, how) => void act(() => habitat.ruleAct({ id, act: how }), how === 'veto' ? '> правило снято из брифа агента' : how === 'pin' ? '> правило закреплено' : '> правило снова на пробе')}
             onRestore={(proposalId) => void act(() => habitat.lessonRestore({ proposalId }), '> урок возвращён: он на пробе')}
+            onTests={() =>
+              void act(
+                () => habitat.ruleTestsRun().then((r) => (r.started ? r : Promise.reject(new Error(r.why)))),
+                '> тесты правил начаты: итог появится у каждого правила',
+              )
+            }
           />
           <Stream state={s} busy={busy} onSleep={() => void act(() => habitat.sleepNow(), '> сон: сводка в потоке')} />
         </div>

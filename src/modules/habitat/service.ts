@@ -4,7 +4,7 @@ import type { ChatMessage } from '@main/system/provider';
 import { DeskError } from '@shared/ipc';
 import { pluralRu, truncate } from '@shared/text';
 import { type AgentsService, DEPARTMENT_INFO, modelFree, outcomeOf, supersededLesson } from '@modules/agents/api';
-import { lastTestOf } from './rule-tests';
+import { lastTestOf, testViewOf } from './rule-tests';
 import {
   KEYS,
   MODE_TITLE,
@@ -533,6 +533,7 @@ export class HabitatService {
       createdAt: r.created_at,
       repeats: r.repeats ?? 0,
       words: r.proposal_id !== null ? this.words(r.proposal_id) : [],
+      test: testViewOf(this.db, r.id),
     };
   }
 

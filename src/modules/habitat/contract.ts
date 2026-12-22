@@ -63,6 +63,16 @@ export interface HabitatRule {
   /** new lessons that repeated this rule's mistake while it was active: two mean it did not work */
   repeats: number;
   words: KeyWordView[];
+  /** the rule's latest test (habitat/rule-tests.ts): replayed with it and without it; null before the first */
+  test: RuleTestView | null;
+}
+
+export interface RuleTestView {
+  verdict: 'holds' | 'quiet' | 'broken' | 'no_case' | 'unanswered';
+  /** the verdict in words: «держится», «не держит»… */
+  word: string;
+  note: string;
+  at: string;
 }
 
 export interface HabitatLesson {
@@ -315,4 +325,6 @@ export const habitatContract = defineContract('habitat', {
   examRun: mutation(NoInput).returns<ExamRun | null>(),
   /** the night's consolidation now: what it did */
   sleepNow: mutation(NoInput).returns<string[]>(),
+  /** the rules' tests now (weekly at night by themselves): started, or why not */
+  ruleTestsRun: mutation(NoInput).returns<{ started: boolean; why: string }>(),
 });

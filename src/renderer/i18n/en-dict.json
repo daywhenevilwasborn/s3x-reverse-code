@@ -6259,5 +6259,10 @@
 "⟡ акцент: Память, Задачи": "⟡ accent: Memory, Tasks",
 "𓂀 ГЛАЗ": "𓂀 THE EYE",
 "𓂀 линзы журнала": "𓂀 lenses of the journal",
-"𓂀 память системы": "𓂀 the system's memory"
+"𓂀 память системы": "𓂀 the system's memory",
+"тест {0}.{1}: {2}": "test {0}.{1}: {2}",
+"тест ещё не проводился": "not tested yet",
+"прогнать каждое правило на его случае: с правилом и без него": "replay every rule on its case: with the rule and without it",
+"прогнать тесты": "run the tests",
+"> тесты правил начаты: итог появится у каждого правила": "> rule tests started: each rule will show its result"
 }

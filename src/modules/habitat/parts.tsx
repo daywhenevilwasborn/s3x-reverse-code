@@ -301,6 +301,11 @@ function RuleRow({ r, onAct, busy }: { r: HabitatRule; onAct: (id: number, act: 
           {r.repeats ? ` · ошибка повторилась при нём ${r.repeats} из 2` : ''}
         </span>
         {r.note && <span className="hab-rule__note">{r.note}</span>}
+        {(r.status === 'trial' || r.status === 'proven') && (
+          <span className={cx('hab-rule__test', r.test?.verdict === 'broken' && 'is-bad', (r.test?.verdict === 'holds' || r.test?.verdict === 'quiet') && 'is-ok')} title={r.test?.note || undefined}>
+            {r.test ? `тест ${r.test.at.slice(8, 10)}.${r.test.at.slice(5, 7)}: ${r.test.word}` : 'тест ещё не проводился'}
+          </span>
+        )}
         <span className="hab-rule__acts">
           {(r.status === 'trial' || r.status === 'proven') && (
             <Button small variant="ghost" disabled={busy} onClick={() => onAct(r.id, 'veto')} title="убрать правило из брифа агента">
@@ -358,7 +363,19 @@ function LessonRow({ l, onRestore, busy }: { l: HabitatLesson; onRestore: (id: n
 
 type CodexTab = 'trial' | 'proven' | 'lessons' | 'out';
 
-export function Codex({ state, busy, onAct, onRestore }: { state: HabitatState; busy: boolean; onAct: (id: number, act: 'veto' | 'pin' | 'retry') => void; onRestore: (id: number) => void }) {
+export function Codex({
+  state,
+  busy,
+  onAct,
+  onRestore,
+  onTests,
+}: {
+  state: HabitatState;
+  busy: boolean;
+  onAct: (id: number, act: 'veto' | 'pin' | 'retry') => void;
+  onRestore: (id: number) => void;
+  onTests: () => void;
+}) {
   const groups = useMemo(
     () => ({
       trial: state.rules.filter((r) => r.status === 'trial'),
@@ -382,6 +399,11 @@ export function Codex({ state, busy, onAct, onRestore }: { state: HabitatState; 
           value={tab}
           onChange={setTab}
         />
+        {groups.trial.length + groups.proven.length > 0 && (
+          <Button small variant="ghost" disabled={busy} onClick={onTests} title="прогнать каждое правило на его случае: с правилом и без него">
+            прогнать тесты
+          </Button>
+        )}
       </header>
       <ul className="hab-codex__list" key={tab}>
         {tab === 'lessons'

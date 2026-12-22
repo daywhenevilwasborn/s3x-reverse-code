@@ -18,6 +18,7 @@ import type { ChatMessage } from '@main/system/provider';
 import { truncate } from '@shared/text';
 import { type AgentsService, caseFor, checkFacts, COMMON_RULES, type LessonCase, modelFree, unsupportedLinks } from '@modules/agents/api';
 import type { Write } from './agent-exam';
+import type { RuleTestView } from './contract';
 
 export const RULE_TESTS_EVERY_DAYS = 7;
 const DAY = 86_400_000;
@@ -171,6 +172,7 @@ export class RuleTests {
             .run(nowIso(this.ctx.clock), 'doubt', `тест правила не пройден: «${truncate(r.text, 110)}» — ${w.note}. Пока тест не пройдёт, страж его не закрепит`, r.agent_id, `rule:${r.id}`);
       }
       const answered = sum.holds + sum.quiet + sum.broken;
+      this.ctx.events.emit({ type: 'data:changed', namespace: 'habitat' });
       this.db
         .prepare('UPDATE habitat_rule_test_runs SET status = ?, finished_at = ?, holds = ?, quiet = ?, broken = ?, no_case = ?, unanswered = ? WHERE id = ?')
         .run(answered || sum.no_case ? 'done' : 'failed', nowIso(this.ctx.clock), sum.holds, sum.quiet, sum.broken, sum.no_case, sum.unanswered, runId);
@@ -192,4 +194,13 @@ export function lastTestOf(db: AppContext['db'], ruleId: number): { verdict: Rul
       | { verdict: RuleVerdict; at: string }
       | undefined) ?? null
   );
+}
+
+/** The rule's latest test of any verdict, as the screen shows it. */
+export function testViewOf(db: AppContext['db'], ruleId: number): RuleTestView | null {
+  if (!hasTable(db, 'habitat_rule_tests')) return null;
+  const t = db.prepare('SELECT verdict, note, at FROM habitat_rule_tests WHERE rule_id = ? ORDER BY id DESC LIMIT 1').get(ruleId) as
+    | { verdict: RuleVerdict; note: string | null; at: string }
+    | undefined;
+  return t ? { verdict: t.verdict, word: VERDICT_WORDS[t.verdict] ?? t.verdict, note: t.note ?? '', at: t.at } : null;
 }

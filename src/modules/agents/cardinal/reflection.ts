@@ -173,6 +173,16 @@ export function dayReflection(ctx: AppContext, svc: AgentsService, now: Date): R
 
   const altar = (hasTable(ctx.db, 'altar_items') ? count(ctx, "SELECT COUNT(*) AS n FROM altar_items WHERE status = 'waiting'") : 0) + count(ctx, "SELECT COUNT(*) AS n FROM agent_proposals WHERE status = 'proposed'");
   if (altar) r.noticed.push(`на Алтаре ждут тебя: ${altar}`);
+  // the Cardinal's loop stops at the gate: quests nobody decided for a week give the headquarters nothing to be judged on
+  if (hasTable(ctx.db, 'archive_quests')) {
+    const stale = ctx.db
+      .prepare("SELECT MIN(q.created_at) AS oldest, COUNT(*) AS n FROM archive_quests q JOIN agent_proposals p ON p.id = q.proposal_id WHERE p.status = 'proposed' AND q.who IN ('terminal', 'office') AND q.created_at <= ?")
+      .get(new Date(now.getTime() - 7 * DAY).toISOString()) as { oldest: string | null; n: number };
+    if (stale.n)
+      r.skew.push(
+        `квестов S3X://SYSTEM ждут твоего «да» дольше недели: ${stale.n} (старший с ${ddmm(stale.oldest!)}) — пока квест не решён и не сделан, штаб не сдаёт свой экзамен (карта → «Самопроверка»)`,
+      );
+  }
   const waiting = (ctx.db.prepare("SELECT a.slug FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE t.status = 'waiting'").all() as { slug: string }[]).filter((t) => !isWriter(t.slug)).length;
   if (waiting) r.noticed.push(`ждут твоего «да» в Офисе: ${waiting} (задачи писем не считаю: они ждут сами письма)`);
 
