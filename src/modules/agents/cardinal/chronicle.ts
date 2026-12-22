@@ -122,8 +122,13 @@ export function chronicle(db: Db, now: Date, weeks = 4, perWeek = PER_WEEK): Chr
     }
 
   if (hasTable(db, 'agent_proposals'))
-    for (const r of db.prepare("SELECT id, created_at AS at, title, status FROM agent_proposals WHERE fingerprint LIKE 'quest:%' AND created_at >= ?").all(since) as { id: number; at: string; title: string; status: string }[])
-      add(r.at, 'quest', `квест: ${r.title.replace(/^Цель:\s*/, '')}${r.status === 'approved' ? ' — ты одобрил' : r.status === 'dismissed' ? ' — снят' : ''}`, `agent_proposals#${r.id}`);
+    for (const r of db
+      .prepare(
+        `SELECT p.id, p.created_at AS at, p.title, p.status, ${hasTable(db, 'archive_quests') ? "COALESCE((SELECT q.closed_by FROM archive_quests q WHERE q.proposal_id = p.id), '')" : "''"} AS closedBy
+           FROM agent_proposals p WHERE p.fingerprint LIKE 'quest:%' AND p.created_at >= ?`,
+      )
+      .all(since) as { id: number; at: string; title: string; status: string; closedBy: string }[])
+      add(r.at, 'quest', `квест: ${r.title.replace(/^Цель:\s*/, '')}${questWord(r.status, r.closedBy)}`, `agent_proposals#${r.id}`);
 
   if (hasTable(db, 'system_questions'))
     for (const r of db.prepare("SELECT q.id, q.updated_at AS at, q.question, q.status, a.name FROM system_questions q LEFT JOIN agents a ON a.id = q.agent_id WHERE q.status IN ('answered', 'unknown') AND q.updated_at >= ?").all(since) as {
@@ -159,4 +164,11 @@ export function chronicle(db: Db, now: Date, weeks = 4, perWeek = PER_WEEK): Chr
       const shown = [...all].sort((a, b) => rank(a) - rank(b)).slice(0, perWeek);
       return { week, lines: shown, more: all.length - shown.length };
     });
+}
+
+/** A quest's fate in a chronicle line: the owner's word, or the system's own closing (cardinal/quest-goals.ts). */
+export function questWord(status: string, closedBy: string): string {
+  if (closedBy === 'goal') return ' — закрыт сам: цель достигнута';
+  if (closedBy === 'terminal') return ' — закрыт терминалом: уже сделано';
+  return status === 'approved' ? ' — ты одобрил' : status === 'dismissed' ? ' — снят' : '';
 }

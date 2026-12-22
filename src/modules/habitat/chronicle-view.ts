@@ -243,9 +243,11 @@ export function chronicleRecord(db: Db, ref: string): ChronicleRecord {
 
   if (table === 'agent_proposals') {
     const r = (db.prepare('SELECT title, brief, why, status FROM agent_proposals WHERE id = ?').get(id) as { title: string; brief: string; why: string; status: string } | undefined) ?? gone();
+    const q = hasTable(db, 'archive_quests') ? (db.prepare('SELECT closed_by AS closedBy, note FROM archive_quests WHERE proposal_id = ?').get(id) as { closedBy: string; note: string } | undefined) : undefined;
     add('план', r.brief);
     add('почему', r.why);
-    add('статус', r.status === 'approved' ? 'ты одобрил' : r.status === 'dismissed' ? 'снят' : 'ждёт тебя на Алтаре');
+    add('статус', q?.closedBy === 'goal' ? 'закрыт сам: цель достигнута' : q?.closedBy === 'terminal' ? 'закрыт терминалом: уже сделано' : r.status === 'approved' ? 'ты одобрил' : r.status === 'dismissed' ? 'снят' : 'ждёт тебя на Алтаре');
+    if (q?.closedBy) add('чем', q.note);
     return { ref, title: r.title, lines, url: null };
   }
 

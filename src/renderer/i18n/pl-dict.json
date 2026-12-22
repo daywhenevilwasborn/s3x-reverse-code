@@ -6264,5 +6264,7 @@
 "тест ещё не проводился": "testu jeszcze nie było",
 "прогнать каждое правило на его случае: с правилом и без него": "uruchom każdą regułę na jej przypadku: z regułą i bez niej",
 "прогнать тесты": "uruchom testy",
-"> тесты правил начаты: итог появится у каждого правила": "> testy reguł ruszyły: wynik pojawi się przy każdej regule"
+"> тесты правил начаты: итог появится у каждого правила": "> testy reguł ruszyły: wynik pojawi się przy każdej regule",
+"Квест закрывается сам (S3X://SYSTEM)": "Zadanie zamyka się samo (S3X://SYSTEM)",
+"Каждый квест называет, что его закрывает: сломанная работа снова работает или дефицит вернулся к уставке. Цель достигнута и держится сутки — квест закрывается сам, даже если ещё ждёт твоего «да»: работа уже не нужна. Каждое закрытие в журнале решений; откат открывает квест, и сам он больше не закроется.": "Każde zadanie mówi, co je zamyka: zepsuta praca znów działa albo deficyt wrócił do wartości docelowej. Cel osiągnięty i utrzymany przez dobę — zadanie zamyka się samo, nawet jeśli wciąż czeka na twoje «tak»: praca nie jest już potrzebna. Każde zamknięcie trafia do dziennika decyzji; cofnięcie otwiera zadanie i samo już się nie zamknie."
 }

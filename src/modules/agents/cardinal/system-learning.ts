@@ -7,6 +7,7 @@ import type { Recipe } from '../run/recipes';
 import type { AgentsService } from '../service';
 import { OWNER_BAD } from './owner-bad';
 import { drivesText, questDeficits, snapshotDrives, systemDrives } from './drives';
+import { checkedGoal, goalFromText } from './quest-goals';
 import { areaCard, areaStates, CARDINAL_AREAS, pickArea, type ScoutPick } from './cardinal-map';
 import { webRead, webSearch, type SearchHit } from '../run/web-research';
 import { injectionIn, injectionNote } from '../run/injection';
@@ -443,7 +444,7 @@ export function questRecipe(ctx: AppContext, svc: AgentsService, notPlanned: Rea
   const cards = archive.unusedKnowledge(15);
   const now = ctx.clock.now().getTime();
   const since = (days: number): string => new Date(now - days * 86_400_000).toISOString();
-  const broken = ctx.db.prepare('SELECT label, last_error FROM job_health WHERE ok = 0 ORDER BY failing_since LIMIT 8').all() as { label: string; last_error: string }[];
+  const broken = ctx.db.prepare('SELECT job, label, last_error FROM job_health WHERE ok = 0 ORDER BY failing_since LIMIT 8').all() as { job: string; label: string; last_error: string }[];
   const pains = new Map(painSignals(ctx).map((p) => [p.label, p]));
   const failed = ctx.db
     .prepare("SELECT a.name AS agent, COUNT(*) AS n FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE t.status = 'failed' AND t.updated_at >= ? GROUP BY a.id ORDER BY n DESC LIMIT 6")
@@ -462,7 +463,7 @@ export function questRecipe(ctx: AppContext, svc: AgentsService, notPlanned: Rea
     ...broken.map((b) => {
       const p = pains.get(b.label);
       const age = p ? ` (висит ${p.hours} ч${p.fix ? `; система нашла: ${truncate(p.fix.title, 100)}` : p.questionId !== null ? '; система ищет починку' : ''})` : '';
-      return `- сломано: ${b.label} — ${truncate(b.last_error, 160)}${age}`;
+      return `- сломано [job:${b.job}]: ${b.label} — ${truncate(b.last_error, 160)}${age}`;
     }),
     failed.length ? `- падали задачи за 7 дней: ${failed.map((f) => `${f.agent} ×${f.n}`).join(', ')}` : '',
     ...marks.map((m) => `- «плохо» от владельца: ${m.agent}: ${truncate(m.note, 200)}`),
@@ -479,6 +480,7 @@ export function questRecipe(ctx: AppContext, svc: AgentsService, notPlanned: Rea
     ask: [
       'Ты штаб S3X://SYSTEM. По ЗНАНИЯМ и СИГНАЛАМ предложи владельцу до 3 квестов саморазвития и до 3 уроков агентам. Решает он, на Алтаре.',
       'Квест — одно улучшение системы: title (что улучшить), aim (на какой дефицит нацелен и по какому числу будет видно, что он закрылся; "" если ни на какой), why (зачем), plan (2–5 шагов), who: "office" — если справятся агенты Офиса (поиск, тексты, правила, сбор данных), "terminal" — если нужна правка кода REVERSE (это сделают Лливель или Глаз в терминале), cards (номера знаний, на которые он опирается), cost (сколько примерно запросов Claude или часов работы), risk, rollback (как откатить).',
+      'У квеста есть goal — что его закрывает, проверяемое кодом: "job:<id>" — если квест чинит сломанную работу из СИГНАЛОВ (id в квадратных скобках), "drive:<id>" — если он нацелен на дефицит из СОСТОЯНИЯ (id в скобках), "" — если ни то ни другое. Когда цель достигнута и держится сутки, квест закрывается сам.',
       'Урок — одно правило одному агенту из КОМАНДЫ: agent (slug), rule (одна фраза: как работать иначе), why, cards.',
       'Каждое предложение опирается на знание (#номер), на сигнал или на дефицит. Ничего не выдумывай; опереться не на что — пустые списки. Не предлагай отправлять что-то наружу без «да» и не трогай защиты.',
       'Сначала закрывай САМЫЕ БОЛЬШИЕ ДЕФИЦИТЫ (до 3, по порядку): каждый квест, который на них нацелен, называет дефицит в поле "aim" и говорит, по какому числу будет видно, что он закрылся. Энергия — это бюджет: при её нехватке квесты дешёвые (бесплатные движки, без Claude).',
@@ -488,7 +490,7 @@ export function questRecipe(ctx: AppContext, svc: AgentsService, notPlanned: Rea
       ABOUT,
       `ЗНАНИЯ ИЗ АРХИВА (ещё не использованы):\n${cards.map((c) => `#${c.id} · ${c.title} — польза: ${c.benefit || '—'} (${c.url || 'без адреса'}${c.sourceDate ? `, ${c.sourceDate}` : ''}; сито: ${c.score ?? '—'})`).join('\n') || '(нет)'}`,
       `СИГНАЛЫ СИСТЕМЫ:\n${signals.join('\n') || '(нет)'}`,
-      `СОСТОЯНИЕ СИСТЕМЫ (дефициты от уставок, посчитаны кодом по журналу):\n${drivesText(drives)}\nСАМЫЕ БОЛЬШИЕ ДЕФИЦИТЫ: ${aims.map((d) => `${d.title} — ${d.quest}`).join('; ') || 'нет: всё у уставок'}`,
+      `СОСТОЯНИЕ СИСТЕМЫ (дефициты от уставок, посчитаны кодом по журналу; в скобках — их id для goal):\n${drivesText(drives).split('\n').map((l, i) => (drives[i] ? l.replace(/^- /, `- [drive:${drives[i]!.id}] `) : l)).join('\n')}\nСАМЫЕ БОЛЬШИЕ ДЕФИЦИТЫ: ${aims.map((d) => `${d.title} — ${d.quest}`).join('; ') || 'нет: всё у уставок'}`,
       `КОМАНДА (для уроков):\n${team}`,
     ].join('\n\n'),
   };
@@ -506,6 +508,7 @@ export function applyQuests(ctx: AppContext, svc: AgentsService, taskId: number,
   const norm = (t: string): string => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const at = nowIso(ctx.clock);
   const mark = ctx.db.prepare('INSERT OR IGNORE INTO archive_quests (proposal_id, who, cards, created_at) VALUES (?, ?, ?, ?)');
+  const drives = systemDrives(ctx.db, ctx.clock.now());
   const cardsLine = (cards: number[]): string => (cards.length ? ` · знания ${cards.map((c) => `#${c}`).join(', ')}` : '');
   let office = 0;
   let terminal = 0;
@@ -521,11 +524,14 @@ export function applyQuests(ctx: AppContext, svc: AgentsService, taskId: number,
     const brief = [str(o['plan']), str(o['cost']) ? `Цена: ${str(o['cost'])}` : '', str(o['risk']) ? `Риск: ${str(o['risk'])}` : '', str(o['rollback']) ? `Откат: ${str(o['rollback'])}` : ''].filter(Boolean).join('\n');
     const aim = str(o['aim']);
     const why = truncate(`квест S3X://SYSTEM${aim ? ` (дефицит: ${aim})` : ''}: ${str(o['why']) || 'без пояснения'}${cardsLine(cards)}`, 400);
+    // what closes it: named by the headquarters and checked, else read from its text (cardinal/quest-goals.ts)
+    const goal = checkedGoal(ctx.db, str(o['goal']), drives) || goalFromText(ctx.db, `${full}\n${why}`, drives);
     // the same quest is offered once: a dismissed one stays dismissed (the fingerprint is kept)
     const ins = ctx.db.prepare('INSERT OR IGNORE INTO agent_proposals (fingerprint, agent_id, title, brief, why, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(`quest:${norm(full)}`, hq.id, full, truncate(brief, 2000), why, at);
     if (!ins.changes) continue;
     const pid = Number(ins.lastInsertRowid);
     mark.run(pid, who, JSON.stringify(cards), at);
+    ctx.db.prepare('UPDATE archive_quests SET goal = ? WHERE proposal_id = ?').run(goal, pid);
     archive.use(cards, pid);
     if (who === 'office') office += 1;
     else terminal += 1;

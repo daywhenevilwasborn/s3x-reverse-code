@@ -169,6 +169,8 @@ export const MechanicsSchema = z.object({
   nightPrep: z.boolean().default(true),
   /** the lab picks parents per cell of family × holding style, so rare styles stay alive (pulse/lab.ts eliteCells) */
   eliteMap: z.boolean().default(true),
+  /** a quest whose goal is reached and held a day closes itself, «да» or not (agents/cardinal/quest-goals.ts) */
+  questGoals: z.boolean().default(true),
 });
 export type Mechanics = z.infer<typeof MechanicsSchema>;
 

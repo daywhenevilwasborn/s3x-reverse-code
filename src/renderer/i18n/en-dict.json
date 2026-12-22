@@ -6264,5 +6264,7 @@
 "тест ещё не проводился": "not tested yet",
 "прогнать каждое правило на его случае: с правилом и без него": "replay every rule on its case: with the rule and without it",
 "прогнать тесты": "run the tests",
-"> тесты правил начаты: итог появится у каждого правила": "> rule tests started: each rule will show its result"
+"> тесты правил начаты: итог появится у каждого правила": "> rule tests started: each rule will show its result",
+"Квест закрывается сам (S3X://SYSTEM)": "A quest closes itself (S3X://SYSTEM)",
+"Каждый квест называет, что его закрывает: сломанная работа снова работает или дефицит вернулся к уставке. Цель достигнута и держится сутки — квест закрывается сам, даже если ещё ждёт твоего «да»: работа уже не нужна. Каждое закрытие в журнале решений; откат открывает квест, и сам он больше не закроется.": "Every quest names what closes it: a broken job works again or a deficit is back at its set point. Once the goal is reached and holds a day, the quest closes itself, even if it still waits for your «yes»: the work is no longer needed. Every closing goes to the decision journal; undo reopens the quest, and it will not close itself again."
 }

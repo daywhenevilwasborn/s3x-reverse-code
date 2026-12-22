@@ -29,6 +29,7 @@ import { DeskError } from '@shared/ipc';
 import { isSilent } from '@main/core/silence';
 import { judgeSeries, type SeriesRun } from './cardinal/stall';
 import { painActions, painPass } from './cardinal/pain-steps';
+import { questGoalActions, questGoalPass } from './cardinal/quest-goals';
 import { repairActions, repairPass } from './cardinal/repair-steps';
 import { REPAIR_WORD, type RepairStatus } from './cardinal/repair';
 import { NOT_PLANNED, parsePlan } from './run/recipes';
@@ -257,13 +258,25 @@ export default defineModule({
       const sieve = selfdevOn(svc) ? queueSieve(ctx, svc) : null;
       return { ...r, text: `в архив (сырьё): #${r.id}${sieve ? `; сито получило задачу #${sieve}` : ''}` };
     };
-    const finishQuest = (p: { quest: number; note: string; from?: string }): string => {
-      const q = ctx.db.prepare("SELECT q.who, p.status, p.title FROM archive_quests q JOIN agent_proposals p ON p.id = q.proposal_id WHERE q.proposal_id = ?").get(p.quest) as { who: string; status: string; title: string } | undefined;
+    // done in a terminal: a quest with the owner's «да», or (since 22.12) one still waiting that a terminal found already
+    // done — then it is closed as «уже сделано» with what shows it, and the undo puts it back on the Altar
+    const finishQuest = (p: { quest: number; note: string; from?: string }): { message: string; prev: string } => {
+      const q = ctx.db.prepare("SELECT q.who, q.done_at AS doneAt, p.status, p.title FROM archive_quests q JOIN agent_proposals p ON p.id = q.proposal_id WHERE q.proposal_id = ?").get(p.quest) as
+        | { who: string; doneAt: string | null; status: string; title: string }
+        | undefined;
       if (!q) throw new Error(`нет квеста #${p.quest} (archive_quests)`);
-      if (q.status !== 'approved') throw new Error(`квест #${p.quest} ещё не одобрен владельцем на Алтаре`);
-      const by = p.from?.trim() ? ` (${p.from.trim()})` : '';
-      ctx.db.prepare('UPDATE archive_quests SET done_at = ?, note = ? WHERE proposal_id = ?').run(ctx.clock.now().toISOString(), truncate(`${p.note}${by}`, 1000), p.quest);
-      return `квест #${p.quest} сделан: ${truncate(q.title, 120)}`;
+      if (q.doneAt) throw new Error(`квест #${p.quest} уже закрыт`);
+      if (q.who === 'lesson') throw new Error(`#${p.quest} — урок, не квест: его решают ключи и ты`);
+      if (q.status === 'dismissed') throw new Error(`квест #${p.quest} снят владельцем`);
+      const from = p.from?.trim().toLowerCase() ?? '';
+      const early = q.status === 'proposed';
+      if (early && from !== 'llivel' && from !== 'eye') throw new Error(`квест #${p.quest} ждёт «да»: закрыть его без «да» может только терминал (from: llivel или eye), если он уже сделан`);
+      const by = from ? ` (${from})` : '';
+      if (early) ctx.db.prepare("UPDATE agent_proposals SET status = 'approved' WHERE id = ?").run(p.quest);
+      ctx.db
+        .prepare('UPDATE archive_quests SET done_at = ?, note = ?, closed_by = ? WHERE proposal_id = ?')
+        .run(ctx.clock.now().toISOString(), truncate(`${early ? 'уже сделано, закрыт без «да»: ' : ''}${p.note}${by}`, 1000), early ? 'terminal' : '', p.quest);
+      return { message: `квест #${p.quest} ${early ? 'закрыт как уже сделанный' : 'сделан'}: ${truncate(q.title, 120)}`, prev: q.status };
     };
     const setSelfdev = (on: boolean): string => {
       svc.setMeta('selfdev', on ? '1' : '0');
@@ -411,23 +424,28 @@ export default defineModule({
         assistant: true,
         // a quest the owner approved, done in a terminal (code of REVERSE): the mark closes it in archive_quests
         schema: z.object({
-          quest: z.number().int().positive().describe('the quest id (archive_quests); it must have the owner\'s «да»'),
+          quest: z.number().int().positive().describe('the quest id (archive_quests): with the owner\'s «да», or still waiting when a terminal (from: llivel/eye) finds it already done'),
           note: z.string().trim().min(1).max(1000).describe('what was done: commit, files, how it was checked'),
           from: z.string().trim().max(20).default('').describe("who did it: 'llivel' or 'eye'"),
         }),
         describe: (p) => ({ title: `Квест #${p.quest} сделан`, preview: p.note }),
-        execute: (p) => finishQuest(p),
+        execute: (p) => finishQuest(p).message,
         autonomy: {
           level: 1,
-          run: (p) => ({ message: finishQuest(p), undo: { quest: p.quest } }),
+          run: (p) => {
+            const r = finishQuest(p);
+            return { message: r.message, undo: { quest: p.quest, prev: r.prev } };
+          },
           undo: (data) => {
-            const { quest } = data as { quest: number };
-            ctx.db.prepare("UPDATE archive_quests SET done_at = NULL, note = '' WHERE proposal_id = ?").run(quest);
+            const { quest, prev } = data as { quest: number; prev?: string };
+            if (prev) ctx.db.prepare('UPDATE agent_proposals SET status = ? WHERE id = ?').run(prev, quest);
+            ctx.db.prepare("UPDATE archive_quests SET done_at = NULL, note = '', closed_by = '' WHERE proposal_id = ?").run(quest);
             return `квест #${quest} снова открыт`;
           },
         },
       }),
       ...painActions(ctx),
+      ...questGoalActions(ctx),
       ...repairActions(ctx),
       ...nightPrepActions(ctx),
       defineAction({
@@ -582,12 +600,12 @@ export default defineModule({
       name: 'archive_quests',
       recordType: 'office',
       description:
-        "The quests and lessons S3X://SYSTEM's headquarters put on the Altar from its archive: a quest for the office (on «да» it becomes a goal), a quest for the terminal (code of REVERSE: work for Llivel or the Eye), a lesson for an agent; the owner's decision (ждёт / да / нет), the plan, the knowledge it stands on, the office task it became, and whether a terminal quest is done. A terminal quest with «да» and not done waits for Llivel or the Eye; when it is done: propose_action archive.quest_done.",
+        "The quests and lessons S3X://SYSTEM's headquarters put on the Altar from its archive: a quest for the office (on «да» it becomes a goal), a quest for the terminal (code of REVERSE: work for Llivel or the Eye), a lesson for an agent; the owner's decision (ждёт / да / нет, or closed by itself when its goal — a job working again or a deficit at its set point — held a day, or by a terminal that found it already done), the plan, the knowledge it stands on, the office task it became, and whether a terminal quest is done. A terminal quest with «да» and not done waits for Llivel or the Eye; when it is done: propose_action archive.quest_done. A waiting quest a terminal finds already done is closed the same way, with from llivel/eye and what shows it.",
       args: z.object({ status: z.enum(['waiting', 'approved', 'dismissed', 'all']).default('all'), limit: z.number().int().min(1).max(30).default(15) }),
       run: (args, t) => {
         const map = { waiting: 'proposed', approved: 'approved', dismissed: 'dismissed' } as const;
-        const rows = t.db.all<{ id: number; who: string; title: string; brief: string; why: string; status: string; agent: string; task_id: number | null; cards: string; done_at: string | null; note: string; created_at: string }>(
-          `SELECT p.id, q.who, p.title, p.brief, p.why, p.status, a.name AS agent, q.task_id, q.cards, q.done_at, q.note, q.created_at FROM archive_quests q JOIN agent_proposals p ON p.id = q.proposal_id JOIN agents a ON a.id = p.agent_id ${args.status === 'all' ? '' : 'WHERE p.status = ?'} ORDER BY q.proposal_id DESC LIMIT ?`,
+        const rows = t.db.all<{ id: number; who: string; title: string; brief: string; why: string; status: string; agent: string; task_id: number | null; cards: string; done_at: string | null; note: string; created_at: string; closed_by: string; goal: string }>(
+          `SELECT p.id, q.who, p.title, p.brief, p.why, p.status, a.name AS agent, q.task_id, q.cards, q.done_at, q.note, q.created_at, q.closed_by, q.goal FROM archive_quests q JOIN agent_proposals p ON p.id = q.proposal_id JOIN agents a ON a.id = p.agent_id ${args.status === 'all' ? '' : 'WHERE p.status = ?'} ORDER BY q.proposal_id DESC LIMIT ?`,
           args.status === 'all' ? [args.limit] : [map[args.status], args.limit],
         );
         return rows.map((r) => {
@@ -602,7 +620,8 @@ export default defineModule({
             id: r.id,
             kind: r.who === 'lesson' ? `урок агенту «${r.agent}»` : r.who === 'office' ? 'квест для Офиса' : 'квест для терминала',
             title: r.title,
-            decision: r.status === 'proposed' ? 'ждёт' : r.status === 'approved' ? 'да' : 'нет',
+            decision: r.closed_by === 'goal' ? 'закрыт сам: цель достигнута' : r.closed_by === 'terminal' ? 'закрыт терминалом: уже сделано' : r.status === 'proposed' ? 'ждёт' : r.status === 'approved' ? 'да' : 'нет',
+            goal: r.goal,
             plan: truncate(r.brief, 800),
             why: r.why,
             cards: cards.map((c) => ({ id: c.id, title: c.title, url: c.url, layer: LAYER_TITLE[c.layer as Layer] ?? c.layer })),
@@ -789,6 +808,8 @@ export default defineModule({
         stallCheck(ctx, now);
         if (!silent && sendsOutside(ctx.team)) outboxService(ctx).watchWriters();
         painPass(ctx, silent);
+        // a quest whose goal is reached and held a day closes itself (cardinal/quest-goals.ts)
+        questGoalPass(ctx, now);
         // the Repairer (cardinal/repair.ts): one repair at a time runs on in the background, the pass never waits for it
         void repairPass(ctx, silent, APP_STARTED_AT).catch((error: unknown) => ctx.log.warn('agents: repair pass failed', error));
         void nightPrep(ctx, now, silent).catch((error: unknown) => ctx.log.warn('agents: night prep failed', error));

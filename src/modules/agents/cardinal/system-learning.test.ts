@@ -184,7 +184,7 @@ describe('S3X://SYSTEM learns by itself: scout → sieve → quests → the Alta
     expect(done.result).toMatchObject({ status: 'done_automatically' });
     expect((runTool(app.ctx, 'archive_quests', {}) as { id: number; done: { note: string } | null }[]).find((q) => q.id === terminalQuest.id)?.done?.note).toContain('abc1234');
     const lesson = proposals[2]!;
-    expect(() => app.ctx.actions.definition('archive.quest_done')!.execute({ quest: lesson.id, note: 'x', from: '' } as never)).toThrow(/не одобрен/);
+    expect(() => app.ctx.actions.definition('archive.quest_done')!.execute({ quest: lesson.id, note: 'x', from: '' } as never)).toThrow(/урок, не квест/);
     expect(runTool(app.ctx, 'archive_items', {})).toMatchObject({ counts: { правило: 1, отсеяно: 2 } });
   });
 
