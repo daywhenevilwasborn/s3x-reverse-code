@@ -31,6 +31,7 @@ import { judgeSeries, type SeriesRun } from './cardinal/stall';
 import { painActions, painPass } from './cardinal/pain-steps';
 import { questGoalActions, questGoalPass } from './cardinal/quest-goals';
 import { questAutostartActions, questAutostartPass } from './cardinal/quest-autostart';
+import { memorySleep } from './cardinal/memory-sleep';
 import { repairActions, repairPass } from './cardinal/repair-steps';
 import { REPAIR_WORD, type RepairStatus } from './cardinal/repair';
 import { NOT_PLANNED, parsePlan } from './run/recipes';
@@ -859,6 +860,8 @@ export default defineModule({
         questGoalPass(ctx, now);
         // a cheap office quest that waited a day is taken by the office itself (cardinal/quest-autostart.ts)
         questAutostartPass(ctx, now);
+        // at night the agents' memory is sorted (cardinal/memory-sleep.ts)
+        memorySleep(ctx, now);
         // the Repairer (cardinal/repair.ts): one repair at a time runs on in the background, the pass never waits for it
         void repairPass(ctx, silent, APP_STARTED_AT).catch((error: unknown) => ctx.log.warn('agents: repair pass failed', error));
         void nightPrep(ctx, now, silent).catch((error: unknown) => ctx.log.warn('agents: night prep failed', error));

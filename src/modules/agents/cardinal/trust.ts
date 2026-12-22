@@ -2,7 +2,10 @@
  * The trust ladder, per agent and kind of action. An office agent earns
  * autonomy in internal, reversible things by a run of clean tasks and loses it at the first mistake:
  *
- *   a clean task  — finished (not failed) and not marked «плохо» by the owner;
+ *   a clean task  — one whose work was taken further: a letter of it went out, a find passed the sieve, a proposal was
+ *                   approved, code applied it with an effect, the owner said «хорошо» (taken-further.ts). A task that
+ *                   only finished, with nobody downstream to say, neither counts nor breaks (since 22.12: before, every
+ *                   finished task counted, and the ladder grew on silence);
  *   a break       — a failed task, the owner's «плохо» on a task, the owner rejecting or undoing the agent's action;
  *   steps         — 10 clean tasks in a row → level 1 (drafts: a task, a note), 30 → 2, 60 → 3, 100 → 4;
  *   a kind        — the owner rejected or undid this agent's action of that kind in 14 days → 0 for that kind.
@@ -14,7 +17,7 @@ import type { Db } from '@main/db/connection';
 import { nowIso, type Clock } from '@main/core/clock';
 import type { AgentTrust } from '@main/core/actions';
 import { hasTable } from '@main/db/util';
-import { outcomeOf } from '../run/dispatch';
+import { fatesOf } from './taken-further';
 import { OWNER_BAD } from './owner-bad';
 
 export const TRUST_STEPS: readonly { level: number; streak: number }[] = [
@@ -43,18 +46,17 @@ export function trustOf(db: Db, agentId: number): Trust {
   const lastBreak = hasTable(db, 'agent_trust_breaks')
     ? (db.prepare('SELECT why, at FROM agent_trust_breaks WHERE agent_id = ? ORDER BY at DESC, id DESC LIMIT 1').get(agentId) as { why: string; at: string } | undefined)
     : undefined;
-  const tasks = db
-    .prepare(
-      "SELECT id, status, substr(result, 1, 2000) AS result FROM agent_tasks WHERE agent_id = ? AND engine_slot IS NOT NULL AND status IN ('done', 'waiting', 'failed') AND updated_at > ? ORDER BY id DESC LIMIT 200",
-    )
-    .all(agentId, lastBreak?.at ?? '') as { id: number; status: string; result: string }[];
+  const tasks = fatesOf(db, lastBreak?.at ?? '', agentId, 300);
+  const failed = new Set(
+    (db.prepare("SELECT id FROM agent_tasks WHERE agent_id = ? AND status = 'failed' AND updated_at > ?").all(agentId, lastBreak?.at ?? '') as { id: number }[]).map((r) => r.id),
+  );
   const bad = new Set(
     (db.prepare(`SELECT f.task_id AS id FROM agent_feedback f WHERE f.agent_id = ? AND f.task_id IS NOT NULL AND ${OWNER_BAD('f')}`).all(agentId) as { id: number }[]).map((r) => r.id),
   );
   let streak = 0;
   let broke: string | null = null;
   for (const t of tasks) {
-    if (outcomeOf(t.status, t.result) === 'failed') {
+    if (failed.has(t.id)) {
       broke = `задача #${t.id} сорвалась`;
       break;
     }
@@ -62,7 +64,7 @@ export function trustOf(db: Db, agentId: number): Trust {
       broke = `«плохо» от владельца на задаче #${t.id}`;
       break;
     }
-    streak += 1;
+    if (t.fate === 'taken') streak += 1;
   }
   if (!broke && lastBreak) broke = lastBreak.why;
   const earned = TRUST_STEPS.filter((s) => streak >= s.streak);

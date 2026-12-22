@@ -109,4 +109,26 @@ describe('the summary sees what stands still (13.12)', () => {
     expect(text).toContain(`разведчик системы вернулся без находок (задача #${t.id})`);
     expect(text).toContain('архив S3X://SYSTEM молчит: последняя находка 10.12 (3 дня)');
   });
+
+  it('says once when an agent climbs or falls on the trust ladder (22.12)', () => {
+    app = createTestApp({ now: NOW, modules: ['agents'] });
+    const db = app.ctx.db;
+    const svc = agentsService(app.ctx);
+    const market = svc.overview().find((a) => a.slug === 'market')!;
+    const task = (status: string, result: string) =>
+      db.prepare("INSERT INTO agent_tasks (agent_id, title, brief, status, result, engine_slot, created_at, updated_at) VALUES (?, 'дело', '', ?, ?, 1, ?, ?)").run(market.id, status, result, app.clock.now().toISOString(), app.clock.now().toISOString());
+    const said = () => {
+      const r = dayReflection(app.ctx, svc, app.clock.now());
+      return [...r.noticed, ...r.skew].filter((l) => l.includes('лестниц'));
+    };
+    task('done', 'итог\n\n**Что сделал код:**\n- в архив: 1');
+    expect(said()).toEqual([]);
+    app.clock.advanceMinutes(5);
+    for (let i = 0; i < 10; i += 1) task('done', 'итог\n\n**Что сделал код:**\n- в архив: 1');
+    expect(said()).toEqual([`${market.name} поднялся по лестнице доверия: «черновики сам» — 11 дел подряд дошли до дела`]);
+    expect(said()).toEqual([]);
+    app.clock.advanceMinutes(5);
+    task('failed', 'ошибка');
+    expect(said()[0]).toMatch(new RegExp(`^${market.name} опустился по лестнице доверия до «под присмотром»: задача #\\d+ сорвалась$`));
+  });
 });

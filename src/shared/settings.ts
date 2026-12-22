@@ -175,6 +175,8 @@ export const MechanicsSchema = z.object({
   questGoals: z.boolean().default(true),
   /** a cheap quest for the office that waited a day is taken by the office itself, one a day (agents/cardinal/quest-autostart.ts) */
   questAutostart: z.boolean().default(true),
+  /** at night the owner's corrections of each agent are folded into its memory: repeats as one line, the forgotten back (agents/cardinal/memory-sleep.ts) */
+  sleepMemory: z.boolean().default(true),
 });
 export type Mechanics = z.infer<typeof MechanicsSchema>;
 

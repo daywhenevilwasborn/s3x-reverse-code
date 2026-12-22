@@ -3,6 +3,7 @@ import { hasTable } from '@main/db/util';
 import { toDayKey, ownerHour } from '@shared/dates';
 import { pluralRu, truncate } from '@shared/text';
 import { GATE, ruleLikeness, rulesContradict } from './keys';
+import { selfReview } from '@modules/agents/api';
 import type { Db } from '@main/db/connection';
 import { TRIAL_RUNS, IDLE_DAYS, SLEEP_FROM_HOUR, MERGE_LIKENESS, LOG_KEEP, DAY } from './numbers';
 import { pct, type RunRow } from './records';
@@ -98,6 +99,10 @@ export class HabitatNight {
       lines.push(`за неделю: ${week}`);
       this.svc.setMeta('week_at', now);
       this.svc.log('week', `что система выучила за неделю: ${week}`);
+      // the self-improvement review: what changed in rules, memory, code and quests, and what the map did (self-review.ts)
+      const review = selfReview(this.deps.db, this.deps.clock.now());
+      lines.push(`обзор самоулучшения: ${review.lines.join('; ')}`);
+      this.svc.log('review', `обзор самоулучшения за неделю: ${review.lines.join('; ')}`);
     }
     // the living exam the Altar gives for free: how the keys' order of the letters matched what the reviewer did
     const letters = this.svc.exam.letterRecord();

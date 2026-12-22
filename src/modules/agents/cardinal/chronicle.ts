@@ -42,6 +42,7 @@ const HABITAT_KINDS: Record<string, string> = {
   owner: 'owner',
   exam: 'exam',
   week: 'week',
+  review: 'week',
 };
 
 function mondayOf(iso: string): string {

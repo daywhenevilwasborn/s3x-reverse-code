@@ -13,11 +13,13 @@ afterEach(() => {
 
 const NOW = '2026-12-13T07:30:00Z';
 
-const work = (a: TestApp, agentId: number, n: number, status: 'done' | 'failed' = 'done'): void => {
+// done = work taken further (code applied it with an effect); silent = finished with nobody downstream to say
+const work = (a: TestApp, agentId: number, n: number, status: 'done' | 'failed' | 'silent' = 'done'): void => {
   const svc = agentsService(a.ctx);
   for (let i = 0; i < n; i += 1) {
     const t = svc.createTask(agentId, `Задача ${status} ${i}`, '');
-    a.ctx.db.prepare('UPDATE agent_tasks SET status = ?, result = ?, engine_slot = 1, updated_at = ? WHERE id = ?').run(status, status === 'done' ? 'Готово: сводка дня с цифрами' : 'ошибка движка', a.clock.now().toISOString(), t.id);
+    const result = status === 'done' ? 'Готово: сводка дня\n\n**Что сделал код:**\n- в архив: 1' : status === 'silent' ? 'Готово: сводка дня с цифрами' : 'ошибка движка';
+    a.ctx.db.prepare('UPDATE agent_tasks SET status = ?, result = ?, engine_slot = 1, updated_at = ? WHERE id = ?').run(status === 'silent' ? 'done' : status, result, a.clock.now().toISOString(), t.id);
     a.clock.advanceMinutes(1);
   }
 };
@@ -33,6 +35,17 @@ describe('the trust ladder: autonomy earned by clean work, lost at the first mis
     expect(trustOf(app.ctx.db, id).broke).toMatch(/сорвалась/);
     const row = trustLadder(app.ctx.db, app.clock.now(), 2).find((r) => r.streak === 12)!;
     expect(row).toMatchObject({ level: 1, effective: 1, title: 'черновики сам' });
+  });
+
+  it('a task nobody downstream can speak for neither climbs nor breaks: the ladder grows on evidence (22.12)', () => {
+    app = createTestApp({ now: NOW, modules: ['agents'] });
+    const id = agentsService(app.ctx).overview().find((x) => x.slug === 'market')!.id;
+    work(app, id, 30, 'silent');
+    expect(trustOf(app.ctx.db, id)).toMatchObject({ streak: 0, level: 0 });
+    work(app, id, 4);
+    work(app, id, 5, 'silent');
+    work(app, id, 6);
+    expect(trustOf(app.ctx.db, id)).toMatchObject({ streak: 10, level: 1 });
   });
 
   it('an office agent’s proposal waits until it earned the level; the owner’s level stays the ceiling', async () => {

@@ -86,6 +86,28 @@ const toCase = (r: CaseRow): LessonCase => {
 };
 
 /** The rule's case: the run its lesson came from, else the agent's newest frozen run. */
+/**
+ * The regression set (22.12): besides the runs that went wrong, an agent keeps a few clean runs of its own, so a new
+ * rule is also checked on work that was fine (a rule can fix one mistake and spoil good work). A clean run is frozen
+ * when the agent has fewer than CLEAN_CASES of them or the newest is older than CLEAN_EVERY_DAYS; the oldest clean ones
+ * beyond CLEAN_CASES go. The cases of mistakes are never trimmed here.
+ */
+export const CLEAN_CASES = 4;
+export const CLEAN_EVERY_DAYS = 3;
+
+export function wantsCleanCase(db: Db, agentId: number, now: Date): boolean {
+  if (!hasTable(db, 'agent_lesson_cases')) return false;
+  const r = db.prepare("SELECT COUNT(*) AS n, MAX(created_at) AS last FROM agent_lesson_cases WHERE agent_id = ? AND what = ''").get(agentId) as { n: number; last: string | null };
+  return r.n < CLEAN_CASES || !r.last || r.last <= new Date(now.getTime() - CLEAN_EVERY_DAYS * 86_400_000).toISOString();
+}
+
+export function trimCleanCases(db: Db, agentId: number): number {
+  if (!hasTable(db, 'agent_lesson_cases')) return 0;
+  return db
+    .prepare("DELETE FROM agent_lesson_cases WHERE agent_id = ? AND what = '' AND task_id NOT IN (SELECT task_id FROM agent_lesson_cases WHERE agent_id = ? AND what = '' ORDER BY created_at DESC, task_id DESC LIMIT ?)")
+    .run(agentId, agentId, CLEAN_CASES).changes;
+}
+
 /** The agent's other frozen cases, newest first: the regression set a new rule is replayed on (habitat/rule-tests.ts). */
 export function otherCases(db: Db, agentId: number, exceptTask: number, n: number): LessonCase[] {
   if (!hasTable(db, 'agent_lesson_cases') || n <= 0) return [];

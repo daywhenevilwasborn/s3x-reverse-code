@@ -5,6 +5,7 @@
 export { Archive } from './cardinal/archive';
 export { areaHistory, areaStates, CARDINAL_AREAS, painArea, pickArea } from './cardinal/cardinal-map';
 export { chronicle } from './cardinal/chronicle';
+export { selfReview } from './cardinal/self-review';
 export { examDecisions, memoryGain } from './cardinal/exam-score';
 export { caseFor, modelFree, NO_MODEL_LOG, otherCases } from './cardinal/lesson-cases';
 export type { LessonCase } from './cardinal/lesson-cases';

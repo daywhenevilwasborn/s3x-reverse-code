@@ -63,10 +63,9 @@ export function fateOf(r: Omit<Row, 'id'>): Fate {
   return 'unseen';
 }
 
-/** Tasks answered by a model since `since`, by their fate. */
-export function takenFurther(db: Db, since: string): TakenFurther {
-  const out: TakenFurther = { taken: 0, dropped: 0, waiting: 0, unseen: 0 };
-  if (!hasTable(db, 'agent_tasks')) return out;
+/** Each task answered by a model since `since` (of one agent, when given), newest first, with its fate. */
+export function fatesOf(db: Db, since: string, agentId?: number, limit = 5000): { id: number; fate: Fate }[] {
+  if (!hasTable(db, 'agent_tasks')) return [];
   const has = (t: string): boolean => hasTable(db, t);
   const count = (table: string, where: string): string => (has(table) ? `(SELECT COUNT(*) FROM ${table} x WHERE x.task_id = t.id AND ${where})` : '0');
   const rows = db
@@ -84,9 +83,16 @@ export function takenFurther(db: Db, since: string): TakenFurther {
          ${count('agent_proposals', "x.status = 'dismissed'")} AS dismissed,
          ${count('agent_proposals', "x.status = 'proposed'")} AS proposed
        FROM agent_tasks t
-       WHERE t.engine_slot IS NOT NULL AND t.updated_at >= ? AND t.status IN ('done', 'waiting', 'failed')`,
+       WHERE t.engine_slot IS NOT NULL AND t.updated_at > ? AND t.status IN ('done', 'waiting', 'failed') ${agentId === undefined ? '' : 'AND t.agent_id = ?'}
+       ORDER BY t.id DESC LIMIT ?`,
     )
-    .all(since) as Row[];
-  for (const r of rows) out[fateOf(r)] += 1;
+    .all(...(agentId === undefined ? [since, limit] : [since, agentId, limit])) as Row[];
+  return rows.map((r) => ({ id: r.id, fate: fateOf(r) }));
+}
+
+/** Tasks answered by a model since `since`, by their fate. */
+export function takenFurther(db: Db, since: string): TakenFurther {
+  const out: TakenFurther = { taken: 0, dropped: 0, waiting: 0, unseen: 0 };
+  for (const r of fatesOf(db, since)) out[r.fate] += 1;
   return out;
 }

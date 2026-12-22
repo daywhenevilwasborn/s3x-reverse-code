@@ -7,6 +7,7 @@
  */
 import type { AppContext } from '@main/core/context';
 import { hasTable } from '@main/db/util';
+import { toDayKey } from '@shared/dates';
 import { SUPPLY_FLOOR, writableFirstLetters } from '@modules/leads/api';
 import { asMailbox, isWriter } from '../mail/outbox-types';
 import type { AgentsService } from '../service';
@@ -17,6 +18,7 @@ import { lettersOf } from './quality';
 import { questDeficits, snapshotDrives, systemDrives } from './drives';
 import { trainLeadValue } from './lead-value';
 import { SCOUT_SLUG } from './system-learning';
+import { TRUST_TITLE, trustLadder } from './trust';
 
 export interface Reflection {
   noticed: string[];
@@ -173,6 +175,29 @@ export function dayReflection(ctx: AppContext, svc: AgentsService, now: Date): R
 
   const altar = (hasTable(ctx.db, 'altar_items') ? count(ctx, "SELECT COUNT(*) AS n FROM altar_items WHERE status = 'waiting'") : 0) + count(ctx, "SELECT COUNT(*) AS n FROM agent_proposals WHERE status = 'proposed'");
   if (altar) r.noticed.push(`на Алтаре ждут тебя: ${altar}`);
+  // the trust ladder (trust.ts): a step earned or lost since the last summary is said once, with what it stands on
+  const ladder = trustLadder(ctx.db, now, ctx.settings.get().reverse.autonomy);
+  let was: Record<string, number> = {};
+  try {
+    was = JSON.parse(ctx.state.get('trust.levels') ?? '{}') as Record<string, number>;
+  } catch {
+    was = {};
+  }
+  for (const t of ladder) {
+    const before = was[t.agent];
+    if (before === undefined || before === t.level) continue;
+    if (t.level > before) r.noticed.push(`${t.agent} поднялся по лестнице доверия: «${TRUST_TITLE[t.level]}» — ${t.streak} дел подряд дошли до дела`);
+    else r.skew.push(`${t.agent} опустился по лестнице доверия до «${TRUST_TITLE[t.level]}»${t.broke ? `: ${t.broke}` : ''}`);
+  }
+  // the night's sorting of the agents' memory (memory-sleep.ts), said the morning after
+  try {
+    const sleep = JSON.parse(ctx.state.get('memory.sleep.last') ?? 'null') as { day: string; agents: number; folded: number; back: number } | null;
+    if (sleep && sleep.day === toDayKey(now) && (sleep.folded || sleep.back))
+      r.did.push(`ночью свела память ${sleep.agents} ${plural(sleep.agents, 'агента', 'агентов', 'агентов')}: склеено повторов ${sleep.folded}, вернулось забытых поправок ${sleep.back}`);
+  } catch {
+    // an unreadable note of the night is no reason to lose the summary
+  }
+  ctx.state.set('trust.levels', JSON.stringify(Object.fromEntries(ladder.map((t) => [t.agent, t.level]))));
   // the Cardinal's loop stops at the gate: quests nobody decided for a week give the headquarters nothing to be judged on
   if (hasTable(ctx.db, 'archive_quests')) {
     const stale = ctx.db

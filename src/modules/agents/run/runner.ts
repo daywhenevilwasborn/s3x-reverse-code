@@ -1,6 +1,6 @@
 import { runsAgent } from '@main/core/team';
 import { checkFacts, factBlock } from './fact-check';
-import { freezeCase, needsCase, NO_MODEL_LOG } from '../cardinal/lesson-cases';
+import { freezeCase, needsCase, NO_MODEL_LOG, trimCleanCases, wantsCleanCase } from '../cardinal/lesson-cases';
 import { DeskError } from '@shared/ipc';
 import { truncate } from '@shared/text';
 import type { AppContext } from '@main/core/context';
@@ -486,9 +486,11 @@ ${factBlock(doubts)}`;
       // a run that went wrong teaches: the loop had to be stopped, links nobody read, figures the sources do not hold
       const wrong = [stopped ? `цикл остановлен: ${stopped}` : '', invented.length ? `ссылки без источника: ${invented.length}` : '', answer.includes('⚠ Сверка цифр с источниками') ? 'цифры расходятся с источниками' : ''].filter(Boolean);
       // the run is frozen as the case of its lesson, or as the case of an older rule that has none yet (rule tests)
-      if (wrong.length || needsCase(this.ctx.db, agent.id)) {
+      // and a clean run now and then joins the agent's regression set (lesson-cases.ts), so rules are checked on good work too
+      if (wrong.length || needsCase(this.ctx.db, agent.id) || wantsCleanCase(this.ctx.db, agent.id, this.deps.clock.now())) {
         try {
           freezeCase(this.ctx.db, { taskId, agentId: agent.id, what: wrong.join('; '), ask: userText, materials, pages, answer }, this.deps.clock.now().toISOString());
+          if (!wrong.length) trimCleanCases(this.ctx.db, agent.id);
         } catch (e) {
           this.deps.log.warn('agents: the case of a lesson could not be frozen', e);
         }

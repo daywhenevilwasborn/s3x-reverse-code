@@ -9,6 +9,7 @@ import { pickPlaybooks } from './cardinal/playbooks';
 import { FOLLOW_UP_TASKS, INITIAL_TASKS, PIPELINES, ROSTER } from './run/roster';
 import { OWNER_BAD } from './cardinal/owner-bad';
 import { agentNow } from './cardinal/agent-now';
+import { correctionsBlock } from './cardinal/memory-sleep';
 import { EngineBook } from './run/engine-book';
 import { OwnerDesk } from './owner-desk';
 import { OfficeDay } from './office-day';
@@ -730,7 +731,9 @@ export class AgentsService {
     if (agent.scope === 'brand') parts.push('Граница: это мир бренда S.3.X. Данные клиентов и их проекты сюда не приносить.');
     if (agent.outbound) parts.push('Всё, что покидает систему (письма, посты), — только черновик. Финальное «да» даёт Lelouch.');
     const lesson = (note: string) => supersededLesson(agent.slug, note);
-    if (bad.length) parts.push(`Ошибки, которые тебе уже указывали (не повторять):\n${bad.map((f) => `- ${lesson(f.note)}`).join('\n')}`);
+    // the night's memory (cardinal/memory-sleep.ts): repeats folded, the forgotten back; then what was said since
+    const corrections = bare ? [] : correctionsBlock(this.db, agentId, !lean && this.deps.settings.get().reverse.mechanics.sleepMemory, bad, lesson);
+    if (corrections.length) parts.push(`Ошибки, которые тебе уже указывали (не повторять):\n${corrections.map((c) => `- ${c}`).join('\n')}`);
     if (good.length) parts.push(`Что получилось хорошо (держать планку):\n${good.map((f) => `- ${lesson(f.note)}`).join('\n')}`);
     // the rules the system learned by itself (habitat): proven ones, and the ones on trial that the guard is watching
     if (!bare && hasTable(this.db, 'habitat_rules')) {

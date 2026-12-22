@@ -9,3 +9,4 @@ coverage/
 Thumbs.db
 .local/
 /native/*/target/
+__pycache__/
