@@ -6,6 +6,7 @@ import { toDayKey, ownerHour } from '@shared/dates';
 import type { AgentTaskStatus } from './contract';
 import { asMailbox, isWriter, mailboxOfWriter } from './mail/outbox-types';
 import { seriesKey } from './cardinal/stall';
+import { idleDuties } from './cardinal/idle-duties';
 import { passwordReadable } from './mail/mail-reach';
 import { type WorkKind } from './run/dispatch';
 import { QUEST_BRIEF } from './cardinal/system-learning';
@@ -134,9 +135,15 @@ export class OfficeDay {
       // the scout runs by the Cardinal's map every few hours (main.ts scoutRhythm), not once a morning
       if (now.getDay() === 0) jobs.push(['llivel', 'Квесты саморазвития (еженедельно)', QUEST_BRIEF, 'plan']);
     }
+    // a daily duty nobody takes further goes to Mondays only (cardinal/idle-duties.ts); its first useful result brings it back
+    const idle = this.deps.settings.get().reverse.mechanics.idleDuties ? idleDuties(this.deps.db, now, jobs.filter(([, t]) => t.includes('(ежедневно)')).map(([slug, title]) => ({ slug, title }))) : [];
+    this.svc.setMeta('idle_duties', JSON.stringify(idle.map((d) => ({ agent: d.agent, title: d.title, answered: d.answered }))));
+    const slowed = now.getDay() === 1 ? [] : idle;
+    if (slowed.length) this.svc.ownerDesk.decide('routine', 'skip', null, null, `не ставлю сегодня, результат никто не брал в дело ${slowed.length > 1 ? 'у этих работ' : 'у этой работы'} (теперь раз в неделю, по понедельникам): ${slowed.map((d) => `${d.agent} «${d.title}»`).join(', ')}`);
     let made = 0;
     const held: string[] = [];
     for (const [slug, title, brief, kind] of jobs) {
+      if (slowed.some((d) => d.slug === slug && d.title === title)) continue;
       const row = this.deps.db.prepare('SELECT id, name FROM agents WHERE slug = ?').get(slug) as { id: number; name: string } | undefined;
       if (!row) continue;
       const waiting = this.waitingOfSeries(row.id, slug, title);

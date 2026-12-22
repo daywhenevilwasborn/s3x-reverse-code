@@ -177,6 +177,8 @@ export const MechanicsSchema = z.object({
   questAutostart: z.boolean().default(true),
   /** at night the owner's corrections of each agent are folded into its memory: repeats as one line, the forgotten back (agents/cardinal/memory-sleep.ts) */
   sleepMemory: z.boolean().default(true),
+  /** a daily duty whose results nobody took further in 30 days runs on Mondays only (agents/cardinal/idle-duties.ts) */
+  idleDuties: z.boolean().default(true),
 });
 export type Mechanics = z.infer<typeof MechanicsSchema>;
 

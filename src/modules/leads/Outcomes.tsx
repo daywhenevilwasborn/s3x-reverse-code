@@ -49,6 +49,7 @@ function BidTable({ title, rows, label }: { title: string; rows: BidOutcomeRow[]
           <tr>
             <th />
             <th style={{ width: 110 }}>{z.bidsSent}</th>
+            <th style={{ width: 110 }}>{z.bidsReplied}</th>
             <th style={{ width: 110 }}>{z.bidsChosen}</th>
             <th style={{ width: 90 }}>{z.bidsLost}</th>
           </tr>
@@ -58,6 +59,7 @@ function BidTable({ title, rows, label }: { title: string; rows: BidOutcomeRow[]
             <tr key={r.key}>
               <td>{label ? label(r.key) : r.key}</td>
               <td className="mono">{r.sent}</td>
+              <td className="mono">{r.replied}</td>
               <td className="mono">{r.chosen}</td>
               <td className="mono dim">{r.lost}</td>
             </tr>
@@ -100,7 +102,7 @@ export function OutcomesModal({ open, onClose }: { open: boolean; onClose: () =>
       {offers && offers.totals.sent > 0 && (
         <div className="stack" style={{ marginTop: 16 }}>
           <div className="mono">
-            &gt; {z.bidsTitle}: {z.bidsTotal(offers.totals.sent, offers.totals.chosen, offers.totals.lost, offers.totals.waiting)}
+            &gt; {z.bidsTitle}: {z.bidsTotal(offers.totals.sent, offers.totals.replied, offers.totals.chosen, offers.totals.lost, offers.totals.waiting)}
             {offers.totals.sent < 20 ? <span className="dim"> · {z.fewHint}</span> : null}
           </div>
           <BidTable title={z.bidsByKind} rows={offers.byKind} label={(k) => z.kinds[k] ?? k} />

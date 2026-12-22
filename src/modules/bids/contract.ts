@@ -28,6 +28,8 @@ export interface Bid {
   notes: string;
   /** the order on the board this offer answers (Заказы), when it is known */
   gigId: number | null;
+  /** the day the client wrote back (a question, a talk), whether or not they chose us */
+  repliedOn: DayKey | null;
   /** what is left in the hand (Useme in PLN only: its commission and tax); null when it cannot be told */
   netEstimate: number | null;
   /** days since the offer was sent, only while it waits for an answer */
@@ -49,6 +51,7 @@ const bidFields = z.object({
   followUpOn: zDayKey.nullable(),
   notes: z.string().max(3000),
   gigId: zId.nullable(),
+  repliedOn: zDayKey.nullable(),
 });
 export const BidCreateSchema = bidFields.partial().required({ title: true });
 export const BidPatchSchema = bidFields.partial();
@@ -67,6 +70,8 @@ export interface BidOutcomeRow {
   key: string;
   /** offers sent (withdrawn ones do not count) */
   sent: number;
+  /** the client wrote back, chose us or the job was done: the earliest sign the offer worked */
+  replied: number;
   /** the client picked us, or the job was done */
   chosen: number;
   lost: number;
@@ -74,7 +79,7 @@ export interface BidOutcomeRow {
 
 /** What the sent offers have produced so far; with a handful of them the numbers say little, but this is where it starts to show what works. */
 export interface BidOutcomes {
-  totals: { sent: number; chosen: number; lost: number; waiting: number };
+  totals: { sent: number; replied: number; chosen: number; lost: number; waiting: number };
   byKind: BidOutcomeRow[];
   byPrice: BidOutcomeRow[];
   byPlatform: BidOutcomeRow[];

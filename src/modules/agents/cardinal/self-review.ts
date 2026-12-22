@@ -34,6 +34,8 @@ export function selfReview(db: Db, now: Date): SelfReview {
   const skills = n('habitat_skills', 'SELECT COUNT(*) AS n FROM habitat_skills WHERE created_at >= ?', since);
   const repairs = n('repairs', "SELECT COUNT(*) AS n FROM repairs WHERE installed_at >= ?", since);
   const undone = n('decision_journal', "SELECT COUNT(*) AS n FROM decision_journal WHERE status = 'undone' AND undone_at >= ?", since);
+  // the mechanics' own decisions (journal kinds mech.*): what the scaffolding did by itself
+  const mech = n('decision_journal', "SELECT COUNT(*) AS n FROM decision_journal WHERE kind LIKE 'mech.%' AND at >= ?", since);
   const done = n('archive_quests', "SELECT COUNT(*) AS n FROM archive_quests WHERE done_at >= ? AND closed_by IN ('', 'terminal')", since);
   const self = n('archive_quests', "SELECT COUNT(*) AS n FROM archive_quests WHERE done_at >= ? AND closed_by IN ('goal', 'merged')", since);
   const auto = n('decision_journal', "SELECT COUNT(*) AS n FROM decision_journal WHERE kind = 'mech.questgo.start' AND status = 'done' AND at >= ?", since);
@@ -43,13 +45,14 @@ export function selfReview(db: Db, now: Date): SelfReview {
   const layers = {
     prompts: join([trial > 0 && `правил на пробу ${trial}`, proven > 0 && `закреплено ${proven}`, rolled > 0 && `снято ${rolled}`, broken > 0 && `не прошли тест ${broken}`]),
     memory: join([memory > 0 && `сведена память ${memory} ${pluralRu(memory, 'агента', 'агентов', 'агентов')}`, skills > 0 && `новых приёмов ${skills}`, cases > 0 && `случаев в наборе регрессий +${cases}`]),
-    code: join([repairs > 0 && `починок поставлено ${repairs}`, undone > 0 && `откатов в журнале ${undone}`]),
+    code: join([mech > 0 && `механики решили сами ${mech}`, repairs > 0 && `починок поставлено ${repairs}`, undone > 0 && `откатов в журнале ${undone}`]),
     quests: join([made > 0 && `поставлено ${made}`, done > 0 && `сделано ${done}`, self > 0 && `закрылись сами ${self}`, auto > 0 && `Офис взял сам ${auto}`]),
   };
 
   // the map a week apart: the newest snapshot of each part against the one nearest to seven days before it
   const better: string[] = [];
   const worse: string[] = [];
+  let still = 0;
   if (hasTable(db, 'cardinal_area_days')) {
     const today = day(now);
     const weekAgo = day(new Date(now.getTime() - 7 * 86_400_000));
@@ -60,6 +63,7 @@ export function selfReview(db: Db, now: Date): SelfReview {
       const pct = (x: number): string => `${Math.round(x * 100)} %`;
       if (last.deficit <= before.deficit - MOVE) better.push(`${a.short} (дефицит ${pct(before.deficit)} → ${pct(last.deficit)})`);
       else if (last.deficit >= before.deficit + MOVE) worse.push(`${a.short} (дефицит ${pct(before.deficit)} → ${pct(last.deficit)})`);
+      else still += 1;
     }
   }
   const lines = [
@@ -67,7 +71,7 @@ export function selfReview(db: Db, now: Date): SelfReview {
     `память: ${layers.memory}`,
     `код и механики: ${layers.code}`,
     `квесты: ${layers.quests}`,
-    `карта за неделю: ${better.length ? `лучше — ${better.join(', ')}` : 'лучше не стало нигде'}${worse.length ? `; хуже — ${worse.join(', ')}` : ''}`,
+    `карта за неделю: ${better.length ? `лучше — ${better.join(', ')}` : 'лучше не стало нигде'}${worse.length ? `; хуже — ${worse.join(', ')}` : ''}${still ? `; без заметных перемен ${still}` : ''}`,
   ];
   return { layers, better, worse, lines };
 }

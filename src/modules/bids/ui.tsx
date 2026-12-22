@@ -202,6 +202,8 @@ function BidsScreen({ params }: ScreenProps) {
   }
 
   const setStatus = (bid: Bid, status: BidStatus) => void bids.update({ id: bid.id, patch: { status } }).catch((e: unknown) => notify(errorText(e), 'warn'));
+  // the client wrote back: the earliest sign the offer worked (counted in Исходы); a second press takes the mark away
+  const setReplied = (bid: Bid) => void bids.update({ id: bid.id, patch: { repliedOn: bid.repliedOn ? null : todayKey() } }).catch((e: unknown) => notify(errorText(e), 'warn'));
   const remove = (bid: Bid) => void bids.remove({ id: bid.id }).then(() => notify(ru.common.deleted)).catch((e: unknown) => notify(errorText(e), 'warn'));
 
   return (
@@ -266,6 +268,11 @@ function BidsScreen({ params }: ScreenProps) {
                     <td onClick={(e) => e.stopPropagation()}>
                       <div className="row row--wrap" style={{ gap: 6 }}>
                         <Badge tone={tone(b.status)}>{ru.bids.statuses[b.status]}</Badge>
+                        {b.status !== 'withdrawn' && (
+                          <Button small variant={b.repliedOn ? 'primary' : 'ghost'} title={ru.bids.repliedHint} onClick={() => setReplied(b)}>
+                            {ru.bids.replied}
+                          </Button>
+                        )}
                         {b.status === 'sent' && <Button small variant="ghost" onClick={() => setStatus(b, 'chosen')}>{ru.bids.statuses.chosen}</Button>}
                         {(b.status === 'sent' || b.status === 'chosen') && <Button small variant="ghost" onClick={() => setStatus(b, 'lost')}>{ru.bids.statuses.lost}</Button>}
                         {b.status === 'chosen' && <Button small variant="ghost" onClick={() => setStatus(b, 'won')}>{ru.bids.statuses.won}</Button>}

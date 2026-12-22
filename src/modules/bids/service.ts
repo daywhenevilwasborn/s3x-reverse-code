@@ -34,6 +34,7 @@ interface Row {
   followup_on: string | null;
   notes: string;
   gig_id: number | null;
+  replied_on: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -80,6 +81,7 @@ export class BidsService {
       followUpOn: r.followup_on,
       notes: r.notes,
       gigId: r.gig_id,
+      repliedOn: r.replied_on ?? null,
       netEstimate: r.platform === 'useme' && r.currency === 'PLN' && r.price > 0 ? usemePayout(r.price).net : null,
       waitingDays: r.status === 'sent' ? Math.max(0, daysBetween(r.sent_on, this.today())) : null,
       createdAt: r.created_at,
@@ -109,8 +111,8 @@ export class BidsService {
     const now = nowIso(this.deps.clock);
     const info = this.db
       .prepare(
-        `INSERT INTO bids (platform, title, client, url, price, currency, days, sent_on, status, followup_on, notes, gig_id, created_at, updated_at)
-         VALUES (@platform, @title, @client, @url, @price, @currency, @days, @sentOn, @status, @followUpOn, @notes, @gigId, @now, @now)`,
+        `INSERT INTO bids (platform, title, client, url, price, currency, days, sent_on, status, followup_on, notes, gig_id, replied_on, created_at, updated_at)
+         VALUES (@platform, @title, @client, @url, @price, @currency, @days, @sentOn, @status, @followUpOn, @notes, @gigId, @repliedOn, @now, @now)`,
       )
       .run({
         platform: input.platform ?? 'useme',
@@ -125,6 +127,7 @@ export class BidsService {
         followUpOn: input.followUpOn === undefined ? addDays(sentOn, SILENT_AFTER_DAYS) : input.followUpOn,
         notes: input.notes ?? '',
         gigId: input.gigId ?? null,
+        repliedOn: input.repliedOn ?? null,
         now,
       });
     const id = Number(info.lastInsertRowid);
@@ -141,9 +144,10 @@ export class BidsService {
     this.db
       .prepare(
         `UPDATE bids SET platform = @platform, title = @title, client = @client, url = @url, price = @price, currency = @currency,
-           days = @days, sent_on = @sentOn, status = @status, followup_on = @followUpOn, notes = @notes, updated_at = @now WHERE id = @id`,
+           days = @days, sent_on = @sentOn, status = @status, followup_on = @followUpOn, notes = @notes, replied_on = @repliedOn, updated_at = @now WHERE id = @id`,
       )
-      .run({ id, platform: next.platform, title: next.title, client: next.client, url: next.url, price: next.price, currency: next.currency, days: next.days, sentOn: next.sentOn, status: next.status, followUpOn, notes: next.notes, now: nowIso(this.deps.clock) });
+      .run({ id, platform: next.platform, title: next.title, client: next.client, url: next.url, price: next.price, currency: next.currency, days: next.days, sentOn: next.sentOn, status: next.status, followUpOn, notes: next.notes, repliedOn: next.repliedOn, now: nowIso(this.deps.clock) });
+    if (next.repliedOn && !current.repliedOn) this.deps.activity.add('bids', 'bid.replied', { title: next.title }, id);
     if (next.status !== current.status) this.deps.activity.add('bids', 'bid.status', { title: next.title, status: next.status }, id);
     return this.get(id);
   }
@@ -167,12 +171,15 @@ export class BidsService {
     if (hasTable(this.db, 'gigs') && all.some((b) => b.gigId !== null)) {
       for (const g of this.db.prepare('SELECT id, title, summary, category FROM gigs').all() as { id: number; title: string; summary: string; category: string }[]) gigs.set(g.id, g);
     }
+    // the earliest sign an offer worked: the client wrote back, chose us, or the job was done
+    const worked = (b: Bid): boolean => b.repliedOn !== null || b.status === 'chosen' || b.status === 'won';
     const group = (keyOf: (b: Bid) => string, order?: readonly string[]): BidOutcomeRow[] => {
       const rows = new Map<string, BidOutcomeRow>();
       for (const b of all) {
         const key = keyOf(b);
-        const row = rows.get(key) ?? { key, sent: 0, chosen: 0, lost: 0 };
+        const row = rows.get(key) ?? { key, sent: 0, replied: 0, chosen: 0, lost: 0 };
         row.sent += 1;
+        if (worked(b)) row.replied += 1;
         if (b.status === 'chosen' || b.status === 'won') row.chosen += 1;
         if (b.status === 'lost') row.lost += 1;
         rows.set(key, row);
@@ -202,6 +209,7 @@ export class BidsService {
     return {
       totals: {
         sent: all.length,
+        replied: all.filter(worked).length,
         chosen: all.filter((b) => b.status === 'chosen' || b.status === 'won').length,
         lost: all.filter((b) => b.status === 'lost').length,
         waiting: all.filter((b) => b.status === 'sent').length,
@@ -224,19 +232,23 @@ export class BidsService {
       const answered = decided;
       out.push(
         o.totals.chosen === 0
-          ? `Из ${o.totals.sent} оферт пока ни одну не выбрали (отказ: ${o.totals.lost}, ждём: ${o.totals.waiting}). Это ещё не вывод: ответы на Useme идут неделями, а у нас нет реализованных заказов для клиентов, только демо.`
-          : `Выбрали ${o.totals.chosen} из ${answered} решённых оферт (${Math.round((o.totals.chosen / Math.max(1, answered)) * 100)}%).`,
+          ? `Из ${o.totals.sent} оферт пока ни одну не выбрали, ответили на ${o.totals.replied} (отказ: ${o.totals.lost}, ждём: ${o.totals.waiting}). Это ещё не вывод: ответы на Useme идут неделями, а у нас нет реализованных заказов для клиентов, только демо.`
+          : `Выбрали ${o.totals.chosen} из ${answered} решённых оферт (${Math.round((o.totals.chosen / Math.max(1, answered)) * 100)}%), ответили на ${o.totals.replied} из ${o.totals.sent}.`,
       );
     }
-    const rate = (r: BidOutcomeRow) => (r.chosen + r.lost > 0 ? r.chosen / (r.chosen + r.lost) : 0);
-    const best = (rows: BidOutcomeRow[]) => [...rows].filter((r) => r.chosen + r.lost >= 3 && r.key !== 'неизвестно').sort((a, b) => rate(b) - rate(a))[0];
+    // a client writing back is counted as the offer working: with no choices yet it is the only signal to learn from
+    const rate = (r: BidOutcomeRow) => (r.sent > 0 ? r.replied / r.sent : 0);
+    const pct = (r: BidOutcomeRow) => `${r.replied} из ${r.sent}`;
+    const best = (rows: BidOutcomeRow[]) => [...rows].filter((r) => r.sent >= 8 && r.replied > 0 && r.key !== 'неизвестно').sort((a, b) => rate(b) - rate(a))[0];
     const bk = best(o.byKind);
-    if (bk && rate(bk) > 0) out.push(`Лучше всего идёт «${bk.key}»: выбрали ${bk.chosen} из ${bk.chosen + bk.lost} решённых.`);
+    if (bk) out.push(`Лучше всего отвечают на «${bk.key}»: ${pct(bk)}.`);
+    const bp = best(o.byPrice);
+    if (bp) out.push(`По цене лучше всего отвечают в диапазоне ${bp.key} zł: ${pct(bp)}.`);
     const fast = o.bySpeed.find((r) => r.key === 'в первый час');
     const slow = o.bySpeed.find((r) => r.key === 'позже');
-    if (fast && slow && fast.sent >= 3 && slow.sent >= 3) out.push(`Оферты в первый час: выбрали ${fast.chosen} из ${fast.sent}; позже суток: ${slow.chosen} из ${slow.sent}.`);
+    if (fast && slow && fast.sent >= 3 && slow.sent >= 3 && fast.replied + slow.replied > 0) out.push(`Оферты в первый час: ответили ${pct(fast)}; позже суток: ${pct(slow)}.`);
     const crowd = o.byCompetition.find((r) => r.key === 'больше 40');
-    if (crowd && crowd.sent >= 4 && crowd.chosen === 0) out.push(`В заказы, где уже больше 40 оферт, мы отправили ${crowd.sent} раз и ни разу не выбрали: шанс там низкий, лучше искать, где конкурентов меньше.`);
+    if (crowd && crowd.sent >= 4 && crowd.replied === 0) out.push(`В заказы, где уже больше 40 оферт, мы отправили ${crowd.sent} раз и ни разу не получили ответа: шанс там низкий, лучше искать, где конкурентов меньше.`);
     const stale = this.list(['sent']).filter((b) => (b.waitingDays ?? 0) >= 14).length;
     if (stale > 0) out.push(`Ждут ответа больше двух недель: ${stale}. Скорее всего заказчик выбрал другого: проверь и поставь «отказ», чтобы статистика была честной.`);
     return { ...o, insights: out };

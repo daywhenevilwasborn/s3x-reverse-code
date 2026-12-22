@@ -67,15 +67,21 @@ describe('bids module', () => {
     await bids.update({ id: a.id, patch: { status: 'chosen' } });
     await bids.update({ id: b.id, patch: { status: 'lost' } });
     await bids.update({ id: d.id, patch: { status: 'withdrawn' } });
-    void c;
     const o = await bids.outcomes();
-    expect(o.totals).toEqual({ sent: 3, chosen: 1, lost: 1, waiting: 1 });
+    expect(o.totals).toEqual({ sent: 3, replied: 1, chosen: 1, lost: 1, waiting: 1 });
     expect(o.byKind).toEqual([
-      { key: 'site', sent: 2, chosen: 1, lost: 1 },
-      { key: 'logo', sent: 1, chosen: 0, lost: 0 },
+      { key: 'site', sent: 2, replied: 1, chosen: 1, lost: 1 },
+      { key: 'logo', sent: 1, replied: 0, chosen: 0, lost: 0 },
     ]);
     expect(o.byPrice.map((r) => r.key)).toEqual(['до 500', '1500–3000', 'от 3000']);
-    expect(o.byPlatform).toEqual([{ key: 'useme', sent: 3, chosen: 1, lost: 1 }]);
+    expect(o.byPlatform).toEqual([{ key: 'useme', sent: 3, replied: 1, chosen: 1, lost: 1 }]);
+    // a client who wrote back counts as the offer working, before anyone is chosen (22.12)
+    await bids.update({ id: c.id, patch: { repliedOn: '2026-10-20' } });
+    const after = await bids.outcomes();
+    expect(after.totals.replied).toBe(2);
+    expect(after.byKind.find((r) => r.key === 'logo')).toMatchObject({ replied: 1, chosen: 0 });
+    await bids.update({ id: c.id, patch: { repliedOn: null } });
+    expect((await bids.outcomes()).totals.replied).toBe(1);
   });
 
   it('marks a waiting Useme offer as lost when its deadline has passed or its order is still gone a day later, and leaves open ones alone', async () => {

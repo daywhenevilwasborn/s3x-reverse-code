@@ -22,12 +22,13 @@ describe('the week’s self-improvement review (22.12)', () => {
     snap.run('2026-12-22', 'office', 'y', 0.5);
     snap.run('2026-12-15', 'stability', 'x', 0);
     snap.run('2026-12-22', 'stability', 'y', 0.05);
+    db.prepare("INSERT INTO decision_journal (at, action_id, kind, module, title, message, level, undo, status) VALUES (?, 'x', 'mech.quest.close', 'agents', 't', 'm', 4, '{}', 'done')").run('2026-12-21T00:00:00Z');
     const r = selfReview(db, app.clock.now());
     expect(r.layers.prompts).toBe('правил на пробу 1, закреплено 1');
     expect(r.layers.memory).toBe('сведена память 1 агента');
-    expect(r.layers.code).toBe('без перемен');
+    expect(r.layers.code).toBe('механики решили сами 1');
     expect(r.better).toEqual(['Память (дефицит 100 % → 40 %)']);
     expect(r.worse).toEqual(['Офис (дефицит 20 % → 50 %)']);
-    expect(r.lines.at(-1)).toBe('карта за неделю: лучше — Память (дефицит 100 % → 40 %); хуже — Офис (дефицит 20 % → 50 %)');
+    expect(r.lines.at(-1)).toBe('карта за неделю: лучше — Память (дефицит 100 % → 40 %); хуже — Офис (дефицит 20 % → 50 %); без заметных перемен 1');
   });
 });

@@ -7,7 +7,7 @@
  */
 import type { AppContext } from '@main/core/context';
 import { hasTable } from '@main/db/util';
-import { toDayKey } from '@shared/dates';
+import { toDayKey, weekdayIndex } from '@shared/dates';
 import { SUPPLY_FLOOR, writableFirstLetters } from '@modules/leads/api';
 import { asMailbox, isWriter } from '../mail/outbox-types';
 import type { AgentsService } from '../service';
@@ -175,6 +175,26 @@ export function dayReflection(ctx: AppContext, svc: AgentsService, now: Date): R
 
   const altar = (hasTable(ctx.db, 'altar_items') ? count(ctx, "SELECT COUNT(*) AS n FROM altar_items WHERE status = 'waiting'") : 0) + count(ctx, "SELECT COUNT(*) AS n FROM agent_proposals WHERE status = 'proposed'");
   if (altar) r.noticed.push(`на Алтаре ждут тебя: ${altar}`);
+  // on Mondays, the week of offers (bids): what went out, what got an answer, and all of them so far (22.12)
+  if (hasTable(ctx.db, 'bids') && weekdayIndex(toDayKey(now)) === 0) {
+    const weekAgo = toDayKey(new Date(now.getTime() - 7 * DAY));
+    const n = (sql: string, ...args: unknown[]): number => (ctx.db.prepare(sql).get(...args) as { n: number }).n;
+    const worked = "(replied_on IS NOT NULL OR status IN ('chosen', 'won'))";
+    const sent = n("SELECT COUNT(*) AS n FROM bids WHERE status <> 'withdrawn' AND sent_on >= ?", weekAgo);
+    const all = n("SELECT COUNT(*) AS n FROM bids WHERE status <> 'withdrawn'");
+    if (all) {
+      const answered = n(`SELECT COUNT(*) AS n FROM bids WHERE ${worked} AND (replied_on >= ? OR (replied_on IS NULL AND updated_at >= ?))`, weekAgo, weekAgo);
+      r.noticed.push(`оферты за неделю: ушло ${sent}, ответили ${answered}; всего ответили ${n(`SELECT COUNT(*) AS n FROM bids WHERE ${worked}`)} из ${all}, выбрали ${n("SELECT COUNT(*) AS n FROM bids WHERE status IN ('chosen', 'won')")} (подробно: Лиды → Исходы)`);
+    }
+  }
+  // the daily duties that went to nobody (idle-duties.ts): said in the summary while they stay on Mondays
+  try {
+    const idle = JSON.parse(svc.meta('idle_duties') ?? '[]') as { agent: string; title: string; answered: number }[];
+    if (idle.length)
+      r.skew.push(`работа без получателя, теперь раз в неделю: ${idle.map((d) => `${d.agent} «${d.title.replace(/\s*\(ежедневно\)$/, '')}» (${d.answered} результатов за 30 дней, в дело ни одного)`).join('; ')} — нужен тот, кто ими пользуется, или пусть так и остаётся`);
+  } catch {
+    // an unreadable note is no reason to lose the summary
+  }
   // the trust ladder (trust.ts): a step earned or lost since the last summary is said once, with what it stands on
   const ladder = trustLadder(ctx.db, now, ctx.settings.get().reverse.autonomy);
   let was: Record<string, number> = {};
