@@ -630,10 +630,24 @@ export class LeadSiteWork {
     for (const r of rows) {
       const detail = parseDetail(r.screen_detail);
       if (!detail?.problems.length) continue;
-      const { state, score } = screenOf({ url: r.url, problems: detail.problems, builder: detail.builder, year: detail.year, finding: '' }, null, r.niche);
+      const { state, score } = screenOf({ url: r.url, problems: detail.problems, builder: detail.builder, year: detail.year, finding: '', ...(detail.signals ? { signals: detail.signals } : {}) }, null, r.niche);
       if (state !== 'weak') continue;
       this.db.prepare("UPDATE leads SET screen_state = 'weak', screen_score = ? WHERE id = ?").run(score, r.id);
       this.host.update(r.id, { status: 'new' });
+      n += 1;
+    }
+    // the other way: a busy site Google calls slow for its real visitors, put back to weak by the first evening's rejudge
+    const up = this.db
+      .prepare(`SELECT id, niche, url, screen_detail FROM leads WHERE status = 'new' AND screen_state = 'weak' AND do_not_contact = 0 AND screen_detail LIKE '%"field_slow"%'`)
+      .all() as { id: number; niche: string; url: string; screen_detail: string }[];
+    for (const r of up) {
+      const detail = parseDetail(r.screen_detail);
+      if (!detail) continue;
+      const { state, score } = screenOf({ url: r.url, problems: detail.problems, builder: detail.builder, year: detail.year, finding: '', ...(detail.signals ? { signals: detail.signals } : {}) }, null, r.niche);
+      if (state !== 'strong') continue;
+      this.db.prepare("UPDATE leads SET screen_state = 'strong', screen_score = ? WHERE id = ?").run(score, r.id);
+      const lead = this.host.get(r.id);
+      if (lead.emailState !== 'bad') this.host.update(r.id, { status: 'queued' });
       n += 1;
     }
     return n;

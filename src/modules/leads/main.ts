@@ -498,7 +498,7 @@ export default defineModule({
     const svc = leadsService(ctx);
     try {
       const out = svc.site.rejudge();
-      if (out) ctx.log.info(`leads: ${out} queued leads have no reason we could sell a fix for, out of the queue`);
+      if (out) ctx.log.info(`leads: ${out} verdicts changed by today's weights (out of the queue or back in it)`);
     } catch (error) {
       ctx.log.warn('leads: judging the stock again failed', error);
     }

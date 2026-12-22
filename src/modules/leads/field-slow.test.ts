@@ -93,5 +93,13 @@ describe('slow for the real visitors (Google field data)', () => {
     expect(a.field).toMatchObject({ lcp: 5.3 });
     expect(state(slow.id).s).toBe('strong');
     expect((await leads.get({ id: slow.id })).lead.status).toBe('queued');
+    // the verdicts judged again by today's weights keep it (it went back to weak the first evening)
+    look.site.rejudge();
+    expect(state(slow.id).s).toBe('strong');
+    // one put back to weak before the fix comes up again
+    app.ctx.db.prepare("UPDATE leads SET screen_state = 'weak', status = 'new' WHERE id = ?").run(slow.id);
+    look.site.rejudge();
+    expect(state(slow.id).s).toBe('strong');
+    expect((await leads.get({ id: slow.id })).lead.status).toBe('queued');
   });
 });

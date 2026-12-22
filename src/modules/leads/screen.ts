@@ -81,6 +81,8 @@ const DEAD: readonly SiteProblem[] = ['unreachable', 'parked'];
  * already. It is how a busy site with nothing broken gets a letter: 1595 sites with real visits had none.
  */
 export function withFieldSlow(problems: readonly SiteProblem[], signals: SiteSignals | undefined, builder: string | null): SiteProblem[] {
+  // nothing known of Google's numbers here (a verdict judged again from the stored problems): what was found stays
+  if (signals?.field === undefined) return [...problems];
   const out: SiteProblem[] = problems.filter((p) => p !== 'field_slow');
   const stop: readonly SiteProblem[] = ['unreachable', 'parked', 'blocked', 'closed', 'hijacked', 'chain', 'slow'];
   const open = !out.some((p) => stop.includes(p));
