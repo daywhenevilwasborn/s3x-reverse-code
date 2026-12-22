@@ -4,9 +4,10 @@ import { nowIso } from '@main/core/clock';
 import { searchSite } from '@modules/finder/api';
 import { checkSite, type SiteReport, findingFor, isSlow, readSignals, type SiteSpeed } from './site-check';
 import { activityLine, shopifyProducts, signalsLine, sitemapFreshness, type SiteSignals } from './signals';
+import type { FieldSpeed } from './signals-shared';
 import { runSeoAudit, type SeoReport } from './seo-audit';
 import { claimsNoSite, claimsOf, judge, type PresendVerdict } from './presend';
-import { parseDetail, screenOf } from './screen';
+import { parseDetail, screenOf, withFieldSlow } from './screen';
 import { SitePhotos } from './site-photo';
 import { needsEyes, PROOF_VERSION, proveReport } from './visitor-eyes';
 import type { Lead, LeadPatch, LeadWork, SiteAnalysis } from './contract';
@@ -85,6 +86,13 @@ export class LeadSiteWork {
         report.finding = findingFor(report.problems, report.builder, report.year, report.speed);
       }
     }
+    // Google's data of the real visitors is read by a separate pass (fieldBatch): a fresh look at the page keeps it
+    const field = before?.signals?.field;
+    if (field !== undefined) {
+      report.signals = { ...(report.signals ?? before!.signals!), field };
+      const problems = withFieldSlow(report.problems, report.signals, report.builder);
+      if (problems.length !== report.problems.length) report.problems = problems;
+    }
     const lines = lead.notes.split('\n');
     const auto = lines.some((l) => /^site-check\b/i.test(l));
     const manualFinding = !auto && lines.some((l) => /^\s*finding\s*:/i.test(l));
@@ -112,6 +120,7 @@ export class LeadSiteWork {
       ...(report.evidence ? { evidence: report.evidence } : {}),
       ...(report.seen ? { seen: report.seen } : {}),
       ...(report.speed ? { speed: { score: report.speed.score, lcp: report.speed.lcp } } : {}),
+      ...(report.signals?.field ? { field: report.signals.field } : {}),
       ...(report.certKind ? { certKind: report.certKind } : {}),
       ...(report.country ? { country: report.country, countryWhy: report.countryWhy ?? '' } : {}),
       ...(report.about ? { about: report.about } : {}),
@@ -130,7 +139,9 @@ export class LeadSiteWork {
     try {
       const report = await this.lookAt(lead);
       const speed = claimsOf(body).includes('slow') && !report.problems.some((p) => ['unreachable', 'parked', 'blocked', 'hijacked'].includes(p)) ? await this.measureSpeed(lead.url) : undefined;
-      verdict = judge(body, report, speed, subject);
+      // the real visitors' numbers are asked of Google again (they move every day over 28 days); undefined = could not ask
+      const field = [...claimsOf(body), ...claimsOf(subject)].includes('field_slow') ? await this.fieldNow(lead.url) : undefined;
+      verdict = judge(body, report, speed, subject, field);
     } catch (error) {
       verdict = { ok: false, reason: `сайт не удалось перепроверить (${String(error instanceof Error ? error.message : error).slice(0, 80)})`, checked: 'ошибка проверки' };
     }
@@ -401,6 +412,82 @@ export class LeadSiteWork {
     return refused ? null : 'no';
   }
 
+  /**
+   * Google's numbers of the real visitors on phones for the busy sites (traffic 'yes'), a batch a pass: CrUX answers fast.
+   * A site Google calls slow for them gets 'field_slow' and is looked at again (pending), so the usual check, its proof
+   * and the queue take it from there. The reason to write to a business whose site works and is used.
+   */
+  async fieldBatch(limit = 20): Promise<{ asked: number; slow: number }> {
+    const key = this.host.deps.secrets?.get('pagespeed.key');
+    if (!key || this.host.deps.clock.now().getTime() < this.cruxOffUntil) return { asked: 0, slow: 0 };
+    const rows = this.db
+      .prepare(
+        `SELECT id, url, screen_state, screen_detail FROM leads
+          WHERE do_not_contact = 0 AND status IN ('new', 'queued') AND language = 'en' AND screen_state IN ('weak', 'strong')
+            AND screen_detail LIKE '%"traffic":"yes"%' AND screen_detail NOT LIKE '%"field":%'
+          ORDER BY CASE screen_state WHEN 'weak' THEN 0 ELSE 1 END, id LIMIT ?`,
+      )
+      .all(limit) as { id: number; url: string; screen_state: string; screen_detail: string }[];
+    let asked = 0;
+    let slow = 0;
+    for (const r of rows) {
+      const detail = parseDetail(r.screen_detail);
+      if (!detail?.signals) continue;
+      const field = await this.fieldNow(r.url);
+      if (field === undefined) break; // Google cannot say now: next pass
+      asked += 1;
+      const signals: SiteSignals = { ...detail.signals, field };
+      const problems = withFieldSlow(detail.problems, signals, detail.builder);
+      const now = problems.includes('field_slow') && !detail.problems.includes('field_slow');
+      this.db.prepare('UPDATE leads SET screen_detail = ? WHERE id = ?').run(JSON.stringify({ ...detail, signals }), r.id);
+      if (now) {
+        slow += 1;
+        // the whole look again: the check, the proof that the site is theirs and open, the notes, the queue
+        this.db.prepare("UPDATE leads SET screen_state = 'pending' WHERE id = ?").run(r.id);
+      }
+    }
+    if (asked) this.host.deps.activity.add('leads', 'lead.field_read', { asked, slow });
+    return { asked, slow };
+  }
+
+  /** The real visitors' numbers on phones now: null = too few phone visits for Google, undefined = could not ask. */
+  async fieldNow(url: string): Promise<FieldSpeed | null | undefined> {
+    const key = this.host.deps.secrets?.get('pagespeed.key');
+    if (!key) return undefined;
+    let host: string;
+    try {
+      host = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`).hostname.toLowerCase().replace(/^www\./, '');
+    } catch {
+      return undefined;
+    }
+    let refused = false;
+    for (const origin of [`https://${host}`, `https://www.${host}`]) {
+      try {
+        const res = await this.host.deps.http(`https://chromeuxreport.googleapis.com/v1/records:queryRecord?key=${encodeURIComponent(key)}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ origin, formFactor: 'PHONE', metrics: ['largest_contentful_paint', 'interaction_to_next_paint'] }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (res.status === 404) continue;
+        if (!res.ok) {
+          refused = true;
+          continue;
+        }
+        const j = (await res.json()) as { record?: { metrics?: Record<string, { percentiles?: { p75?: number | string } }> } };
+        const p75 = (m: string): number | null => {
+          const v = Number(j.record?.metrics?.[m]?.percentiles?.p75);
+          return Number.isFinite(v) && v > 0 ? v : null;
+        };
+        const lcp = p75('largest_contentful_paint');
+        return { lcp: lcp === null ? null : Math.round(lcp / 100) / 10, inp: p75('interaction_to_next_paint'), at: this.host.today() };
+      } catch {
+        refused = true;
+      }
+    }
+    return refused ? undefined : null;
+  }
+
   /** A public text file of a site (sitemap, products.json), at most `cap` characters; null when it is not there. */
   private async readText(url: string, cap: number): Promise<string | null> {
     try {
@@ -518,7 +605,7 @@ export class LeadSiteWork {
     // what only the activity pass knows (traffic, sitemap date, products) outlives a new look at the page
     const prev = parseDetail(row.screen_detail)?.signals;
     if (prev?.activityAt) {
-      const kept = { traffic: prev.traffic, fresh: prev.fresh, products: prev.products, activityAt: prev.activityAt };
+      const kept = { traffic: prev.traffic, fresh: prev.fresh, products: prev.products, activityAt: prev.activityAt, field: prev.field };
       screen.detail.signals = { ...(screen.detail.signals ?? prev), ...Object.fromEntries(Object.entries(kept).filter(([, v]) => v !== undefined)) };
     }
     this.db

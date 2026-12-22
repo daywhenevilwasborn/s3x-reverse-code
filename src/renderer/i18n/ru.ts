@@ -333,6 +333,7 @@ export const ru = {
     'lead.bounced': (p: P) => `письмо вернулось: «${s(p['name'])}» · ${s(p['reason'])}`,
     'lead.opted_out': (p: P) => `лид «${s(p['name'])}» ответил «no»: больше не пишем`,
     'lead.site_checked': (p: P) => `сайт проверен: «${s(p['name'])}» · проблем: ${s(p['problems'])}`,
+    'lead.field_read': (p: P) => `данные Google о реальных посетителях: сайтов ${s(p['asked'])} · медленных на телефонах ${s(p['slow'])}`,
     'bid.created': (p: P) => `оферта отправлена: «${s(p['title'])}»`,
     'bid.status': (p: P) => `оферта «${s(p['title'])}» → ${s(p['status'])}`,
     'bid.deleted': (p: P) => `оферта «${s(p['title'])}» удалена`,

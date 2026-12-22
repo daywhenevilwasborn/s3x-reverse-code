@@ -85,7 +85,7 @@ export function fixOffers(problems: readonly string[], region: LetterRegion, nic
   // what their customer SEES broken comes first (a warning page, code or template text on the page,
   // broken images and links, a page that does not fit the phone, a blank screen while it loads); what is not seen but
   // gets in the way (no online booking, a phone you cannot tap) comes second; the © year last
-  const order = ['cert', 'raw_code', 'placeholder', 'broken_media', 'broken_links', 'no_mobile', 'slow', 'no_https', 'no_booking', 'outdated_cms', 'no_tel', 'dated'].filter((p) => p !== 'no_booking' || booking);
+  const order = ['cert', 'raw_code', 'placeholder', 'broken_media', 'broken_links', 'no_mobile', 'slow', 'field_slow', 'no_https', 'no_booking', 'outdated_cms', 'no_tel', 'dated'].filter((p) => p !== 'no_booking' || booking);
   const found = order.filter((p) => problems.includes(p));
   // an old © year or a phone you cannot tap is too small to write about on its own, and old software is nothing a visitor
   // sees (a letter led by it only frightens): extras next to a real fix
@@ -106,6 +106,8 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
       no_mobile: 'make your current website fit phones properly',
       // honest: we do not know yet what the platform lets us change, so no «caching» or other promise we may not keep
       slow: "find what slows your website down on phones, fix what can be fixed on your platform and send you the PageSpeed numbers before and after",
+      // honest about Google's field data: it covers 28 days, so the real visitors' numbers move a month after the fix
+      field_slow: "find what holds your website back on phones, fix it, show you the speed test before and after, and Google's real-visitor numbers again a month later",
       dated: 'update the old copyright year and the outdated bits at the bottom of your website',
       no_tel: 'make the phone number on your website tap-to-call on phones',
       outdated_cms: 'update the outdated software behind your website (with a backup first), close the known holes and send you a short report of what I changed',
@@ -120,6 +122,7 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
       no_booking: ordering ? 'dodam zamówienia online do obecnej strony, żeby klienci zamawiali sami' : 'dodam zapisy online do obecnej strony, żeby klienci umawiali się sami, bez dzwonienia',
       no_mobile: 'dopasuję obecną stronę do telefonów',
       slow: 'sprawdzę, co spowalnia stronę na telefonach, poprawię to, co da się poprawić na tej platformie, i pokażę wynik PageSpeed przed i po',
+      field_slow: 'sprawdzę, co spowalnia stronę u prawdziwych odwiedzających na telefonach, poprawię to i pokażę wyniki przed i po',
       dated: 'zaktualizuję stary rok w stopce i nieaktualne informacje na dole strony',
       no_tel: 'sprawię, że numer telefonu na stronie da się kliknąć, żeby od razu zadzwonić',
       outdated_cms: 'zaktualizuję przestarzałe oprogramowanie strony (najpierw kopia zapasowa), zamknę znane luki i wyślę krótki raport, co zmieniłem',
@@ -135,6 +138,7 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
       broken_links: 'links that lead to an error page',
       no_booking: ordering ? 'no way to order online' : 'no way to book online',
       slow: 'slow loading on phones',
+      field_slow: "pages that take long to open for your real visitors on phones (Google's own data)",
       no_mobile: "the layout doesn't fit phones",
       dated: 'an old copyright year at the bottom',
       no_tel: "the phone number can't be tapped to call",
@@ -149,13 +153,14 @@ function offerOf(problem: string, region: LetterRegion, ordering: boolean, price
       broken_links: 'linki prowadzące do błędu 404',
       no_booking: ordering ? 'brak zamówień online' : 'brak zapisów online',
       slow: 'wolne ładowanie na telefonach',
+      field_slow: 'wolne ładowanie u prawdziwych odwiedzających (dane Google)',
       no_mobile: 'układ nie mieści się na telefonie',
       dated: 'stary rok w stopce, strona wygląda na porzuconą',
       no_tel: 'numeru telefonu nie da się kliknąć',
       outdated_cms: 'przestarzałe oprogramowanie strony ze znanymi lukami',
     },
   };
-  return { problem, price: priceText(region, prices[region][problem as keyof FixPrices['us']]), what: what[region][problem]!, also: also[region][problem]! };
+  return { problem, price: priceText(region, prices[region][(problem === 'field_slow' ? 'slow' : problem) as keyof FixPrices['us']]), what: what[region][problem]!, also: also[region][problem]! };
 }
 
 /**
@@ -259,7 +264,7 @@ export const US_MOMENTS: Record<string, readonly string[]> = {
 
 /** The moment for this lead's main problem (null when there is none for it). */
 export function momentFor(problem: string, ordering: boolean, leadId: number): string | null {
-  const key = problem === 'no_booking' ? (ordering ? 'order' : 'book') : problem === 'no_https' ? 'cert' : problem === 'legacy' ? 'no_mobile' : problem;
+  const key = problem === 'no_booking' ? (ordering ? 'order' : 'book') : problem === 'no_https' ? 'cert' : problem === 'legacy' ? 'no_mobile' : problem === 'field_slow' ? 'slow' : problem;
   const list = US_MOMENTS[key];
   return list?.length ? list[leadId % list.length]! : null;
 }

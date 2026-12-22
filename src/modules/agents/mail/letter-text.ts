@@ -152,6 +152,11 @@ export function factFlags(screenDetail: string, text: string): string[] {
     const down = problems.includes('unreachable') || problems.includes('parked');
     for (const { claim, sentence } of claimEvidence(text)) {
       if (claim === 'slow') continue; // measured before sending, not looked up
+      if (claim === 'field_slow') {
+        // Google's real-visitor numbers: asked of Google again before sending; here only that the check had them
+        if (!problems.includes('field_slow')) out.push(`ЛОЖЬ: письмо говорит «${CLAIM_SAY[claim]}», а у Google таких данных об этом сайте нет${quoteOf(sentence)}`);
+        continue;
+      }
       if (claim === 'unreachable') {
         if (d.reachable === true && !down) out.push(`ЛОЖЬ: письмо говорит, что сайт не открывается, а проверка его открыла${quoteOf(sentence)}`);
         continue;

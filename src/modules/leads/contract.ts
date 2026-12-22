@@ -148,6 +148,8 @@ export interface SiteAnalysis {
   countryWhy?: string;
   /** Google's phone test, when it was measured */
   speed?: { score: number; lcp: number };
+  /** Google's data of the real visitors on phones (Chrome UX Report), when it was read */
+  field?: { lcp: number | null; inp: number | null; at: string };
   certKind?: 'self_signed' | 'expired' | 'mismatch' | 'other';
   /** the exact text, images or links behind a visible problem, quoted for the letter */
   seen?: Partial<Record<SiteProblem, string>>;

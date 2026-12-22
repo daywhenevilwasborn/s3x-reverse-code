@@ -557,11 +557,11 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
         // on a builder (Square/Weebly, Wix, Squarespace, GoDaddy) the weight is the platform's: we cannot make it
         // fast, so speed is never sold there (9 such letters were held). nor the old jQuery of its template —
         // the platform ships it (letter #189 was taken off for that, and the writers declined five more). Nothing else → no letter.
-        const platform = (p: string): boolean => !!r.builder && (p === 'slow' || p === 'outdated_cms');
+        const platform = (p: string): boolean => !!r.builder && (p === 'slow' || p === 'field_slow' || p === 'outdated_cms');
         const platforms = r.problems.filter(platform);
         const fixable = r.problems.filter((p) => !platform(p));
         if (platforms.length && fixable.every((p) => ['dated', 'no_tel'].includes(p))) {
-          const what = platforms.map((p) => (p === 'slow' ? 'скорость' : 'старое ПО шаблона')).join(' и ');
+          const what = platforms.map((p) => (p === 'slow' || p === 'field_slow' ? 'скорость' : 'старое ПО шаблона')).join(' и ');
           skipped.push(`${l.name}: сайт на конструкторе ${r.builder}, ${what} там в руках платформы, другой проблемы нет; убран из очереди`);
           if (l.status === 'queued') leads.update(l.id, { status: 'new' });
           continue;
@@ -589,6 +589,7 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
                 salt: l.id,
                 ...(seenOf(main) ? { seen: seenOf(main)! } : {}),
                 ...(r.speed ? { speed: r.speed } : {}),
+                ...(r.field ? { field: r.field } : {}),
                 ...(r.certKind ? { certKind: r.certKind } : {}),
               })
             : null;

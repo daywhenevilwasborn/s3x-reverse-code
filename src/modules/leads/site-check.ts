@@ -7,7 +7,7 @@ import { signalsOf, type SiteSignals } from './signals';
  * letter that says so. Only things that can be shown are reported: a broken certificate, a site that does not load, Flash,
  * no phone layout, an old copyright year, no way to book or order.
  */
-export type SiteProblem = 'cert' | 'no_https' | 'unreachable' | 'parked' | 'flash' | 'no_mobile' | 'legacy' | 'dated' | 'no_booking' | 'raw_code' | 'slow' | 'chain' | 'closed' | 'blocked' | 'no_tel' | 'hijacked' | 'placeholder' | 'broken_media' | 'broken_links' | 'outdated_cms';
+export type SiteProblem = 'cert' | 'no_https' | 'unreachable' | 'parked' | 'flash' | 'no_mobile' | 'legacy' | 'dated' | 'no_booking' | 'raw_code' | 'slow' | 'chain' | 'closed' | 'blocked' | 'no_tel' | 'hijacked' | 'placeholder' | 'broken_media' | 'broken_links' | 'outdated_cms' | 'field_slow';
 
 /** What a visitor sees, quoted, per problem: the letter quotes it, so the owner finds it in ten seconds. */
 export type SiteSeen = Partial<Record<SiteProblem, string>>;

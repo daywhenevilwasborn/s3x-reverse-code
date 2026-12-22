@@ -46,6 +46,33 @@ export interface SiteSignals {
   products?: number;
   /** when trafficBatch looked (YYYY-MM-DD) */
   activityAt?: string;
+  /**
+   * How the site behaves for its real visitors on phones (Chrome UX Report, 75th percentile of the last 28 days): seconds
+   * until the main content shows (LCP) and milliseconds until a tap gets an answer (INP). The owner sees the same numbers
+   * on pagespeed.web.dev under «Discover what your real users are experiencing». Unset = not asked yet; null = too few
+   * phone visits for Google to say.
+   */
+  field?: FieldSpeed | null;
+}
+
+export interface FieldSpeed {
+  /** seconds, one decimal */
+  lcp: number | null;
+  /** milliseconds */
+  inp: number | null;
+  /** YYYY-MM-DD the numbers were read */
+  at: string;
+}
+
+/** Google's own «poor» lines (web.dev/vitals): over 4 s to the main content, over 500 ms to answer a tap. */
+export const FIELD_POOR = { lcp: 4, inp: 500 } as const;
+
+/** What is poor for the real visitors, the main content first; null = nothing Google calls poor. */
+export function fieldSlowness(f: FieldSpeed | null | undefined): 'lcp' | 'inp' | null {
+  if (!f) return null;
+  if (f.lcp !== null && f.lcp > FIELD_POOR.lcp) return 'lcp';
+  if (f.inp !== null && f.inp > FIELD_POOR.inp) return 'inp';
+  return null;
 }
 
 /** Under this many words the page is a JavaScript shell: assistants that read without running scripts see it empty. */

@@ -1,4 +1,4 @@
-import { type CertKind, claimsOf, type SiteSpeed } from '@modules/leads/api';
+import { type CertKind, claimsOf, FIELD_POOR, type FieldSpeed, type SiteSpeed } from '@modules/leads/api';
 
 /**
  * The first sentence and the subject of a US letter, written by code from what the browser saw. They are the two places
@@ -15,6 +15,8 @@ export interface FactInput {
   domain: string;
   speed?: SiteSpeed;
   certKind?: CertKind;
+  /** Google's numbers of the real visitors on phones */
+  field?: FieldSpeed;
   /** their customers order (a bakery), not book (a salon) */
   ordering: boolean;
   /** picks the variant: two letters of one day do not open alike */
@@ -142,6 +144,22 @@ function variants(i: FactInput): { facts: string[]; subjects: string[]; what?: s
           `On a typical mobile connection the main content of ${d} takes about ${s} seconds to appear, and Google's phone test (PageSpeed) gives the site ${i.speed.score} out of 100.`,
         ],
         subjects: [`${d} on a phone`, `opening ${d} on a phone`],
+      };
+    }
+    case 'field_slow': {
+      // one visit in four is what the 75th percentile means; the owner finds the same numbers on pagespeed.web.dev
+      const f = i.field;
+      if (!f) return null;
+      const lcp = f.lcp !== null && f.lcp > FIELD_POOR.lcp;
+      const sec = (lcp ? f.lcp! : (f.inp ?? 0) / 1000).toFixed(1).replace(/\.0$/, '');
+      const what = lcp ? `takes ${sec} seconds or more to show its main content` : `takes ${sec} seconds or more to respond to a tap`;
+      if (!lcp && !(f.inp !== null && f.inp > FIELD_POOR.inp)) return null;
+      return {
+        facts: [
+          `Google's data from real visitors shows that on phones, ${d} ${what} in one visit out of four.`,
+          `According to Google's data from real visitors, on phones ${d} ${what} in one visit out of four.`,
+        ],
+        subjects: [`${d} for phone visitors`, `phone visitors on ${d}`],
       };
     }
     case 'cert':

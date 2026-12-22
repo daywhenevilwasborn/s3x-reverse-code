@@ -1,5 +1,5 @@
 import type { SiteProblem, SiteReport, SiteSpeed } from './site-check';
-import type { SiteSignals } from './signals-shared';
+import { fieldSlowness, type SiteSignals } from './signals-shared';
 
 /**
  * How strong a reason there is to write to a lead, from what its site really looks like. The aim is not to throw leads away:
@@ -40,6 +40,8 @@ const WEIGHT: Record<SiteProblem, number> = {
   hijacked: 0,
   // old software with publicly known holes (the «site protection» fix): real, but nobody sees it, so no letter starts with it
   outdated_cms: 1,
+  // slow for the site's own real visitors on phones (Google's field data): the reason to write to a busy site with nothing broken
+  field_slow: 4,
 };
 
 /** niches where people expect to book or order online: there a missing way to do it is a reason on its own */
@@ -73,12 +75,25 @@ export interface ScreenResult {
 
 const DEAD: readonly SiteProblem[] = ['unreachable', 'parked'];
 
+/**
+ * 'field_slow' joins the problems when Google's data says the site is slow for its real visitors on phones, the site
+ * opens, is the business's own (not a builder's: there the speed is the platform's) and the lab test did not say «slow»
+ * already. It is how a busy site with nothing broken gets a letter: 1595 sites with real visits had none.
+ */
+export function withFieldSlow(problems: readonly SiteProblem[], signals: SiteSignals | undefined, builder: string | null): SiteProblem[] {
+  const out: SiteProblem[] = problems.filter((p) => p !== 'field_slow');
+  const stop: readonly SiteProblem[] = ['unreachable', 'parked', 'blocked', 'closed', 'hijacked', 'chain', 'slow'];
+  const open = !out.some((p) => stop.includes(p));
+  if (open && !builder && fieldSlowness(signals?.field)) out.push('field_slow');
+  return out;
+}
+
 /** `wasReachable`: what the last look said (null = never looked), to tell a site that went down from one that never worked. */
 export function screenOf(report: SiteReport, wasReachable: boolean | null, niche = ''): ScreenResult {
-  const problems = report.problems;
+  const problems = withFieldSlow(report.problems, report.signals, report.builder);
   // on a site builder (Squarespace, Wix, Square…) the speed and the age of the code are the platform's: nothing of ours to
   // sell. Counted as strong, such leads filled the stock, the search slept four days and the writer threw each of them out
-  const weight = (p: SiteProblem): number => (report.builder && (p === 'slow' || p === 'outdated_cms') ? 0 : p === 'no_booking' && BOOKING_NICHE.test(niche) ? 4 : WEIGHT[p]);
+  const weight = (p: SiteProblem): number => (report.builder && (p === 'slow' || p === 'outdated_cms' || p === 'field_slow') ? 0 : p === 'no_booking' && BOOKING_NICHE.test(niche) ? 4 : WEIGHT[p]);
   const reachable = !problems.includes('unreachable');
   const dead = problems.some((p) => DEAD.includes(p));
   const score = Math.min(10, problems.reduce((sum, p) => sum + weight(p), 0));

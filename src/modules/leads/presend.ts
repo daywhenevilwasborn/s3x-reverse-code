@@ -1,4 +1,5 @@
 import { placeholderQuotes, type SiteProblem, type SiteReport, type SiteSpeed } from './site-check';
+import { fieldSlowness, type FieldSpeed } from './signals-shared';
 
 /**
  * The last look before a letter goes. A letter waits in the queue for days, and in that time a site can change:
@@ -8,7 +9,7 @@ import { placeholderQuotes, type SiteProblem, type SiteReport, type SiteSpeed } 
  */
 
 /** A fact a letter states about the site, as the site check names it. */
-export type Claim = 'cert' | 'no_https' | 'raw_code' | 'placeholder' | 'broken_media' | 'broken_links' | 'no_booking' | 'slow' | 'no_mobile' | 'dated' | 'no_tel' | 'unreachable' | 'flash' | 'outdated_cms';
+export type Claim = 'cert' | 'no_https' | 'raw_code' | 'placeholder' | 'broken_media' | 'broken_links' | 'no_booking' | 'slow' | 'no_mobile' | 'dated' | 'no_tel' | 'unreachable' | 'flash' | 'outdated_cms' | 'field_slow';
 
 const CLAIMS: [Claim, RegExp][] = [
   ['cert', /certificate|security warning|certyfika[tc]/i],
@@ -22,6 +23,8 @@ const CLAIMS: [Claim, RegExp][] = [
     // only as something missing: «I can set up online booking» and «your online booking button» are the offer, not a fact (#172)
     /(?:no|couldn'?t find (?:a|any)|could not find (?:a|any)|did not find (?:a|any)|didn'?t find (?:a|any)|without (?:a|any)) (?:way|option|button|place)[^.!?\n]{0,40}\b(?:book|order|reserve|schedule)|(?:could ?n[o']t|can'?t|cannot|did ?n[o']t) (?:find )?(?:any |an? )?(?:online )?(?:booking|ordering|reservations?)\b|\bno (?:online )?(?:booking|ordering|reservations?)\b|without (?:any )?online (?:booking|ordering)|(?:can'?t|cannot|could ?n[o']t) (?:book|order) (?:a \w+ )?online|brak (?:zapisów|zamówień|rezerwacji) online|nie (?:da się|można) (?:zapisać|zamówić|zarezerwować) online/i,
   ],
+  // Google's data of the real visitors (letter-facts: «Google's data from real visitors…»); before 'slow', never with it
+  ['field_slow', /real visitors|real-visitor|Chrome UX|real users/i],
   ['slow', /PageSpeed|\bslow(?:ly)?\b[^.!?\n]{0,20}\b(?:load|phones?)|loads? slow|wolne ładowanie|seconds? to (?:show|load|appear)|takes about [\d.,]+ s|ładuje się [\d.,]+ s|sekund/i],
   // «doesn't fit a phone screen» (the writers' usual words were not read as a claim at all)
   ['no_mobile', /(?:\bnot|n['’]t) (?:set up|built|made) for (?:phones|mobile)|(?:doesn['’]?t|does not|don['’]?t) fit (?:(?:a|the) small screen|a phone(?: screen)?|the screen|phones|on phones)|no (?:mobile|phone) (?:layout|version)|shrunken desktop|nie mieści się na telefonie|nie jest dostosowana do telefonów/i],
@@ -103,7 +106,7 @@ export const quoteOf = (sentence: string): string => {
 };
 
 /** Whether what the site check found supports a fact the letter states (speed is measured, not looked up). */
-export const supports = (claim: Exclude<Claim, 'slow'>, problems: readonly SiteProblem[]): boolean => HOLDS[claim](problems);
+export const supports = (claim: Exclude<Claim, 'slow' | 'field_slow'>, problems: readonly SiteProblem[]): boolean => HOLDS[claim](problems);
 
 /** The numbers a speed letter quotes: seconds until the main content and the PageSpeed score. */
 export function quotedSpeed(body: string): { lcp: number | null; score: number | null } {
@@ -112,7 +115,7 @@ export function quotedSpeed(body: string): { lcp: number | null; score: number |
   return { lcp: lcp ? Number(lcp.replace(',', '.')) : null, score: score ? Number(score) : null };
 }
 
-const HOLDS: Record<Exclude<Claim, 'slow'>, (p: readonly SiteProblem[]) => boolean> = {
+const HOLDS: Record<Exclude<Claim, 'slow' | 'field_slow'>, (p: readonly SiteProblem[]) => boolean> = {
   cert: (p) => p.includes('cert'),
   no_https: (p) => p.includes('no_https') || p.includes('cert'),
   raw_code: (p) => p.includes('raw_code'),
@@ -128,6 +131,12 @@ const HOLDS: Record<Exclude<Claim, 'slow'>, (p: readonly SiteProblem[]) => boole
   outdated_cms: (p) => p.includes('outdated_cms'),
 };
 
+/** The seconds a real-visitors letter quotes («takes 4.6 seconds or more»). */
+export function quotedField(body: string): number | null {
+  const m = /([\d]+(?:[.,]\d+)?)\s*seconds? or more/i.exec(body)?.[1];
+  return m ? Number(m.replace(',', '.')) : null;
+}
+
 export const CLAIM_SAY: Record<Claim, string> = {
   cert: 'проблема с сертификатом',
   no_https: 'нет HTTPS',
@@ -137,6 +146,7 @@ export const CLAIM_SAY: Record<Claim, string> = {
   broken_links: 'ссылки ведут на страницу ошибки',
   no_booking: 'нет записи/заказа онлайн',
   slow: 'сайт медленный',
+  field_slow: 'у реальных посетителей на телефонах сайт медленный (данные Google)',
   no_mobile: 'сайт не подстроен под телефон',
   dated: 'старый год в подвале',
   no_tel: 'телефон нельзя нажать',
@@ -202,7 +212,7 @@ export interface PresendVerdict {
  * `speed` undefined = could not be measured now (no key, quota): the speed fact is then not held against the letter.
  * The subject line states facts too («x.com shows "Not secure"»): they are held to the same proof.
  */
-export function judge(body: string, report: SiteReport, speed?: SiteSpeed | null, subject = ''): PresendVerdict {
+export function judge(body: string, report: SiteReport, speed?: SiteSpeed | null, subject = '', field?: FieldSpeed | null): PresendVerdict {
   const p = report.problems;
   const claims = [...new Set([...claimsOf(body), ...claimsOf(subject)])];
   const fail = (reason: string): PresendVerdict => ({ ok: false, reason, checked: `${p.join(', ') || 'без проблем'}` });
@@ -218,7 +228,7 @@ export function judge(body: string, report: SiteReport, speed?: SiteSpeed | null
   const alive = !p.includes('unreachable') && !p.includes('parked');
   if (!alive && !claims.includes('unreachable')) return fail('сайт сейчас не открывается, а письмо говорит о другом');
   for (const c of claims) {
-    if (c === 'slow') continue;
+    if (c === 'slow' || c === 'field_slow') continue;
     if (!HOLDS[c](p)) return fail(`в письме «${CLAIM_SAY[c]}», а на сайте сейчас этого нет${c === 'no_booking' && report.evidence ? ` (${report.evidence})` : ''}${quoteOf(claimEvidence(body).find((e) => e.claim === c)?.sentence || subject)}`);
   }
   const invented = report.screen ? [...quotesIn(subject), ...quotesIn(body)].find((q) => !report.screen!.includes(q.replace(/\s+/g, ' ').toLowerCase())) : undefined;
@@ -229,6 +239,13 @@ export function judge(body: string, report: SiteReport, speed?: SiteSpeed | null
     const lcpOff = q.lcp !== null && Math.abs(speed.lcp - q.lcp) / q.lcp > 0.35;
     const scoreOff = q.score !== null && Math.abs(speed.score - q.score) > 12;
     if (lcpOff || scoreOff) return fail(`цифры в письме устарели: сейчас PageSpeed ${speed.score}/100, ${speed.lcp} с (в письме ${q.score ?? '—'}/100, ${q.lcp ?? '—'} с)`);
+  }
+  if (claims.includes('field_slow') && field !== undefined) {
+    const now = fieldSlowness(field);
+    if (!now) return fail(`в письме «${CLAIM_SAY.field_slow}», а сейчас у Google ${field ? `${field.lcp ?? '—'} с до содержимого, ${field.inp ?? '—'} мс на нажатие` : 'нет данных о посещениях с телефонов'}: уже не медленный`);
+    const said = quotedField(body);
+    const is = now === 'lcp' ? field!.lcp! : field!.inp! / 1000;
+    if (said !== null && Math.abs(is - said) / said > 0.35) return fail(`цифры в письме устарели: сейчас у Google ${now === 'lcp' ? `${field!.lcp} с до содержимого` : `${field!.inp} мс на нажатие`} (в письме ${said} с)`);
   }
   const speedNote = claims.includes('slow') ? (speed && speed.score >= 0 ? `; скорость сейчас ${speed.score}/100, ${speed.lcp} с` : '; скорость перемерить не удалось') : '';
   return { ok: true, reason: '', checked: `факты подтверждены: ${claims.map((c) => CLAIM_SAY[c]).join(', ')}${speedNote}` };

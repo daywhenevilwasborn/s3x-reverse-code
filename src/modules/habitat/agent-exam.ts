@@ -89,7 +89,7 @@ export function examEvidence(lead: LeadRow, prices: Parameters<typeof fixOffers>
     .join('\n')
     .trim();
   const finding = /^finding:\s*(.+)$/m.exec(notes)?.[1]?.trim() ?? '';
-  const platform = (p: string): boolean => !!d.builder && (p === 'slow' || p === 'outdated_cms');
+  const platform = (p: string): boolean => !!d.builder && (p === 'slow' || p === 'field_slow' || p === 'outdated_cms');
   const fixable = problems.filter((p) => !platform(p));
   const offers = fixOffers(fixable, 'us', lead.niche, prices);
   const offer = offers[0];

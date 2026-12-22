@@ -516,6 +516,8 @@ export default defineModule({
         if ((await svc.site.signalsBatch(4)) > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
         // how much each lead uses its site: traffic, ads, a shop, upkeep; the letter queue puts the busiest first
         if ((await svc.site.activityBatch(5)) > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
+        // the busy sites: what Google's real visitors on phones go through (the reason to write when nothing is broken)
+        if ((await svc.site.fieldBatch(20)).slow > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
         const lookup = await svc.site.searchNoSite(3);
         if (lookup.found > 0) ctx.events.emit({ type: 'data:changed', namespace: 'leads' });
         // every pass, not only after new sites were looked at (most sent letters went to never-checked addresses)

@@ -5,8 +5,8 @@
 export { AD_CLAIM, CLAIM_SAY, claimEvidence, claimsOf, claimsSiteDown, judge, quoteOf, quotesIn, supports, unreadFacts } from './presend';
 export type { Claim } from './presend';
 export { signalsOf } from './signals';
-export { activityOf, whyNotWrite } from './signals-shared';
-export type { SiteSignals } from './signals-shared';
+export { activityOf, FIELD_POOR, fieldSlowness, whyNotWrite } from './signals-shared';
+export type { FieldSpeed, SiteSignals } from './signals-shared';
 export type { CertKind, SiteProblem, SiteReport, SiteSpeed } from './site-check';
 export { SUPPLY_FLOOR, writableFirstLetters } from './supply';
 export { parseDetail } from './screen';

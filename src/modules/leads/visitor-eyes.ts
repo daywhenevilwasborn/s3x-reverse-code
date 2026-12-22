@@ -79,6 +79,8 @@ const PROOF: Record<SiteProblem, (c: Case) => Proof> = {
   blocked: () => YES,
   // Google measures it, twice: by the screening and again before the letter goes
   slow: () => YES,
+  // Google's data of the real visitors: read again from Google before the letter goes
+  field_slow: () => YES,
 
   parked: ({ screens }) => (screens.every((s) => parkedText(`${s.title}\n${s.text}`)) ? YES : null),
   // no browser plays Flash: the page has to be empty without it
