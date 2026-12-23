@@ -57,7 +57,7 @@ const askThird =
     const pick = free.find((e) => !used.some((u) => family(u.model) === family(e.model))) ?? null;
     if (!pick) return null;
     const r = await runner.engines.chat(null, messages, [], false, undefined, pick.slot);
-    return r ? { text: r.message.content, model: r.model ?? '' } : null;
+    return r ? { text: r.message.content, model: r.served ?? r.model ?? '' } : null;
   };
 
 /** The writer of the agents' exam answers on its own favourite engine (or the first that answers), the same for both sides. */
@@ -68,7 +68,7 @@ const writeAsWriter =
     const ready = runner.engines.readyEngines();
     const pick = ready.find((e) => e.cli) ?? ready.find((e) => !e.local) ?? ready[0];
     const r = await runner.engines.chat(null, messages, [], false, undefined, pick?.slot ?? 0);
-    return r ? { text: r.message.content, model: r.model ?? '' } : null;
+    return r ? { text: r.message.content, model: r.served ?? r.model ?? '' } : null;
   };
 
 export const agentExam = perContext((ctx: AppContext) => new AgentExam(ctx, agentsService(ctx), writeAsWriter(ctx), askKey(ctx), agentRunner(ctx).readFile));

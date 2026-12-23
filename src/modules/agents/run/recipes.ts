@@ -607,7 +607,7 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
         if (offer && more.length) site += `\nЕЩЁ ЗАМЕТИЛА (одной фразой, без цен): ${more.join('; ')}`;
         const quote = offer && seenOf(offer.problem);
         if (quote && !ready) site += `\nЧТО ВИДНО (цитируй в факте дословно, в кавычках): ${quote}`;
-        const moment = lang === 'en' && main ? momentFor(main, isOrderingNiche(l.niche), l.id) : null;
+        const moment = lang === 'en' && main ? momentFor(main, isOrderingNiche(l.niche), l.id, l.niche) : null;
         if (moment) site += `\nМОМЕНТ (идея, перескажи под дело этого бизнеса): ${moment}`;
         // decided letters about the same problem, the same trade first — what was taken off and why, what went out
         // (the opening of a letter that went out is no example when the opening is written by code)

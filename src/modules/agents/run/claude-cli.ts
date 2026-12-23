@@ -17,6 +17,35 @@ export const isCli = (baseUrl: string): boolean => baseUrl.startsWith('claude-cl
 
 export const CLI_MODELS = ['sonnet', 'opus', 'haiku'];
 
+/**
+ * The full id of the model that did the answering, from the CLI's `modelUsage` (the one that wrote the most), or null.
+ * «sonnet» is an alias: on 21.12 the CLI's defaults moved, and an alias that starts pointing at another model leaves
+ * no trace in a journal that keeps only the alias.
+ */
+export function servedOf(body: { modelUsage?: Record<string, { outputTokens?: number } | undefined> } | null): string | null {
+  const usage = body?.modelUsage;
+  if (!usage || typeof usage !== 'object') return null;
+  const best = Object.entries(usage).sort((a, b) => (b[1]?.outputTokens ?? 0) - (a[1]?.outputTokens ?? 0))[0];
+  return best?.[0] || null;
+}
+
+/** alias → the full id that answered under it last, in this run of the app */
+const servedUnder = new Map<string, string>();
+
+/** The full id that answered under this alias last (since the app started), or null when none has answered yet. */
+export const servedModel = (alias: string): string | null => servedUnder.get(alias) ?? null;
+
+/**
+ * Whether the model behind `last` (a full id, or a bare alias written before 23.12) is no longer the one answering
+ * under its alias. Unknown either way = no.
+ */
+export function modelShifted(last: string, served: (alias: string) => string | null = servedModel): boolean {
+  const alias = CLI_MODELS.find((a) => last === a || last.toLowerCase().includes(a));
+  if (!alias) return false;
+  const now = served(alias);
+  return !!now && now !== last;
+}
+
 function claudeBin(): string {
   const npm = process.env['APPDATA'] ? path.join(process.env['APPDATA'], 'npm', 'claude.cmd') : '';
   return npm && existsSync(npm) ? npm : 'claude';
@@ -128,7 +157,13 @@ export class ClaudeCliProvider implements ChatProvider {
       });
       child.on('close', (code) => {
         cleanup();
-        let body: { result?: string; is_error?: boolean; usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number }; stop_reason?: string } | null = null;
+        let body: {
+          result?: string;
+          is_error?: boolean;
+          usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
+          stop_reason?: string;
+          modelUsage?: Record<string, { outputTokens?: number } | undefined>;
+        } | null = null;
         try {
           body = JSON.parse(out.trim().split('\n').filter(Boolean).pop() ?? '');
         } catch {
@@ -144,9 +179,12 @@ export class ClaudeCliProvider implements ChatProvider {
         const names = new Set((request.tools ?? []).map((t) => t.name));
         const parsed = names.size ? textToolCalls(content, names) : { calls: [], rest: content };
         const u = body.usage ?? {};
+        const served = servedOf(body);
+        if (served) servedUnder.set(this.model, served);
         resolve({
           message: { content: parsed.calls.length ? parsed.rest : content, toolCalls: parsed.calls },
           model: this.model,
+          ...(served ? { served } : {}),
           finishReason: body.stop_reason === 'max_tokens' ? 'length' : 'stop',
           usage: { promptTokens: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), completionTokens: u.output_tokens ?? 0 },
         });

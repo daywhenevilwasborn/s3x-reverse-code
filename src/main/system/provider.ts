@@ -39,6 +39,8 @@ export interface ChatRequest {
 export interface ChatResponse {
   message: { content: string; toolCalls: ToolCall[] };
   model?: string;
+  /** the full id of the model that answered, when the provider names it (the CLI's «sonnet» is an alias, 23.12) */
+  served?: string;
   finishReason?: string;
   usage?: { promptTokens?: number; completionTokens?: number };
 }

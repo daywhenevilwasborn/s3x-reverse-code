@@ -102,7 +102,7 @@ export function examEvidence(lead: LeadRow, prices: Parameters<typeof fixOffers>
     ? `\nПРЕДЛОЖЕНИЕ (путь А, цена из прайса, менять нельзя): ${what} — ${offer.price}`
     : '\nПРЕДЛОЖЕНИЕ: починки из прайса нет → путь Б (простой сайт одной фразой + короткий вопрос, без цены и без обещания превью)';
   if (offer && more.length) site += `\nЕЩЁ ЗАМЕТИЛА (одной фразой, без цен): ${more.join('; ')}`;
-  const moment = offer ? momentFor(offer.problem, isOrderingNiche(lead.niche), lead.id) : null;
+  const moment = offer ? momentFor(offer.problem, isOrderingNiche(lead.niche), lead.id, lead.niche) : null;
   if (moment) site += `\nМОМЕНТ (идея для второго предложения, перескажи своими словами): ${moment}`;
   site += `\nГОЛОС (бери дословно): представление после факта «${v.open}»${offer ? `; строка про новый сайт «${v.refresh}»` : ''}; вопрос в конце «${v.ask}»`;
   const evidence = [

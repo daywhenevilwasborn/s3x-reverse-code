@@ -1,5 +1,6 @@
 import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
+import { hasTable } from '@main/db/util';
 import { truncate } from '@shared/text';
 import { Archive, domainOf, LAYER_TITLE, normUrl, SEEN_DAYS, type ArchiveItem, type Verdict } from './archive';
 import { KIND_TITLE, ledger } from '../run/dispatch';
@@ -471,17 +472,32 @@ export function questRecipe(ctx: AppContext, svc: AgentsService, notPlanned: Rea
   ].filter(Boolean);
   if (cards.length === 0 && signals.length === 0 && aims.length === 0) return { ask: null, evidence: '', final: 'Квесты: опереться не на что — новых знаний в архиве нет, сигналов о сбоях и дефицитов тоже.' };
   emit('tool', `Штаб: квесты из ${cards.length} знаний и ${signals.length} сигналов`);
+  // what each agent already holds: its card's rules, the owner's lessons and the rules the habitat learned. Six of the
+  // fifteen lessons the headquarters drafted to 23.12 (#34–36, #42, #48, #51) the keys let go as a repeat of one of these
+  const learned = hasTable(ctx.db, 'habitat_rules') ? ctx.db.prepare("SELECT text FROM habitat_rules WHERE agent_id = ? AND status IN ('trial', 'proven') ORDER BY id DESC LIMIT 4") : null;
+  const told = ctx.db.prepare("SELECT note FROM agent_feedback WHERE agent_id = ? AND verdict = 'bad' AND note <> '' ORDER BY id DESC LIMIT 4");
+  const holds = (a: { id: number; rules: string }): string[] =>
+    [
+      a.rules,
+      ...(told.all(a.id) as { note: string }[]).map((r) => r.note),
+      ...((learned?.all(a.id) ?? []) as { text: string }[]).map((r) => r.text),
+    ]
+      .map((t) => truncate(t.replace(/\s+/g, ' ').trim(), 160))
+      .filter((t, i, all) => t && all.indexOf(t) === i);
   const team = svc
     .overview()
     .filter((a) => !notPlanned.has(a.slug))
-    .map((a) => `- ${a.slug} — ${a.name}`)
+    .map((a) => {
+      const has = holds(a);
+      return `- ${a.slug} — ${a.name}${has.length ? `\n  уже действует: ${has.map((t) => `«${t}»`).join('; ')}` : ''}`;
+    })
     .join('\n');
   return {
     ask: [
       'Ты штаб S3X://SYSTEM. По ЗНАНИЯМ и СИГНАЛАМ предложи владельцу до 3 квестов саморазвития и до 3 уроков агентам. Решает он, на Алтаре.',
       'Квест — одно улучшение системы: title (что улучшить), aim (на какой дефицит нацелен и по какому числу будет видно, что он закрылся; "" если ни на какой), why (зачем), plan (2–5 шагов), who: "office" — если справятся агенты Офиса (поиск, тексты, правила, сбор данных), "terminal" — если нужна правка кода REVERSE (это сделают Лливель или Глаз в терминале), cards (номера знаний, на которые он опирается), cost (сколько примерно запросов Claude или часов работы), risk, rollback (как откатить).',
       'У квеста есть goal — что его закрывает, проверяемое кодом: "job:<id>" — если квест чинит сломанную работу из СИГНАЛОВ (id в квадратных скобках), "drive:<id>" — если он нацелен на дефицит из СОСТОЯНИЯ (id в скобках), "" — если ни то ни другое. Когда цель достигнута и держится сутки, квест закрывается сам.',
-      'Урок — одно правило одному агенту из КОМАНДЫ: agent (slug), rule (одна фраза: как работать иначе), why, cards.',
+      'Урок — одно правило одному агенту из КОМАНДЫ: agent (slug), rule (одна фраза: как работать иначе), why, cards. Урок не повторяет то, что у агента «уже действует»: «плохо», на которое правило уже есть, — не повод для нового урока, а урок из общего знания, а не из ошибки этого агента, не нужен.',
       'Каждое предложение опирается на знание (#номер), на сигнал или на дефицит. Ничего не выдумывай; опереться не на что — пустые списки. Не предлагай отправлять что-то наружу без «да» и не трогай защиты.',
       'Сначала закрывай САМЫЕ БОЛЬШИЕ ДЕФИЦИТЫ (до 3, по порядку): каждый квест, который на них нацелен, называет дефицит в поле "aim" и говорит, по какому числу будет видно, что он закрылся. Энергия — это бюджет: при её нехватке квесты дешёвые (бесплатные движки, без Claude).',
       'Ответ: 2–3 строки по-русски, затем ОДИН блок ```json {"quests": [...], "lessons": [...]}.',

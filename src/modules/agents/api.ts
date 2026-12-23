@@ -17,6 +17,7 @@ export { fixOffers, isOrderingNiche, lintDraft, momentFor, splitDrafts, voiceFor
 export { factFlags, parseDraft } from './mail/letter-text';
 export { mailboxOfWriter, regionOf, WRITER_SLUGS } from './mail/outbox-types';
 export { outcomeOf } from './run/dispatch';
+export { modelShifted } from './run/claude-cli';
 export { checkFacts } from './run/fact-check';
 export { injectionIn } from './run/injection';
 export { resolveKey } from './run/keypool';

@@ -54,6 +54,22 @@ describe('the state of S3X://SYSTEM as deficits (13.12)', () => {
     expect(recipe.evidence).toContain('СОСТОЯНИЕ СИСТЕМЫ');
     expect(recipe.evidence).toContain('отдача мира — выяснить, почему не отвечают');
   });
+
+  it('the headquarters sees what each agent already holds, so a lesson does not repeat it (23.12)', () => {
+    app = createTestApp({ now: '2026-12-13T07:30:00Z', modules: ['agents', 'leads', 'habitat'] });
+    seed(app);
+    const svc = agentsService(app.ctx);
+    const writer = svc.overview().find((a) => a.slug === 'letters')!;
+    app.ctx.db.prepare("INSERT INTO agent_feedback (agent_id, verdict, note, created_at) VALUES (?, 'bad', 'Сцена письма — про то, что бизнес реально продаёт', '2026-12-10T00:00:00Z')").run(writer.id);
+    app.ctx.db.prepare("INSERT INTO habitat_rules (agent_id, text, why, status, source, trial_from, created_at, updated_at) VALUES (?, 'Бери цифры только дословно со страницы', '', 'trial', 'keys', '2026-12-10T00:00:00Z', '2026-12-10T00:00:00Z', '2026-12-10T00:00:00Z')").run(writer.id);
+    const recipe = questRecipe(app.ctx, svc, new Set(), () => undefined);
+    const line = recipe.evidence.split('\n').findIndex((l) => l.startsWith('- letters — '));
+    const holds = recipe.evidence.split('\n')[line + 1] ?? '';
+    expect(holds).toContain('уже действует:');
+    expect(holds).toContain('«Сцена письма — про то, что бизнес реально продаёт»');
+    expect(holds).toContain('«Бери цифры только дословно со страницы»');
+    expect(recipe.ask).toContain('Урок не повторяет то, что у агента «уже действует»');
+  });
 });
 
 describe('the agent’s «сейчас» (13.12)', () => {

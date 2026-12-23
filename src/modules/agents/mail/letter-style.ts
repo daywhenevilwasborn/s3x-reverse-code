@@ -52,7 +52,10 @@ export interface FixOffer {
   also: string;
 }
 
-const ORDER_NICHE = /bak|piekar|cukier|cake|tort|cafe|coffee|kawiar|restaur|pizza|sushi|bistro|deli|florist|kwiac|flower|brew|brow/i;
+// «browar» is a Polish brewery: a bare «brow» took an English brow bar (eyebrows, booked by the hour) for a shop
+const ORDER_NICHE = /bak|piekar|cukier|cake|tort|cafe|coffee|kawiar|restaur|pizza|sushi|bistro|deli|florist|kwiac|flower|brew|browar/i;
+/** the niches a «cake or a box for Saturday» fits: a florist or a pizzeria is told another moment (23.12, quest #57) */
+const BAKERY_NICHE = /bak|piekar|cukier|cake|tort|patisser|pastry|dessert|cukiern/i;
 /** Businesses whose clients book a time: only these (and the ordering ones) are offered online booking (a gallery got it). */
 const BOOKING_NICHE = /salon|spa\b|nail|lash|brow|beauty|barber|hair|tattoo|pierc|massage|yoga|pilates|fitness|gym|studio|dental|dentist|orthodon|clinic|chiro|physio|therap|vet\b|veterin|groom|photograph|esthetic|wax|tann|lesson|tutor|dance|martial|boxing|climb|escape|fryzjer|kosmet|paznok|masaż|joga|gabinet|klinik|dentyst|weteryn|tatua/i;
 
@@ -263,9 +266,10 @@ export const US_MOMENTS: Record<string, readonly string[]> = {
 };
 
 /** The moment for this lead's main problem (null when there is none for it). */
-export function momentFor(problem: string, ordering: boolean, leadId: number): string | null {
+export function momentFor(problem: string, ordering: boolean, leadId: number, niche = ''): string | null {
   const key = problem === 'no_booking' ? (ordering ? 'order' : 'book') : problem === 'no_https' ? 'cert' : problem === 'legacy' ? 'no_mobile' : problem === 'field_slow' ? 'slow' : problem;
-  const list = US_MOMENTS[key];
+  // a moment names only what the business sells for sure: the cake is a bakery's, not every shop's that takes orders
+  const list = key === 'order' && !BAKERY_NICHE.test(niche) ? US_MOMENTS[key]?.filter((m) => !/\bcake\b/i.test(m)) : US_MOMENTS[key];
   return list?.length ? list[leadId % list.length]! : null;
 }
 

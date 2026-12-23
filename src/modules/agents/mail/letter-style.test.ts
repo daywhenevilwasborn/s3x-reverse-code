@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { demoForNiche, fixOffer, fixOffers, foreignCountry, likeness, LIKENESS_LIMIT, lintDraft, momentFor, splitDrafts, US_VOICE, voiceFor } from './letter-style';
+import { demoForNiche, fixOffer, fixOffers, foreignCountry, isOrderingNiche, likeness, LIKENESS_LIMIT, lintDraft, momentFor, splitDrafts, US_VOICE, voiceFor } from './letter-style';
 
 const FOOTER = `Lulu, madetobetouched
 https://madetobetouched.pages.dev
@@ -182,6 +182,12 @@ describe('the moment of their customer (16.11, practice 5)', () => {
     expect(momentFor('no_booking', false, 1)).toMatch(/book|slot|time/);
     expect(momentFor('no_https', false, 1)).toMatch(/browser|warning/);
     expect(momentFor('dated', false, 1)).toBeNull();
+    // the cake is a bakery's: a florist that takes orders is told another moment; a brow bar books, it does not order (23.12)
+    expect([0, 1, 2, 3, 4].map((id) => momentFor('no_booking', true, id, 'bakery')).some((m) => /cake/.test(m ?? ''))).toBe(true);
+    expect([0, 1, 2, 3, 4].map((id) => momentFor('no_booking', true, id, 'florist')).some((m) => /cake/.test(m ?? ''))).toBe(false);
+    expect(isOrderingNiche('brow bar')).toBe(false);
+    expect(isOrderingNiche('browar rzemieślniczy')).toBe(true);
+    expect(isOrderingNiche('brewery')).toBe(true);
   });
 
   it('flags a builder named as a problem and a long dash', () => {

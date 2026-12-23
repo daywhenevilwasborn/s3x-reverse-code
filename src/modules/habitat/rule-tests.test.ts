@@ -7,6 +7,8 @@ import { caseFor, freezeCase, needsCase } from '@modules/agents/cardinal/lesson-
 import { ruleTestsOf } from '@modules/agents/cardinal/quality';
 import type { Write } from './agent-exam';
 import { chronicleRecord } from './chronicle-view';
+import { modelShifted } from '@modules/agents/api';
+import { servedOf } from '@modules/agents/run/claude-cli';
 import { checksOf, lastTestOf, RuleTests, verdictOf } from './rule-tests';
 import { HabitatService } from './service';
 
@@ -144,5 +146,43 @@ describe('every rule gets its own test (14.12)', () => {
     const t2 = app.ctx.db.prepare('SELECT verdict, note FROM habitat_rule_tests WHERE rule_id = ? ORDER BY id DESC').get(rule.id) as { verdict: string; note: string };
     expect(t2.verdict).toBe('holds');
     expect(t2.note).toContain(`другие случаи (#${older}) не сломаны`);
+  });
+});
+
+describe('a model that moved behind its alias sends the rules to their tests again (23.12)', () => {
+  it('reads the full id from the CLI and compares it with the last test’s', () => {
+    expect(servedOf({ modelUsage: { 'claude-haiku-5-5': { outputTokens: 3 }, 'claude-sonnet-5-5': { outputTokens: 400 } } })).toBe('claude-sonnet-5-5');
+    expect(servedOf({})).toBeNull();
+    const served = (alias: string) => (alias === 'sonnet' ? 'claude-sonnet-5-6' : null);
+    expect(modelShifted('claude-sonnet-5-5', served)).toBe(true);
+    expect(modelShifted('claude-sonnet-5-6', served)).toBe(false);
+    expect(modelShifted('sonnet', served)).toBe(true);
+    expect(modelShifted('opus', served)).toBe(false);
+    expect(modelShifted('nvidia/nemotron', served)).toBe(false);
+  });
+
+  it('replays within a day instead of a week, and says why in the log', async () => {
+    app = createTestApp({ now: '2026-12-14T23:30:00Z', modules: ['agents', 'habitat'] });
+    const agents = agentsService(app.ctx);
+    const habitat = new HabitatService(app.ctx, agents, async () => null);
+    const guard = idOf('security');
+    const t1 = task(guard);
+    freezeCase(app.ctx.db, { taskId: t1, agentId: guard, what: 'ссылки без источника: 2', ask: 'Аудит кода', materials: `\n### scan({})\n{"report":"${READ}"}`, pages: [], answer: `см. ${INVENTED}` }, '2026-12-14T20:00:00Z');
+    habitat.lessonRestore(lesson(guard, RULE_LINKS, 'ссылки без источника: 2', t1));
+    let model = 'claude-sonnet-5-5';
+    const write: Write = async () => ({ text: `Находка: ${READ}`, model });
+    let now = 'claude-sonnet-5-5';
+    const tests = new RuleTests(app.ctx, agents, write, undefined, (last) => modelShifted(last, () => now));
+    await tests.run();
+    app.clock.advanceMinutes(30 * 60);
+    expect(tests.due()).toBe(false);
+    now = 'claude-sonnet-5-6';
+    expect(tests.due()).toBe(true);
+    model = now;
+    await tests.run();
+    const log = app.ctx.db.prepare("SELECT text FROM habitat_log WHERE text LIKE 'модель сменилась%'").all() as { text: string }[];
+    expect(log).toHaveLength(1);
+    expect(log[0]!.text).toContain('claude-sonnet-5-5 → claude-sonnet-5-6');
+    expect(tests.due()).toBe(false);
   });
 });

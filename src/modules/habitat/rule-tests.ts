@@ -16,7 +16,7 @@ import { nowIso } from '@main/core/clock';
 import { hasTable } from '@main/db/util';
 import type { ChatMessage } from '@main/system/provider';
 import { truncate } from '@shared/text';
-import { type AgentsService, caseFor, checkFacts, COMMON_RULES, type LessonCase, modelFree, otherCases, unsupportedLinks } from '@modules/agents/api';
+import { type AgentsService, caseFor, checkFacts, COMMON_RULES, type LessonCase, modelFree, modelShifted, otherCases, unsupportedLinks } from '@modules/agents/api';
 import type { Write } from './agent-exam';
 import type { RuleTestView } from './contract';
 
@@ -93,7 +93,13 @@ export class RuleTests {
     private readonly agents: AgentsService,
     private readonly write: Write,
     private readonly readFile?: (rel: string) => string | null,
+    private readonly shifted: (last: string) => boolean = modelShifted,
   ) {}
+
+  /** The model that answered the last real test (a full id since 23.12; a bare alias before), '' when none did. */
+  private lastModel(): string {
+    return (this.db.prepare("SELECT model FROM habitat_rule_tests WHERE verdict IN ('holds', 'quiet', 'broken') AND model <> '' ORDER BY id DESC LIMIT 1").get() as { model: string } | undefined)?.model ?? '';
+  }
 
   private get db() {
     return this.ctx.db;
@@ -125,7 +131,9 @@ export class RuleTests {
     const untested = rules.some(
       (r) => caseFor(this.db, r.agent_id, r.task_id) && !this.db.prepare("SELECT 1 FROM habitat_rule_tests WHERE rule_id = ? AND verdict <> 'no_case' LIMIT 1").get(r.id),
     );
-    const gap = untested ? 1 : RULE_TESTS_EVERY_DAYS - 0.25;
+    // the model behind the writer changed since the last test (an alias moved, as on 21.12): a rule that held may not
+    // hold now, so the rules are replayed within a day instead of waiting out the week
+    const gap = untested || this.shifted(this.lastModel()) ? 1 : RULE_TESTS_EVERY_DAYS - 0.25;
     return last.at <= new Date(this.ctx.clock.now().getTime() - gap * DAY).toISOString();
   }
 
@@ -141,6 +149,8 @@ export class RuleTests {
   async run(): Promise<RuleTestSummary | null> {
     if (this.running || !hasTable(this.db, 'habitat_rule_test_runs')) return null;
     this.running = true;
+    const before = this.lastModel();
+    const moved = this.shifted(before);
     const runId = Number(this.db.prepare("INSERT INTO habitat_rule_test_runs (started_at, status) VALUES (?, 'running')").run(nowIso(this.ctx.clock)).lastInsertRowid);
     const sum: RuleTestSummary = { holds: 0, quiet: 0, broken: 0, no_case: 0, unanswered: 0 };
     const put = this.db.prepare(
@@ -196,6 +206,11 @@ export class RuleTests {
             .run(nowIso(this.ctx.clock), 'doubt', `тест правила не пройден: «${truncate(r.text, 110)}» — ${w.note}. Пока тест не пройдёт, страж его не закрепит`, r.agent_id, `rule:${r.id}`);
       }
       const answered = sum.holds + sum.quiet + sum.broken;
+      const after = this.lastModel();
+      if (moved && answered && after !== before)
+        this.db
+          .prepare("INSERT INTO habitat_log (at, kind, text, agent_id, ref) VALUES (?, 'doubt', ?, NULL, ?)")
+          .run(nowIso(this.ctx.clock), `модель сменилась (${before} → ${after}): тесты правил прогнаны заново, не дожидаясь недели — держатся ${sum.holds}, не держат ${sum.broken}`, `rule-tests:${runId}`);
       this.ctx.events.emit({ type: 'data:changed', namespace: 'habitat' });
       this.db
         .prepare('UPDATE habitat_rule_test_runs SET status = ?, finished_at = ?, holds = ?, quiet = ?, broken = ?, no_case = ?, unanswered = ? WHERE id = ?')
