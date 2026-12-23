@@ -4,3 +4,4 @@
  */
 export { Cathedral } from './cathedral/Cathedral';
 export type { CathedralWorld } from './cathedral/world';
+export { LetterDossier } from './screens/LetterDossier';

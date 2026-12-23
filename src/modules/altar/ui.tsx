@@ -12,6 +12,7 @@ import { useSwapIn } from '@renderer/lib/swap';
 import { defineUi } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
 import { agentsContract } from '@modules/agents/contract';
+import { LetterDossier } from '@modules/agents/ui-api';
 import { altarContract, type AltarEntry, type AltarItem } from './contract';
 import './altar.css';
 import { useChanged } from '@renderer/lib/use-changed';
@@ -104,6 +105,7 @@ function Detail({ entry, onDone }: { entry: AltarEntry; onDone: () => void }) {
           ))}
         </div>
       )}
+      {entry.source === 'letter' && <LetterDossier key={`dossier:${keyOf(entry)}`} id={entry.id} />}
       <ProofShot key={keyOf(entry)} photo={photo.data} />
       <pre className="altar__body">{body}</pre>
       {item && item.files.length > 0 && (

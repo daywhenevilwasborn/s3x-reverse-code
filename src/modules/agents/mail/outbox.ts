@@ -89,6 +89,11 @@ export const HELD_KEEPS_PLACE_MS = 24 * 3_600_000;
 export const PRESEND_MARK = '[перепроверка]';
 /** the same letter again to the business's other address, because the first one reached a dead box (held for the owner) */
 export const RESEND_MARK = '[новый адрес]';
+/** a letter the owner let go whose address then changed at the send: it waits for his «yes» to the new address (23.12) */
+export const MOVED_MARK = '[адрес сменился]';
+
+/** Who let a letter go: the owner (release, «send now»), the writer's earned trust, or a code rule (the night's fresh figures). */
+export type ApprovedBy = 'owner' | 'trust' | 'code';
 
 interface MailboxRow {
   id: MailboxId;
@@ -122,6 +127,9 @@ interface OutboxRow {
   created_at: string;
   sent_at: string | null;
   mailbox: string | null;
+  approved_by?: string;
+  approved_at?: string | null;
+  approved?: string;
 }
 
 /** The issue line of a practice draft: held for review, not counted against the mailbox's day. */
@@ -656,11 +664,15 @@ export class OutboxService {
       // the task that wrote it read text nobody vouched for (a page, a letter): never leaves unseen
       if (opts.tainted) issues.push(TAINTED_ISSUE);
       const status = !issues.length && this.trusted(box) ? 'ready' : 'held';
+      let rowId = existing?.id ?? 0;
       if (existing) {
         this.db.prepare('UPDATE agent_outbox SET region = ?, mailbox = ?, task_id = ?, to_addr = ?, subject = ?, body = ?, status = ?, issues = ?, error = ?, created_at = ? WHERE id = ?').run(region, box, taskId, to, d.subject, d.body, status, issues.join('\n'), '', this.now(), existing.id);
       } else {
-        this.db.prepare('INSERT INTO agent_outbox (region, mailbox, lead_id, task_id, to_addr, subject, body, status, issues, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(region, box, lead.id, taskId, to, d.subject, d.body, status, issues.join('\n'), this.now());
+        rowId = Number(this.db.prepare('INSERT INTO agent_outbox (region, mailbox, lead_id, task_id, to_addr, subject, body, status, issues, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(region, box, lead.id, taskId, to, d.subject, d.body, status, issues.join('\n'), this.now()).lastInsertRowid);
       }
+      // a clean letter of a trusted writer is let go by that trust; a held one is let go by nobody yet
+      if (status === 'ready') this.approve(rowId, 'trust');
+      else this.unapprove(rowId);
       this.written(lead.id);
       added += 1;
     }
@@ -786,13 +798,32 @@ export class OutboxService {
     if (!to || to === deadAddress.toLowerCase()) return null;
     const issue = `${RESEND_MARK} первое письмо (${(last.sent_at ?? '').slice(0, 10)}) не дошло: ${deadAddress} — ${why}. То же письмо на ${to} (адрес с сайта). Отпустить, если согласен`;
     this.db.prepare("UPDATE agent_outbox SET status = 'held', to_addr = ?, issues = ?, error = ?, sent_at = NULL WHERE id = ?").run(to, issue, `${RESEND_MARK} ${deadAddress}`, last.id);
+    this.unapprove(last.id);
     this.note(`${lead.name}: ${deadAddress} мёртв (${why}), то же письмо ждёт на ${to}`);
     return last.id;
   }
 
   releaseClean(): OutboxItem[] {
-    this.db.prepare("UPDATE agent_outbox SET status = 'ready' WHERE status = 'held' AND issues = ''").run();
+    const ids = (this.db.prepare("SELECT id FROM agent_outbox WHERE status = 'held' AND issues = ''").all() as { id: number }[]).map((r) => r.id);
+    for (const id of ids) {
+      this.db.prepare("UPDATE agent_outbox SET status = 'ready' WHERE id = ? AND status = 'held'").run(id);
+      this.approve(id, 'owner');
+    }
     return this.items();
+  }
+
+  /**
+   * Writes down who let the letter go and what exactly: its address, subject and text as they stand now. The dossier
+   * shows what changed after that, and the send holds a letter the owner let go whose address moves (MOVED_MARK).
+   */
+  approve(id: number, by: ApprovedBy): void {
+    const r = this.db.prepare('SELECT to_addr, subject, body FROM agent_outbox WHERE id = ?').get(id) as { to_addr: string; subject: string; body: string } | undefined;
+    if (!r) return;
+    this.db.prepare('UPDATE agent_outbox SET approved_by = ?, approved_at = ?, approved = ? WHERE id = ?').run(by, this.now(), JSON.stringify({ to: r.to_addr, subject: r.subject, body: r.body }), id);
+  }
+
+  private unapprove(id: number): void {
+    this.db.prepare("UPDATE agent_outbox SET approved_by = '', approved_at = NULL, approved = '' WHERE id = ?").run(id);
   }
 
   /**
@@ -801,9 +832,10 @@ export class OutboxService {
    * office counts that per check (check-audit.ts) — a check that is wrong more often than right is found by itself.
    */
   release(id: number): OutboxItem[] {
-    this.db
+    const changed = this.db
       .prepare("UPDATE agent_outbox SET status = 'ready', overridden = CASE WHEN issues <> '' THEN issues ELSE overridden END, issues = '' WHERE id = ? AND status IN ('held', 'failed')")
       .run(id);
+    if (changed.changes > 0) this.approve(id, 'owner');
     return this.items();
   }
 
@@ -854,6 +886,11 @@ export class OutboxService {
     if (item.status === 'sent') throw new DeskError('CONFLICT', 'письмо уже отправлено');
     const leads = leadsService(this.ctx);
     let lead = leads.get(item.lead_id);
+    // «send now» is the owner's «yes» to this very letter, as it stands
+    if (byHand) {
+      this.approve(id, 'owner');
+      item.approved_by = 'owner';
+    }
     // a resend to the other address after a dead one: the first letter reached nobody, so «already written to» does not hold
     const resend = (item.error ?? '').startsWith(RESEND_MARK) && !lead.doNotContact && !['replied', 'call', 'won', 'lost'].includes(lead.status);
     if (lead.emailState === 'bad' || lead.emailState === 'blocked' || !(resend || canWriteFirst(lead))) {
@@ -878,9 +915,18 @@ export class OutboxService {
       throw new DeskError('CONFLICT', `не отправлено: ${addr.reason}`);
     }
     if (addr.address && addr.address !== item.to_addr.toLowerCase()) {
+      const was = item.to_addr;
       this.db.prepare('UPDATE agent_outbox SET to_addr = ? WHERE id = ?').run(addr.address, id);
       item.to_addr = addr.address;
       lead = leads.get(lead.id);
+      // the owner said «yes» to a letter to `was`: to another address it goes only after his «yes» again
+      if (item.approved_by === 'owner') {
+        const why = `${MOVED_MARK} после твоего «отпустить» адрес сменился: ${was} → ${addr.address} (${addr.switched ? 'старый ящик мёртв или чужой' : 'ящик проверен заново'}). Отпусти ещё раз, если согласен`;
+        this.db.prepare("UPDATE agent_outbox SET status = 'held', issues = ? WHERE id = ?").run(why, id);
+        this.unapprove(id);
+        this.note(`письмо ${lead.name} ждёт твоего «отпустить» заново: адрес сменился ${was} → ${addr.address}`);
+        throw new DeskError('CONFLICT', `не отправлено: адрес сменился (${was} → ${addr.address}), письмо ждёт твоего «отпустить»`);
+      }
       this.note(`адрес ${lead.name} заменён перед отправкой: ${addr.switched ?? 'старый'} → ${addr.address}`);
     }
     // the last look: a letter waits days in the queue and a site changes in that time, so the site is read again
@@ -952,7 +998,6 @@ export class OutboxService {
     const writer = this.writerId(boxId);
     if (writer !== null) this.svc.addXp(writer, XP_EVENTS.sent, `письмо отправлено: ${lead.name}`, `sent:${id}`);
     this.closeTask(id);
-    void byHand;
     return this.items();
   }
 

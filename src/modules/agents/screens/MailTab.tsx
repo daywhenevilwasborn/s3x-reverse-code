@@ -5,6 +5,7 @@ import { useQuery } from '@renderer/lib/use-query';
 import { notify } from '@renderer/store/ui';
 import { type MailboxInfo, type OutboxItem } from '../contract';
 import { agents, run } from './office-parts';
+import { LetterDossier } from './LetterDossier';
 
 // The mail tab: the mailboxes (presets, limits, check) and the outbox of letters waiting or sent.
 
@@ -128,6 +129,7 @@ ${it.body}`).then(() => notify('> скопировано: тема и текст
         {open_ && <Button small variant="ghost" onClick={() => void run(() => agents.outboxRewrite({ id: it.id, note: '' }), '> вернула автору: напишет заново')}>переписать</Button>}
         {open_ && <Button small variant="ghost" onClick={() => void run(() => agents.outboxSkip({ id: it.id }), '> письмо снято с очереди')}>не отправлять</Button>}
       </div>
+      {open && <LetterDossier id={it.id} />}
       {open && <ProofShot photo={photo.data} />}
       {open && <pre className="outrow__body">{it.body}</pre>}
     </div>

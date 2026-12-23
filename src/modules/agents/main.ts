@@ -1,5 +1,6 @@
 import { backgroundJobs } from '@main/core/jobs';
 import { nightPrep, nightPrepActions } from './mail/night-prep';
+import { letterDossier } from './mail/dossier';
 import { sendsOutside } from '@main/core/team';
 import { twitchStatus } from './twitch';
 import { z } from 'zod';
@@ -135,6 +136,7 @@ export default defineModule({
         outboxSend: ({ id }) => outboxService(ctx).send(id, true),
         outboxSkip: ({ id }) => outboxService(ctx).skip(id),
         outboxPhoto: ({ id }) => outboxService(ctx).photo(id),
+        outboxDossier: ({ id }) => letterDossier(ctx, id),
         outboxRewrite: ({ id, note }) => outboxService(ctx).rewrite(id, note),
         outboxRelease: ({ id }) => outboxService(ctx).release(id),
         outboxReleaseClean: () => outboxService(ctx).releaseClean(),

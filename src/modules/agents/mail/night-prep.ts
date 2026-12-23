@@ -17,7 +17,7 @@ export const NIGHT = { from: 2, to: 6, letters: 25, stale: 10 } as const;
 /** A letter held by a look that found only its PageSpeed figures out of date (the site still slow). */
 const STALE_HOLD = `${PRESEND_MARK} цифры в письме устарели: сейчас PageSpeed%`;
 
-type Row = { status: string; body: string; issues: string; error: string };
+type Row = { status: string; body: string; issues: string; error: string; approved_by?: string; approved_at?: string | null; approved?: string };
 
 export function nightPrepActions(ctx: AppContext): ActionKind[] {
   return [
@@ -57,14 +57,17 @@ export function nightPrepActions(ctx: AppContext): ActionKind[] {
       autonomy: {
         level: 4,
         run: (p) => {
-          const prev = ctx.db.prepare('SELECT status, body, issues, error FROM agent_outbox WHERE id = ?').get(p.id) as Row | undefined;
+          const prev = ctx.db.prepare('SELECT status, body, issues, error, approved_by, approved_at, approved, to_addr, subject FROM agent_outbox WHERE id = ?').get(p.id) as (Row & { to_addr: string; subject: string }) | undefined;
           if (!prev || (prev.status !== 'ready' && prev.status !== 'held')) throw new Error(`письмо #${p.id} уже не в очереди`);
           ctx.db.prepare("UPDATE agent_outbox SET status = 'ready', body = ?, issues = '', error = '' WHERE id = ?").run(p.body, p.id);
+          // a letter nobody had let go yet is let go by this rule; one the owner let go keeps his «yes» (the dossier shows the new figures)
+          if (!prev.approved_by)
+            ctx.db.prepare("UPDATE agent_outbox SET approved_by = 'code', approved_at = ?, approved = ? WHERE id = ?").run(ctx.clock.now().toISOString(), JSON.stringify({ to: prev.to_addr, subject: prev.subject, body: p.body }), p.id);
           return { message: `письмо #${p.id}: ${p.note}${prev.status === 'held' ? ', снова в очереди' : ''}`, undo: { id: p.id, prev } };
         },
         undo: (data) => {
           const { id, prev } = data as { id: number; prev: Row };
-          ctx.db.prepare("UPDATE agent_outbox SET status = ?, body = ?, issues = ?, error = ? WHERE id = ? AND status = 'ready'").run(prev.status, prev.body, prev.issues, prev.error, id);
+          ctx.db.prepare("UPDATE agent_outbox SET status = ?, body = ?, issues = ?, error = ?, approved_by = ?, approved_at = ?, approved = ? WHERE id = ? AND status = 'ready'").run(prev.status, prev.body, prev.issues, prev.error, prev.approved_by ?? '', prev.approved_at ?? null, prev.approved ?? '', id);
           return `у письма #${id} снова прежний текст${prev.status === 'held' ? ' и задержка' : ''}`;
         },
       },

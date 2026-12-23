@@ -54,9 +54,24 @@ describe('the address of a letter (14.12)', () => {
     const { api, sent, svc } = await setup('webmaster@example.com', 'адреса на сайте: info@example.com');
     const [item] = await api.outbox();
     expect(item!.to).toBe('webmaster@example.com');
+    // the owner pressed «send now» for webmaster@: to another address it goes after his «yes» again (23.12)
+    await expect(svc.send(item!.id)).rejects.toThrow(/адрес сменился/);
+    expect(sent).toEqual([]);
+    const held = (await api.outbox()).find((o) => o.id === item!.id)!;
+    expect(held).toMatchObject({ status: 'held', to: 'info@example.com' });
+    expect(held.issues.join(' ')).toContain('webmaster@example.com → info@example.com');
     await svc.send(item!.id);
     expect(sent.map((m) => m.to)).toEqual(['info@example.com']);
     expect((await api.outbox()).find((o) => o.id === item!.id)!.to).toBe('info@example.com');
+  });
+
+  it('a letter the trusted writer let go moves to the live address by itself, as before', async () => {
+    const { api, sent, svc } = await setup('webmaster@example.com', 'адреса на сайте: info@example.com');
+    const [item] = await api.outbox();
+    svc.approve(item!.id, 'trust');
+    app.ctx.db.prepare("UPDATE agent_outbox SET status = 'ready' WHERE id = ?").run(item!.id);
+    await svc.send(item!.id, false);
+    expect(sent.map((m) => m.to)).toEqual(['info@example.com']);
   });
 
   it('after a dead box the same letter waits, held, for the site’s other address and then goes there once', async () => {

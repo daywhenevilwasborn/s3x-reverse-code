@@ -61,3 +61,52 @@ export interface OutboxItem {
   sentAt: string | null;
 }
 
+
+/** Where a fact of a letter stands on: the browser saw it (with a photo), the page's code had it, Google measured it, the check wrote those words down, or nothing. */
+export type DossierSource = 'browser' | 'code' | 'pagespeed' | 'crux' | 'words' | 'none';
+
+/** One fact a letter states about the business, with what it stands on. */
+export interface DossierClaim {
+  /** the fact (a Claim of leads/presend), «quote» for words in quotes, «unread» for a fact nothing can check */
+  claim: string;
+  /** the sentence of the letter (or the subject) that states it */
+  sentence: string;
+  /** proven by its source · stale (still true, the figures moved) · unproven */
+  state: 'proven' | 'stale' | 'unproven';
+  source: DossierSource;
+  /** YYYY-MM-DD the source saw it */
+  at: string | null;
+  /** the source's own figures or words: «34/100, 8.1», «6.2», the quoted words */
+  detail: string;
+}
+
+/** What changed in a letter after it was let go: its address, its subject, its speed figures, its links, other text. */
+export interface DossierChange {
+  what: 'to' | 'subject' | 'figures' | 'links' | 'text';
+  before: string;
+  after: string;
+}
+
+/**
+ * The dossier of one letter (23.12): the task it came from and its goal, who wrote it and with which model, what was
+ * read, every fact it states with what that fact stands on, the address and how it was checked, who let it go and what
+ * changed after that, and how it ended. Built from what the base already keeps; nothing in it is guessed.
+ */
+export interface LetterDossier {
+  id: number;
+  status: OutboxItem['status'];
+  region: Region;
+  createdAt: string;
+  task: { id: number; title: string; agent: string; at: string } | null;
+  engine: { name: string; model: string; calls: number; tools: number; tokens: number } | null;
+  /** pages and sites the task read with its tools; tainted = text nobody vouched for entered it */
+  read: { tools: number; tainted: boolean };
+  site: { url: string; checkedAt: string | null; problems: string[]; browser: boolean };
+  claims: DossierClaim[];
+  address: { to: string; state: string; checkedAt: string | null; ownDomain: boolean; catchAll: boolean };
+  approval: { by: '' | 'owner' | 'trust' | 'code'; at: string | null; known: boolean; changes: DossierChange[] };
+  /** the checks' remarks now · those the owner let the letter go over */
+  remarks: string[];
+  overridden: string[];
+  outcome: { sentAt: string | null; mailbox: string | null; lead: string; error: string };
+}

@@ -163,8 +163,8 @@ export interface AgentDecision {
 }
 
 /** An idea the office staged by itself, with the reason; it waits for a «да». */
-export type { MailboxInfo, OutboxItem } from './mail/outbox-types';
-import { MAILBOX_IDS, type MailboxInfo, type OutboxItem } from './mail/outbox-types';
+export type { DossierChange, DossierClaim, DossierSource, LetterDossier, MailboxInfo, OutboxItem } from './mail/outbox-types';
+import { MAILBOX_IDS, type LetterDossier, type MailboxInfo, type OutboxItem } from './mail/outbox-types';
 
 /** A mailbox by its id ('us', 'us.2', …); older callers name only the region = the region's first mailbox. */
 const zBox = { id: z.enum(MAILBOX_IDS).optional(), region: z.enum(['us', 'pl']).optional() };
@@ -284,6 +284,8 @@ export const agentsContract = defineContract('agents', {
   outboxSkip: mutation(z.object({ id: zId })).returns<OutboxItem[]>(),
   /** what a visitor sees where the letter points (a picture taken when the letter was written), or null */
   outboxPhoto: query(z.object({ id: zId })).returns<{ image: string; caption: string; at: string } | null>(),
+  /** the letter's dossier: task, author and model, facts with what each stands on, address, who let it go, what changed, how it ended */
+  outboxDossier: query(z.object({ id: zId })).returns<LetterDossier | null>(),
   /** the draft goes back to its writer with a remark; the lead stays open */
   outboxRewrite: mutation(z.object({ id: zId, note: z.string().max(500).default('') })).returns<OutboxItem[]>(),
   outboxRelease: mutation(z.object({ id: zId })).returns<OutboxItem[]>(),
