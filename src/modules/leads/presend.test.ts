@@ -101,7 +101,17 @@ describe('the last look before sending: the letter’s facts against the site no
     expect(judge(CERT, report(['no_mobile'])).ok).toBe(false);
     expect(judge(SLOW, report([]), { score: 71, lcp: 2.4 }).reason).toMatch(/уже не медленный/);
     expect(judge(SLOW, report([]), { score: 41, lcp: 9.3 }).reason).not.toMatch(/уже не медленный/); // 41/100 at 9.3 s is still slow
-    expect(judge(SLOW, report([]), { score: 30, lcp: 6.1 }).reason).toMatch(/цифры в письме устарели/);
+    // still slow, only the figures moved: the letter goes with today's numbers (23.12)
+    const fresh = judge(SLOW, report([]), { score: 30, lcp: 6.1 });
+    expect(fresh).toMatchObject({ ok: true, checked: expect.stringMatching(/цифры обновлены: было 13\/100, 13.8 с/) });
+    expect(fresh.body).toContain('takes about 6.1 seconds to show its main content (Google PageSpeed gives it 30 out of 100)');
+    expect(fresh.body!.replace('6.1', '13.8').replace('30 out of', '13 out of')).toBe(SLOW);
+    expect(judge(SLOW, report([]), { score: 15, lcp: 14 }).body).toBeUndefined(); // the same numbers: nothing to change
+    expect(judge(SLOW, report([]), { score: 20, lcp: 25 }).body).toContain('about 25 seconds');
+    // figures in the subject, or a Polish letter: held as before
+    expect(judge(SLOW, report([]), { score: 30, lcp: 6.1 }, 'x.com takes 13.8 seconds').reason).toMatch(/цифры в письме устарели/);
+    const pl = 'Dzień dobry, x.pl ładuje się około 13,8 sekundy na telefonie (Google PageSpeed: 13 na 100). Naprawię to za 449 zł.';
+    expect(judge(pl, report([]), { score: 30, lcp: 6.1 }).reason).toMatch(/цифры в письме устарели/);
     expect(judge('Hi, I can build you a new site. Interested?', report([])).reason).toMatch(/не понял/);
   });
 });

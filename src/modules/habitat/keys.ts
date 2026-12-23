@@ -73,18 +73,26 @@ export function lessonMessages(key: KeyId, c: LessonCase): ChatMessage[] {
 }
 
 /**
- * The third key's messages: the same lesson, judged by a model of a third family when the two keys split. It does not
- * see the two words either; its lens is the plain question whether the lesson will make the agent's next work better.
+ * The third key's messages: the same lesson, judged by a model of a third family when the two keys split. Since 23.12
+ * it also sees the two words, as arguments to check against the steps: blind, it voted «за, 0.95» on plausible
+ * lessons with general words, while on #37 one key named the fact that settled it (149 was our own price, not a figure
+ * of the page). A reason the steps confirm outweighs a sure tone; a reason the steps do not show counts for nothing.
  */
-export function thirdKeyMessages(c: LessonCase): ChatMessage[] {
+export function thirdKeyMessages(c: LessonCase, words: readonly { verdict: 'accept' | 'reject'; reason: string }[] = []): ChatMessage[] {
   const [, user] = lessonMessages('eye', c);
+  const side = (w: { verdict: 'accept' | 'reject'; reason: string }): string => `${w.verdict === 'accept' ? 'за' : 'против'}: «${truncate(w.reason, 300)}»`;
+  const said =
+    words.length >= 2
+      ? `\n\nДва ключа разошлись. Один ${side(words[0]!)}. Другой ${side(words[1]!)}.\nПроверь каждый довод по шагам и итогу задачи выше. Довод, который называет проверяемый факт, и шаги его подтверждают, весит больше уверенного тона; довод, которого в шагах нет, не считай. Если ни один довод не проверить, суди сам урок.`
+      : '';
+  const content = typeof user!.content === 'string' ? `${user!.content}${said}` : user!.content;
   return [
     {
       role: 'system',
       content:
         'Ты — «Третий ключ» системы S3X://SYSTEM: тебя зовут, когда два независимых ключа проверки разошлись. Смотри просто: станет ли следующая работа агента лучше, если урок войдёт в его правила; урок не должен быть выдумкой, повтором или запретом нужного. Сейчас ты решаешь, войдёт ли урок в правила агента. Отвечай только JSON, без пояснений вокруг.',
     },
-    user!,
+    { ...user!, content } as ChatMessage,
   ];
 }
 

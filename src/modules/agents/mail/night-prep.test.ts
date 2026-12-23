@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
+import { leadsService } from '@modules/leads/api';
 import { nightPrep } from './night-prep';
 
 let app: TestApp | null = null;
@@ -36,6 +37,27 @@ describe('the night prepares the day', () => {
     expect(await nightPrep(app.ctx, app.clock.now(), false)).toBe(0);
     expect(app.ctx.actions.undoMechanic('mech.night.')).toEqual({ undone: 1, failed: 0 });
     expect(app.ctx.db.prepare('SELECT status FROM agent_outbox WHERE id = ?').get(id)).toEqual({ status: 'ready' });
+  });
+
+  it('gives a still-slow letter today’s figures, and brings back one held only for its figures (23.12)', async () => {
+    app = createTestApp({ now: '2026-12-15T02:30:00Z', modules: ['agents', 'leads'] });
+    const slow = (sec: string, score: number) =>
+      `Hi,\n\nOn a typical mobile connection the main content of madeupbarber.example takes about ${sec} seconds to appear, and Google's phone test (PageSpeed) gives the site ${score} out of 100.\n\nWant me to set it up?`;
+    // the look itself (presend.test.ts: judge and refreshSpeed): the site is still slow, at 12.1 s and 38/100 today
+    vi.spyOn(leadsService(app.ctx).site, 'recheckBeforeSend').mockImplementation(async (_id, body) => ({ ok: true, reason: '', checked: 'факты подтверждены', body: body.includes(slow('12.1', 38)) ? undefined : slow('12.1', 38) }));
+    const ready = seed(app, slow('8.1', 34));
+    const held = seed(app, slow('27.5', 39));
+    app.ctx.db
+      .prepare("UPDATE agent_outbox SET status = 'held', issues = 'ночью перед отправкой: цифры в письме устарели', error = '[перепроверка] цифры в письме устарели: сейчас PageSpeed 46/100, 17 с (в письме 39/100, 27.5 с)' WHERE id = ?")
+      .run(held);
+    expect(await nightPrep(app.ctx, app.clock.now(), false)).toBe(0);
+    const row = (id: number) => app!.ctx.db.prepare('SELECT status, body, error FROM agent_outbox WHERE id = ?').get(id) as { status: string; body: string; error: string };
+    expect(row(ready)).toMatchObject({ status: 'ready', body: slow('12.1', 38) });
+    expect(row(held)).toMatchObject({ status: 'ready', body: slow('12.1', 38), error: '' });
+    // the undo: the old text, and the hold for the one that was held
+    expect(app.ctx.actions.undoMechanic('mech.night.')).toEqual({ undone: 2, failed: 0 });
+    expect(row(ready)).toMatchObject({ status: 'ready', body: slow('8.1', 34) });
+    expect(row(held)).toMatchObject({ status: 'held', body: slow('27.5', 39), error: expect.stringMatching(/^\[перепроверка\] цифры в письме устарели/) });
   });
 
   it('does nothing by day, in «Тишина» or switched off', async () => {

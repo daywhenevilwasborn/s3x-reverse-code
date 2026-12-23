@@ -244,7 +244,7 @@ describe('habitat: the loop (2026-12-11)', () => {
     expect(statusOf(split)).toBe('proposed');
     expect(svc.screen.state(null).events.map((e) => e.kind)).toEqual(expect.arrayContaining(['trial', 'dismiss', 'split', 'exam']));
 
-    // a third key of another family (15.12): a split is decided two against one, without the other keys' words
+    // a third key of another family (15.12): a split is decided two against one; since 23.12 it checks both words
     const thirdSaw: string[] = [];
     const third = async (messages: { content: string }[]) => {
       thirdSaw.push(messages.map((m) => m.content).join('\n'));
@@ -255,16 +255,22 @@ describe('habitat: the loop (2026-12-11)', () => {
     const split2 = lesson(agent, 'Спрашивать владельца о каждой мелочи снова', 'урок-спор');
     await svc3.reviewPending();
     expect(statusOf(split2)).toBe('dismissed');
-    expect(thirdSaw).toHaveLength(1);
+    // the split from before the third key (as #37, #38 waited from 14.12) gets its word in the same pass
+    expect(statusOf(split)).toBe('dismissed');
+    expect(thirdSaw).toHaveLength(2);
     expect(thirdSaw[0]).toContain('Третий ключ');
-    expect(thirdSaw[0]).not.toContain('следует из шагов');
+    expect(thirdSaw[0]).toContain('Два ключа разошлись. Один против: «не следует из шагов». Другой за: «следует из шагов»');
+    expect(thirdSaw[0]).toContain('Проверь каждый довод по шагам');
+    // asked once: nothing more to break a tie on
+    await svc3.reviewPending();
+    expect(thirdSaw).toHaveLength(2);
     // switched off: the split waits for the owner again
     app.ctx.settings.update('reverse', { mechanics: { ...app.ctx.settings.get().reverse.mechanics, thirdKey: false } });
     app.clock.advanceDays(1);
     const split3 = lesson(agent, 'Спрашивать владельца о каждой мелочи опять', 'урок-спор');
     await svc3.reviewPending();
     expect(statusOf(split3)).toBe('proposed');
-    expect(thirdSaw).toHaveLength(1);
+    expect(thirdSaw).toHaveLength(2);
   });
 
   it('waits for both keys: one silent key is retried, then the lesson is the owner’s', async () => {

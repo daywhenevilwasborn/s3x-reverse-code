@@ -6291,5 +6291,13 @@
 "письма ждут": "listy czekają",
 "писем ждут": "listów czeka",
 "письма: ушло {0} · в очереди {1}": "listy: wyszło {0} · w kolejce {1}",
-"письма: ушло {0} · в очереди {1} · ждут «отпустить»: {2}": "listy: wyszło {0} · w kolejce {1} · czekają na «puść»: {2}"
+"письма: ушло {0} · в очереди {1} · ждут «отпустить»: {2}": "listy: wyszło {0} · w kolejce {1} · czekają na «puść»: {2}",
+"Когда два ключа разошлись на уроке, его смотрит третий движок другой семьи. Он видит доводы обоих и проверяет их по шагам задачи: довод с фактом, который подтверждают шаги, весит больше уверенного тона. Урок решается двое против одного и идёт на пробу, где страж может снять. Спор, который случился до третьего ключа или когда его движок не ответил, получает третий ключ позже сам. Правило, которое ты сам дал, по-прежнему меняешь только ты. Нет третьего движка — спор ждёт тебя, как раньше.": "Gdy dwa klucze rozeszły się na lekcji, patrzy na nią trzeci silnik innej rodziny. Widzi argumenty obu i sprawdza je po krokach zadania: argument z faktem, który kroki potwierdzają, waży więcej niż pewny ton. Lekcja rozstrzyga się dwa na jeden i idzie na próbę, gdzie strażnik może ją zdjąć. Spór sprzed trzeciego klucza albo z chwili, gdy jego silnik nie odpowiedział, dostaje trzeci klucz później sam. Zasadę, którą dałeś sam, nadal zmieniasz tylko ty. Bez trzeciego silnika spór czeka na ciebie, jak dotąd.",
+"Раз за ночь (2–6 ч) следующие 25 писем, готовых к отправке, заранее перепроверяются по сайту лида. Факт письма не подтвердился — письмо задерживается ночью с причиной, утром оно у тебя на проверке. Сайт по-прежнему медленный, а сдвинулись только цифры PageSpeed — письмо берёт сегодняшние цифры и не задерживается; письмо, которое уже стояло только из-за цифр, перемеряется и возвращается в очередь. Проверка в момент отправки остаётся. Откат возвращает прежний текст и задержку.": "Raz na noc (2–6) kolejne 25 listów gotowych do wysyłki jest z wyprzedzeniem sprawdzanych na stronie leada. Fakt listu się nie potwierdził — list zostaje wstrzymany w nocy z powodem, rano czeka na twoją ocenę. Strona nadal wolna, a przesunęły się tylko liczby PageSpeed — list bierze dzisiejsze liczby i nie jest wstrzymywany; list, który stał tylko przez liczby, jest mierzony ponownie i wraca do kolejki. Sprawdzenie w chwili wysyłki zostaje. Cofnięcie przywraca dawny tekst i wstrzymanie.",
+"ночная перепроверка писем: {0}, задержано {1}, цифры обновлены {2}": "nocne sprawdzenie listów: {0}, wstrzymano {1}, liczby zaktualizowane {2}",
+"Ночная перепроверка: у письма #{0} обновлены цифры": "Nocne sprawdzenie: list #{0} dostał nowe liczby",
+"цифры скорости обновлены": "liczby szybkości zaktualizowane",
+"цифры письма снова совпадают с сайтом": "liczby w liście znowu zgadzają się ze stroną",
+"ночная перепроверка писем: {0}, задержано {1}{2}": "nocne sprawdzenie listów: {0}, wstrzymano {1}{2}",
+", цифры обновлены {0}": ", liczby zaktualizowane {0}"
 }

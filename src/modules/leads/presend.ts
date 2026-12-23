@@ -115,6 +115,19 @@ export function quotedSpeed(body: string): { lcp: number | null; score: number |
   return { lcp: lcp ? Number(lcp.replace(',', '.')) : null, score: score ? Number(score) : null };
 }
 
+/**
+ * The letter with its PageSpeed figures brought up to date (23.12): the site is as slow as the letter says, only the
+ * numbers moved (8.1 → 12.1 s), and three released letters stood held for days for that alone. English letters only:
+ * a Polish one's «sekund/sekundy» depends on the number. Null when the figures cannot be found to replace.
+ */
+export function refreshSpeed(body: string, speed: SiteSpeed): string | null {
+  const sec = /((?:about|around|nearly|almost|over)\s+)(\d+(?:\.\d+)?)(\s*seconds?\b)/i;
+  const score = /(\d{1,3})(\s*out of\s*100)/i;
+  if (!sec.test(body) || !score.test(body)) return null;
+  const s = speed.lcp.toFixed(1).replace(/\.0$/, '');
+  return body.replace(sec, (_, a: string, _n: string, c: string) => `${a}${s}${c}`).replace(score, (_, _n: string, c: string) => `${speed.score}${c}`);
+}
+
 const HOLDS: Record<Exclude<Claim, 'slow' | 'field_slow'>, (p: readonly SiteProblem[]) => boolean> = {
   cert: (p) => p.includes('cert'),
   no_https: (p) => p.includes('no_https') || p.includes('cert'),
@@ -201,6 +214,8 @@ export const claimsNoSite = (body: string): boolean => /(?:could ?n[o']t|couldn'
 
 export interface PresendVerdict {
   ok: boolean;
+  /** the letter as it should go: its facts hold, its figures were brought up to date (refreshSpeed) */
+  body?: string;
   /** why it must not go, in Russian for the owner; empty when ok */
   reason: string;
   /** what was looked at, one line for the lead's notes */
@@ -233,12 +248,19 @@ export function judge(body: string, report: SiteReport, speed?: SiteSpeed | null
   }
   const invented = report.screen ? [...quotesIn(subject), ...quotesIn(body)].find((q) => !report.screen!.includes(q.replace(/\s+/g, ' ').toLowerCase())) : undefined;
   if (invented) return fail(`письмо цитирует «${invented.slice(0, 60)}», а на экране такого текста нет`);
+  let refreshed: { body: string; note: string } | null = null;
   if (claims.includes('slow') && speed && speed.score >= 0) {
     const q = quotedSpeed(body);
     if (speed.lcp < 4 || speed.score >= 70) return fail(`в письме «сайт медленный», а сейчас PageSpeed ${speed.score}/100, ${speed.lcp} с: сайт уже не медленный`);
     const lcpOff = q.lcp !== null && Math.abs(speed.lcp - q.lcp) / q.lcp > 0.35;
     const scoreOff = q.score !== null && Math.abs(speed.score - q.score) > 12;
-    if (lcpOff || scoreOff) return fail(`цифры в письме устарели: сейчас PageSpeed ${speed.score}/100, ${speed.lcp} с (в письме ${q.score ?? '—'}/100, ${q.lcp ?? '—'} с)`);
+    if (lcpOff || scoreOff) {
+      // still slow, only the numbers moved: the letter goes with today's numbers (a subject with figures is held as before)
+      const sq = quotedSpeed(subject);
+      const fresh = sq.lcp === null && sq.score === null ? refreshSpeed(body, speed) : null;
+      if (!fresh) return fail(`цифры в письме устарели: сейчас PageSpeed ${speed.score}/100, ${speed.lcp} с (в письме ${q.score ?? '—'}/100, ${q.lcp ?? '—'} с)`);
+      refreshed = { body: fresh, note: `; цифры обновлены: было ${q.score ?? '—'}/100, ${q.lcp ?? '—'} с` };
+    }
   }
   if (claims.includes('field_slow') && field !== undefined) {
     const now = fieldSlowness(field);
@@ -248,5 +270,6 @@ export function judge(body: string, report: SiteReport, speed?: SiteSpeed | null
     if (said !== null && Math.abs(is - said) / said > 0.35) return fail(`цифры в письме устарели: сейчас у Google ${now === 'lcp' ? `${field!.lcp} с до содержимого` : `${field!.inp} мс на нажатие`} (в письме ${said} с)`);
   }
   const speedNote = claims.includes('slow') ? (speed && speed.score >= 0 ? `; скорость сейчас ${speed.score}/100, ${speed.lcp} с` : '; скорость перемерить не удалось') : '';
-  return { ok: true, reason: '', checked: `факты подтверждены: ${claims.map((c) => CLAIM_SAY[c]).join(', ')}${speedNote}` };
+  const checked = `факты подтверждены: ${claims.map((c) => CLAIM_SAY[c]).join(', ')}${speedNote}${refreshed?.note ?? ''}`;
+  return refreshed ? { ok: true, reason: '', checked, body: refreshed.body } : { ok: true, reason: '', checked };
 }

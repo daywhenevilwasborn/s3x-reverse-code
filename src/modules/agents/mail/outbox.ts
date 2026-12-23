@@ -9,7 +9,7 @@ import { DeskError } from '@shared/ipc';
 import { canWriteFirst } from '@shared/domain';
 import { truncate } from '@shared/text';
 import { extractEmail, isAcceptAll } from '@shared/email';
-import { copyrightYears, doubtfulMail } from '@shared/site-mail';
+import { copyrightYears, doubtfulMail, ownMail } from '@shared/site-mail';
 import type { AppContext } from '@main/core/context';
 import { activityOf, leadsService, parseDetail, quoteOf, quotesIn, unreadFacts } from '@modules/leads/api';
 import type { AgentsService } from '../service';
@@ -619,9 +619,11 @@ export class OutboxService {
       if (brandHit(`${d.subject}\n${d.body}`)) issues.push('в письме слова из мира бренда');
       // an office line in Russian inside an English letter («Пропущены: #538 — движок вернул пустой ответ» in #91)
       if (region === 'us' && /[А-Яа-яЁё]/.test(`${d.subject}\n${d.body}`)) issues.push('в английском письме русский текст (служебная строка офиса?) — убери перед отправкой');
-      // the domain says OK to any made-up address (catch-all): usually it delivers, but once it bounced,
-      // so such a letter waits for the owner's look instead of leaving by itself
-      if (isAcceptAll(lead.emailState, lead.emailDetail)) issues.push('сервер принимает любой адрес (catch-all): проверка ящика ничего не значит, глянь адрес на сайте');
+      // the domain says OK to any made-up address (catch-all). On the business's own domain that is no doubt about the
+      // address: its server takes whatever comes to it. 22 such letters to 23.12: 18 released over this flag, 3 sent and
+      // none bounced, and none taken out for the address (the morning summary: «ошибается чаще, чем права»). Only an
+      // address on a domain other than the site's waits for the owner's look.
+      if (isAcceptAll(lead.emailState, lead.emailDetail) && !(lead.url && ownMail(to, lead.url))) issues.push('сервер принимает любой адрес (catch-all): проверка ящика ничего не значит, глянь адрес на сайте');
       // an address that is probably dead (a stale consumer box on an old site, a box on a near-twin domain) waits for a look
       const doubt = lead.emailState === 'ok' ? null : doubtfulMail(to, lead.url, copyrightYears(lead.notes), new Date().getFullYear());
       if (doubt) issues.push(doubt);
@@ -889,6 +891,12 @@ export class OutboxService {
       if (!verdict.ok) {
         this.db.prepare("UPDATE agent_outbox SET status = 'held', issues = ?, error = ? WHERE id = ?").run(`перед отправкой: ${verdict.reason}`, `${PRESEND_MARK} ${verdict.reason}`, id);
         throw new DeskError('CONFLICT', `не отправлено, факт письма не подтвердился: ${verdict.reason}`);
+      }
+      // the site is as the letter says, its figures moved: today's numbers go, and the queue keeps what went
+      if (verdict.body && verdict.body !== item.body) {
+        this.db.prepare('UPDATE agent_outbox SET body = ? WHERE id = ?').run(verdict.body, id);
+        item.body = verdict.body;
+        this.note(`письмо ${lead.name}: цифры скорости обновлены перед отправкой`);
       }
     }
     // US letters go without the portfolio link (with it Gmail put the letter in Spam), also the ones queued before;

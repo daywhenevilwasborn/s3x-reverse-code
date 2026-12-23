@@ -58,6 +58,8 @@ export class HabitatService {
   readonly screen: HabitatScreen;
 
   private reviewing = false;
+  /** splits whose late third key was asked, by when: a failing third engine is not asked every pass */
+  private readonly tiebreakTried = new Map<number, number>();
 
   constructor(
     private readonly deps: HabitatServiceDeps,
@@ -224,7 +226,7 @@ export class HabitatService {
         )
         .all(MAX_TRIES, limit) as { id: number; agent_id: number; brief: string; why: string; task_id: number | null }[];
       for (const r of rows) await this.reviewOne(r);
-      return rows.length;
+      return rows.length + (await this.lateTiebreak());
     } finally {
       this.reviewing = false;
     }
@@ -280,6 +282,31 @@ export class HabitatService {
   }
 
   /**
+   * A split that never got its third key: split before the mechanic existed (#37, #38 waited from 14.12), or the third
+   * engine failed that time. One a pass gets it now; a failing one is not asked again for six hours.
+   */
+  private async lateTiebreak(): Promise<number> {
+    if (!this.third || !this.deps.settings.get().reverse.mechanics.thirdKey) return 0;
+    const t = Date.parse(this.now());
+    const cutoff = t - 6 * 3_600_000;
+    const rows = this.db
+      .prepare(
+        `SELECT p.id, p.agent_id, p.brief, p.why, p.task_id FROM habitat_lessons l JOIN agent_proposals p ON p.id = l.proposal_id
+         WHERE l.pair = 'split' AND l.decided_by = '' AND p.status = 'proposed'
+           AND NOT EXISTS (SELECT 1 FROM habitat_tiebreaks t WHERE t.proposal_id = l.proposal_id)
+           AND (SELECT COUNT(DISTINCT r.key) FROM habitat_reviews r WHERE r.item = 'lesson' AND r.item_id = p.id) >= 2
+         ORDER BY p.id`,
+      )
+      .all() as { id: number; agent_id: number; brief: string; why: string; task_id: number | null }[];
+    const r = rows.find((x) => (this.tiebreakTried.get(x.id) ?? 0) < cutoff);
+    if (!r) return 0;
+    this.tiebreakTried.set(r.id, t);
+    await this.tiebreak(r.id, this.lessonCase(r));
+    this.actOnPair(r.id);
+    return 1;
+  }
+
+  /**
    * The two keys split: a third key on an engine of a third family (the mechanic «Третий ключ») gives its word once.
    * The lesson is then decided two against one — on trial, where the guard can still roll it back — and only when the
    * keys may decide at all; without a third engine it waits for the owner as before.
@@ -287,7 +314,8 @@ export class HabitatService {
   private async tiebreak(proposalId: number, c: LessonCase): Promise<void> {
     if (!this.third || !this.deps.settings.get().reverse.mechanics.thirdKey) return;
     if (this.db.prepare('SELECT 1 FROM habitat_tiebreaks WHERE proposal_id = ?').get(proposalId)) return;
-    const answer = await this.third(thirdKeyMessages(c)).catch((error: unknown) => {
+    const words = this.words(proposalId).map((w) => ({ verdict: w.verdict, reason: w.reason }));
+    const answer = await this.third(thirdKeyMessages(c, words)).catch((error: unknown) => {
       this.deps.log.warn('habitat: the third key failed', error);
       return null;
     });

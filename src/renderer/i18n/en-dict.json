@@ -6291,5 +6291,13 @@
 "письма ждут": "letters wait",
 "писем ждут": "letters wait",
 "письма: ушло {0} · в очереди {1}": "letters: sent {0} · in the queue {1}",
-"письма: ушло {0} · в очереди {1} · ждут «отпустить»: {2}": "letters: sent {0} · in the queue {1} · waiting for “release”: {2}"
+"письма: ушло {0} · в очереди {1} · ждут «отпустить»: {2}": "letters: sent {0} · in the queue {1} · waiting for “release”: {2}",
+"Когда два ключа разошлись на уроке, его смотрит третий движок другой семьи. Он видит доводы обоих и проверяет их по шагам задачи: довод с фактом, который подтверждают шаги, весит больше уверенного тона. Урок решается двое против одного и идёт на пробу, где страж может снять. Спор, который случился до третьего ключа или когда его движок не ответил, получает третий ключ позже сам. Правило, которое ты сам дал, по-прежнему меняешь только ты. Нет третьего движка — спор ждёт тебя, как раньше.": "When the two keys split on a lesson, an engine of a third family looks at it. It sees both arguments and checks them against the task's steps: an argument with a fact the steps confirm weighs more than a sure tone. The lesson is decided two against one and goes on trial, where the guard can take it off. A split that happened before the third key existed, or when its engine did not answer, gets the third key later by itself. A rule you gave yourself is still changed only by you. No third engine and the split waits for you, as before.",
+"Раз за ночь (2–6 ч) следующие 25 писем, готовых к отправке, заранее перепроверяются по сайту лида. Факт письма не подтвердился — письмо задерживается ночью с причиной, утром оно у тебя на проверке. Сайт по-прежнему медленный, а сдвинулись только цифры PageSpeed — письмо берёт сегодняшние цифры и не задерживается; письмо, которое уже стояло только из-за цифр, перемеряется и возвращается в очередь. Проверка в момент отправки остаётся. Откат возвращает прежний текст и задержку.": "Once a night (2–6 am) the next 25 letters ready to go are checked against the lead's site in advance. A letter whose fact no longer holds is held at night with the reason, and in the morning it is on your review. If the site is still slow and only the PageSpeed figures moved, the letter takes today's figures and is not held; a letter that stood held only for its figures is measured again and goes back to the queue. The check at the moment of sending stays. Undo brings back the old text and the hold.",
+"ночная перепроверка писем: {0}, задержано {1}, цифры обновлены {2}": "night check of letters: {0}, held {1}, figures updated {2}",
+"Ночная перепроверка: у письма #{0} обновлены цифры": "Night check: letter #{0} got fresh figures",
+"цифры скорости обновлены": "speed figures updated",
+"цифры письма снова совпадают с сайтом": "the letter's figures match the site again",
+"ночная перепроверка писем: {0}, задержано {1}{2}": "night re-check of letters: {0}, held {1}{2}",
+", цифры обновлены {0}": ", figures updated {0}"
 }

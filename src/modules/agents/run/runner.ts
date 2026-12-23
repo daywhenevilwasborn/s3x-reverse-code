@@ -58,6 +58,13 @@ export const COMMON_RULES = [
 ].join('\n- ');
 
 /** Links in an answer that nothing the agent read or was given contains: the cheapest sign of an invented source. */
+/**
+ * What went wrong was the engine's, not the agent's: no lesson is drafted. An empty answer even after the reminder is
+ * one too (both lessons drafted from it, #38 and #53, the keys let go as «сбой движка»); the quality ledger counts it
+ * against the engine.
+ */
+export const engineFault = (what: string): boolean => /движ|engine|429|limit|timeout|сеть|network|пустой ответ/i.test(what);
+
 export function unsupportedLinks(answer: string, evidence: string): string[] {
   const seen = new Set<string>();
   // a link has a real host: «'http://'» or «http://${host}/» quoted from code is code, not a link the model made up
@@ -552,7 +559,7 @@ ${factBlock(doubts)}`;
    */
   private async lesson(taskId: number, agentId: number, title: string, what: string): Promise<void> {
     try {
-      if (/движ|engine|429|limit|timeout|сеть|network/i.test(what)) return;
+      if (engineFault(what)) return;
       const log = this.svc.task(taskId).log.slice(-1500);
       const r = await this.engines.chat(
         taskId,

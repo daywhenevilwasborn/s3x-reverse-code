@@ -12,7 +12,12 @@ import { PRESEND_MARK } from './outbox';
  * is held now with the reason, so the morning starts with it on the review instead of finding it at the send. The look
  * at the send stays as it is. A hold here is a system change with an undo (the letter goes back to «ready»).
  */
-export const NIGHT = { from: 2, to: 6, letters: 25 } as const;
+export const NIGHT = { from: 2, to: 6, letters: 25, stale: 10 } as const;
+
+/** A letter held by a look that found only its PageSpeed figures out of date (the site still slow). */
+const STALE_HOLD = `${PRESEND_MARK} цифры в письме устарели: сейчас PageSpeed%`;
+
+type Row = { status: string; body: string; issues: string; error: string };
 
 export function nightPrepActions(ctx: AppContext): ActionKind[] {
   return [
@@ -39,6 +44,31 @@ export function nightPrepActions(ctx: AppContext): ActionKind[] {
         },
       },
     }),
+    // the site is as slow as the letter says, only its figures moved: the letter takes today's numbers, and one held
+    // for that alone goes back to the queue (23.12). The undo puts back the old text and, for a held one, the hold.
+    defineAction({
+      kind: 'mech.night.refresh',
+      module: 'agents',
+      outbound: false,
+      assistant: false,
+      schema: z.object({ id: z.number().int().positive(), body: z.string().min(1).max(8000), note: z.string().max(400) }),
+      describe: (p) => ({ title: `Ночная перепроверка: у письма #${p.id} обновлены цифры`, preview: p.note }),
+      execute: (p) => p.note,
+      autonomy: {
+        level: 4,
+        run: (p) => {
+          const prev = ctx.db.prepare('SELECT status, body, issues, error FROM agent_outbox WHERE id = ?').get(p.id) as Row | undefined;
+          if (!prev || (prev.status !== 'ready' && prev.status !== 'held')) throw new Error(`письмо #${p.id} уже не в очереди`);
+          ctx.db.prepare("UPDATE agent_outbox SET status = 'ready', body = ?, issues = '', error = '' WHERE id = ?").run(p.body, p.id);
+          return { message: `письмо #${p.id}: ${p.note}${prev.status === 'held' ? ', снова в очереди' : ''}`, undo: { id: p.id, prev } };
+        },
+        undo: (data) => {
+          const { id, prev } = data as { id: number; prev: Row };
+          ctx.db.prepare("UPDATE agent_outbox SET status = ?, body = ?, issues = ?, error = ? WHERE id = ? AND status = 'ready'").run(prev.status, prev.body, prev.issues, prev.error, id);
+          return `у письма #${id} снова прежний текст${prev.status === 'held' ? ' и задержка' : ''}`;
+        },
+      },
+    }),
   ];
 }
 
@@ -52,13 +82,25 @@ export async function nightPrep(ctx: AppContext, now: Date, silent: boolean): Pr
   const rows = ctx.db.prepare("SELECT id, lead_id AS leadId, subject, body FROM agent_outbox WHERE status = 'ready' ORDER BY id LIMIT ?").all(NIGHT.letters) as { id: number; leadId: number; subject: string; body: string }[];
   const leads = leadsService(ctx);
   let held = 0;
+  let refreshed = 0;
+  const refresh = (id: number, body: string, note: string): void => {
+    if (ctx.actions.systemChange('mech.night.refresh', { id, body, note: note.slice(0, 400) })) refreshed++;
+  };
   for (const r of rows) {
     if (!leads.find(r.leadId)) continue;
     const verdict = await leads.site.recheckBeforeSend(r.leadId, r.body, r.subject).catch(() => null);
+    if (verdict?.ok && verdict.body && verdict.body !== r.body) refresh(r.id, verdict.body, 'цифры скорости обновлены');
     // a network error at night is no verdict: the look at the send decides
     if (!verdict || verdict.ok || /не удалось перепроверить/.test(verdict.reason)) continue;
     if (ctx.actions.systemChange('mech.night.hold', { id: r.id, reason: verdict.reason.slice(0, 400) })) held++;
   }
-  ctx.activity.add('agents', 'mail.nightprep', { checked: rows.length, held });
+  // letters held only because their figures had moved: a fresh look, and back to the queue with today's numbers
+  const stale = ctx.db.prepare("SELECT id, lead_id AS leadId, subject, body FROM agent_outbox WHERE status = 'held' AND error LIKE ? ORDER BY id LIMIT ?").all(STALE_HOLD, NIGHT.stale) as { id: number; leadId: number; subject: string; body: string }[];
+  for (const r of stale) {
+    if (!leads.find(r.leadId)) continue;
+    const verdict = await leads.site.recheckBeforeSend(r.leadId, r.body, r.subject).catch(() => null);
+    if (verdict?.ok) refresh(r.id, verdict.body ?? r.body, verdict.body ? 'цифры скорости обновлены' : 'цифры письма снова совпадают с сайтом');
+  }
+  ctx.activity.add('agents', 'mail.nightprep', { checked: rows.length + stale.length, held, refreshed });
   return held;
 }
