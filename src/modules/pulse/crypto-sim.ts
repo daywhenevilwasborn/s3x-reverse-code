@@ -226,17 +226,7 @@ export function simulate(g: CGenome, all: Series[], from = 0): CTrade[] {
 
 /** The TypeScript twin of the core's simulator: the reference the core is checked against. */
 export function simulateTs(g: CGenome, all: Series[], from = 0): CTrade[] {
-  const btc = all.find((s) => s.pair === 'BTCUSDT');
-  let btcUp: ((t: number) => number) | null = null;
-  if (btc && g.btc) {
-    const e = memo(btc, 'e200', () => ema(btc.c, 200));
-    const idx = new Map<number, number>();
-    btc.t.forEach((t, i) => idx.set(t, i));
-    btcUp = (t) => {
-      const i = idx.get(t);
-      return i === undefined || i < 200 ? 0 : btc.c[i]! > e[i]! ? 1 : -1;
-    };
-  }
+  const btcUp = btcUpOf(g, all);
   const out: CTrade[] = [];
   for (const s of all) {
     const n = s.t.length;
@@ -275,6 +265,35 @@ export function simulateTs(g: CGenome, all: Series[], from = 0): CTrade[] {
       });
       i = x.k + 1;
     }
+  }
+  return out;
+}
+
+/** BTC above (1) or below (−1) its 200-hour average at an hour; null when the genome does not ask */
+function btcUpOf(g: CGenome, all: Series[]): ((t: number) => number) | null {
+  const btc = all.find((s) => s.pair === 'BTCUSDT');
+  if (!btc || !g.btc) return null;
+  const e = memo(btc, 'e200', () => ema(btc.c, 200));
+  const idx = new Map<number, number>();
+  btc.t.forEach((t, i) => idx.set(t, i));
+  return (t) => {
+    const i = idx.get(t);
+    return i === undefined || i < 200 ? 0 : btc.c[i]! > e[i]! ? 1 : -1;
+  };
+}
+
+/**
+ * The entries a genome gives now: the pairs whose last closed hour fires it. The trade opens in the hour that follows
+ * (the simulator fills at its open; the demo account at the price of the moment it sees the signal). `atr` is the ATR of
+ * the signal hour, the stop's unit when the genome counts it in ATRs.
+ */
+export function signalsNow(g: CGenome, all: Series[]): { pair: string; hourT: number; atr: number }[] {
+  const btcUp = btcUpOf(g, all);
+  const out: { pair: string; hourT: number; atr: number }[] = [];
+  for (const s of all) {
+    const i = s.t.length - 1;
+    if (i < 201 || !entryAt(g, s, i, btcUp)) continue;
+    out.push({ pair: s.pair, hourT: s.t[i]! + CRYPTO.hour, atr: g.atr ? memo(s, 'atr14', () => atrOf(s))[i]! : 0 });
   }
   return out;
 }

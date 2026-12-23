@@ -1,7 +1,7 @@
 import { Breather } from '@main/core/breathe';
 import type { AppContext } from '@main/core/context';
 import type { Db } from '@main/db/connection';
-import { PAIRS, CRYPTO } from './crypto-config';
+import { CRYPTO, PAIRS, futOf } from './crypto-config';
 
 // The crypto lab's market data: hourly candles and funding from Binance's open data, held as series per pair.
 
@@ -129,7 +129,7 @@ export function loadSeries(db: Db): Series[] {
 let warming: Promise<Series[]> | null = null;
 
 /**
- * The two years of 24 pairs, loaded pair by pair with a turn for the rest of REVERSE between them (the
+ * The two years of every pair, loaded pair by pair with a turn for the rest of REVERSE between them (the
  * speedometer: after each new hourly candle the whole load held REVERSE for 0.5–2.2 s in one piece). The jobs await this
  * first; the screen's synchronous loadSeries then finds the cache warm.
  */
@@ -182,7 +182,7 @@ export async function collectFunding(ctx: AppContext): Promise<number> {
     let from = ((last.get(pair) as { t: number | null }).t ?? now - CRYPTO.historyDays * 86_400_000) + 1;
     try {
       while (pages < CRYPTO.pagesPerRun && from < now - 8 * CRYPTO.hour) {
-        const res = await ctx.http(`https://fapi.binance.com/fapi/v1/fundingRate?symbol=${pair}&startTime=${from}&limit=1000`, { headers: { accept: 'application/json', 'user-agent': UA }, signal: AbortSignal.timeout(30_000) });
+        const res = await ctx.http(`https://fapi.binance.com/fapi/v1/fundingRate?symbol=${futOf(pair)}&startTime=${from}&limit=1000`, { headers: { accept: 'application/json', 'user-agent': UA }, signal: AbortSignal.timeout(30_000) });
         pages += 1;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const got = ((await res.json()) as { fundingTime?: number; fundingRate?: string }[])

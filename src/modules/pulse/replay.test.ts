@@ -116,7 +116,8 @@ describe('the replay', () => {
     expect(signalOf(s, story(1, cs))).toBeNull(); // never checked
     const k = signalOf(s, story(2, cs, [check(T0 + 22 * 60_000)]));
     expect(k).not.toBeNull();
-    expect(cs[k!]!.t + STEP).toBeGreaterThanOrEqual(T0 + 22 * 60_000);
+    // the fill candle (the one after the signal) is the one the check came in, or later — never a fill before it
+    expect(cs[k!]!.t + 2 * STEP).toBeGreaterThan(T0 + 22 * 60_000);
     expect(signalOf(s, story(3, cs, [check(T0 + 10 * 60_000, { devPct: 30 })]))).toBeNull();
     const rnd = STRATEGIES.find((x) => x.id === 'random')!;
     const a = signalOf(rnd, story(4, cs), () => 0.5);

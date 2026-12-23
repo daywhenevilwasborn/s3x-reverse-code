@@ -3,6 +3,7 @@ import { FATE, fateOf, reservesOf } from './fate';
 import { clustersStep } from './cluster';
 import { collectAttention, collectBets, collectShips, collectSky, worldBoard, type WorldBoard } from './world';
 import { cryptoBoard, cryptoForward, cryptoLabStep, type CryptoBoard } from './crypto';
+import { cryptoDemoBoard, cryptoDemoStep, type CryptoDemoBoard } from './crypto-demo';
 import { collectCandles, collectFunding, warmSeries } from './crypto-data';
 import { walletsFind, walletsStep } from './wallets';
 import { DeskError } from '@shared/ipc';
@@ -13,7 +14,7 @@ import { checklist, redFlags, scoreOf, type DevHistory, type RuleResult } from '
 import { PaperDesk } from './paper';
 import { runBacktestsSoft } from './history-cache';
 import { cleanCandles, packCandles, type BacktestReport, type Friction } from './backtest';
-import { labBoard, labRejudge, labStep, type LabBoard, type LabStatus } from './lab';
+import { labBoard, labForward, labRejudge, labStep, type LabBoard, type LabStatus } from './lab';
 import { type Family } from './lab-genome';
 import { shadowStep } from './shadow';
 import { autoTrade } from './live';
@@ -83,12 +84,13 @@ export const SOURCES: SourceDef[] = [
     // until the year with vessel types is in, every 20 minutes (a refused answer is not waited out for 6 hours)
     soonerMin: (db) => ((db.prepare("SELECT COUNT(*) AS n FROM pulse_world WHERE kind = 'ship' AND extra LIKE '{%'").get() as { n: number }).n < 28 * 200 ? 20 : null),
   },
-  { id: 'crypto-candles', label: 'Крипта · часовые свечи 24 крупных монет (Binance, открытые данные)', everyMin: 10 },
+  { id: 'crypto-candles', label: 'Крипта · часовые свечи 40 монет (Binance, открытые данные)', everyMin: 10 },
   { id: 'crypto-funding', label: 'Крипта · фандинг бессрочных фьючерсов (Binance, открытые данные)', everyMin: 60 },
   { id: 'wallets', label: 'Кошельки · сделки отслеживаемых кошельков и учебные копии (Solana, Helius)', everyMin: 1 },
   { id: 'wallets-find', label: 'Кошельки · поиск кандидатов: первые покупатели взлетевших монет', everyMin: 120 },
   { id: 'crypto-lab', label: 'Крипта · поиск стратегий на двух годах истории', everyMin: 2 },
   { id: 'crypto-shadow', label: 'Крипта · учебные сделки кандидатов вперёд', everyMin: 5 },
+  { id: 'crypto-demo', label: 'Крипта · демо-счёт: допущенные стратегии торгуют фьючерсами по живым ценам (лонг и шорт)', everyMin: 2 },
 ];
 
 /** tokens shown per column */
@@ -350,6 +352,8 @@ export class PulseService {
         const n = (await this.runBacktest()).tokens;
         const { fr, solUsd } = this.costs();
         await labRejudge(this.ctx, fr, solUsd);
+        // the look back has just played the strategies on every new coin: the ladder moves on those too
+        for (const line of labForward(this.ctx)) this.event('lab', 'check', `Лаборатория: ${line}`);
         return n;
       }
       case 'lab': {
@@ -387,6 +391,11 @@ export class PulseService {
         const r = await cryptoLabStep(this.ctx);
         if (r.shadow) this.event('lab', 'check', `Крипта: ${r.shadow} ${r.shadow === 1 ? 'стратегия прошла' : 'стратегий прошли'} историю и начинают учебные сделки вперёд`);
         return r.tried;
+      }
+      case 'crypto-demo': {
+        const r = await cryptoDemoStep(this.ctx);
+        for (const line of [...r.closed, ...r.opened]) this.event('lab', 'check', `Крипта · демо: ${line}`);
+        return r.opened.length + r.closed.length;
       }
       case 'crypto-shadow': {
         await warmSeries(this.ctx.db);
@@ -844,6 +853,10 @@ export class PulseService {
 
   crypto(): CryptoBoard {
     return cryptoBoard(this.ctx);
+  }
+
+  cryptoDemo(): CryptoDemoBoard {
+    return cryptoDemoBoard(this.ctx.db);
   }
 
   /** Every strategy over the whole history now; the report is kept (the last ones show how verdicts move). */

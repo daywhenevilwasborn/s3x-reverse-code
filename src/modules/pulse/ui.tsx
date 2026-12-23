@@ -9,6 +9,7 @@ import { useQuery } from '@renderer/lib/use-query';
 import { defineUi } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
 import { BrainView } from './BrainView';
+import { CryptoDemoView } from './CryptoDemoView';
 import { PaperBuy, PaperView } from './PaperView';
 import { OfficeView } from './OfficeView';
 import { HistoryView } from './HistoryView';
@@ -262,7 +263,14 @@ function PulseScreen() {
           value={tab}
           onChange={setTab}
         />
-        {tab === 'paper' && <PaperView onOpenToken={setOpen} />}
+        {tab === 'paper' && (
+          <>
+            <h3 className="pulse__h">{ru.pulse.cdemo.title}</h3>
+            <CryptoDemoView />
+            <h3 className="pulse__h">{ru.pulse.cdemo.memeTitle}</h3>
+            <PaperView onOpenToken={setOpen} />
+          </>
+        )}
         {tab === 'world' && <WorldView onOpenToken={setOpen} />}
         {tab === 'crypto' && <CryptoView />}
         {tab === 'wallets' && <WalletsView />}

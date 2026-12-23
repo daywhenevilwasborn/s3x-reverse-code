@@ -6,7 +6,7 @@ import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
 import { noteCompute } from '@main/native/core';
 import type { CoreHistory } from './core-backtest';
-import { flatPcts, STRATEGIES, VARIANTS, type Friction, type Story, type Strategy } from './backtest';
+import { flatPcts, forwardTrades, STRATEGIES, VARIANTS, type Friction, type Story, type Strategy } from './backtest';
 import { type Genome, type Family, familyOf, pick, randomGenome, mutate, cross, genomeId, FAMILY_NAME, toStrategy } from './lab-genome';
 
 /**
@@ -90,6 +90,8 @@ export function luckBar(triedForward: number): number {
 interface Split {
   at: number;
   coins: number;
+  /** every story, sorted by launch (train, then valid) */
+  all: Story[];
   train: Story[];
   valid: Story[];
   randomTrain: number | null;
@@ -119,7 +121,7 @@ async function splitOf(db: Db, now: number, fr: Friction, solUsd: number, air: B
   const core = h.core;
   const random = STRATEGIES.find((s) => s.id === 'random')!;
   const r = pctStats(pcts(random, { train, valid, core }, 'train', solUsd, fr));
-  const s: Split = { at: h.at, coins: stories.length, train, valid, randomTrain: r.mean, core };
+  const s: Split = { at: h.at, coins: stories.length, all: stories, train, valid, randomTrain: r.mean, core };
   splits.set(db, s);
   return s;
 }
@@ -190,6 +192,8 @@ const triedForward = (db: Db): number => (db.prepare("SELECT COUNT(*) AS n FROM 
 
 function setStatus(db: Db, id: string, status: LabStatus, why: string, at: string): void {
   db.prepare('UPDATE pulse_lab SET status = ?, status_at = ?, status_why = ? WHERE id = ?').run(status, at, why.slice(0, 200), id);
+  // the forward test counts the coins launched after the strategy was fixed — from its first day in the shadow
+  if (status === 'shadow') db.prepare('UPDATE pulse_lab SET fwd_from = COALESCE(fwd_from, ?) WHERE id = ?').run(at, id);
 }
 
 function saveJudged(db: Db, id: string, j: Judged, coins: number, at: string): void {
@@ -438,10 +442,36 @@ export async function labRejudge(ctx: AppContext, fr: Friction, solUsd: number):
     else if (r.status === 'shadow' && j.why && (r.fwd_mean ?? 0) <= 0) setStatus(db, r.id, 'dropped', `история изменилась (${j.why}), и вперёд в минус: ${r.fwd_n} сделок, ${fmt(r.fwd_mean)}`, at);
   }
   dropTwins(db, at);
+  await simForward(db, sp, solUsd, fr, air);
   // forget the weakest tried (they are counted, and would fail again)
   db.prepare(`DELETE FROM pulse_lab WHERE status = 'tried' AND fwd_n = 0 AND id NOT IN (SELECT id FROM pulse_lab WHERE status = 'tried' ORDER BY score DESC LIMIT ${LAB.keepTried})`).run();
   db.prepare("DELETE FROM pulse_lab WHERE status = 'dropped' AND fwd_n = 0 AND status_at < ?").run(new Date(ctx.clock.now().getTime() - 3 * 86_400_000).toISOString());
   return rows.length;
+}
+
+/**
+ * The forward test on every new coin (backtest.ts forwardTrades), hourly with the look back: each shadow and admitted
+ * strategy's trades on the coins launched after it entered the shadow, kept in pulse_lab_fwd for labForward.
+ */
+async function simForward(db: Db, sp: Split, solUsd: number, fr: Friction, air: Breather): Promise<number> {
+  if (!hasTable(db, 'pulse_lab_fwd')) return 0;
+  const rows = db.prepare("SELECT id, strategy, fwd_from FROM pulse_lab WHERE status IN ('shadow', 'admitted') AND fwd_from IS NOT NULL").all() as { id: string; strategy: string; fwd_from: string }[];
+  const del = db.prepare('DELETE FROM pulse_lab_fwd WHERE strategy = ?');
+  const ins = db.prepare('INSERT OR REPLACE INTO pulse_lab_fwd (strategy, token_id, pct, reason) VALUES (?, ?, ?, ?)');
+  let n = 0;
+  for (const r of rows) {
+    await air.breathe();
+    const s = parse<Strategy>(r.strategy);
+    if (!s) continue;
+    const trades = forwardTrades(s, sp.all, new Date(r.fwd_from).getTime(), solUsd, fr);
+    db.transaction(() => {
+      del.run(r.id);
+      for (const x of trades) ins.run(r.id, x.id, x.pct, x.reason);
+    })();
+    n += trades.length;
+  }
+  db.prepare("DELETE FROM pulse_lab_fwd WHERE strategy NOT IN (SELECT id FROM pulse_lab WHERE status IN ('shadow', 'admitted'))").run();
+  return n;
 }
 
 /**
@@ -454,13 +484,18 @@ export function labForward(ctx: AppContext): string[] {
   const out: string[] = [];
   const rows = db.prepare("SELECT id, name, status, family FROM pulse_lab WHERE status IN ('shadow', 'admitted')").all() as { id: string; name: string; status: LabStatus; family: string }[];
   if (!rows.length) return out;
-  const pnl = db.prepare("SELECT pnl_pct FROM pulse_shadow WHERE strategy = ? AND status = 'closed' AND pnl_pct IS NOT NULL");
+  const pnl = db.prepare("SELECT token_id AS id, pnl_pct AS pct FROM pulse_shadow WHERE strategy = ? AND status = 'closed' AND pnl_pct IS NOT NULL");
+  // the forward test on every new coin adds the coins the learning trades did not catch (the same costs, the same rules)
+  const sim = hasTable(db, 'pulse_lab_fwd') ? db.prepare('SELECT token_id AS id, pct FROM pulse_lab_fwd WHERE strategy = ?') : null;
   const bar = luckBar(triedForward(db));
   const a = LAB.admit;
   type Row = { id: string; name: string; status: LabStatus; family: string; st: ReturnType<typeof pctStats> };
   const all: Row[] = rows.map((r) => {
-    const st = pctStats((pnl.all(r.id) as { pnl_pct: number }[]).map((x) => x.pnl_pct));
-    db.prepare('UPDATE pulse_lab SET fwd_n = ?, fwd_mean = ?, fwd_robust = ?, fwd_z = ?, fwd_sum = ? WHERE id = ?').run(st.n, st.mean, st.robust, st.z, st.sum, r.id);
+    const live = pnl.all(r.id) as { id: number; pct: number }[];
+    const seen = new Set(live.map((x) => x.id));
+    const more = sim ? (sim.all(r.id) as { id: number; pct: number }[]).filter((x) => !seen.has(x.id)) : [];
+    const st = pctStats([...live, ...more].map((x) => x.pct));
+    db.prepare('UPDATE pulse_lab SET fwd_n = ?, fwd_mean = ?, fwd_robust = ?, fwd_z = ?, fwd_sum = ?, fwd_sim = ? WHERE id = ?').run(st.n, st.mean, st.robust, st.z, st.sum, more.length, r.id);
     return { ...r, st };
   });
   const z = (r: Row) => r.st.z ?? -99;

@@ -228,8 +228,14 @@ export interface Story {
   supply: number | null;
   /** the first check and the later ones, oldest first */
   checks: { at: number; score: number | null; rules: RuleResult[]; rugged: boolean }[];
-  /** liquidity (USD) at a moment, from the nearest snapshot */
+  /** liquidity (USD) at a moment for the costs: the last one known, else a flat estimate */
   liqAt: (t: number) => number;
+  /**
+   * liquidity (USD) known at a moment for the entry filters: NaN when nothing was known yet — the learning trades read
+   * an unknown pool as 0 and do not enter (live.ts), so the history must not let a flat estimate pass a window.
+   * Absent = liqAt (tests).
+   */
+  liqSeen?: (t: number) => number;
   /** SOL's change over the hours before a moment, % (regime.ts); absent = unknown */
   solTrend?: (t: number) => number | null;
   /**
@@ -237,6 +243,11 @@ export interface Story {
    * as the demo account found on 27 of its 63 trades. Absent = the fate is not known yet (or the pool lives)
    */
   pulled?: boolean;
+  /** the pool's fate was asked (fate.ts), alive or drained: a position that outlived the trading has a known end */
+  fateKnown?: boolean;
+  /** the pool's liquidity was read when the coin was found (pulse_tokens.liq0, from 23.12): the entry filters see what a
+   *  live trade saw, not a blank */
+  launchLiq?: boolean;
 }
 
 export interface StrategyResult {
@@ -413,8 +424,10 @@ export function signalOf(s: Strategy, st: Story, rnd: () => number = Math.random
     if (age > e.maxAgeMin) break;
     // a filter that reads the check (the score, the holders, the dev) waits for it: 23.12, the holders' filters read a
     // check made after the entry (at minute 4…40 for an entry at minute 2) — a look into the future, and the coins that
-    // grew got checked, the ones that died in minutes often never did
-    if ((e.check || e.devClean || e.guard || e.crowd) && close < first!.at) continue;
+    // grew got checked, the ones that died in minutes often never did. The check may come inside the fill candle: a live
+    // trade buys a moment after it (minute 4–5), and a pool drained in those minutes must cost the history as much —
+    // waiting for the candle after let the simulator skip 162 such coins the learning trades lost 68 % on
+    if ((e.check || e.devClean || e.guard || e.crowd) && close + STEP_MS <= first!.at) continue;
     // the fill is the next candle; a long silence in between makes the signal stale
     if (cs[k + 1]!.t - close > 30 * 60_000) continue;
     if (e.minVolUsd1h && vol1h(cs, k) < e.minVolUsd1h) continue;
@@ -436,7 +449,7 @@ export function signalOf(s: Strategy, st: Story, rnd: () => number = Math.random
     if (e.session && !inSession(close, e.session)) continue;
     if (e.sol && !solFits(e.sol, st.solTrend?.(close) ?? null)) continue;
     if (e.liq) {
-      const l = st.liqAt(close);
+      const l = (st.liqSeen ?? st.liqAt)(close);
       if (!(l >= e.liq.from && l <= e.liq.to)) continue;
     }
     if (!e.random) return k;
@@ -517,6 +530,43 @@ export function flatPcts(s: Strategy, stories: Story[], solUsd: number, fr: Fric
     const f = k + 1;
     const x = exitOf(s, st, f);
     out.push((netPnl(0.2, x.mult, st.liqAt(st.candles[f]!.t), solUsd, fr) / (0.2 + fr.prioritySol)) * 100);
+  }
+  return out;
+}
+
+/**
+ * The forward test on every new coin (23.12): a strategy's trades on the coins launched after `from` (ms), net of costs
+ * like flatPcts. The learning trades catch only the coins REVERSE watched live at the minute of the signal — about one in
+ * thirty of the week's launches; the simulator gives the same result on the same coin (median gap −0.2 %), so the rest
+ * may speak too — on the coins whose liquidity was read when found (23.12 bench: of 4 534 learning trades the simulator
+ * skipped 2 640 for want of an early liquidity, and those lost 23.5 % against 11.7 % on the ones it saw; with the launch
+ * liquidity it takes all of them). A trade counts only when its end is known: the candles reach it, or the trading
+ * stopped and the pool's fate was asked (a drained pool sells for nothing, a live one at its last price).
+ * `stories` sorted by launch.
+ */
+export function forwardTrades(s: Strategy, stories: Story[], from: number, solUsd: number, fr: Friction): { id: number; pct: number; reason: string }[] {
+  const out: { id: number; pct: number; reason: string }[] = [];
+  let lo = 0,
+    hi = stories.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (stories[m]!.born < from) lo = m + 1;
+    else hi = m;
+  }
+  for (let i = lo; i < stories.length; i++) {
+    const st = stories[i]!;
+    if (st.candles.length < 2 || !st.launchLiq) continue;
+    const k = signalOf(s, st, mulberry32(hash(s.id) ^ st.id));
+    if (k === null) continue;
+    const f = k + 1;
+    const x = exitOf(s, st, f);
+    if (x.reason.includes('конец данных')) continue;
+    if (!st.fateKnown && !st.pulled) {
+      let traded = st.candles.length - 1;
+      while (traded > 0 && st.candles[traded]!.v === 0) traded--;
+      if (x.t >= st.candles[traded]!.t + STEP_MS) continue;
+    }
+    out.push({ id: st.id, pct: (netPnl(0.2, x.mult, st.liqAt(st.candles[f]!.t), solUsd, fr) / (0.2 + fr.prioritySol)) * 100, reason: x.reason });
   }
   return out;
 }
@@ -709,19 +759,20 @@ export const LIQ_UNKNOWN = 20_000;
 /** rows per query while the history loads: each piece is a short block, with a turn for the event loop between them */
 const CHUNK = 2_000;
 
-/** the nearest liquidity point in time (points sorted by time; on a tie the earlier one) */
-export function nearestLiq(points: { t: number; v: number }[], t: number, fallback: number): number {
-  if (!points.length) return fallback;
+/**
+ * The liquidity known at a moment: the last point at or before it (points sorted by time), else `fallback`. Not the
+ * nearest one: 23.12, a snapshot taken minutes after the entry, when the pool was already drained, made the simulator
+ * refuse 1 782 coins the learning trades took — and lost 30.6 % on, on average. The history knew the rug in advance.
+ */
+export function liqAsOf(points: { t: number; v: number }[], t: number, fallback: number): number {
   let lo = 0;
   let hi = points.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (points[mid]!.t < t) lo = mid + 1;
+    if (points[mid]!.t <= t) lo = mid + 1;
     else hi = mid;
   }
-  if (lo === 0) return points[0]!.v;
-  if (lo === points.length) return points[lo - 1]!.v;
-  return t - points[lo - 1]!.t <= points[lo]!.t - t ? points[lo - 1]!.v : points[lo]!.v;
+  return lo === 0 ? fallback : points[lo - 1]!.v;
 }
 
 /**
@@ -804,9 +855,12 @@ function* storySteps(db: Db): Generator<void, Story[]> {
       // 'gone' (the pool not in the answer) is unknown, not drained: dead pairs and coins on the curve still hold money.
       // No fate yet but the learning trades saw the pool drained (shadow.ts liquidityPulled): drained
       pulled: r.fate === 'pulled' || (r.fate !== 'alive' && r.rugged === 1),
+      fateKnown: r.fate !== null,
+      launchLiq: !!r.liq0 && r.liq0 > 0,
       checks: checks.get(r.token_id) ?? [],
       solTrend,
-      liqAt: (t: number) => nearestLiq(points, t, LIQ_UNKNOWN),
+      liqAt: (t: number) => liqAsOf(points, t, LIQ_UNKNOWN),
+      liqSeen: (t: number) => liqAsOf(points, t, Number.NaN),
     });
     if (out.length % 1_000 === 0) yield;
   }

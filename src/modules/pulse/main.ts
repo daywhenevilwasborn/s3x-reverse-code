@@ -150,6 +150,7 @@ export default defineModule({
         lab: ({ q, status, family }) => svc.lab(q, status, family),
         world: () => svc.world(),
         crypto: () => svc.crypto(),
+        cryptoDemo: () => svc.cryptoDemo(),
         wallets: () => walletsBoard(ctx),
         walletAdd: ({ address, label }) => walletAdd(ctx, address, label),
         walletSet: ({ address, status }) => {

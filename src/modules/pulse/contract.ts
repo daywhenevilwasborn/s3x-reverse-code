@@ -9,6 +9,7 @@ import type { LabBoard } from './lab';
 import type { WorldBoard } from './world';
 import type { WorldLive } from './worldLive';
 import type { CryptoBoard } from './crypto';
+import type { CryptoDemoBoard } from './crypto-demo';
 import type { WalletsBoard } from './wallets';
 import type { RiskRules } from './risk';
 import type { Stage } from './sources';
@@ -174,6 +175,8 @@ export const pulseContract = defineContract('pulse', {
   worldLive: query(z.object({ since: z.number().min(0).optional() })).returns<WorldLive>(),
   // the big coins: their candles, the lab that learns on them, its learning trades
   crypto: query(NoInput).returns<CryptoBoard>(),
+  // the crypto demo account: the admitted strategies on perpetuals at live prices, long and short (paper only)
+  cryptoDemo: query(NoInput).returns<CryptoDemoBoard>(),
   // wallets watched on Solana and their learning copies (demo only)
   wallets: query(NoInput).returns<WalletsBoard>(),
   walletAdd: mutation(z.object({ address: z.string().trim().min(32).max(4000), label: z.string().trim().max(60).default('') })).returns<WalletsBoard>(),

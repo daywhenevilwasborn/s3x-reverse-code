@@ -1,7 +1,8 @@
 // The crypto lab's numbers (crypto.ts): the pairs it learns on, the history, costs, the split and the ladder.
 
-// 24 liquid pairs with two years of history (twice the pairs → twice the learning trades a day, so a
-// strategy's forward record grows twice as fast)
+// 40 liquid pairs: the first 24 with two years of history; 23.12 sixteen more, five of them memecoins that have
+// perpetual futures (PEPE, SHIB, BONK, WIF, TRUMP — a memecoin can be shorted only there). More pairs → more learning
+// trades a day, so a strategy's forward record grows faster. Pairs listed later than two years ago start at listing.
 export const PAIRS = [
   'BTCUSDT',
   'ETHUSDT',
@@ -27,7 +28,30 @@ export const PAIRS = [
   'INJUSDT',
   'UNIUSDT',
   'AAVEUSDT',
+  'PEPEUSDT',
+  'SHIBUSDT',
+  'BONKUSDT',
+  'WIFUSDT',
+  'TRUMPUSDT',
+  'ZECUSDT',
+  'ENAUSDT',
+  'WLDUSDT',
+  'TAOUSDT',
+  'ALGOUSDT',
+  'XLMUSDT',
+  'FETUSDT',
+  'HBARUSDT',
+  'STRKUSDT',
+  'ICPUSDT',
+  'TIAUSDT',
 ] as const;
+
+/** The perpetual's symbol where it differs from the spot pair (a contract of 1000 coins): the same moves, ×1000 price. */
+const FUTURES: Record<string, string> = { PEPEUSDT: '1000PEPEUSDT', SHIBUSDT: '1000SHIBUSDT', BONKUSDT: '1000BONKUSDT' };
+export const futOf = (pair: string): string => FUTURES[pair] ?? pair;
+
+/** The pairs the search may judge on: all but a few (a pair still filling its history, or one the exchange let go). */
+export const READY_PAIRS = PAIRS.length - 4;
 
 export const CRYPTO = {
   hour: 3_600_000,
@@ -38,13 +62,13 @@ export const CRYPTO = {
   trainShare: 0.7,
   /** requests to the exchange per run, so the first fill is gentle */
   pagesPerRun: 60,
-  budgetMs: 800,
+  budgetMs: 1200,
   shadow: {
     minIs: 40,
     minOos: 20,
     minIsZ: 1.5,
     minOosZ: 1.0,
-    max: 30,
+    max: 60,
     minFolds: 3,
     minBreadth: 0.45,
   },

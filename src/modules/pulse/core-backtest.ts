@@ -82,7 +82,7 @@ export function packStories(stories: Story[]): { stories: Float64Array; candles:
     );
     for (const c of st.candles) {
       const close = c.t + STEP_MS;
-      C.set([c.t, c.o, c.h, c.l, c.c, c.v, st.liqAt(close), st.liqAt(c.t), num(st.solTrend?.(close))], at * CANDLE);
+      C.set([c.t, c.o, c.h, c.l, c.c, c.v, (st.liqSeen ?? st.liqAt)(close), st.liqAt(c.t), num(st.solTrend?.(close))], at * CANDLE);
       at += 1;
     }
   });

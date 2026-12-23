@@ -3,7 +3,8 @@ import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
 import type { Db } from '@main/db/connection';
 import { luckBar, pctStats } from './lab';
-import { PAIRS, CRYPTO } from './crypto-config';
+import { CRYPTO, PAIRS, READY_PAIRS } from './crypto-config';
+import { CDEMO, cryptoDemoByStrategy } from './crypto-demo';
 import { type Series, loadSeries, warmSeries } from './crypto-data';
 import { type CGenome, randomCGenome, crossC, mutateC, cGenomeId, cName } from './crypto-genome';
 import { dayZ, simulate, judgeC, twinMean } from './crypto-sim';
@@ -30,10 +31,11 @@ const count = (db: Db, st: string) => (db.prepare('SELECT COUNT(*) AS n FROM pul
 /** One step of the search: new strategies (random, or a change of a good one) judged on the history. */
 export async function cryptoLabStep(ctx: AppContext, rnd: () => number = Math.random): Promise<{ tried: number; shadow: number }> {
   const db = ctx.db;
-  const all = await warmSeries(db);
   const nowMs = ctx.clock.now().getTime();
-  // judged only on the whole history: while the first fill still runs (about an hour), the search waits
-  if (all.length < PAIRS.length - 2 || all.some((x) => x.t[x.t.length - 1]! < nowMs - 4 * CRYPTO.hour)) return { tried: 0, shadow: 0 };
+  // judged on the pairs whose history is whole and fresh; while most still fill (about an hour after new pairs come),
+  // the search waits — and a pair the exchange let go does not stop it (23.12: one stale pair would have stopped it for good)
+  const all = (await warmSeries(db)).filter((x) => x.t[x.t.length - 1]! >= nowMs - 4 * CRYPTO.hour);
+  if (all.length < READY_PAIRS) return { tried: 0, shadow: 0 };
   const at = nowIso(ctx.clock);
   const best = db.prepare('SELECT genome FROM pulse_crypto_lab WHERE score IS NOT NULL ORDER BY score DESC LIMIT 40').all() as { genome: string }[];
   const known = db.prepare('SELECT 1 FROM pulse_crypto_lab WHERE id = ?');
@@ -46,7 +48,7 @@ export async function cryptoLabStep(ctx: AppContext, rnd: () => number = Math.ra
   // the budget counts the search's own time only: between strategies the rest of REVERSE gets a turn every ~30 ms
   // (the search held REVERSE for 0.8–1.4 s every two minutes — the window and the jobs stood)
   const air = new Breather();
-  while (air.own() < CRYPTO.budgetMs && tried < 60) {
+  while (air.own() < CRYPTO.budgetMs && tried < 100) {
     await air.breathe();
     const parent = () => JSON.parse(best[Math.floor(rnd() * best.length)]!.genome) as CGenome;
     const roll = rnd();
@@ -102,6 +104,7 @@ export function cryptoForward(ctx: AppContext): string[] {
   }[];
 
   const bar = luckBar(Math.max(2, rows.length + count(db, 'dropped')));
+  const demo = cryptoDemoByStrategy(db);
   const del = db.prepare('DELETE FROM pulse_crypto_trades WHERE strategy = ?');
   const ins = db.prepare('INSERT OR REPLACE INTO pulse_crypto_trades (strategy, pair, side, entry_t, entry, exit_t, exit, ret, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   for (const r of rows) {
@@ -137,6 +140,11 @@ export function cryptoForward(ctx: AppContext): string[] {
       set('shadow', `вперёд перестала держать плюс (${st.mean}%, ${z}) — снята, учится дальше`, `крипта: снята с допуска — ${r.name}`);
     } else if (r.status === 'admitted' && st.n >= CRYPTO.admit.minFwd && edge <= 0) {
       set('shadow', `вперёд не лучше рынка: ${st.mean}% против ${twin}% у входа в любой час — снята, учится дальше`, `крипта: снята с допуска — ${r.name}`);
+    }
+    // the demo account is the real test: live prices, fees, slippage and funding
+    const d = demo.get(r.id);
+    if (r.status === 'admitted' && d && d.n >= CDEMO.dropAfter && d.sumUsd < 0) {
+      set('dropped', `на демо-счёте в минус: ${d.n} сделок, ${d.sumUsd.toFixed(2)} $ (живые цены, комиссии, проскальзывание и фандинг съели учебный плюс)`, `крипта: снята с демо-счёта и отброшена — ${r.name}`);
     }
   }
 

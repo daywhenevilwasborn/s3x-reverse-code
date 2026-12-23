@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { cleanCandles, exitOf, flatPcts, liqPoints, LIQ_UNKNOWN, loadStories, mulberry32, nearestLiq, signalOf, withLastTrade, type Story, type Strategy } from './backtest';
+import { cleanCandles, exitOf, flatPcts, liqPoints, LIQ_UNKNOWN, forwardTrades, liqAsOf, loadStories, mulberry32, signalOf, withLastTrade, type Story, type Strategy } from './backtest';
 import { LAB, labAdmitted, labBoard, labForward, labRejudge, labStep, luckBar, pctStats } from './lab';
 import { cross, genomeId, mutate, P, randomGenome, toStrategy, type Genome } from './lab-genome';
 import { liveSignal, type LiveCoin } from './live';
@@ -106,15 +106,68 @@ describe('the history, cleaner', () => {
 
   it('the history never reads a coin\'s liquidity of today: the snapshots, the launch value, or a flat unknown (23.12)', () => {
     const born = '2026-11-28T10:00:00.000Z';
-    // no snapshot: the launch liquidity for any moment
+    // no snapshot: the launch liquidity from the moment the coin was found
     const p = liqPoints([], 80_000, born);
-    expect(nearestLiq(p, T0 + 30 * 60_000, LIQ_UNKNOWN)).toBe(80_000);
-    // with snapshots, the nearest one; the launch value before the first
+    expect(liqAsOf(p, T0 + 30 * 60_000, LIQ_UNKNOWN)).toBe(80_000);
+    // with snapshots, the last one known at the moment: the launch value until the first, never a later one
     const q = liqPoints([{ t: T0 + 20 * 60_000, v: 5_000 }], 80_000, born);
-    expect(nearestLiq(q, T0 + 2 * 60_000, LIQ_UNKNOWN)).toBe(80_000);
-    expect(nearestLiq(q, T0 + 25 * 60_000, LIQ_UNKNOWN)).toBe(5_000);
+    expect(liqAsOf(q, T0 + 2 * 60_000, LIQ_UNKNOWN)).toBe(80_000);
+    expect(liqAsOf(q, T0 + 19 * 60_000, LIQ_UNKNOWN)).toBe(80_000);
+    expect(liqAsOf(q, T0 + 25 * 60_000, LIQ_UNKNOWN)).toBe(5_000);
     // nothing known: the same flat value for a coin alive today and a dead one
-    expect(nearestLiq(liqPoints([], null, born), T0, LIQ_UNKNOWN)).toBe(LIQ_UNKNOWN);
+    expect(liqAsOf(liqPoints([], null, born), T0, LIQ_UNKNOWN)).toBe(LIQ_UNKNOWN);
+  });
+
+  it('an entry filter on liquidity does not pass a pool nobody had read yet, as the learning trades do not (23.12)', () => {
+    const cs: Candle[] = Array.from({ length: 6 }, (_, i) => ({ t: T0 + i * STEP, o: 1, h: 1, l: 1, c: 1, v: 1_000 }));
+    const s: Strategy = { id: 'l', name: 'l', about: '', entry: { minAgeMin: 4, maxAgeMin: 30, liq: { from: 10_000, to: 30_000 } }, tp: 50, sl: 30, holdMin: 60 };
+    // the flat estimate (20k) sits inside the window: it must not let the coin in
+    expect(signalOf(s, { ...story(cs), liqAt: () => LIQ_UNKNOWN, liqSeen: () => Number.NaN })).toBeNull();
+    expect(signalOf(s, { ...story(cs), liqAt: () => LIQ_UNKNOWN, liqSeen: () => 15_000 })).toBe(0);
+  });
+
+  it('a filter that reads the check enters in the candle the check came in, not one later (23.12: fast rugs)', () => {
+    const cs: Candle[] = Array.from({ length: 6 }, (_, i) => ({ t: T0 + i * STEP, o: 1, h: 1, l: 1, c: 1, v: 1_000 }));
+    const s: Strategy = { id: 'c', name: 'c', about: '', entry: { minAgeMin: 0, maxAgeMin: 30, check: { minScore: 50, noHardFlags: false } }, tp: 50, sl: 30, holdMin: 60 };
+    const at = (min: number): Story => ({ ...story(cs), checks: [{ at: T0 + min * 60_000, score: 80, rules: [], rugged: false }] });
+    // the check at minute 4: inside the first fill candle (minutes 5–10)? no — before its close: the candle after the first
+    expect(signalOf(s, at(4))).toBe(0);
+    // the check at minute 7: inside the fill candle of the signal at minute 5 → that fill, as a live trade buys at minute 7
+    expect(signalOf(s, at(7))).toBe(0);
+    // the check at minute 10: after that fill candle — the next one
+    expect(signalOf(s, at(10))).toBe(1);
+  });
+
+  it('the ladder counts the learning trades and the forward test on the coins they missed, once each (23.12)', () => {
+    app = createTestApp({ now: '2026-12-23T12:00:00Z', modules: ['pulse'] });
+    const db = app.ctx.db;
+    const s: Strategy = { id: 'fw', name: 'fw', about: '', entry: { minAgeMin: 4, maxAgeMin: 30 }, tp: 50, sl: 30, holdMin: 20 };
+    db.prepare("INSERT INTO pulse_lab (id, family, name, about, strategy, born_at, status, status_at, fwd_from) VALUES ('fw', 'early', 'fw', '', ?, '2026-12-20', 'shadow', '2026-12-20', '2026-12-20')").run(JSON.stringify(s));
+    db.prepare("INSERT INTO pulse_shadow (strategy, token_id, opened_at, entry_price, tp, sl, hold_until, status, pnl_pct) VALUES ('fw', 7, '2026-12-21T00:00:00Z', 1, 50, 30, '2026-12-21T00:20:00Z', 'closed', -40)").run();
+    const sim = db.prepare('INSERT INTO pulse_lab_fwd (strategy, token_id, pct, reason) VALUES (?, ?, ?, ?)');
+    sim.run('fw', 7, 10, 'тейк'); // the same coin: the learning trade's own result counts, not the simulator's
+    sim.run('fw', 8, 20, 'тейк');
+    sim.run('fw', 9, -5, 'стоп');
+    labForward(app.ctx);
+    const r = db.prepare("SELECT fwd_n, fwd_mean, fwd_sim FROM pulse_lab WHERE id = 'fw'").get() as { fwd_n: number; fwd_mean: number; fwd_sim: number };
+    expect(r).toEqual({ fwd_n: 3, fwd_mean: -8.3, fwd_sim: 2 });
+  });
+
+  it('the forward test plays every new coin whose launch liquidity and end are known (23.12)', () => {
+    const cs = (n: number): Candle[] => Array.from({ length: n }, (_, i) => ({ t: T0 + i * STEP, o: 1, h: 1, l: 1, c: 1, v: 1_000 }));
+    const s: Strategy = { id: 'f', name: 'f', about: '', entry: { minAgeMin: 4, maxAgeMin: 30 }, tp: 50, sl: 30, holdMin: 20 };
+    const fr = { feePct: 1, haircutPct: 1.5, prioritySol: 0.0005 };
+    const mk = (id: number, born: number, o: Partial<Story>): Story => ({ ...story(cs(12)), id, born, ...o });
+    const stories = [
+      mk(1, T0 - 86_400_000, { launchLiq: true, fateKnown: true }), // launched before the strategy was fixed
+      mk(2, T0, { launchLiq: true, fateKnown: true }),
+      mk(3, T0, { launchLiq: false, fateKnown: true }), // no launch liquidity: the filters would see a blank
+      mk(4, T0, { launchLiq: true, fateKnown: false, candles: cs(3) }), // outlived its trading, the pool's fate not asked yet
+      mk(5, T0, { launchLiq: true, fateKnown: false, pulled: true, candles: cs(3) }), // drained: a known end
+    ];
+    const got = forwardTrades(s, stories, T0, 150, fr);
+    expect(got.map((x) => x.id)).toEqual([2, 5]);
+    expect(got[1]!.pct).toBeLessThan(-99);
   });
 
   it('a learning strategy the honest history no longer holds, and that loses forward, is dropped (23.12)', async () => {

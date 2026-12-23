@@ -268,8 +268,8 @@ impl<'a> Coin<'a> {
             if age > st[S_MAX_AGE] {
                 break;
             }
-            // every filter that reads the check waits for it (backtest.ts signalOf, 23.12)
-            if (check || dev_clean || on(st[S_GUARD]) || on(st[S_CROWD])) && close < s[FIRST_AT] {
+            // every filter that reads the check waits for it, at the latest into the fill candle (backtest.ts signalOf)
+            if (check || dev_clean || on(st[S_GUARD]) || on(st[S_CROWD])) && close + STEP_MS <= s[FIRST_AT] {
                 continue;
             }
             if self.c(k + 1, T) - close > 30.0 * 60_000.0 {
