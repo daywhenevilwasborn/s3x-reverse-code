@@ -280,6 +280,8 @@ ${truth}${langLine}` },
       }
 
       let evidence = `${system}\n${task.title}\n${task.brief}\n${recipe?.evidence ?? ''}`;
+      // what the task handed the agent before any tool ran: its numbers are given, not taken from a cited page
+      const given = evidence;
       // what the tools returned in this run, for the case a lesson is frozen with (lesson-cases.ts)
       let materials = '';
       let proposals = 0;
@@ -475,7 +477,7 @@ ${truth}${langLine}` },
       }
       const pages = box.pages?.() ?? [];
       if (pages.length) {
-        const doubts = checkFacts(answer, pages);
+        const doubts = checkFacts(answer, pages, given);
         if (doubts.length) {
           answer += `
 

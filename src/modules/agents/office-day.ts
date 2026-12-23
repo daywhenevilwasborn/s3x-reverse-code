@@ -12,6 +12,7 @@ import { type WorkKind } from './run/dispatch';
 import { QUEST_BRIEF } from './cardinal/system-learning';
 import { queueQuestionScout } from './cardinal/questions';
 import type { AgentsService, AgentsServiceDeps } from './service';
+import { OWNER_WAITS } from './owner-waits';
 
 /**
  * The office's own day, part of the agents service: the routine jobs it queues by itself each morning, the scout that
@@ -201,14 +202,15 @@ export class OfficeDay {
     }
     const count = (sql: string): number => (this.deps.db.prepare(sql).get(seen) as { n: number }).n;
     const done = count("SELECT COUNT(*) AS n FROM agent_tasks WHERE status = 'done' AND updated_at > ?");
-    const waiting = (this.deps.db.prepare("SELECT COUNT(*) AS n FROM agent_tasks WHERE status = 'waiting'").get() as { n: number }).n;
+    // what waits for him: not the letters tasks whose letters are approved and only wait for the autosender
+    const waiting = (this.deps.db.prepare(`SELECT COUNT(*) AS n FROM agent_tasks t WHERE ${OWNER_WAITS}`).get() as { n: number }).n;
     const failed = count("SELECT COUNT(*) AS n FROM agent_tasks WHERE status = 'failed' AND updated_at > ?");
     const resumed = count("SELECT COUNT(*) AS n FROM agent_events WHERE kind = 'wait' AND text LIKE 'приложение было закрыто%' AND created_at > ?");
     // the rest of REVERSE (away.ts): calls, replies, letters, offers, the portfolio, orders, new leads, the Altar, broken jobs
     const sections = awaySections(this.deps.db, seen, broken);
     if (done + failed + resumed === 0 && waiting === 0 && sections.length === 0) return null;
     const top = (this.deps.db
-      .prepare("SELECT a.name AS agent, t.title, t.status FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE (t.status IN ('done', 'failed') AND t.updated_at > ?) OR t.status = 'waiting' ORDER BY t.updated_at DESC LIMIT 8")
+      .prepare(`SELECT a.name AS agent, t.title, t.status FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE (t.status IN ('done', 'failed') AND t.updated_at > ?) OR (${OWNER_WAITS}) ORDER BY t.updated_at DESC LIMIT 8`)
       .all(seen) as { agent: string; title: string; status: AgentTaskStatus }[]);
     return { since: seen, done, waiting, failed, resumed, top, sections, text: awayText({ since: seen, done, waiting, failed, sections }) };
   }

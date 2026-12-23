@@ -18,6 +18,15 @@ describe('fact check of a research report', () => {
     expect(issues[0]).toMatchObject({ kind: 'missing', n: 1, number: '3 000' });
   });
 
+  it('does not flag our own figures the task handed over, in a row that cites someone else’s page (23.12)', () => {
+    const row = '| cert / SSL | от 1 500 zł (1 точка) | $49 / 149 zł | оставить | [1] |';
+    expect(checkFacts(row, pages).map((i) => i.number)).toEqual(['49', '149']);
+    const brief = 'Наши цены: cert $49, no_https $49. Польша: cert 149 zł, no_https 149 zł.';
+    expect(checkFacts(row, pages, brief)).toEqual([]);
+    // a figure that is neither on the page nor in the task is still flagged
+    expect(checkFacts('| cert | от 3 000 zł | $49 / 149 zł | [1] |', pages, brief).map((i) => i.number)).toEqual(['3 000']);
+  });
+
   it('flags «в месяц» when the page says «rocznie»', () => {
     const issues = checkFacts('Хостинг обходится в 240 zł в месяц [1].', pages);
     expect(issues).toHaveLength(1);

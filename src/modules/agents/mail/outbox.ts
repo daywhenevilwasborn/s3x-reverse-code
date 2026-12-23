@@ -23,7 +23,7 @@ import { letterTopic } from '../cardinal/quality';
 import type { MailboxInfo, OutboxItem } from './outbox-types';
 import { mailerFor, type Mailer } from './mailer';
 import { plainLinkWords } from './letter-facts';
-import { warmupCap, windowText, sendSlotOf, inWindow } from './send-window';
+import { warmupCap, windowNow, sendSlotOf, inWindow } from './send-window';
 import { withPortfolio, withTag, withoutLinks, portfolioLeft, tidySubject, usDashes, reviewFlags, notWorthWhy, factFlags, parseDraft, declinesOf, lengthIssue } from './letter-text';
 
 export type { MailboxId, Region };
@@ -417,7 +417,7 @@ export class OutboxService {
       lastError: r.last_error,
       // the list is asked on every refresh of the screen: a password this computer cannot read is not decrypted each time
       hasPassword: passwordReadable(this.ctx, r.id),
-      window: windowText(r.region),
+      window: windowNow(r.region, this.ctx.clock.now(), this.ctx.settings.get().reverse.mechanics.holidays),
     }));
   }
 
@@ -1015,8 +1015,9 @@ export class OutboxService {
       const n = this.settleOldDeclines(now);
       if (n) this.ctx.log.info(`outbox: ${n} leads the writers had declined left the queue`);
     }
+    const holidays = this.ctx.settings.get().reverse.mechanics.holidays;
     for (const region of REGIONS) {
-      if (!inWindow(region, now)) continue;
+      if (!inWindow(region, now, holidays)) continue;
       for (const box of this.rows(region)) {
         if (!box.enabled || !box.verified_at || !box.auto) continue;
         // a computer that cannot read this mailbox's password (it was saved on another one) does not try every minute

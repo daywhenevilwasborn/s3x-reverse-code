@@ -48,6 +48,8 @@ export interface AgentInfo {
   preferSlot: number;
   open: number;
   waiting: number;
+  /** of `waiting`, the tasks that wait for the owner (not letters approved and queued in a mailbox that sends by itself) */
+  waitingOwner: number;
   running: number;
   good: number;
   bad: number;

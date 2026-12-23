@@ -116,9 +116,16 @@ function citedSentences(report: string): { text: string; cites: number[] }[] {
 
 const short = (s: string, n = 140) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-export function checkFacts(report: string, pages: SourcePage[]): FactIssue[] {
+/**
+ * `given` = what the task itself handed the agent (its card, the brief, the data a recipe gathered): a number found there
+ * is not one the agent took from the cited page. Without it our own price list in a comparison table («$49 / 149 zł», a
+ * row that cites a competitor's page) was flagged as a figure the source does not hold, and lessons and rules grew out
+ * of that false alarm (23.12: rule #2 failed its test on 149 zł from the brief).
+ */
+export function checkFacts(report: string, pages: SourcePage[], given = ''): FactIssue[] {
   if (pages.length === 0) return [];
   const byN = new Map(pages.map((p) => [p.n, { page: p, numbers: pageNumbers(p.text) }]));
+  const ours = given ? pageNumbers(given) : null;
   const maxN = Math.max(...pages.map((p) => p.n));
   const issues: FactIssue[] = [];
   const seen = new Set<string>();
@@ -141,6 +148,7 @@ export function checkFacts(report: string, pages: SourcePage[]): FactIssue[] {
         for (const k of num.keys) for (const at of nums.get(k) ?? []) hits.push({ n, at });
       }
       if (hits.length === 0) {
+        if (ours && num.keys.some((k) => ours.has(k))) continue;
         push({ n: known[0]!, kind: 'missing', number: num.raw, claim: short(text), detail: `числа ${num.raw} нет на ${known.map((n) => `[${n}]`).join(', ')}` });
         continue;
       }

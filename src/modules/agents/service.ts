@@ -13,6 +13,7 @@ import { correctionsBlock } from './cardinal/memory-sleep';
 import { EngineBook } from './run/engine-book';
 import { OwnerDesk } from './owner-desk';
 import { OfficeDay } from './office-day';
+import { OWNER_WAITS } from './owner-waits';
 import { noteSkillUses, pickSkills } from '@modules/habitat/api';
 import { closingLine, intentBlock, intentOf, type Intent } from './intent';
 
@@ -33,6 +34,7 @@ interface AgentRow {
   prefer_slot: number;
   open: number;
   waiting: number;
+  waiting_owner: number;
   running: number;
   good: number;
   bad: number;
@@ -83,6 +85,7 @@ const AGENT_SQL = `
   SELECT a.*,
     (SELECT COUNT(*) FROM agent_tasks t WHERE t.agent_id = a.id AND t.status IN ('queued', 'running', 'waiting')) AS open,
     (SELECT COUNT(*) FROM agent_tasks t WHERE t.agent_id = a.id AND t.status = 'waiting') AS waiting,
+    (SELECT COUNT(*) FROM agent_tasks t WHERE t.agent_id = a.id AND ${OWNER_WAITS}) AS waiting_owner,
     (SELECT COUNT(*) FROM agent_tasks t WHERE t.agent_id = a.id AND t.status = 'running') AS running,
     (SELECT COUNT(*) FROM agent_feedback f WHERE f.agent_id = a.id AND f.verdict = 'good') AS good,
     (SELECT COUNT(*) FROM agent_feedback f WHERE f.agent_id = a.id AND f.verdict = 'bad') AS bad,
@@ -109,6 +112,7 @@ const toAgent = (r: AgentRow): AgentInfo => ({
   preferSlot: r.prefer_slot,
   open: r.open,
   waiting: r.waiting,
+  waitingOwner: r.waiting_owner,
   running: r.running,
   good: r.good,
   bad: r.bad,
@@ -551,7 +555,7 @@ export class AgentsService {
       totals: {
         light: stars.reduce((n, s) => n + s.light, 0),
         done: stars.reduce((n, s) => n + s.done, 0),
-        waitingYes: count("SELECT COUNT(*) AS n FROM agent_tasks WHERE status = 'waiting'") + (has('altar_items') ? count("SELECT COUNT(*) AS n FROM altar_items WHERE status = 'waiting'") : 0),
+        waitingYes: count(`SELECT COUNT(*) AS n FROM agent_tasks t WHERE ${OWNER_WAITS}`) + (has('altar_items') ? count("SELECT COUNT(*) AS n FROM altar_items WHERE status = 'waiting'") : 0),
         sent: has('outreach_log') ? count('SELECT COUNT(*) AS n FROM outreach_log WHERE sent_at >= ?', since) : 0,
         companies: has('fo_prospects') ? count('SELECT COUNT(*) AS n FROM fo_prospects WHERE created_at >= ?', since) : 0,
         offers: has('bids') ? count('SELECT COUNT(*) AS n FROM bids WHERE sent_on >= ?', sinceDay) : 0,

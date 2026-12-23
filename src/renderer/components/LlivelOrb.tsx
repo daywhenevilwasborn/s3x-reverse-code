@@ -14,7 +14,8 @@ export function useOrb(): { state: OrbState; running: number; waiting: number; q
   const paused = useQuery(() => agents.paused(), [], ['agents']);
   const list = overview.data ?? [];
   const running = list.reduce((n, a) => n + a.running, 0);
-  const waiting = list.reduce((n, a) => n + a.waiting, 0);
+  // what waits for him: letters approved and queued in a mailbox that sends by itself are neither his nor in line
+  const waiting = list.reduce((n, a) => n + a.waitingOwner, 0);
   const queued = list.reduce((n, a) => n + (a.open - a.running - a.waiting), 0);
   const isPaused = paused.data?.paused === true;
   const state: OrbState = isPaused ? 'paused' : waiting > 0 ? 'attention' : running > 0 ? 'working' : 'idle';

@@ -179,6 +179,8 @@ export const MechanicsSchema = z.object({
   sleepMemory: z.boolean().default(true),
   /** a daily duty whose results nobody took further in 30 days runs on Mondays only (agents/cardinal/idle-duties.ts) */
   idleDuties: z.boolean().default(true),
+  /** no letter goes on the region's quiet days: 24.12–01.01 and the days its small businesses close (agents/mail/send-window.ts) */
+  holidays: z.boolean().default(true),
 });
 export type Mechanics = z.infer<typeof MechanicsSchema>;
 

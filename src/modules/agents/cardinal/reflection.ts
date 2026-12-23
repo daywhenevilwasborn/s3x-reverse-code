@@ -10,6 +10,7 @@ import { hasTable } from '@main/db/util';
 import { toDayKey, weekdayIndex } from '@shared/dates';
 import { SUPPLY_FLOOR, writableFirstLetters } from '@modules/leads/api';
 import { asMailbox, isWriter } from '../mail/outbox-types';
+import { dayMonth, holidayResume, sendDaysBetween } from '../mail/send-window';
 import type { AgentsService } from '../service';
 import { checkAudit, doubtfulChecks } from './check-audit';
 import { precedentsEffect } from './precedents';
@@ -65,7 +66,12 @@ export function dayReflection(ctx: AppContext, svc: AgentsService, now: Date): R
     const readyAll = ready.reduce((a, b) => a + b.n, 0);
     const lastSent = (ctx.db.prepare("SELECT MAX(sent_at) AS at FROM agent_outbox WHERE status = 'sent'").get() as { at: string | null }).at;
     const idleDays = lastSent ? Math.floor((now.getTime() - Date.parse(lastSent)) / DAY) : null;
-    if (readyAll && !stuck.length && idleDays !== null && idleDays >= 3)
+    // the holidays are a pause by decision, not a skew: the summary says when letters go again, and the days they could
+    // not go do not count as idle ones
+    const holidays = ctx.settings.get().reverse.mechanics.holidays;
+    const resume = holidays ? holidayResume('us', now) : null;
+    if (readyAll && resume) r.noticed.push(`праздники: ${readyAll} ${plural(readyAll, 'письмо ждёт', 'письма ждут', 'писем ждут')}, ящики США снова шлют с ${dayMonth(resume)}`);
+    else if (readyAll && !stuck.length && idleDays !== null && idleDays >= 3 && sendDaysBetween('us', new Date(Date.parse(lastSent!)), now, holidays) >= 3)
       r.skew.push(`${readyAll} ${plural(readyAll, 'письмо готово', 'письма готовы', 'писем готовы')}, а последнее ушло ${ddmm(lastSent!)} (${idleDays} ${plural(idleDays, 'день', 'дня', 'дней')} назад); ящик шлёт пн–пт с 15:00 по Варшаве, когда компьютер включён`);
     // what the letters bring back (quality.ts lettersOf): many sent and not one answer is the biggest skew of all
     const out = lettersOf(ctx.db);

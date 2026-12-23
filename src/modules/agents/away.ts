@@ -1,6 +1,7 @@
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
 import type { NavTarget } from '@shared/types';
+import { SEND_QUEUE_SQL } from './owner-waits';
 
 /**
  * «Пока тебя не было» for the whole of REVERSE (StarNet away-briefing.js: ONE return report composed from durable
@@ -90,12 +91,16 @@ export function awaySections(db: Db, since: string, broken: readonly BrokenJob[]
     const sent = db
       .prepare("SELECT o.subject, l.name FROM agent_outbox o LEFT JOIN leads l ON l.id = o.lead_id WHERE o.status = 'sent' AND o.sent_at > ? ORDER BY o.sent_at DESC LIMIT 10")
       .all(since) as { subject: string; name: string | null }[];
+    // the count, not the ten names shown (25 went on a full day and the report said 10)
+    const sentN = num(db, "SELECT COUNT(*) AS n FROM agent_outbox WHERE status = 'sent' AND sent_at > ?", since);
     const held = num(db, "SELECT COUNT(*) AS n FROM agent_outbox WHERE status = 'held'");
+    // approved letters that go by themselves: not news and not his to decide, but how long the line is
+    const queue = hasTable(db, 'agent_mailboxes') ? num(db, SEND_QUEUE_SQL) : 0;
     push({
       key: 'letters',
-      title: `письма: ушло ${sent.length}${held ? ` · ждут «отпустить»: ${held}` : ''}`,
-      count: sent.length + held,
-      fresh: sent.length,
+      title: `письма: ушло ${sentN}${queue ? ` · в очереди ${queue}` : ''}${held ? ` · ждут «отпустить»: ${held}` : ''}`,
+      count: sentN + held,
+      fresh: sentN,
       lines: sent.slice(0, 4).map((r) => `${clip(r.name ?? '', 36)} — «${clip(r.subject, 60)}»`),
       target: { screen: 'agents' },
     });

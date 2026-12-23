@@ -37,6 +37,7 @@ export const MECHANICS: readonly MechanicInfo[] = [
   { id: 'questAutostart', module: 'agents', prefix: 'mech.questgo.' },
   { id: 'sleepMemory', module: 'agents', prefix: 'mech.sleep.' },
   { id: 'idleDuties', module: 'agents', prefix: 'mech.idle.' },
+  { id: 'holidays', module: 'agents', prefix: 'mech.holiday.' },
 ];
 
 export const MECHANIC_IDS = MECHANICS.map((m) => m.id) as [MechanicId, ...MechanicId[]];

@@ -102,7 +102,7 @@ function liveLinks(list: AgentInfo[], feed: AgentEvent[]): Set<string> {
 
 function AgentDot({ agent, x, y, selected, onPick, doing }: { agent: AgentInfo; x: number; y: number; selected: boolean; onPick: () => void; doing?: AgentEvent | undefined }) {
   const queued = agent.open - agent.waiting - agent.running;
-  const state = agent.running > 0 ? 'running' : agent.waiting > 0 ? 'waiting' : queued > 0 ? 'queued' : 'idle';
+  const state = agent.running > 0 ? 'running' : agent.waitingOwner > 0 ? 'waiting' : queued > 0 ? 'queued' : 'idle';
   const lv = levelOf(agent);
   const name = tr(agent.name);
   return (

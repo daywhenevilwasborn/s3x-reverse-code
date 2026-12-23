@@ -6282,5 +6282,14 @@
 "В заказы, где уже больше 40 оферт, мы отправили {0} раз и ни разу не получили ответа: шанс там низкий, лучше искать, где конкурентов меньше.": "We sent {0} offers to orders that already had more than 40 and never got a reply: the chance there is low, better look where there is less competition.",
 "Работа без получателя — раз в неделю": "Work with no receiver — once a week",
 "Ежедневная работа Офиса, у которой за 30 дней 10 и больше результатов и ни один не дошёл до дела (ни твоего «хорошо», ни отправки, ни архива, ни применения кодом), ставится только по понедельникам. Первый же результат, взятый в дело, сам возвращает её на каждый день. Утренняя сводка и проверки кода не замедляются. Выключить — всё снова каждый день.": "An office daily duty that gave 10 or more results in 30 days with none of them taken further (no «good» from you, nothing sent, archived or applied by code) is queued on Mondays only. The first result taken further puts it back on every day by itself. The morning summary and the code checks are never slowed. Off — everything runs every day again.",
-"данные Google о реальных посетителях: сайтов {0} · медленных на телефонах {1}": "Google's real-visitor data: sites {0} · slow on phones {1}"
+"данные Google о реальных посетителях: сайтов {0} · медленных на телефонах {1}": "Google's real-visitor data: sites {0} · slow on phones {1}",
+"Праздники: письма не уходят": "Holidays: no letters go out",
+"У каждого лида одно письмо, и письмо в праздник тонет среди поздравлений или приходит в закрытую мастерскую. Поэтому с 24 декабря по 1 января ни один ящик не шлёт, а в остальной год ящик молчит в дни, когда закрыт мелкий бизнес его страны: в США — День независимости, Memorial Day, Labor Day, День благодарения и пятница после него; в Польше — 6 января, пасхальный понедельник, 1–3 мая, Божье Тело, 15 августа, 1 и 11 ноября. Письма ждут в очереди и уходят в первый рабочий день, каждое после перепроверки сайта. Выключить — ящики снова шлют пн–пт в свои часы.": "Every lead gets one letter, and a letter sent on a holiday sinks among the greetings or reaches a closed shop. So from 24 December to 1 January no mailbox sends, and the rest of the year a mailbox stays quiet on the days small businesses of its country close: in the US Independence Day, Memorial Day, Labor Day, Thanksgiving and the Friday after it; in Poland 6 January, Easter Monday, 1–3 May, Corpus Christi, 15 August, 1 and 11 November. The letters wait in the queue and go on the first working day, each after a fresh look at the site. Switch it off and the mailboxes send Mon–Fri in their hours again.",
+"праздники: письма снова с {0}": "holidays: letters go again from {0}",
+"праздники: {0} {1}, ящики США снова шлют с {2}": "holidays: {0} {1}, the US mailboxes send again from {2}",
+"письмо ждёт": "letter waits",
+"письма ждут": "letters wait",
+"писем ждут": "letters wait",
+"письма: ушло {0} · в очереди {1}": "letters: sent {0} · in the queue {1}",
+"письма: ушло {0} · в очереди {1} · ждут «отпустить»: {2}": "letters: sent {0} · in the queue {1} · waiting for “release”: {2}"
 }

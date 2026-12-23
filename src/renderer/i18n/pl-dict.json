@@ -6282,5 +6282,14 @@
 "В заказы, где уже больше 40 оферт, мы отправили {0} раз и ни разу не получили ответа: шанс там низкий, лучше искать, где конкурентов меньше.": "Do zleceń, gdzie było już ponad 40 ofert, wysłaliśmy {0} razy i ani razu nie dostaliśmy odpowiedzi: szansa jest tam niska, lepiej szukać mniejszej konkurencji.",
 "Работа без получателя — раз в неделю": "Praca bez odbiorcy — raz w tygodniu",
 "Ежедневная работа Офиса, у которой за 30 дней 10 и больше результатов и ни один не дошёл до дела (ни твоего «хорошо», ни отправки, ни архива, ни применения кодом), ставится только по понедельникам. Первый же результат, взятый в дело, сам возвращает её на каждый день. Утренняя сводка и проверки кода не замедляются. Выключить — всё снова каждый день.": "Codzienna praca Biura, która w ciągu 30 dni dała 10 lub więcej wyników, a żaden nie został wykorzystany (ani twoje «dobrze», ani wysyłka, ani archiwum, ani użycie przez kod), jest zlecana tylko w poniedziałki. Pierwszy wykorzystany wynik sam przywraca ją na każdy dzień. Poranne podsumowanie i testy kodu nie zwalniają. Wyłączone — wszystko znów codziennie.",
-"данные Google о реальных посетителях: сайтов {0} · медленных на телефонах {1}": "dane Google o prawdziwych odwiedzających: stron {0} · wolnych na telefonach {1}"
+"данные Google о реальных посетителях: сайтов {0} · медленных на телефонах {1}": "dane Google o prawdziwych odwiedzających: stron {0} · wolnych na telefonach {1}",
+"Праздники: письма не уходят": "Święta: listy nie wychodzą",
+"У каждого лида одно письмо, и письмо в праздник тонет среди поздравлений или приходит в закрытую мастерскую. Поэтому с 24 декабря по 1 января ни один ящик не шлёт, а в остальной год ящик молчит в дни, когда закрыт мелкий бизнес его страны: в США — День независимости, Memorial Day, Labor Day, День благодарения и пятница после него; в Польше — 6 января, пасхальный понедельник, 1–3 мая, Божье Тело, 15 августа, 1 и 11 ноября. Письма ждут в очереди и уходят в первый рабочий день, каждое после перепроверки сайта. Выключить — ящики снова шлют пн–пт в свои часы.": "Każdy lead dostaje jeden list, a list wysłany w święto ginie wśród życzeń albo trafia do zamkniętego zakładu. Dlatego od 24 grudnia do 1 stycznia żadna skrzynka nie wysyła, a przez resztę roku skrzynka milczy w dni, gdy mały biznes jej kraju jest zamknięty: w USA Dzień Niepodległości, Memorial Day, Labor Day, Święto Dziękczynienia i piątek po nim; w Polsce 6 stycznia, poniedziałek wielkanocny, 1–3 maja, Boże Ciało, 15 sierpnia, 1 i 11 listopada. Listy czekają w kolejce i wychodzą w pierwszy dzień roboczy, każdy po ponownym sprawdzeniu strony. Wyłącz, a skrzynki znowu wysyłają pn–pt w swoich godzinach.",
+"праздники: письма снова с {0}": "święta: listy znowu od {0}",
+"праздники: {0} {1}, ящики США снова шлют с {2}": "święta: {0} {1}, skrzynki USA znowu wysyłają od {2}",
+"письмо ждёт": "list czeka",
+"письма ждут": "listy czekają",
+"писем ждут": "listów czeka",
+"письма: ушло {0} · в очереди {1}": "listy: wyszło {0} · w kolejce {1}",
+"письма: ушло {0} · в очереди {1} · ждут «отпустить»: {2}": "listy: wyszło {0} · w kolejce {1} · czekają na «puść»: {2}"
 }

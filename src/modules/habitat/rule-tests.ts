@@ -52,7 +52,7 @@ export function issuesIn(answer: string, c: LessonCase, card: string): { count: 
     if (invented.length) notes.push(`ссылки без источника: ${invented.length}`);
   }
   if (which.facts && c.pages.length) {
-    const doubts = checkFacts(answer, c.pages);
+    const doubts = checkFacts(answer, c.pages, `${card}\n${c.ask}`);
     count += doubts.length;
     if (doubts.length) notes.push(`цифры расходятся с источниками: ${doubts.length}`);
   }
