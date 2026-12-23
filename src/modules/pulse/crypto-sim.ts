@@ -4,7 +4,7 @@ import { pctStats } from './lab';
 import { SESSIONS, inSession } from './regime';
 import { CRYPTO } from './crypto-config';
 import { type Series } from './crypto-data';
-import { type CGenome } from './crypto-genome';
+import { type CGenome, cGenomeId } from './crypto-genome';
 
 // A crypto strategy played over the candles: the indicators, the entry and exit rules, the trades, and the judgement
 // on the older and the newer part of the history.
@@ -121,7 +121,9 @@ export interface CTrade {
 function entryAt(g: CGenome, s: Series, i: number, btcUp: ((t: number) => number) | null): boolean {
   const long = g.side === 'long';
   const c = s.c;
-  if (g.fam === 'trend') {
+  if (g.fam === 'any') {
+    // the market's twin: no signal, every hour it is flat
+  } else if (g.fam === 'trend') {
     const f = memo(s, `e${g.a}`, () => ema(c, g.a)),
       sl = memo(s, `e${g.b}`, () => ema(c, g.b));
     const now = f[i]! - sl[i]!,
@@ -297,8 +299,34 @@ export interface CJudged {
   folds: number;
   /** the share of pairs (with trades) it earned on */
   breadth: number;
+  /** its market twin's mean on the newer 30 %: the strategy must earn more there */
+  oosTwin: number | null;
   score: number;
   passes: boolean;
+}
+
+/**
+ * The market's twin of a strategy: the same side and the same exits, entering at any hour it is flat, with no filter.
+ * 23.12: every admitted strategy was a short, and their forward plus came from the fall of BTC from 60k to 47k
+ * (30.11–11.12) — any short made money then. A strategy's edge is what it earns over its twin in the same hours.
+ */
+export const marketTwin = (g: CGenome): CGenome => ({ ...g, fam: 'any', a: 0, b: 0, btc: 0, vol: 0, session: -1, fund: undefined });
+
+const twins = new WeakMap<Series[], Map<string, number | null>>();
+
+/**
+ * Mean % per closed trade of the twin from `from` on, the yardstick; null without trades. Many strategies share one
+ * twin (the same side and exits), so it is worked out once per history and window.
+ */
+export function twinMean(g: CGenome, all: Series[], from = 0): number | null {
+  const tw = marketTwin(g);
+  const key = `${cGenomeId(tw)}@${from}`;
+  const cache = twins.get(all) ?? twins.set(all, new Map()).get(all)!;
+  if (cache.has(key)) return cache.get(key)!;
+  const xs = simulate(tw, all, from).filter((x) => x.ret !== null);
+  const v = xs.length ? Math.round((xs.reduce((a, x) => a + x.ret!, 0) / xs.length) * 100) / 100 : null;
+  cache.set(key, v);
+  return v;
 }
 
 export function judgeC(g: CGenome, all: Series[]): CJudged {
@@ -323,8 +351,11 @@ export function judgeC(g: CGenome, all: Series[]): CJudged {
   for (const x of trades) byPair.set(x.pair, (byPair.get(x.pair) ?? 0) + x.ret!);
   const breadth = byPair.size ? [...byPair.values()].filter((v) => v > 0).length / byPair.size : 0;
   const sh = CRYPTO.shadow;
-  const passes =
+  const passesAlone =
     is.n >= sh.minIs && oos.n >= sh.minOos && (is.mean ?? 0) > 0 && (oos.mean ?? 0) > 0 && (is.z ?? 0) >= sh.minIsZ && (oos.z ?? 0) >= sh.minOosZ && folds >= sh.minFolds && breadth >= sh.minBreadth;
+  // only what passed alone is held against its twin (the twin costs a simulation)
+  const oosTwin = passesAlone ? twinMean(g, all, split) : null;
+  const passes = passesAlone && (oos.mean ?? 0) > (oosTwin ?? 0);
   // a handful of trades proves nothing: their z is noise (3 equal returns give a z in the millions), so they score low
   const zOf = (st: typeof is, min: number) => (st.n >= min ? Math.max(-5, Math.min(st.z ?? -5, 6)) : -5);
   const score = Math.round((zOf(oos, 10) + 0.5 * Math.min(zOf(is, 20), 4)) * 100) / 100;
@@ -333,6 +364,7 @@ export function judgeC(g: CGenome, all: Series[]): CJudged {
     oos,
     folds,
     breadth: Math.round(breadth * 100) / 100,
+    oosTwin,
     score: Math.round((score + 0.25 * folds + breadth) * 100) / 100,
     passes,
   };

@@ -6455,5 +6455,7 @@
 "с заказом": "ze zleceniem",
 "дней; заказов Useme ещё нет: их читает лента заказов": "dni; zleceń Useme jeszcze nie ma: czyta je kanał zleceń",
 "native/s3x-core: ядро Rust в WASM; лаборатория Пульса, отчёт по истории, крипто-лаборатория и модель ценности лидов на нём; запасной путь на TypeScript с проверкой совпадения чисел; main/native/core.ts считает, где прошёл каждый расчёт.": "native/s3x-core: rdzeń Rust w WASM; laboratorium Pulsu, raport z historii, laboratorium krypto i model wartości leadów działają na nim; zapasowa ścieżka w TypeScripcie ze sprawdzeniem zgodności liczb; main/native/core.ts liczy, gdzie przeszło każde obliczenie.",
-"крипто-лаборатория": "laboratorium krypto"
+"крипто-лаборатория": "laboratorium krypto",
+"Средняя — за сделку после комиссии; z — во сколько стандартных ошибок плюс отличается от нуля, считается по дням (24 монеты ходят вместе с BTC — сделки одного дня считаются за одно свидетельство). «Рынок» — те же выходы при входе в любой час: плюс, который давал любой вход в ту сторону, — заслуга рынка, а не стратегии. Допуск — только вперёд, выше планки удачи и лучше рынка.": "Średnia — na transakcję po prowizji; z — o ile błędów standardowych plus odbiega od zera, liczone po dniach (24 monety chodzą razem z BTC, więc transakcje jednego dnia liczą się jako jeden dowód). «Rynek» — te same wyjścia przy wejściu o dowolnej godzinie: plus, który dawało każde wejście w tę stronę, to zasługa rynku, nie strategii. Dopuszczenie tylko w przód, powyżej poprzeczki szczęścia i lepiej niż rynek.",
+"рынок": "rynek"
 }

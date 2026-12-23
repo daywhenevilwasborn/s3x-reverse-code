@@ -9,8 +9,11 @@ export type Fate = 'alive' | 'pulled' | 'gone';
 export const FATE = {
   /** ask once the coin is this old */
   afterMs: 24 * 3_600_000,
-  /** coins asked per tick: one GeckoTerminal call a minute (its free limit is shared with the candles and the new pools) */
-  perTick: 30,
+  /**
+   * coins asked per tick: two GeckoTerminal calls a minute (its free limit, 30 a minute, is shared with the candles and the
+   * new pools). 23.12: the coins that died in minutes are asked too — a backlog of ~25 thousand, about 7 hours.
+   */
+  perTick: 60,
   /** a «too many requests» is asked once more after this */
   retryMs: 12_000,
   floorUsd: 500,

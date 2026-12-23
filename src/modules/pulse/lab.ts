@@ -420,8 +420,10 @@ export async function labRejudge(ctx: AppContext, fr: Friction, solUsd: number):
   const sp = await splitOf(db, ctx.clock.now().getTime(), fr, solUsd, air, true);
   if (sp.coins < 50) return 0;
   const rows = db
-    .prepare("SELECT id, status, strategy, fwd_n FROM pulse_lab WHERE status IN ('shadow', 'admitted') UNION ALL SELECT * FROM (SELECT id, status, strategy, fwd_n FROM pulse_lab WHERE status = 'tried' ORDER BY score DESC LIMIT 200)")
-    .all() as { id: string; status: LabStatus; strategy: string; fwd_n: number }[];
+    .prepare(
+      "SELECT id, status, strategy, fwd_n, fwd_mean FROM pulse_lab WHERE status IN ('shadow', 'admitted') UNION ALL SELECT * FROM (SELECT id, status, strategy, fwd_n, fwd_mean FROM pulse_lab WHERE status = 'tried' ORDER BY score DESC LIMIT 200)",
+    )
+    .all() as { id: string; status: LabStatus; strategy: string; fwd_n: number; fwd_mean: number | null }[];
   for (const r of rows) {
     await air.breathe();
     const s = parse<Strategy>(r.strategy);
@@ -431,6 +433,9 @@ export async function labRejudge(ctx: AppContext, fr: Friction, solUsd: number):
     if (r.status === 'tried') promoteFromHistory(db, r.id, j, at);
     // forward results outweigh the history once there are some; before that the history decides
     else if (r.status === 'shadow' && r.fwd_n < 10 && j.why) setStatus(db, r.id, 'dropped', `история изменилась: ${j.why}`, at);
+    // the history no longer holds it and forward it loses: nothing speaks for it any more (23.12: the history lied —
+    // the dead coins and the liquidity of today — and the ghosts it let in kept losing forward for weeks)
+    else if (r.status === 'shadow' && j.why && (r.fwd_mean ?? 0) <= 0) setStatus(db, r.id, 'dropped', `история изменилась (${j.why}), и вперёд в минус: ${r.fwd_n} сделок, ${fmt(r.fwd_mean)}`, at);
   }
   dropTwins(db, at);
   // forget the weakest tried (they are counted, and would fail again)

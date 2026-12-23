@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { cleanCandles, exitOf, mulberry32, signalOf, type Story, type Strategy } from './backtest';
-import { LAB, labAdmitted, labBoard, labForward, labStep, luckBar, pctStats } from './lab';
+import { cleanCandles, exitOf, flatPcts, liqPoints, LIQ_UNKNOWN, loadStories, mulberry32, nearestLiq, signalOf, withLastTrade, type Story, type Strategy } from './backtest';
+import { LAB, labAdmitted, labBoard, labForward, labRejudge, labStep, luckBar, pctStats } from './lab';
 import { cross, genomeId, mutate, P, randomGenome, toStrategy, type Genome } from './lab-genome';
 import { liveSignal, type LiveCoin } from './live';
 import { liquidityPulled, markShadow, openShadow, shadowExit } from './shadow';
@@ -81,6 +81,92 @@ describe('the history, cleaner', () => {
     // a real pump on volume stays, and so does a crash
     const real = path([1, 3, 6, 0.1], 50_000);
     expect(cleanCandles(real)).toHaveLength(4);
+  });
+
+  it('a coin that died in its first minutes is in the history, and a buy at its last price is lost (23.12)', () => {
+    // two candles, then nothing for the rest of the day: the coin died ten minutes after the launch
+    const dead = path([1, 1.4]);
+    const end = T0 + 24 * 3_600_000;
+    const cs = withLastTrade(dead, end);
+    expect(cs).toHaveLength(3);
+    expect(cs[2]).toEqual({ t: T0 + 2 * STEP, o: 1.4, h: 1.4, l: 1.4, c: 1.4, v: 0 });
+    // a coin that traded to the end of its data gets nothing more
+    expect(withLastTrade(dead, T0 + 2 * STEP + 10 * 60_000)).toHaveLength(2);
+    expect(withLastTrade([], end)).toEqual([]);
+    // an early entry fires on its last real candle and buys at that price; the pool drained: the whole stake is gone
+    const early: Strategy = { id: 'e', name: 'e', about: '', entry: { minAgeMin: 8, maxAgeMin: 15 }, tp: 50, sl: 30, holdMin: 60 };
+    const st: Story = { ...story(cs), pulled: true };
+    expect(signalOf(early, story(dead))).toBeNull();
+    expect(signalOf(early, st)).toBe(1);
+    expect(exitOf(early, st, 2)).toMatchObject({ mult: 0, reason: 'слив пула' });
+    expect(flatPcts(early, [st], 150, { feePct: 1, haircutPct: 1.5, prioritySol: 0.0005 })[0]).toBeLessThan(-99);
+    // not drained, only silent: the last price
+    expect(exitOf(early, { ...st, pulled: false }, 2).mult).toBeCloseTo(1, 5);
+  });
+
+  it('the history never reads a coin\'s liquidity of today: the snapshots, the launch value, or a flat unknown (23.12)', () => {
+    const born = '2026-11-28T10:00:00.000Z';
+    // no snapshot: the launch liquidity for any moment
+    const p = liqPoints([], 80_000, born);
+    expect(nearestLiq(p, T0 + 30 * 60_000, LIQ_UNKNOWN)).toBe(80_000);
+    // with snapshots, the nearest one; the launch value before the first
+    const q = liqPoints([{ t: T0 + 20 * 60_000, v: 5_000 }], 80_000, born);
+    expect(nearestLiq(q, T0 + 2 * 60_000, LIQ_UNKNOWN)).toBe(80_000);
+    expect(nearestLiq(q, T0 + 25 * 60_000, LIQ_UNKNOWN)).toBe(5_000);
+    // nothing known: the same flat value for a coin alive today and a dead one
+    expect(nearestLiq(liqPoints([], null, born), T0, LIQ_UNKNOWN)).toBe(LIQ_UNKNOWN);
+  });
+
+  it('a learning strategy the honest history no longer holds, and that loses forward, is dropped (23.12)', async () => {
+    app = createTestApp({ now: '2026-11-29T12:00:00Z', modules: ['pulse'] });
+    const db = app.ctx.db;
+    // 60 flat coins: any entry loses its costs, so the history holds no strategy
+    for (let i = 0; i < 60; i++) {
+      const id = Number(
+        db
+          .prepare("INSERT INTO pulse_tokens (mint, symbol, pool, dex, stage, found_via, created_at, first_seen_at, updated_at, liquidity_usd) VALUES (?, ?, 'P', 'pumpswap', 'migrated', 'new-pools', ?, ?, ?, 50000)")
+          .run(`M${i}`, `M${i}`, '2026-11-28T10:00:00.000Z', '2026-11-28T10:00:00.000Z', '2026-11-29T10:00:00.000Z').lastInsertRowid,
+      );
+      db.prepare("INSERT INTO pulse_candles (token_id, fetched_at, born_at, covers_h, step_min, p0, supply, data, candles, fate) VALUES (?, '2026-11-29T10:00:00.000Z', ?, 24, 5, 1, 1e9, ?, 4, 'alive')").run(
+        id,
+        new Date(T0 + i * 60_000).toISOString(),
+        '[[0,1,1,1,1,9000],[5,1,1,1,1,9000],[10,1,1,1,1,9000],[15,1,1,1,1,9000]]',
+      );
+    }
+    const flat: Strategy = { id: 'flat', name: 'flat', about: '', entry: { minAgeMin: 0, maxAgeMin: 60 }, tp: 50, sl: 20, holdMin: 10 };
+    const put = (id: string, fwdN: number, fwdMean: number) =>
+      db.prepare("INSERT INTO pulse_lab (id, family, name, about, strategy, born_at, gen, status, status_at, fwd_n, fwd_mean) VALUES (?, 'early', ?, '', ?, '2026-11-28T00:00:00.000Z', 1, 'shadow', '2026-11-28T00:00:00.000Z', ?, ?)").run(id, id, JSON.stringify({ ...flat, id }), fwdN, fwdMean);
+    put('loser', 24, -11.9);
+    put('winner', 24, 9.3);
+    await labRejudge(app.ctx, FR, 150);
+    const st = (id: string) => db.prepare('SELECT status, status_why AS why FROM pulse_lab WHERE id = ?').get(id) as { status: string; why: string };
+    expect(st('loser')).toMatchObject({ status: 'dropped' });
+    expect(st('loser').why).toMatch(/история изменилась .* и вперёд в минус: 24 сделок/);
+    // forward in plus: the forward decides, not the history
+    expect(st('winner').status).toBe('shadow');
+  });
+
+  it('loads the dead coins and keeps today\'s liquidity out (23.12)', () => {
+    app = createTestApp({ now: '2026-11-29T12:00:00Z', modules: ['pulse'] });
+    const db = app.ctx.db;
+    const add = (mint: string, liq: number, liq0: number | null, rugged: number, candles: string, n: number, fate: string | null) => {
+      const id = Number(
+        db
+          .prepare("INSERT INTO pulse_tokens (mint, symbol, pool, dex, stage, found_via, created_at, first_seen_at, updated_at, liquidity_usd, liq0, rugged) VALUES (?, ?, 'P', 'pumpswap', 'migrated', 'new-pools', ?, ?, ?, ?, ?, ?)")
+          .run(mint, mint, '2026-11-28T10:00:00.000Z', '2026-11-28T10:00:00.000Z', '2026-11-29T10:00:00.000Z', liq, liq0, rugged).lastInsertRowid,
+      );
+      db.prepare("INSERT INTO pulse_candles (token_id, fetched_at, born_at, covers_h, step_min, p0, supply, data, candles, fate) VALUES (?, '2026-11-29T10:00:00.000Z', '2026-11-28T10:00:00.000Z', 24, 5, 1, 1e9, ?, ?, ?)").run(id, candles, n, fate);
+      return id;
+    };
+    // one candle and dead (the learning trades saw the pool drained); a living coin with a big pool today but unknown then
+    const dead = add('DEAD', 0, null, 1, '[[0,1,1.2,0.9,1.1,9000]]', 1, null);
+    const alive = add('ALIVE', 900_000, null, 0, '[[0,1,1.2,0.9,1.1,9000],[5,1.1,1.3,1,1.2,9000],[10,1.2,1.3,1.1,1.2,9000]]', 3, 'alive');
+    const launched = add('LAUNCH', 900_000, 60_000, 0, '[[0,1,1.2,0.9,1.1,9000],[5,1.1,1.3,1,1.2,9000],[10,1.2,1.3,1.1,1.2,9000]]', 3, 'alive');
+    const stories = new Map(loadStories(db).map((x) => [x.id, x]));
+    expect(stories.get(dead)).toMatchObject({ pulled: true });
+    expect(stories.get(dead)!.candles).toHaveLength(2);
+    expect(stories.get(alive)!.liqAt(T0 + 10 * 60_000)).toBe(LIQ_UNKNOWN);
+    expect(stories.get(launched)!.liqAt(T0 + 10 * 60_000)).toBe(60_000);
   });
 
   it('a trailing stop keeps most of a winner; a dip entry waits for the fall from the peak', () => {

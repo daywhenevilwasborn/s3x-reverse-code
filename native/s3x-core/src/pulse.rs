@@ -268,7 +268,8 @@ impl<'a> Coin<'a> {
             if age > st[S_MAX_AGE] {
                 break;
             }
-            if (check || dev_clean) && close < s[FIRST_AT] {
+            // every filter that reads the check waits for it (backtest.ts signalOf, 23.12)
+            if (check || dev_clean || on(st[S_GUARD]) || on(st[S_CROWD])) && close < s[FIRST_AT] {
                 continue;
             }
             if self.c(k + 1, T) - close > 30.0 * 60_000.0 {
@@ -415,7 +416,8 @@ pub fn flat(h: &History, st: &[f64], from: usize, to: usize, sol_usd: f64, fee: 
         let s = &h.stories[i * STORY..(i + 1) * STORY];
         let start = s[C_START] as usize;
         let len = s[C_COUNT] as usize;
-        if len < 3 {
+        // a signal candle and the fill after it (backtest.ts withLastTrade: a dead coin's last price is one)
+        if len < 2 {
             continue;
         }
         let coin = Coin { s, cs: &h.candles[start * CANDLE..(start + len) * CANDLE] };

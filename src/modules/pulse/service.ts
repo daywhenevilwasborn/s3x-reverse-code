@@ -417,10 +417,10 @@ export class PulseService {
         this.db
           .prepare(
             `INSERT INTO pulse_tokens (mint, symbol, name, image, pool, dex, stage, found_via, created_at, first_seen_at, updated_at,
-              price_usd, mcap_usd, liquidity_usd, vol_m5, vol_h1, vol_h24, chg_m5, chg_h1, chg_h24, buys_h1, sells_h1, buyers_h1, sellers_h1)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              price_usd, mcap_usd, liquidity_usd, liq0, vol_m5, vol_h1, vol_h24, chg_m5, chg_h1, chg_h24, buys_h1, sells_h1, buyers_h1, sellers_h1)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .run(p.mint, p.symbol.slice(0, 40), p.name.slice(0, 80), p.image, p.pool, p.dex, stage, via, p.createdAt, now, now, p.priceUsd, p.mcapUsd, p.liquidityUsd, p.volM5, p.volH1, p.volH24, p.chgM5, p.chgH1, p.chgH24, p.buysH1, p.sellsH1, p.buyersH1, p.sellersH1).lastInsertRowid,
+          .run(p.mint, p.symbol.slice(0, 40), p.name.slice(0, 80), p.image, p.pool, p.dex, stage, via, p.createdAt, now, now, p.priceUsd, p.mcapUsd, p.liquidityUsd, p.liquidityUsd, p.volM5, p.volH1, p.volH24, p.chgM5, p.chgH1, p.chgH24, p.buysH1, p.sellsH1, p.buyersH1, p.sellersH1).lastInsertRowid,
       );
       fresh++;
       if (announce) this.event(via, 'token', `${p.symbol || p.mint.slice(0, 6)} · ${stage === 'migrated' ? 'на пуле' : 'на кривой'} ${p.dex} · ${usd(p.mcapUsd)}`, id);
@@ -439,12 +439,15 @@ export class PulseService {
            dex = CASE WHEN ? = 'migrated' OR stage <> 'migrated' THEN ? ELSE dex END,
            stage = CASE WHEN stage = 'migrated' THEN 'migrated' WHEN stage = 'final' AND ? = 'new' THEN 'final' ELSE ? END,
            updated_at = ?, price_usd = COALESCE(?, price_usd), mcap_usd = COALESCE(?, mcap_usd), liquidity_usd = COALESCE(?, liquidity_usd),
+           liq0 = CASE WHEN liq0 IS NULL AND first_seen_at >= ? THEN ? ELSE liq0 END,
            vol_m5 = COALESCE(?, vol_m5), vol_h1 = COALESCE(?, vol_h1), vol_h24 = COALESCE(?, vol_h24),
            chg_m5 = COALESCE(?, chg_m5), chg_h1 = COALESCE(?, chg_h1), chg_h24 = COALESCE(?, chg_h24),
            buys_h1 = COALESCE(?, buys_h1), sells_h1 = COALESCE(?, sells_h1), buyers_h1 = COALESCE(?, buyers_h1), sellers_h1 = COALESCE(?, sellers_h1)
          WHERE id = ?`,
       )
-      .run(p.symbol, p.symbol.slice(0, 40), p.name, p.name.slice(0, 80), p.image, p.image, stage, p.pool, stage, p.dex, stage, stage, now, p.priceUsd, p.mcapUsd, p.liquidityUsd, p.volM5, p.volH1, p.volH24, p.chgM5, p.chgH1, p.chgH24, p.buysH1, p.sellsH1, p.buyersH1, p.sellersH1, id);
+      .run(p.symbol, p.symbol.slice(0, 40), p.name, p.name.slice(0, 80), p.image, p.image, stage, p.pool, stage, p.dex, stage, stage, now, p.priceUsd, p.mcapUsd, p.liquidityUsd,
+        // the launch liquidity, when the first look came without one: only while the coin is fresh (30 min)
+        new Date(this.nowMs() - 30 * 60_000).toISOString(), p.liquidityUsd, p.volM5, p.volH1, p.volH24, p.chgM5, p.chgH1, p.chgH24, p.buysH1, p.sellsH1, p.buyersH1, p.sellersH1, id);
     this.snapshot(id, p);
   }
 
@@ -762,7 +765,7 @@ export class PulseService {
       .prepare(
         `SELECT c.token_id AS id, t.pool, (SELECT MAX(liquidity_usd) FROM pulse_snapshots s WHERE s.token_id = c.token_id) AS peak, t.liquidity_usd AS last
          FROM pulse_candles c JOIN pulse_tokens t ON t.id = c.token_id
-         WHERE c.fate_at IS NULL AND c.candles >= 3 AND t.pool <> '' AND c.born_at <= ? ORDER BY c.born_at LIMIT ?`,
+         WHERE c.fate_at IS NULL AND c.candles >= 1 AND t.pool <> '' AND c.born_at <= ? ORDER BY c.born_at LIMIT ?`,
       )
       .all(ripe, FATE.perTick) as { id: number; pool: string; peak: number | null; last: number | null }[];
     const save = this.db.prepare('UPDATE pulse_candles SET fate = ?, fate_liq = ?, fate_at = ? WHERE token_id = ?');

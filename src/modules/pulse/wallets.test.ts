@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { WALLETS, addressesIn, parseSwap, walletsIn, walletAdd, walletCard, walletsBoard, walletsStep, type Swap } from './wallets';
+import { WALLETS, addressesIn, parseSwap, priceSane, walletsIn, walletAdd, walletCard, walletsBoard, walletsStep, type Swap } from './wallets';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -132,6 +134,31 @@ ${A}, ${A}`)).toEqual([B, A]);
     expect(walletCard(calm, [], now).traps.join(' ')).not.toMatch(/копирует|новых монет|неактивен/);
   });
 
+  it('the old wrong copies leave the count within the table\'s rule (025: a status the table refuses stopped REVERSE)', () => {
+    app = createTestApp({ now: '2026-12-23T12:00:00Z', modules: ['pulse'] });
+    const db = app.ctx.db;
+    const put = db.prepare("INSERT INTO pulse_wallet_copies (wallet, mint, target_sig, target_price, opened_at, entry, gap_pct, size_sol, status, ret_pct, reason) VALUES ('w', ?, ?, 1, 1, 1, ?, 0.5, ?, ?, 'x')");
+    put.run('a', 's1', -99.9, 'closed', 127196.8);
+    put.run('b', 's2', 950, 'open', null);
+    put.run('c', 's3', 20, 'closed', -12);
+    db.exec(readFileSync(join(__dirname, 'migrations', '025_wallet_copy_sanity.sql'), 'utf8'));
+    const rows = db.prepare('SELECT mint, status, ret_pct AS ret FROM pulse_wallet_copies ORDER BY mint').all();
+    expect(rows).toEqual([
+      { mint: 'a', status: 'closed', ret: null },
+      { mint: 'b', status: 'closed', ret: null },
+      { mint: 'c', status: 'closed', ret: -12 },
+    ]);
+  });
+
+  it('a copy price ten times off the wallet is a swap read wrong, not a fill (23.12: +30 000 % «copies»)', () => {
+    expect(priceSane(0.00012, 0.0001)).toBe(true);
+    expect(priceSane(0.00005, 0.0001)).toBe(true);
+    // a thousand times below the wallet three seconds later, and ten times above: neither is a price anyone got
+    expect(priceSane(1.17e-10, 3.68e-7)).toBe(false);
+    expect(priceSane(0.001, 0.0001)).toBe(false);
+    expect(priceSane(0, 0.0001)).toBe(false);
+  });
+
   it('watches a wallet: the first look reads its past, a fresh buy gets a copy 3 s later at the next swap, its sell closes it', async () => {
     app = createTestApp({ now: '2026-11-30T12:00:00Z', modules: ['pulse'] });
     const now = app.ctx.clock.now().getTime();
@@ -142,6 +169,8 @@ ${A}, ${A}`)).toEqual([B, A]);
       // the fresh buy, another trader 1 s later (too soon for a copy), and 5 s later (the copy's price: +20 % dearer)
       buy: swapTx('buy', W, 1, 10_000, now - 60_000, { fresh: true }),
       o1: swapTx('o1', OTHER, 0.1, 1000, now - 59_000, { fresh: true }),
+      // 4 s later a swap read wrong (a thousand times cheaper): passed over for the next one
+      oBad: swapTx('oBad', OTHER, 0.0001, 1000, now - 56_000, { fresh: true }),
       o2: swapTx('o2', OTHER, 0.12, 1000, now - 55_000, { fresh: true }),
       sell: swapTx('sell', W, -2, -10_000, now - 20_000),
       o3: swapTx('o3', OTHER, -0.18, -1000, now - 15_000),
@@ -153,7 +182,7 @@ ${A}, ${A}`)).toEqual([B, A]);
       const [addr, opt] = params;
       const sigs = (names: string[]) => names.map((n) => ({ signature: n, blockTime: (txs[n] as { blockTime: number }).blockTime, err: null }));
       if (addr === W) return Response.json({ result: stage === 0 ? sigs(['old2', 'old1']) : opt.until === 'old2' ? sigs(['buy']) : sigs(['sell']) });
-      if (addr === MINT) return Response.json({ result: opt.until === 'buy' ? sigs(['o3', 'sell', 'o2', 'o1']) : sigs(['o3']) });
+      if (addr === MINT) return Response.json({ result: opt.until === 'buy' ? sigs(['o3', 'sell', 'o2', 'oBad', 'o1']) : sigs(['o3']) });
       return Response.json({ result: [] });
     };
     walletAdd(app.ctx, W, 'тест');

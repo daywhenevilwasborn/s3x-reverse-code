@@ -411,7 +411,10 @@ export function signalOf(s: Strategy, st: Story, rnd: () => number = Math.random
     const age = (close - st.born) / 60_000;
     if (age < e.minAgeMin) continue;
     if (age > e.maxAgeMin) break;
-    if ((e.check || e.devClean) && close < first!.at) continue;
+    // a filter that reads the check (the score, the holders, the dev) waits for it: 23.12, the holders' filters read a
+    // check made after the entry (at minute 4…40 for an entry at minute 2) — a look into the future, and the coins that
+    // grew got checked, the ones that died in minutes often never did
+    if ((e.check || e.devClean || e.guard || e.crowd) && close < first!.at) continue;
     // the fill is the next candle; a long silence in between makes the signal stale
     if (cs[k + 1]!.t - close > 30 * 60_000) continue;
     if (e.minVolUsd1h && vol1h(cs, k) < e.minVolUsd1h) continue;
@@ -508,7 +511,7 @@ interface Cand {
 export function flatPcts(s: Strategy, stories: Story[], solUsd: number, fr: Friction): number[] {
   const out: number[] = [];
   for (const st of stories) {
-    if (st.candles.length < 3) continue;
+    if (st.candles.length < 2) continue;
     const k = signalOf(s, st, mulberry32(hash(s.id) ^ st.id));
     if (k === null) continue;
     const f = k + 1;
@@ -545,7 +548,7 @@ export function playStrategy(s: Strategy, stories: Story[], o: { startSol: numbe
   const risk = o.risk ?? RISK;
   const cands: Cand[] = [];
   for (const st of stories) {
-    if (st.candles.length < 3) continue;
+    if (st.candles.length < 2) continue;
     const k = signalOf(s, st, mulberry32(hash(s.id) ^ st.id));
     if (k === null) continue;
     const f = k + 1;
@@ -634,6 +637,9 @@ interface CandleRow {
   data: string;
   liquidity_usd: number | null;
   fate: string | null;
+  rugged: number | null;
+  liq0: number | null;
+  first_seen_at: string;
 }
 
 /** Candles as stored: [minutes after born, open, high, low, close, volume USD], prices relative to p0. */
@@ -670,6 +676,36 @@ export function cleanCandles(cs: Candle[]): Candle[] {
   return out;
 }
 
+/**
+ * A coin whose trading stopped for good gets one more candle at its last price, right after its last one: «bought at
+ * the last price, then nobody traded again». Without it the history could only buy a coin on a candle with another one
+ * after it, so a coin that died in its first ten minutes was not in the history at all (23.12: 25 thousand of 66
+ * thousand, left out by «at least 3 candles»; the live learning trades on such coins lost 30 % on average, and the
+ * history, blind to them, showed the early strategies at +15…20 % while they lost 7…12 % live). The exit then sees
+ * the end of the data: a drained pool sells for nothing, a silent one for half (exitOf). Pure.
+ */
+export function withLastTrade(cs: Candle[], coversTo: number): Candle[] {
+  const last = cs[cs.length - 1];
+  if (!last || last.t + STEP_MS + DEAD_AFTER_MS > coversTo) return cs;
+  return [...cs, { t: last.t + STEP_MS, o: last.c, h: last.c, l: last.c, c: last.c, v: 0 }];
+}
+/** trading stopped for good: no candle for this long before the data's end */
+const DEAD_AFTER_MS = 30 * 60_000;
+
+/**
+ * A coin's liquidity over time as the history knows it: the snapshots, and its liquidity when first seen (liq0). Never
+ * the liquidity of today — 23.12: 90 % of the coins have no snapshot in their first hour, the history used today's
+ * value for them, and the filters «ликв ≥ $25k / $50k» let the survivors in and kept the dead out (≈ $0 now). A coin
+ * with neither counts at LIQ_UNKNOWN, the same for the living and the dead. Pure.
+ */
+export function liqPoints(snapshots: { t: number; v: number }[], liq0: number | null, firstSeenAt: string): { t: number; v: number }[] {
+  if (!liq0 || !(liq0 > 0)) return snapshots;
+  const t0 = Date.parse(firstSeenAt);
+  if (!Number.isFinite(t0)) return snapshots;
+  return [{ t: t0, v: liq0 }, ...snapshots.filter((p) => p.t > t0)];
+}
+export const LIQ_UNKNOWN = 20_000;
+
 /** rows per query while the history loads: each piece is a short block, with a turn for the event loop between them */
 const CHUNK = 2_000;
 
@@ -697,7 +733,7 @@ function* storySteps(db: Db): Generator<void, Story[]> {
   for (let last = -1; ; ) {
     const part = db
       .prepare(
-        'SELECT c.token_id, t.symbol, c.born_at, c.covers_h, c.p0, c.supply, c.data, t.liquidity_usd, c.fate FROM pulse_candles c JOIN pulse_tokens t ON t.id = c.token_id WHERE c.candles >= 3 AND c.token_id > ? ORDER BY c.token_id LIMIT ?',
+        'SELECT c.token_id, t.symbol, c.born_at, c.covers_h, c.p0, c.supply, c.data, t.liquidity_usd, c.fate, t.rugged, t.liq0, t.first_seen_at FROM pulse_candles c JOIN pulse_tokens t ON t.id = c.token_id WHERE c.candles >= 1 AND c.token_id > ? ORDER BY c.token_id LIMIT ?',
       )
       .all(last, CHUNK) as CandleRow[];
     rows.push(...part);
@@ -753,10 +789,9 @@ function* storySteps(db: Db): Generator<void, Story[]> {
   const out: Story[] = [];
   for (const r of rows) {
     const born = new Date(r.born_at).getTime();
-    const points = liq.get(r.token_id) ?? [];
-    const fallback = r.liquidity_usd && r.liquidity_usd > 0 ? r.liquidity_usd : 20_000;
+    const points = liqPoints(liq.get(r.token_id) ?? [], r.liq0, r.first_seen_at);
     const raw = unpackCandles(r.data, born, r.p0);
-    const candles = cleanCandles(raw);
+    const candles = withLastTrade(cleanCandles(raw), born + r.covers_h * 3_600_000);
     // a story cut at a bogus print covers only up to it
     const coversTo = candles.length < raw.length && candles.length ? candles[candles.length - 1]!.t + STEP_MS : born + r.covers_h * 3_600_000;
     out.push({
@@ -766,11 +801,12 @@ function* storySteps(db: Db): Generator<void, Story[]> {
       coversTo,
       candles,
       supply: r.supply,
-      // 'gone' (the pool not in the answer) is unknown, not drained: dead pairs and coins on the curve still hold money
-      pulled: r.fate === 'pulled',
+      // 'gone' (the pool not in the answer) is unknown, not drained: dead pairs and coins on the curve still hold money.
+      // No fate yet but the learning trades saw the pool drained (shadow.ts liquidityPulled): drained
+      pulled: r.fate === 'pulled' || (r.fate !== 'alive' && r.rugged === 1),
       checks: checks.get(r.token_id) ?? [],
       solTrend,
-      liqAt: (t: number) => nearestLiq(points, t, fallback),
+      liqAt: (t: number) => nearestLiq(points, t, LIQ_UNKNOWN),
     });
     if (out.length % 1_000 === 0) yield;
   }

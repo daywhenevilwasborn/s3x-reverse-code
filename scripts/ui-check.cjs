@@ -193,8 +193,13 @@ function inspectLanguage() {
     });
     await page.goto(URL, { waitUntil: 'load' });
     if (LANG) {
-      const set = await page.evaluate((uiLanguage) => window.desk.invoke('settings.update', { section: 'app', patch: { uiLanguage, skin: 'chrome-thin' } }), LANG);
-      if (!set.ok) throw new Error(`the language did not switch: ${set.error.message}`);
+      // the preview's backend answers «invalid settings» for a few seconds after the page loads: ask again
+      let set = { ok: false, error: { message: 'not asked' } };
+      for (let i = 0; i < 6 && !set.ok; i++) {
+        if (i) await page.waitForTimeout(1500);
+        set = await page.evaluate((uiLanguage) => window.desk.invoke('settings.update', { section: 'app', patch: { uiLanguage, skin: 'chrome-thin' } }), LANG);
+      }
+      if (!set.ok) throw new Error(`the language did not switch: ${set.error.message} ${JSON.stringify(set.error.details ?? set.error).slice(0, 600)}`);
       await page.reload({ waitUntil: 'load' });
     }
     await page.waitForTimeout(6000);

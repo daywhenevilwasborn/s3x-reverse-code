@@ -130,8 +130,14 @@ export function CryptoView() {
                 <i className={cx('pulse-crypto__badge', `is-${s.status}`)}>{t.status[s.status as keyof typeof t.status] ?? s.status}</i> {s.name}
               </span>
               <span role="cell" className={cx('mono', tone(s.isMean))}>{stat(s.isN, s.isMean, s.isZ)}</span>
-              <span role="cell" className={cx('mono', tone(s.oosMean))}>{stat(s.oosN, s.oosMean, s.oosZ)}</span>
-              <span role="cell" className={cx('mono', tone(s.fwdMean))}>{stat(s.fwdN, s.fwdMean, s.fwdZ)}</span>
+              <span role="cell" className={cx('mono', tone(s.oosMean))}>
+                {stat(s.oosN, s.oosMean, s.oosZ)}
+                {s.oosTwin !== null ? <small className="pulse__dim pulse-crypto__twin">{t.market} {pct(s.oosTwin)}</small> : null}
+              </span>
+              <span role="cell" className={cx('mono', tone(s.fwdMean))}>
+                {stat(s.fwdN, s.fwdMean, s.fwdZ)}
+                {s.fwdTwin !== null && s.fwdN ? <small className="pulse__dim pulse-crypto__twin">{t.market} {pct(s.fwdTwin)}</small> : null}
+              </span>
             </div>
           ))}
         </div>

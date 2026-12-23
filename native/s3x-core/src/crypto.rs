@@ -37,6 +37,8 @@ const FAM_BREAKOUT: i32 = 1;
 const FAM_MEANREV: i32 = 2;
 const FAM_MOMENTUM: i32 = 3;
 const FAM_SQUEEZE: i32 = 4;
+/// the market's twin (crypto-sim.ts marketTwin): an entry at any hour, the yardstick a strategy must beat
+const FAM_ANY: i32 = 6;
 
 /// regime.ts SESSIONS: from and to hour (UTC)
 const SESSIONS: [(i64, i64); 4] = [(0, 8), (7, 15), (13, 21), (20, 2)];
@@ -292,6 +294,7 @@ fn rules_of(g: &[f64], s: &Series) -> Rules {
         FAM_MEANREV => [s.ind(Ind::Rsi), if b != 0 { s.ind(Ind::Ema(b)) } else { none() }, none(), none()],
         FAM_MOMENTUM => [none(), none(), none(), none()],
         FAM_SQUEEZE => [s.ind(Ind::Sma20), s.ind(Ind::Sd20), s.ind(Ind::Bw20), s.ind(Ind::BwMin(a))],
+        FAM_ANY => [none(), none(), none(), none()],
         _ => [s.ind(Ind::Ema(b)), s.ind(Ind::Rsi), none(), none()],
     };
     Rules { x, va: if g[G_VOL] != 0.0 { Some(s.ind(Ind::V20)) } else { None } }
@@ -343,6 +346,7 @@ fn entry_at(m: &Market, g: &[f64], s: &Series, k: &Rules, i: usize) -> bool {
                 return false;
             }
         }
+        FAM_ANY => {}
         FAM_SQUEEZE => {
             let (mid, sd, w, min_w) = (&k.x[0], &k.x[1], &k.x[2], &k.x[3]);
             if !min_w[i - 1].is_finite() || w[i - 1] > min_w[i - 1] * 1.15 {

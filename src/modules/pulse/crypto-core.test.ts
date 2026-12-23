@@ -4,7 +4,7 @@ import { mulberry32 } from './backtest';
 import { resetCryptoCore, simulateCore } from './crypto-core';
 import { alignFunding, toSeries, type Candle, type Series } from './crypto-data';
 import { crossC, mutateC, randomCGenome, type CGenome } from './crypto-genome';
-import { judgeC, simulate, simulateTs } from './crypto-sim';
+import { judgeC, marketTwin, simulate, simulateTs, twinMean } from './crypto-sim';
 
 const HOUR = 3_600_000;
 
@@ -80,6 +80,30 @@ describe('the crypto simulator on the Rust core', () => {
     for (const g of genomes(150, 9)) {
       const from = all[0]!.t[700]!;
       expect(simulateCore(g, all, from)).toEqual(simulateTs(g, all, from));
+    }
+  });
+
+  it('the market twin (any hour, the same side and exits, no filter) plays the same on the core and is the yardstick (23.12)', () => {
+    const all = market(['BTCUSDT', 'ETHUSDT', 'SOLUSDT'], 1_500, 31);
+    let traded = 0;
+    for (const g of genomes(60, 13)) {
+      const tw = marketTwin(g);
+      expect(tw).toMatchObject({ fam: 'any', side: g.side, tp: g.tp, sl: g.sl, hold: g.hold, btc: 0, vol: 0, session: -1 });
+      const ts = simulateTs(tw, all);
+      expect(simulateCore(tw, all)).toEqual(ts);
+      traded += ts.length;
+      // one twin per side and exits: the mean is the same whichever strategy asks
+      const closed = ts.filter((x) => x.ret !== null);
+      const mean = closed.length ? Math.round((closed.reduce((a, x) => a + x.ret!, 0) / closed.length) * 100) / 100 : null;
+      expect(twinMean(g, all)).toBe(mean);
+      expect(twinMean({ ...g, fam: 'trend', a: 8, b: 26, btc: 1 }, all)).toBe(mean);
+    }
+    // the twin is flat only between its own trades: it trades far more than any signal
+    expect(traded).toBeGreaterThan(60 * 20);
+    // a strategy let in has beaten its twin on the newer 30 %
+    for (const g of genomes(300, 17)) {
+      const j = judgeC(g, all);
+      if (j.passes) expect(j.oos.mean!).toBeGreaterThan(j.oosTwin ?? 0);
     }
   });
 

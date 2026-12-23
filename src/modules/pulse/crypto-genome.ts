@@ -3,7 +3,8 @@
 
 // ── strategies ──────────────────────────────────────────────────────────────
 
-export type CFamily = 'trend' | 'breakout' | 'meanrev' | 'momentum' | 'squeeze' | 'pullback';
+export type CFamily = 'trend' | 'breakout' | 'meanrev' | 'momentum' | 'squeeze' | 'pullback' | 'any';
+// 'any' is never searched (CP.fam): it is the market's twin of a strategy (crypto-sim.ts marketTwin), entering at any hour
 
 export interface CGenome {
   fam: CFamily;

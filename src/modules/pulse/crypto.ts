@@ -6,7 +6,7 @@ import { luckBar, pctStats } from './lab';
 import { PAIRS, CRYPTO } from './crypto-config';
 import { type Series, loadSeries, warmSeries } from './crypto-data';
 import { type CGenome, randomCGenome, crossC, mutateC, cGenomeId, cName } from './crypto-genome';
-import { dayZ, simulate, judgeC } from './crypto-sim';
+import { dayZ, simulate, judgeC, twinMean } from './crypto-sim';
 
 /**
  * «Крипта»: learning to trade the big coins too, not only memecoins. The big coins, where the edges are thin and the costs bite: a lab of its own,
@@ -38,7 +38,7 @@ export async function cryptoLabStep(ctx: AppContext, rnd: () => number = Math.ra
   const best = db.prepare('SELECT genome FROM pulse_crypto_lab WHERE score IS NOT NULL ORDER BY score DESC LIMIT 40').all() as { genome: string }[];
   const known = db.prepare('SELECT 1 FROM pulse_crypto_lab WHERE id = ?');
   const ins = db.prepare(
-    'INSERT INTO pulse_crypto_lab (id, name, genome, status, is_n, is_mean, is_z, oos_n, oos_mean, oos_z, score, shadow_at, created_at, judged_at, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO pulse_crypto_lab (id, name, genome, status, is_n, is_mean, is_z, oos_n, oos_mean, oos_z, oos_twin, score, shadow_at, created_at, judged_at, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   let tried = 0,
     shadow = 0;
@@ -61,11 +61,11 @@ export async function cryptoLabStep(ctx: AppContext, rnd: () => number = Math.ra
       shadow++;
     }
     const why = toShadow
-      ? `история: ${j.is.n} сделок, ${j.is.mean}% в среднем (${j.is.z} ст. ош.); на новых 30 %: ${j.oos.n}, ${j.oos.mean}% (${j.oos.z}); в плюсе ${j.folds} из 4 четвертей и на ${Math.round(j.breadth * 100)}% монет — учебные сделки вперёд`
+      ? `история: ${j.is.n} сделок, ${j.is.mean}% в среднем (${j.is.z} ст. ош.); на новых 30 %: ${j.oos.n}, ${j.oos.mean}% (${j.oos.z}), рынок в те же часы ${j.oosTwin ?? '—'}%; в плюсе ${j.folds} из 4 четвертей и на ${Math.round(j.breadth * 100)}% монет — учебные сделки вперёд`
       : j.passes
         ? 'прошла историю, ждёт места среди учебных'
         : '';
-    ins.run(id, cName(g), JSON.stringify(g), toShadow ? 'shadow' : 'tried', j.is.n, j.is.mean, j.is.z, j.oos.n, j.oos.mean, j.oos.z, j.score, toShadow ? nowMs : null, at, at, why);
+    ins.run(id, cName(g), JSON.stringify(g), toShadow ? 'shadow' : 'tried', j.is.n, j.is.mean, j.is.z, j.oos.n, j.oos.mean, j.oos.z, j.oosTwin, j.score, toShadow ? nowMs : null, at, at, why);
   }
   ctx.state.set(TRIED_KEY, String(Number(ctx.state.get(TRIED_KEY) ?? '0') + tried));
   // forget the weakest tried ones; the strong stay as parents
@@ -112,15 +112,18 @@ export function cryptoForward(ctx: AppContext): string[] {
     })();
     const closed = trades.filter((x) => x.ret !== null);
     const st = { ...pctStats(closed.map((x) => x.ret!)), z: dayZ(closed) };
-    db.prepare('UPDATE pulse_crypto_lab SET fwd_n = ?, fwd_mean = ?, fwd_z = ?, fwd_sum = ? WHERE id = ?').run(st.n, st.mean, st.z, st.sum, r.id);
+    // the market's twin over the same hours: a plus that any entry on that side got is the market's, not the strategy's
+    const twin = twinMean(JSON.parse(r.genome) as CGenome, all, r.shadow_at);
+    db.prepare('UPDATE pulse_crypto_lab SET fwd_n = ?, fwd_mean = ?, fwd_z = ?, fwd_sum = ?, fwd_twin = ? WHERE id = ?').run(st.n, st.mean, st.z, st.sum, twin, r.id);
     const z = st.z ?? 0;
+    const edge = (st.mean ?? 0) - (twin ?? 0);
     const set = (status: string, why: string, line: string) => {
       db.prepare('UPDATE pulse_crypto_lab SET status = ?, why = ?, judged_at = ? WHERE id = ?').run(status, why, at, r.id);
       out.push(line);
     };
     if (r.status === 'shadow') {
-      if (st.n >= CRYPTO.admit.minFwd && (st.mean ?? 0) > 0 && z >= bar) {
-        set('admitted', `вперёд: ${st.n} учебных сделок, ${st.mean}% в среднем, ${z} ст. ош. ≥ планки ${bar}`, `крипта: допущена — ${r.name}`);
+      if (st.n >= CRYPTO.admit.minFwd && (st.mean ?? 0) > 0 && z >= bar && edge > 0) {
+        set('admitted', `вперёд: ${st.n} учебных сделок, ${st.mean}% в среднем (рынок ${twin ?? '—'}%), ${z} ст. ош. ≥ планки ${bar}`, `крипта: допущена — ${r.name}`);
       } else if (st.n >= CRYPTO.admit.minFwd && (st.mean ?? 0) <= 0) set('dropped', `вперёд в минус: ${st.n} сделок, ${st.mean}% в среднем`, `крипта: отброшена — ${r.name}`);
       else if (st.n >= 15 && z <= -2) set('dropped', `вперёд уверенно в минус: ${st.n} сделок, ${z} ст. ош.`, `крипта: отброшена — ${r.name}`);
       else if (st.n >= 60 && z * Math.sqrt(CRYPTO.giveUpFwd / st.n) < bar - 1)
@@ -132,6 +135,8 @@ export function cryptoForward(ctx: AppContext): string[] {
       else if (st.n >= CRYPTO.giveUpFwd) set('dropped', `за ${st.n} учебных сделок не поднялась выше планки удачи`, `крипта: отброшена — ${r.name}`);
     } else if (st.n >= CRYPTO.admit.minFwd && ((st.mean ?? 0) <= 0 || z < 1)) {
       set('shadow', `вперёд перестала держать плюс (${st.mean}%, ${z}) — снята, учится дальше`, `крипта: снята с допуска — ${r.name}`);
+    } else if (r.status === 'admitted' && st.n >= CRYPTO.admit.minFwd && edge <= 0) {
+      set('shadow', `вперёд не лучше рынка: ${st.mean}% против ${twin}% у входа в любой час — снята, учится дальше`, `крипта: снята с допуска — ${r.name}`);
     }
   }
 
@@ -204,6 +209,9 @@ export interface CryptoBoard {
     fwdN: number;
     fwdMean: number | null;
     fwdZ: number | null;
+    /** the market's twin on the newer 30 % and forward (crypto-sim.ts marketTwin) */
+    oosTwin: number | null;
+    fwdTwin: number | null;
     why: string;
   }[];
   /** who moves together: the correlation of hourly returns over the last 30 days, the pairs above 0.5 */
@@ -246,7 +254,7 @@ export function cryptoBoard(ctx: AppContext): CryptoBoard {
   };
   const strategies = db
     .prepare(
-      "SELECT id, name, status, is_n AS isN, is_mean AS isMean, is_z AS isZ, oos_n AS oosN, oos_mean AS oosMean, oos_z AS oosZ, fwd_n AS fwdN, fwd_mean AS fwdMean, fwd_z AS fwdZ, why FROM pulse_crypto_lab ORDER BY CASE status WHEN 'admitted' THEN 0 WHEN 'shadow' THEN 1 WHEN 'tried' THEN 2 ELSE 3 END, COALESCE(fwd_z, -9) DESC, score DESC LIMIT 60",
+      "SELECT id, name, status, is_n AS isN, is_mean AS isMean, is_z AS isZ, oos_n AS oosN, oos_mean AS oosMean, oos_z AS oosZ, fwd_n AS fwdN, fwd_mean AS fwdMean, fwd_z AS fwdZ, oos_twin AS oosTwin, fwd_twin AS fwdTwin, why FROM pulse_crypto_lab ORDER BY CASE status WHEN 'admitted' THEN 0 WHEN 'shadow' THEN 1 WHEN 'tried' THEN 2 ELSE 3 END, COALESCE(fwd_z, -9) DESC, score DESC LIMIT 60",
     )
     .all() as CryptoBoard['strategies'];
   const trades = db

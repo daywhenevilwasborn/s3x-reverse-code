@@ -13,7 +13,7 @@ import type { CTrade } from './crypto-sim';
 
 const G = 14;
 const TRADE = 7;
-const FAMS: readonly CFamily[] = ['trend', 'breakout', 'meanrev', 'momentum', 'squeeze', 'pullback'];
+const FAMS: readonly CFamily[] = ['trend', 'breakout', 'meanrev', 'momentum', 'squeeze', 'pullback', 'any'];
 const REASONS = ['стоп', 'трейл', 'цель', 'время', 'открыта'] as const;
 
 type CryptoCore = Required<Pick<CoreExports, 'crypto_load' | 'crypto_sim' | 'crypto_clear'>> & CoreExports;

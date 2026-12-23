@@ -151,17 +151,26 @@ export const signerOf = (tx: RawTx | null): string | null => {
 };
 
 /**
- * The price a copy would have got: the first other swap of the coin on the same side (a buy for a copy's entry, a sell
- * for its exit — a sell right after a buy is far below it on a bonding curve) at least `delayMs` after the target's.
+ * A swap's price a copy could really have got next to the wallet's own price `ref`: within ten times either way. 23.12:
+ * 11 copies «entered» a thousand times below the wallet's price three seconds after it (a swap read wrong: another
+ * token's leg, a route through a pool) and showed +30 000 % each — the mean of all 2 672 copies was +123 % while the
+ * median was −12.5 %. Pure.
  */
-export async function priceAfter(ctx: AppContext, mint: string, sig: string, at: number, side: 'buy' | 'sell'): Promise<number | null> {
+export const priceSane = (price: number, ref: number): boolean => price > 0 && ref > 0 && price / ref > 0.1 && price / ref < 10;
+
+/**
+ * The price a copy would have got: the first other swap of the coin on the same side (a buy for a copy's entry, a sell
+ * for its exit — a sell right after a buy is far below it on a bonding curve) at least `delayMs` after the target's,
+ * and near the target's own price `ref` (priceSane): a swap read wrong is passed over for the next one.
+ */
+export async function priceAfter(ctx: AppContext, mint: string, sig: string, at: number, side: 'buy' | 'sell', ref?: number): Promise<number | null> {
   const list = await rpc<{ signature: string; blockTime?: number | null; err?: unknown }[]>(ctx, 'getSignaturesForAddress', [mint, { until: sig, limit: 300 }], false);
   const later = (list ?? []).filter((s) => !s.err && (s.blockTime ?? 0) * 1000 >= at + WALLETS.delayMs).reverse();
   for (const s of later.slice(0, 8)) {
     const tx = await getTx(ctx, s.signature);
     const who = signerOf(tx);
     const sw = who ? parseSwap(tx, who) : null;
-    if (sw && sw.mint === mint && sw.side === side) return sw.price;
+    if (sw && sw.mint === mint && sw.side === side && (ref === undefined || priceSane(sw.price, ref))) return sw.price;
   }
   return null;
 }
@@ -340,7 +349,7 @@ async function copyStep(ctx: AppContext, s: Swap): Promise<void> {
   const db = ctx.db;
   if (s.side === 'buy') {
     if (s.sol < 0.05) return;
-    const entry = await priceAfter(ctx, s.mint, s.sig, s.at, 'buy');
+    const entry = await priceAfter(ctx, s.mint, s.sig, s.at, 'buy', s.price);
     if (entry === null) return;
     db.prepare("INSERT OR IGNORE INTO pulse_wallet_copies (wallet, mint, target_sig, target_price, opened_at, entry, gap_pct, size_sol, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'открыта вслед')").run(
       s.wallet,
@@ -356,7 +365,7 @@ async function copyStep(ctx: AppContext, s: Swap): Promise<void> {
   }
   const open = db.prepare("SELECT id, entry FROM pulse_wallet_copies WHERE wallet = ? AND mint = ? AND status = 'open'").all(s.wallet, s.mint) as { id: number; entry: number }[];
   if (!open.length) return;
-  const exit = (await priceAfter(ctx, s.mint, s.sig, s.at, 'sell')) ?? s.price * 0.9;
+  const exit = (await priceAfter(ctx, s.mint, s.sig, s.at, 'sell', s.price)) ?? s.price * 0.9;
   for (const c of open) closeCopy(db, c.id, c.entry, exit, s.at + WALLETS.delayMs, 'кошелёк продал — копия вслед');
 }
 
