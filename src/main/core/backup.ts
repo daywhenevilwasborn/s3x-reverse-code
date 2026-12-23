@@ -1,13 +1,15 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFile, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, zipSync } from 'fflate';
 import { z } from 'zod';
 import { BRAND, LEGACY_BACKUP_APPS } from '@shared/brand';
 import { DeskError } from '@shared/ipc';
 import type { Db } from '../db/connection';
 import { schemaVersions } from '../db/migrate';
 import type { AppPaths } from './context';
+import { Breather } from './breathe';
 import type { Logger } from './logger';
 
 /**
@@ -57,28 +59,88 @@ export function createBackup(db: Db, paths: AppPaths, appVersion: string, now: D
 const AUTO_KEEP = 14;
 const AUTO_NAME = /^auto-\d{4}-\d{2}-\d{2}\.zip$/;
 
+/** A zip of these files written to `to`, the big ones read and packed a megabyte at a time with a turn between. */
+async function zipSoft(to: string, files: [name: string, data: Uint8Array | { path: string }][]): Promise<void> {
+  const out = createWriteStream(to);
+  const air = new Breather(25);
+  let failed: Error | null = null;
+  const zip = new Zip((err, chunk, final) => {
+    if (err) failed = err;
+    else out.write(chunk);
+    if (final || err) out.end();
+  });
+  const closed = new Promise<void>((resolve, reject) => {
+    out.on('close', resolve);
+    out.on('error', reject);
+  });
+  for (const [name, data] of files) {
+    const entry = new ZipDeflate(name, { level: 6 });
+    zip.add(entry);
+    if (data instanceof Uint8Array) {
+      entry.push(data, true);
+      continue;
+    }
+    const fh = await open(data.path, 'r');
+    try {
+      const size = (await fh.stat()).size;
+      const buf = Buffer.alloc(1 << 20);
+      let at = 0;
+      if (!size) entry.push(new Uint8Array(0), true);
+      while (at < size) {
+        const { bytesRead } = await fh.read(buf, 0, buf.length, at);
+        if (!bytesRead) throw new Error(`${name}: file ended early`);
+        at += bytesRead;
+        entry.push(new Uint8Array(buf.subarray(0, bytesRead)), at >= size);
+        await air.breathe();
+      }
+    } finally {
+      await fh.close();
+    }
+  }
+  zip.end();
+  await closed;
+  if (failed) throw failed;
+}
+
 /**
- * One backup per calendar day in `<data>/backups`, the last 7 kept. Cheap enough to run at every start
- * and every few hours; returns the file written, or null when today's copy already exists.
+ * One backup per calendar day in `<data>/backups`, the last 14 kept; at every start and every few hours, and the
+ * work only when today's copy is not there yet. Soft (23.12, the speedometer): the copy of a 330 MB base and its zip
+ * held REVERSE 9–11 s at once in the morning; now the zip is packed a megabyte at a time with the window and the jobs
+ * running between, and only the snapshot itself (~2 s) is one piece. Returns the file written, or null when today's
+ * copy already exists.
  */
-export function autoBackup(db: Db, paths: AppPaths, appVersion: string, now: Date, log: Logger): string | null {
+export async function autoBackup(db: Db, paths: AppPaths, appVersion: string, now: Date, log: Logger): Promise<string | null> {
   const dir = join(paths.dataDir, 'backups');
   const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const file = join(dir, `auto-${day}.zip`);
   if (existsSync(file)) return null;
+  const snapshot = join(paths.dataDir, `.backup-${now.getTime()}.db`);
+  const tmp = `${file}.tmp`;
   try {
     mkdirSync(dir, { recursive: true });
-    const { bytes } = createBackup(db, paths, appVersion, now);
-    const tmp = `${file}.tmp`;
-    writeFileSync(tmp, bytes);
+    // VACUUM INTO leaves the free pages out: 76 MB packed instead of 109 MB for a page copy (better-sqlite3's soft
+    // `backup`), and the disk C is nearly full; it holds REVERSE ~2 s, once a day
+    db.prepare('VACUUM INTO ?').run(snapshot);
+    const manifest: BackupManifest = { app: BACKUP_APP, format: 1, version: appVersion, createdAt: now.toISOString(), schema: schemaVersions(db) };
+    const files: [string, Uint8Array | { path: string }][] = [
+      ['manifest.json', strToU8(JSON.stringify(manifest, null, 2))],
+      ['desk.db', { path: snapshot }],
+    ];
+    for (const [name, key] of OPTIONAL_FILES) {
+      if (existsSync(paths[key])) files.push([name, new Uint8Array(readFileSync(paths[key]))]);
+    }
+    await zipSoft(tmp, files);
     renameSync(tmp, file);
     const old = readdirSync(dir).filter((n) => AUTO_NAME.test(n)).sort().slice(0, -AUTO_KEEP);
     for (const name of old) rmSync(join(dir, name), { force: true });
     log.info(`auto backup written: ${file}`);
     return file;
   } catch (error) {
+    rmSync(tmp, { force: true });
     log.warn('auto backup failed', error);
     return null;
+  } finally {
+    rmSync(snapshot, { force: true });
   }
 }
 
@@ -94,7 +156,7 @@ export function defaultMirrorDir(env: NodeJS.ProcessEnv = process.env, platform 
  * Copies the daily backups that the mirror does not have yet (or has with another size) and keeps the last 30 there.
  * Never throws: a missing disk only means no second copy today. Returns how many files were copied.
  */
-export function mirrorBackups(paths: AppPaths, mirrorDir: string | null, log: Logger): number {
+export async function mirrorBackups(paths: AppPaths, mirrorDir: string | null, log: Logger): Promise<number> {
   if (!mirrorDir) return 0;
   const dir = join(paths.dataDir, 'backups');
   try {
@@ -105,7 +167,8 @@ export function mirrorBackups(paths: AppPaths, mirrorDir: string | null, log: Lo
       const from = join(dir, name);
       const to = join(mirrorDir, name);
       if (existsSync(to) && statSync(to).size === statSync(from).size) continue;
-      copyFileSync(from, `${to}.tmp`);
+      // off the main thread: a 100 MB copy held the window for a second
+      await copyFile(from, `${to}.tmp`);
       renameSync(`${to}.tmp`, to);
       copied += 1;
     }

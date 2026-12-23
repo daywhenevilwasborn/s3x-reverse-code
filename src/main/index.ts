@@ -340,7 +340,8 @@ async function start(): Promise<void> {
     })
     .catch((error: unknown) => log.warn('local api failed to start', error));
   const mirror = defaultMirrorDir();
-  const backup = () => {
+  let backingUp = false;
+  const backup = async (): Promise<void> => {
     // a backup that silently stopped is found only on the day it is needed: say it
     const failed: string[] = [];
     const watch: typeof log = {
@@ -353,13 +354,20 @@ async function start(): Promise<void> {
         log.warn(m, e);
       },
     };
-    autoBackup(db, paths, app.getVersion(), new Date(), watch);
-    mirrorBackups(paths, mirror, watch);
+    // a copy still being written is not started twice (the 6-hour timer, a slow disk)
+    if (backingUp) return;
+    backingUp = true;
+    try {
+      await autoBackup(db, paths, app.getVersion(), new Date(), watch);
+      await mirrorBackups(paths, mirror, watch);
+    } finally {
+      backingUp = false;
+    }
     if (failed.length) ctx.health.fail('backup', 'ежедневная копия базы', { error: failed.join('; ').slice(0, 200), hint: 'проверь место на диске C и папку D:/S3X_Backups' });
     else ctx.health.ok('backup', 'ежедневная копия базы');
   };
-  backup();
-  backupTimer = setInterval(backup, 6 * 3_600_000);
+  void backup();
+  backupTimer = setInterval(() => void backup(), 6 * 3_600_000);
   powerMonitor.on('resume', () => scheduler?.tick());
   powerMonitor.on('shutdown', () => log.info('windows is shutting down'));
 }

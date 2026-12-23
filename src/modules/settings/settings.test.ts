@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { unzipSync } from 'fflate';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
@@ -103,12 +104,12 @@ describe('settings module', () => {
 });
 
 describe('auto backup', () => {
-  it('writes one validated copy per day and keeps the last fourteen', () => {
+  it('writes one validated copy per day and keeps the last fourteen', async () => {
     app = createTestApp({ modules: ['settings'] });
     const dir = join(app.paths.dataDir, 'backups');
     const days = Array.from({ length: 16 }, (_, i) => new Date(2026, 9, 1 + i, 12));
-    for (const day of days) expect(autoBackup(app.ctx.db, app.paths, '0.1.0', day, silentLogger)).not.toBeNull();
-    expect(autoBackup(app.ctx.db, app.paths, '0.1.0', days[15]!, silentLogger)).toBeNull();
+    for (const day of days) expect(await autoBackup(app.ctx.db, app.paths, '0.1.0', day, silentLogger)).not.toBeNull();
+    expect(await autoBackup(app.ctx.db, app.paths, '0.1.0', days[15]!, silentLogger)).toBeNull();
     const names = readdirSync(dir).sort();
     expect(names).toHaveLength(14);
     expect(names[0]).toBe('auto-2026-10-03.zip');
@@ -116,26 +117,48 @@ describe('auto backup', () => {
     expect(inspectBackup(new Uint8Array(readFileSync(join(dir, names[13]!))), known).manifest.app).toBeTruthy();
   });
 
-  it('mirrors the daily copies to a second place, once, and keeps thirty there', () => {
+  it('a base of several megabytes is copied page by page and packed a megabyte at a time, into a whole copy (23.12)', async () => {
+    app = createTestApp({ modules: ['settings'] });
+    // 5 MB that do not pack (random), made by SQL itself: libsql brings the process down on a bound Buffer
+    app.ctx.db.exec('CREATE TABLE zz_big (b BLOB)');
+    app.ctx.db.exec('WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40) INSERT INTO zz_big (b) SELECT randomblob(131072) FROM n');
+    const file = await autoBackup(app.ctx.db, app.paths, '0.1.0', new Date(2026, 11, 23, 9), silentLogger);
+    expect(file).not.toBeNull();
+    const back = inspectBackup(new Uint8Array(readFileSync(file!)), schemaVersions(app.ctx.db));
+    expect(back.manifest.version).toBe('0.1.0');
+    // the copy is the base: the big table came through whole
+    const dir = join(app.paths.dataDir, 'check');
+    mkdirSync(dir, { recursive: true });
+    const copy = join(dir, 'desk.db');
+    writeFileSync(copy, unzipSync(new Uint8Array(readFileSync(file!)))['desk.db']!);
+    const db = new Database(copy, { readonly: true });
+    expect(db.prepare('SELECT COUNT(*) AS n, SUM(length(b)) AS bytes FROM zz_big').get()).toEqual({ n: 40, bytes: 40 * 128 * 1024 });
+    db.close();
+    // no half-written file or snapshot is left behind
+    expect(readdirSync(app.paths.dataDir).filter((n) => n.startsWith('.backup-'))).toEqual([]);
+    expect(readdirSync(join(app.paths.dataDir, 'backups')).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('mirrors the daily copies to a second place, once, and keeps thirty there', async () => {
     app = createTestApp({ modules: ['settings'] });
     const mirror = join(app.paths.dataDir, 'mirror-disk');
     const days = Array.from({ length: 3 }, (_, i) => new Date(2026, 9, 1 + i, 12));
-    for (const day of days) autoBackup(app.ctx.db, app.paths, '0.1.0', day, silentLogger);
-    expect(mirrorBackups(app.paths, mirror, silentLogger)).toBe(3);
-    expect(mirrorBackups(app.paths, mirror, silentLogger)).toBe(0);
+    for (const day of days) await autoBackup(app.ctx.db, app.paths, '0.1.0', day, silentLogger);
+    expect(await mirrorBackups(app.paths, mirror, silentLogger)).toBe(3);
+    expect(await mirrorBackups(app.paths, mirror, silentLogger)).toBe(0);
     expect(readdirSync(mirror).sort()).toEqual(['auto-2026-10-01.zip', 'auto-2026-10-02.zip', 'auto-2026-10-03.zip']);
-    expect(mirrorBackups(app.paths, null, silentLogger)).toBe(0);
+    expect(await mirrorBackups(app.paths, null, silentLogger)).toBe(0);
     expect(defaultMirrorDir({ S3X_BACKUP_MIRROR: 'E:/x' }, 'win32', () => true)).toBe('E:/x');
     expect(defaultMirrorDir({}, 'win32', () => true)).toBe('D:/S3X_Backups/REVERSE');
     expect(defaultMirrorDir({}, 'win32', () => false)).toBeNull();
   });
 
-  it('takes a safety copy before a risky step, separate from the daily ones, and keeps the last twelve', () => {
+  it('takes a safety copy before a risky step, separate from the daily ones, and keeps the last twelve', async () => {
     app = createTestApp({ modules: ['settings'] });
     const dir = join(app.paths.dataDir, 'backups');
     const times = Array.from({ length: 14 }, (_, i) => new Date(2026, 9, 20, 10, i, 0));
     for (const t of times) expect(snapshotBefore(app.ctx.db, app.paths, '0.1.0', t, 'import', silentLogger)).not.toBeNull();
-    autoBackup(app.ctx.db, app.paths, '0.1.0', times[0]!, silentLogger);
+    await autoBackup(app.ctx.db, app.paths, '0.1.0', times[0]!, silentLogger);
     const names = readdirSync(dir).sort();
     expect(names.filter((n) => n.startsWith('before-'))).toHaveLength(12);
     expect(names).toContain('before-20261020-101300-import.zip');
