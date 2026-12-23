@@ -6453,5 +6453,7 @@
 "проверено и закрыто": "sprawdzone i zamknięte",
 "с ответом": "z odpowiedzią",
 "с заказом": "ze zleceniem",
-"дней; заказов Useme ещё нет: их читает лента заказов": "dni; zleceń Useme jeszcze nie ma: czyta je kanał zleceń"
+"дней; заказов Useme ещё нет: их читает лента заказов": "dni; zleceń Useme jeszcze nie ma: czyta je kanał zleceń",
+"native/s3x-core: ядро Rust в WASM; лаборатория Пульса, отчёт по истории, крипто-лаборатория и модель ценности лидов на нём; запасной путь на TypeScript с проверкой совпадения чисел; main/native/core.ts считает, где прошёл каждый расчёт.": "native/s3x-core: rdzeń Rust w WASM; laboratorium Pulsu, raport z historii, laboratorium krypto i model wartości leadów działają na nim; zapasowa ścieżka w TypeScripcie ze sprawdzeniem zgodności liczb; main/native/core.ts liczy, gdzie przeszło każde obliczenie.",
+"крипто-лаборатория": "laboratorium krypto"
 }

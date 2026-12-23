@@ -27,6 +27,10 @@ export interface CoreExports {
   /** the lead value model; optional: an older core without it leaves the TypeScript path */
   value_fit?(x: number, xLen: number, y: number, yLen: number, cols: number, l2: number, iters: number, lr: number, posWeight: number): number;
   value_score?(w: number, wLen: number, x: number, xLen: number, cols: number): number;
+  /** the crypto lab's simulator; optional: an older core without it leaves the TypeScript path */
+  crypto_load?(data: number, len: number, btc: number): number;
+  crypto_sim?(genome: number, from: number, hour: number, costPct: number): number;
+  crypto_clear?(): void;
 }
 
 const ABI = 1;

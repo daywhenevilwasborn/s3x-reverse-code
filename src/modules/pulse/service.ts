@@ -101,6 +101,8 @@ const RECHECK_MS = 6 * 3_600_000;
 const CHECKS_PER_TICK = 2;
 /** developers of coins checked before the developer rule existed, read per minute */
 const CREATOR_FILL_PER_TICK = 2;
+/** the day the creators' fill last found nothing to fill */
+const DEV_FILL_EMPTY = 'pulse.devfill.empty';
 /** DexScreener reads 30 tokens per request; this many requests per refresh */
 const REFRESH_BATCHES = 6;
 /** a snapshot per token at most this often */
@@ -118,11 +120,36 @@ const FORGET_AFTER_MS = 24 * 3_600_000;
  * The coins whose prices the refresh asks for: followed and lab-traded ones first, then the oldest-updated living ones.
  * Asked in parts, each from its own index (migration 023): as one OR the whole table was read, 750 ms of a frozen window.
  */
+/**
+ * The next coins to check: never checked first, then stale checks of live ones; the followed and the most traded first.
+ * One ORDER over the whole table read 80 thousand coins every minute (110 ms); each part now comes from its own index
+ * in the very order it is taken (migration 024: 0.1 ms), the same coins as before (pulse.test.ts).
+ */
+export function dueChecks(db: Db, ripe: string, stale: string, retry: string, limit: number): { id: number }[] {
+  const fresh = db
+    .prepare(
+      `SELECT id FROM pulse_tokens INDEXED BY pulse_tokens_unchecked
+        WHERE checked_at IS NULL AND rugged = 0 AND COALESCE(created_at, first_seen_at) <= ? AND COALESCE(vol_h24, vol_h1, 0) >= 500
+        ORDER BY tracked DESC, COALESCE(vol_h1, 0) DESC LIMIT ?`,
+    )
+    .all(ripe, limit) as { id: number }[];
+  if (fresh.length >= limit) return fresh;
+  const again = db
+    .prepare(
+      `SELECT id FROM pulse_tokens INDEXED BY pulse_tokens_checked_live
+        WHERE checked_at IS NOT NULL AND rugged = 0 AND COALESCE(created_at, first_seen_at) <= ?
+          AND ((checked_at < ? AND COALESCE(vol_h1, 0) >= 5000) OR (checklist IS NULL AND checked_at < ?)) AND COALESCE(vol_h24, vol_h1, 0) >= 500
+        ORDER BY tracked DESC, COALESCE(vol_h1, 0) DESC LIMIT ?`,
+    )
+    .all(ripe, stale, retry, limit - fresh.length) as { id: number }[];
+  return [...fresh, ...again];
+}
+
 export const REFRESH_PICK_SQL = `SELECT t.mint FROM pulse_tokens t
   WHERE t.id IN (SELECT id FROM pulse_tokens WHERE tracked = 1
-                 UNION SELECT id FROM pulse_tokens WHERE first_seen_at >= ? AND COALESCE(vol_h24, 0) >= 1000
-                 UNION SELECT id FROM pulse_tokens WHERE stage = 'migrated' AND COALESCE(vol_h24, 0) >= 20000
-                 UNION SELECT token_id FROM pulse_shadow WHERE status = 'open')
+                 UNION ALL SELECT id FROM pulse_tokens WHERE first_seen_at >= ? AND vol_h24 >= 1000
+                 UNION ALL SELECT id FROM pulse_tokens WHERE stage = 'migrated' AND vol_h24 >= 20000
+                 UNION ALL SELECT token_id FROM pulse_shadow WHERE status = 'open')
     AND t.rugged = 0
   ORDER BY (t.id IN (SELECT token_id FROM pulse_shadow WHERE status = 'open')) DESC, t.tracked DESC, t.updated_at ASC LIMIT ?`;
 const FORGET_BELOW_VOL24 = 5_000;
@@ -469,14 +496,7 @@ export class PulseService {
     const stale = new Date(this.nowMs() - RECHECK_MS).toISOString();
     // the checker could not read it (too young): try again in half an hour
     const retry = new Date(this.nowMs() - 30 * 60_000).toISOString();
-    const due = this.db
-      .prepare(
-        `SELECT id FROM pulse_tokens WHERE rugged = 0 AND COALESCE(created_at, first_seen_at) <= ?
-           AND (checked_at IS NULL OR (checked_at < ? AND COALESCE(vol_h1, 0) >= 5000) OR (checklist IS NULL AND checked_at < ?))
-           AND COALESCE(vol_h24, vol_h1, 0) >= 500
-         ORDER BY (checked_at IS NULL) DESC, tracked DESC, COALESCE(vol_h1, 0) DESC LIMIT ?`,
-      )
-      .all(ripe, stale, retry, CHECKS_PER_TICK) as { id: number }[];
+    const due = dueChecks(this.db, ripe, stale, retry, CHECKS_PER_TICK);
     let failed = 0;
     let last: unknown = null;
     for (const d of due) {
@@ -557,9 +577,13 @@ export class PulseService {
    * minute (rugcheck is unpublished, so gently). Only the name is kept: their old checks stay as they were.
    */
   private async fillCreators(): Promise<number> {
+    // the fill is over once nothing is left: the empty search read 33 thousand coins every minute (60 ms), now once a day
+    const day = this.now().slice(0, 10);
+    if (this.ctx.state.get(DEV_FILL_EMPTY) === day) return 0;
     const due = this.db
       .prepare("SELECT id, mint FROM pulse_tokens WHERE creator IS NULL AND checklist IS NOT NULL ORDER BY COALESCE(created_at, first_seen_at) DESC LIMIT ?")
       .all(CREATOR_FILL_PER_TICK) as { id: number; mint: string }[];
+    if (!due.length) this.ctx.state.set(DEV_FILL_EMPTY, day);
     let n = 0;
     for (const d of due) {
       const res = await this.get(`${RUGCHECK}/${d.mint}/report`, 'application/json', RUGCHECK_TIMEOUT_MS).catch(() => null);

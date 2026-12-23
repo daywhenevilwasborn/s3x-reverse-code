@@ -5,7 +5,9 @@
 //! The first piece is the pulse lab's backtest (`pulse`), a line-by-line port of src/modules/pulse/backtest.ts:
 //! the same arithmetic in the same order, so both give the very same numbers (checked by the parity tests).
 //! The second is the lead value model (`value`): a logistic regression over the leads that answered.
+//! The third is the crypto lab's simulator (`crypto`), a line-by-line port of src/modules/pulse/crypto-sim.ts.
 
+pub mod crypto;
 pub mod pulse;
 pub mod value;
 

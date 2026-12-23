@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { marketContract } from './contract';
-import { budgetOf, inFamily, judgeExperiment, roomOf, statsOf, upperBound, type BidRow, type GigRow } from './ventures';
+import { bidIn, budgetOf, inFamily, judgeExperiment, roomOf, statsOf, upperBound, type BidRow, type GigRow } from './ventures';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -34,14 +34,23 @@ describe('opportunities from the market’s own requests (23.12)', () => {
       gig(5, 'Logo', 'Grafika 2D'),
     ];
     const bids: BidRow[] = [
-      { gig_id: 1, status: 'lost', price: 1900, sent_on: '2026-12-10', created_at: '2026-12-10', replied_on: null },
-      { gig_id: 2, status: 'sent', price: 900, sent_on: '2026-12-11', created_at: '2026-12-11', replied_on: '2026-12-12' },
-      { gig_id: 5, status: 'won', price: 300, sent_on: '2026-12-11', created_at: '2026-12-11', replied_on: null },
+      { title: '', gig_id: 1, status: 'lost', price: 1900, sent_on: '2026-12-10', created_at: '2026-12-10', replied_on: null },
+      { title: '', gig_id: 2, status: 'sent', price: 900, sent_on: '2026-12-11', created_at: '2026-12-11', replied_on: '2026-12-12' },
+      { title: '', gig_id: 5, status: 'won', price: 300, sent_on: '2026-12-11', created_at: '2026-12-11', replied_on: null },
     ];
     const s = statsOf('marketplace', gigs, bids, NOW);
     // the August one is out of the 90 days; the feed began 28 days ago, so the month is counted from that
     expect(s).toMatchObject({ requests: 3, budget: 1500, budgets: 2, competitors: 30, bids: 2, answered: 1, won: 0, lost: 1 });
     expect(s.perMonth).toBeCloseTo(3.2, 1);
+    // an offer sent from the browser while the feed stood behind the wall has no request row: its title tells the family
+    const blind: BidRow = { title: 'Automatyzacja AI dla Allegro (szkice z pliku XML)', gig_id: null, status: 'sent', price: 1900, sent_on: '2026-12-23', created_at: '2026-12-23', replied_on: null };
+    expect(statsOf('marketplace', gigs, [...bids, blind], NOW).bids).toBe(3);
+    expect(bidIn('marketplace', blind, new Set())).toBe(true);
+    expect(bidIn('landing', blind, new Set())).toBe(false);
+    // a family told by its category alone cannot be told from a title
+    expect(bidIn('human-to-auto', { title: 'Wirtualna asystentka', gig_id: null }, new Set())).toBe(false);
+    // a bid with a request row is judged by the request, not by its title
+    expect(bidIn('marketplace', { title: 'Allegro', gig_id: 5 }, new Set([1, 2]))).toBe(false);
     expect(roomOf(s, 1000)).toBe(Math.round((s.perMonth * 1500) / 31));
   });
 
@@ -82,9 +91,14 @@ describe('the owner’s tests and lines of work', () => {
     await expect(api.ventureStart({ family: 'marketplace', hypothesis: 'drugi raz to samo zadanie', maxOffers: 5, maxHours: 6, days: 14 })).rejects.toThrow(/уже идёт/);
 
     const gid = (db.prepare("SELECT id FROM gigs WHERE ext_id = 'a1'").get() as { id: number }).id;
+    b = await api.ventures();
+    // the first offer went from the browser: no request row, the title says Allegro and XML
+    db.prepare("INSERT INTO bids (title, url, price, sent_on, status, gig_id, created_at, updated_at) VALUES ('Automatyzacja AI dla Allegro (szkice z pliku XML)', 'u0', 1900, '2026-12-23', 'sent', NULL, ?, ?)").run('2026-12-23', '2026-12-23');
+    b = await api.ventures();
+    expect(b.experiments[0]).toMatchObject({ status: 'running', offers: 1, won: 0 });
     db.prepare("INSERT INTO bids (title, url, price, sent_on, status, gig_id, created_at, updated_at) VALUES ('x', 'u1', 1800, '2026-12-23', 'won', ?, ?, ?)").run(gid, '2026-12-23', '2026-12-23');
     b = await api.ventures();
-    expect(b.experiments[0]).toMatchObject({ status: 'running', offers: 1, won: 1 });
+    expect(b.experiments[0]).toMatchObject({ status: 'running', offers: 2, won: 1 });
 
     const { venturesService } = await import('./main');
     expect(venturesService(app.ctx).settle()).toBe(1);

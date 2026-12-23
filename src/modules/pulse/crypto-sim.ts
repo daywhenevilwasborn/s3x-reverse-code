@@ -1,3 +1,5 @@
+import { noteCompute } from '@main/native/core';
+import { simulateCore } from './crypto-core';
 import { pctStats } from './lab';
 import { SESSIONS, inSession } from './regime';
 import { CRYPTO } from './crypto-config';
@@ -210,8 +212,18 @@ function exitFrom(g: CGenome, s: Series, j: number): { k: number; price: number;
   return null;
 }
 
-/** Every trade of the genome on these pairs from `from` on (one at a time per pair); an open one has no exit yet. */
+/**
+ * Every trade of the genome on these pairs from `from` on (one at a time per pair); an open one has no exit yet.
+ * Played on the Rust core when it is there (crypto-core.ts, ×N on two years of 24 pairs), else here: the same trades.
+ */
 export function simulate(g: CGenome, all: Series[], from = 0): CTrade[] {
+  const fast = simulateCore(g, all, from);
+  noteCompute('крипто-лаборатория', fast !== null);
+  return fast ?? simulateTs(g, all, from);
+}
+
+/** The TypeScript twin of the core's simulator: the reference the core is checked against. */
+export function simulateTs(g: CGenome, all: Series[], from = 0): CTrade[] {
   const btc = all.find((s) => s.pair === 'BTCUSDT');
   let btcUp: ((t: number) => number) | null = null;
   if (btc && g.btc) {

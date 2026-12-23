@@ -46,6 +46,8 @@ export interface GigRow {
 }
 export interface BidRow {
   gig_id: number | null;
+  /** the request's title as the bid recorded it: the only trace of a request the feed never read */
+  title: string;
   status: string;
   price: number | null;
   sent_on: string | null;
@@ -75,6 +77,19 @@ export const inFamily = (key: string, g: Pick<GigRow, 'title' | 'summary' | 'cat
   return f.match.test(`${g.title} ${g.summary}`);
 };
 
+/**
+ * Whether one of our offers belongs to the family: by its request when the feed read that request, else by the
+ * request's title the bid kept. Since 19.12 the Useme feed stands behind a wall, and the offers sent from the browser
+ * have no request row (23.12: 45 of 291, among them the first offer of the Allegro experiment, which counted 0).
+ * A family told by its category alone (no words of its own) cannot be told from a title.
+ */
+export function bidIn(key: string, b: Pick<BidRow, 'gig_id' | 'title'>, ids: ReadonlySet<number>): boolean {
+  if (b.gig_id !== null) return ids.has(b.gig_id);
+  const f = FAMILIES.find((x) => x.key === key);
+  if (!f || (f.cats && f.match.source === '.')) return false;
+  return f.match.test(b.title);
+}
+
 /** A bid «answered»: the client wrote back or chose it. */
 const answered = (b: BidRow): boolean => Boolean(b.replied_on) || b.status === 'chosen' || b.status === 'won';
 
@@ -84,7 +99,7 @@ export function statsOf(key: string, gigs: readonly GigRow[], bids: readonly Bid
   const mine = gigs.filter((g) => inFamily(key, g));
   const recent = mine.filter((g) => g.fetched_at >= since);
   const ids = new Set(mine.map((g) => g.id));
-  const ours = bids.filter((b) => b.gig_id !== null && ids.has(b.gig_id));
+  const ours = bids.filter((b) => bidIn(key, b, ids));
   const budgets = recent.map((g) => budgetOf(g.budget)).filter((x): x is number => x !== null);
   const offers = recent.map((g) => g.offers).filter((x) => x > 0);
   const firstSeen = recent.reduce<string | null>((a, g) => (a === null || g.fetched_at < a ? g.fetched_at : a), null);
@@ -164,7 +179,7 @@ export class VenturesService {
 
   private bids(): BidRow[] {
     if (!hasTable(this.db, 'bids')) return [];
-    return this.db.prepare('SELECT gig_id, status, price, sent_on, created_at, replied_on FROM bids').all() as BidRow[];
+    return this.db.prepare("SELECT gig_id, COALESCE(title, '') AS title, status, price, sent_on, created_at, replied_on FROM bids").all() as BidRow[];
   }
 
   /** Useme offers and the first letters, as they stand: how many went, how many got an answer, how many an order. */
@@ -184,7 +199,7 @@ export class VenturesService {
   private experimentView(e: ExpRow, gigs: readonly GigRow[], bids: readonly BidRow[]): VentureExperiment {
     const ids = new Set(gigs.filter((g) => inFamily(e.family, g)).map((g) => g.id));
     const day = (b: BidRow) => (b.sent_on ?? b.created_at).slice(0, 10);
-    const ours = bids.filter((b) => b.gig_id !== null && ids.has(b.gig_id) && day(b) >= e.starts_on && day(b) <= e.ends_on);
+    const ours = bids.filter((b) => bidIn(e.family, b, ids) && day(b) >= e.starts_on && day(b) <= e.ends_on);
     return {
       id: e.id,
       family: e.family,
@@ -222,7 +237,7 @@ export class VenturesService {
     const cells = (this.db.prepare('SELECT * FROM venture_cells ORDER BY id DESC').all() as CellRow[]).map((c): VentureCell => {
       const ids = new Set(gigs.filter((g) => inFamily(c.family, g)).map((g) => g.id));
       const since = c.created_at.slice(0, 10);
-      const ours = bids.filter((b) => b.gig_id !== null && ids.has(b.gig_id) && (b.sent_on ?? b.created_at).slice(0, 10) >= since);
+      const ours = bids.filter((b) => bidIn(c.family, b, ids) && (b.sent_on ?? b.created_at).slice(0, 10) >= since);
       const won = ours.filter((b) => b.status === 'won');
       return { id: c.id, family: c.family, offer: c.offer, price: c.price, status: c.status, createdAt: c.created_at, closedAt: c.closed_at, offers: ours.length, won: won.length, revenue: won.reduce((s, b) => s + (b.price ?? 0), 0) };
     });
@@ -278,7 +293,7 @@ export class VenturesService {
     if (!e || e.status !== 'confirmed') throw new DeskError('CONFLICT', 'направлением становится только эксперимент с оплаченным заказом');
     const gigs = this.gigs();
     const ids = new Set(gigs.filter((g) => inFamily(e.family, g)).map((g) => g.id));
-    const paid = this.bids().filter((b) => b.gig_id !== null && ids.has(b.gig_id) && b.status === 'won' && b.price !== null).map((b) => b.price!);
+    const paid = this.bids().filter((b) => bidIn(e.family, b, ids) && b.status === 'won' && b.price !== null).map((b) => b.price!);
     this.db.prepare('INSERT INTO venture_cells (family, experiment_id, offer, price, created_at) VALUES (?, ?, ?, ?, ?)').run(e.family, e.id, offer.trim() || e.hypothesis, median(paid), this.now().toISOString());
     this.setStatus(e.family, 'cell');
     return this.board();
