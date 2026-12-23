@@ -68,4 +68,19 @@ describe('new firms: the state files fetched by REVERSE', () => {
     const row = app.ctx.db.prepare("SELECT ok, last_error FROM job_health WHERE job = 'sunbiz.fetch'").get() as { ok: number; last_error: string };
     expect(row).toMatchObject({ ok: 0, last_error: 'сервер штата не принял пароль' });
   });
+
+  it('a session that breaks says at which step: the next attempt shows where the server drops it', async () => {
+    app = createTestApp({ now: '2026-12-17T10:00:00' });
+    app.ctx.secrets.set('sunbiz.pass', 'made-up-pass');
+    const breaks: Opener = async (_pass, run) =>
+      run({
+        list: async () => [{ name: '20261216c.txt', size: 10 }],
+        get: async () => {
+          throw new Error('Received unexpected SFTP session termination');
+        },
+      });
+    expect(await fetchDailyFiles(app.ctx, breaks)).toBe(0);
+    const row = app.ctx.db.prepare("SELECT last_error FROM job_health WHERE job = 'sunbiz.fetch'").get() as { last_error: string };
+    expect(row.last_error).toBe('сервер штата (файл 20261216c.txt): Received unexpected SFTP session termination');
+  });
 });

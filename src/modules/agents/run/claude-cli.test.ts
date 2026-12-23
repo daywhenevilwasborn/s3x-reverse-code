@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isCli, renderPrompt, unknownSafeMode } from './claude-cli';
+import { EFFORT, isCli, renderPrompt, unknownEffort, unknownSafeMode } from './claude-cli';
 
 describe('Claude subscription engine (claude -p)', () => {
   it('is recognised by its address', () => {
@@ -9,6 +9,10 @@ describe('Claude subscription engine (claude -p)', () => {
   it('tells an older CLI from a real failure', () => {
     expect(unknownSafeMode("claude-cli (1): error: unknown option '--safe-mode'")).toBe(true);
     expect(unknownSafeMode('HTTP 429: usage limit reached')).toBe(false);
+    // the effort is set, not left to the CLI's default (quest #56); an older CLI without the flag is asked without it
+    expect(EFFORT).toBe('medium');
+    expect(unknownEffort("claude-cli (1): error: unknown option '--effort'")).toBe(true);
+    expect(unknownEffort("claude-cli (1): error: unknown option '--safe-mode'")).toBe(false);
   });
   it('turns the conversation into one prompt: system apart, tools described, earlier calls and results kept', () => {
     const { system, prompt } = renderPrompt(

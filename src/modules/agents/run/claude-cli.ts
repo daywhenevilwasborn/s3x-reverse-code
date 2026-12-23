@@ -76,6 +76,15 @@ export function renderPrompt(messages: ChatMessage[], tools: ToolSpec[]): { syst
 
 /** The CLI of this computer is older than the flag. */
 export const unknownSafeMode = (error: string): boolean => /unknown option\W+--safe-mode/i.test(error);
+export const unknownEffort = (error: string): boolean => /unknown option\W+--effort/i.test(error);
+
+/**
+ * The thinking effort of every call, set and not left to the CLI's default (23.12, quest #56): on 21.12 Claude Code
+ * started every model at «medium» instead of what was kept before, and a rule tested at one effort may stop holding at
+ * another without anyone seeing it. Medium is what the agents ran on since then; a change here is a model change for
+ * the rule tests (habitat/rule-tests.ts reruns them when the served model moves).
+ */
+export const EFFORT = 'medium';
 
 export class ClaudeCliProvider implements ChatProvider {
   readonly id = 'claude-cli';
@@ -101,8 +110,20 @@ export class ClaudeCliProvider implements ChatProvider {
    * somebody else's instructions before the task. An older CLI that does not know the flag is asked without it.
    */
   private static safeMode = true;
+  /** an older CLI that does not know `--effort` is asked without it */
+  private static effort = true;
 
   async chat(request: ChatRequest): Promise<ChatResponse> {
+    try {
+      return await this.askSafe(request);
+    } catch (error) {
+      if (!ClaudeCliProvider.effort || !unknownEffort(String(error))) throw error;
+      ClaudeCliProvider.effort = false;
+      return this.askSafe(request);
+    }
+  }
+
+  private async askSafe(request: ChatRequest): Promise<ChatResponse> {
     if (!ClaudeCliProvider.safeMode) return this.ask(request, false);
     try {
       return await this.ask(request, true);
@@ -121,7 +142,7 @@ export class ClaudeCliProvider implements ChatProvider {
     } catch {
       /* the folder exists */
     }
-    const args = ['-p', '--output-format', 'json', '--model', this.model, '--tools', '""', '--strict-mcp-config', '--no-session-persistence', ...(safeMode ? ['--safe-mode'] : [])];
+    const args = ['-p', '--output-format', 'json', '--model', this.model, ...(ClaudeCliProvider.effort ? ['--effort', EFFORT] : []), '--tools', '""', '--strict-mcp-config', '--no-session-persistence', ...(safeMode ? ['--safe-mode'] : [])];
     if (system.trim()) args.push('--system-prompt-file', '-');
     const env = { ...process.env, ...(this.configDir ? { CLAUDE_CONFIG_DIR: this.configDir } : {}) };
     return new Promise((resolve, reject) => {

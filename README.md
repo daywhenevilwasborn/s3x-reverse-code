@@ -24,7 +24,7 @@ The interface speaks English, Polish and Russian; code, comments and docs are in
 | | |
 | --- | --- |
 | TypeScript / TSX | ~122 000 lines, 27 feature modules |
-| Tests | 1 313 tests in 204 files, run on **both** database engines in CI |
+| Tests | 1 314 tests in 204 files, run on **both** database engines in CI |
 | Rust core | backtests and a lead value model, compiled to WebAssembly, with parity tests against the TypeScript originals |
 | SQL | per-module migrations, versioned, applied on start |
 | Lint | oxlint, zero errors, part of CI |

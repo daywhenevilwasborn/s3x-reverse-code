@@ -92,12 +92,17 @@ export async function fetchDailyFiles(ctx: AppContext, open: Opener = openSftp):
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   const have = new Set<string>(JSON.parse(ctx.state.get('finder.firms.files') ?? '[]') as string[]);
   let got = 0;
+  // where the session broke (23.12: «unexpected SFTP session termination» for a day, the server answering and taking
+  // the password): at the login, at the listing or at one file — the next attempt says which
+  let step = 'вход';
   try {
     await open(password, async (s) => {
+      step = 'список файлов';
       const listing = await s.list();
       for (const f of listing) if (existsSync(join(dir, f.name))) have.add(f.name);
       for (const name of filesToFetch(listing, have, now)) {
         const part = join(dir, `${name}.part`);
+        step = `файл ${name}`;
         await s.get(name, part);
         if (statSync(part).size === 0) {
           unlinkSync(part);
@@ -112,7 +117,7 @@ export async function fetchDailyFiles(ctx: AppContext, open: Opener = openSftp):
     const msg = error instanceof Error ? error.message : String(error);
     const login = /auth|password|permission/i.test(msg);
     ctx.health.fail('sunbiz.fetch', LABEL, {
-      error: login ? 'сервер штата не принял пароль' : `сервер штата: ${msg.slice(0, 160)}`,
+      error: login ? 'сервер штата не принял пароль' : `сервер штата (${step}): ${msg.slice(0, 160)}`,
       hint: login ? 'штат сменил общий пароль — впиши новый: Настройки → Секреты' : 'повторит сам через 6 часов',
       after: login ? 1 : 2,
     });
