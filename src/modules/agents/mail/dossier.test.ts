@@ -4,7 +4,7 @@ import { leadsContract } from '@modules/leads/contract';
 import { agentsContract } from '../contract';
 import { agentsService } from '../main';
 import { changesOf, factsOf } from './dossier';
-import { MOVED_MARK, OutboxService } from './outbox';
+import { MOVED_MARK, OutboxService, UNSURE_MARK } from './outbox';
 import { setMailerFactory } from './mailer';
 
 let app: TestApp;
@@ -102,5 +102,29 @@ describe('the «yes» is bound to the letter it was given to (23.12)', () => {
     expect(d!.address).toMatchObject({ to: 'owner@example.com', ownDomain: false, catchAll: false });
     expect(d!.status).toBe('held');
     expect(await api.outboxDossier({ id: 999 })).toBeNull();
+  });
+});
+
+describe('a send whose outcome is unknown is not retried blindly (23.12)', () => {
+  it('a timeout while the text was being handed over marks the letter «unknown»; a failed connection does not', async () => {
+    const { sentUnknown } = await import('./outbox');
+    expect(sentUnknown(Object.assign(new Error('Timeout'), { code: 'ETIMEDOUT', command: 'DATA' }))).toBe(true);
+    expect(sentUnknown(Object.assign(new Error('Connection timeout'), { code: 'ETIMEDOUT', command: 'CONN' }))).toBe(false);
+    expect(sentUnknown(Object.assign(new Error('Greeting never received'), { code: 'ETIMEDOUT' }))).toBe(false);
+    expect(sentUnknown(new Error('Invalid login: 535 Authentication failed'))).toBe(false);
+    expect(sentUnknown(Object.assign(new Error('Client network socket disconnected'), { code: 'ECONNRESET' }))).toBe(true);
+
+    const { api, svc, item } = await setup('owner@example.com', '');
+    setMailerFactory(() => ({
+      verify: async () => undefined,
+      sendMail: async () => {
+        throw Object.assign(new Error('Timeout'), { code: 'ETIMEDOUT', command: 'DATA' });
+      },
+    }));
+    await expect(svc.send(item.id)).rejects.toThrow(/не отправилось/);
+    const after = (await api.outbox()).find((o) => o.id === item.id)!;
+    expect(after.status).toBe('failed');
+    expect(after.error).toContain(UNSURE_MARK);
+    expect(after.issues.join(' ')).toContain('Отправленные');
   });
 });

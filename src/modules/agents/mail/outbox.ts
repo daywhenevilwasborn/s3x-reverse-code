@@ -92,6 +92,25 @@ export const RESEND_MARK = '[новый адрес]';
 /** a letter the owner let go whose address then changed at the send: it waits for his «yes» to the new address (23.12) */
 export const MOVED_MARK = '[адрес сменился]';
 
+/** the connection broke after the server had the letter's text: it may have gone; a blind retry could write to the lead twice */
+export const UNSURE_MARK = '[неизвестно, ушло ли]';
+
+/**
+ * Whether a failed send may still have reached the server (23.12, the drill «the mail service took the letter, the
+ * answer was lost»): the connection timed out or broke while the text was being handed over, not while connecting,
+ * greeting or logging in. Those letters are not retried blindly: the owner looks in the mailbox's Sent folder first.
+ */
+export function sentUnknown(e: unknown): boolean {
+  const err = e as { code?: unknown; command?: unknown; message?: unknown } | null;
+  const message = typeof err?.message === 'string' ? err.message : String(e);
+  const code = typeof err?.code === 'string' ? err.code : '';
+  const command = typeof err?.command === 'string' ? err.command.toUpperCase() : '';
+  const broke = /^(?:ETIMEDOUT|ECONNRESET|EPIPE|ESOCKET)$/.test(code) || /time ?out|timed out|connection closed|socket hang up|unexpected close/i.test(message);
+  if (!broke) return false;
+  if (command) return command.startsWith('DATA') || command === 'BDAT';
+  return !/\bconnect(?:ion timeout|ion refused)?\b|greeting|ENOTFOUND|ECONNREFUSED|\b535\b|auth|login/i.test(message);
+}
+
 /** Who let a letter go: the owner (release, «send now»), the writer's earned trust, or a code rule (the night's fresh figures). */
 export type ApprovedBy = 'owner' | 'trust' | 'code';
 
@@ -974,7 +993,12 @@ export class OutboxService {
       });
     } catch (e) {
       const message = truncate(e instanceof Error ? e.message : String(e), 300);
-      this.db.prepare("UPDATE agent_outbox SET status = 'failed', error = ? WHERE id = ?").run(message, id);
+      if (sentUnknown(e)) {
+        this.db
+          .prepare("UPDATE agent_outbox SET status = 'failed', error = ?, issues = ? WHERE id = ?")
+          .run(`${UNSURE_MARK} ${message}`, `${UNSURE_MARK} связь оборвалась, когда сервер уже получал текст: письмо могло уйти. Загляни в «Отправленные» ящика ${label}, прежде чем отправлять снова`, id);
+        this.note(`письмо ${lead.name}: неизвестно, ушло ли (${message}) — без проверки «Отправленных» не повторять`);
+      } else this.db.prepare("UPDATE agent_outbox SET status = 'failed', error = ? WHERE id = ?").run(message, id);
       const fails = row.fails + 1;
       this.db.prepare('UPDATE agent_mailboxes SET fails = ?, last_error = ?, auto = CASE WHEN ? >= ? THEN 0 ELSE auto END WHERE id = ?').run(fails, message, fails, MAX_FAILS, boxId);
       if (fails >= MAX_FAILS) this.note(`автоотправка (${label}) остановлена: ${MAX_FAILS} сбоя подряд (${message})`);
