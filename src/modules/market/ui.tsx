@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Badge, Button, Chip, Empty, ScreenHeader, Textarea } from '@renderer/components/ui';
+import { Badge, Button, Chip, Empty, ScreenHeader, Tabs, Textarea } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
@@ -10,6 +10,7 @@ import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
 import { marketContract, type MarketRow } from './contract';
 import type { Verdict } from './score';
+import { VenturesView } from './VenturesView';
 import './market.css';
 
 const market = api(marketContract);
@@ -94,6 +95,7 @@ function MarketScreen() {
   const [filter, setFilter] = useState<Verdict | 'all'>('all');
   const [lines, setLines] = useState('');
   const [adding, setAdding] = useState(false);
+  const [tab, setTab] = useState<'ventures' | 'etsy'>('ventures');
   const b = q.data;
 
   const add = async () => {
@@ -118,6 +120,18 @@ function MarketScreen() {
     <div className="screen market">
       <ScreenHeader title={t.title} meta={s ? t.meta(s.watching, s.measuredToday) : undefined} />
       <div className="screen__body">
+        <Tabs
+          tabs={[
+            { id: 'ventures', label: 'направления' },
+            { id: 'etsy', label: 'Etsy' },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+        {tab === 'ventures' ? (
+          <VenturesView />
+        ) : (
+          <>
         {s && !s.hasKey && (
           <div className="market__key">
             {t.noKey}{' '}
@@ -171,6 +185,8 @@ function MarketScreen() {
             {t.add}
           </Button>
         </div>
+          </>
+        )}
       </div>
     </div>
   );

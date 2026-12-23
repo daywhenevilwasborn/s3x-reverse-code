@@ -71,6 +71,88 @@ export const BrowserMeasure = KeywordInput.extend({
 });
 export type BrowserMeasure = z.output<typeof BrowserMeasure>;
 
+
+/** One family of requests over the window: demand, budget, competition, and what our own offers got. */
+export interface VentureStats {
+  requests: number;
+  perMonth: number;
+  /** the middle budget in zł, of `budgets` requests that named one */
+  budget: number | null;
+  budgets: number;
+  /** the middle number of offers a request gets */
+  competitors: number | null;
+  bids: number;
+  answered: number;
+  won: number;
+  lost: number;
+}
+
+/** A kind of work that keeps being asked for, with the owner's word on it. */
+export interface VentureOpportunity {
+  family: string;
+  status: 'open' | 'testing' | 'cell' | 'closed' | 'dismissed';
+  note: string;
+  stats: VentureStats;
+  /** zł a month per competitor: a ranking, not a forecast */
+  room: number;
+  /** too few requests to say much */
+  few: boolean;
+  /** none of our closed offers here won: our share is most likely below this */
+  ourBelow: number | null;
+}
+
+/** A small test of one opportunity, within the limits the owner set. */
+export interface VentureExperiment {
+  id: number;
+  family: string;
+  hypothesis: string;
+  maxOffers: number;
+  maxHours: number;
+  startsOn: string;
+  endsOn: string;
+  status: 'running' | 'confirmed' | 'refuted' | 'stopped';
+  verdict: string;
+  offers: number;
+  answered: number;
+  won: number;
+  closedAt: string | null;
+}
+
+/** A line of work born of a paid pilot. */
+export interface VentureCell {
+  id: number;
+  family: string;
+  offer: string;
+  price: number | null;
+  status: 'active' | 'closed';
+  createdAt: string;
+  closedAt: string | null;
+  offers: number;
+  won: number;
+  revenue: number;
+}
+
+/** A channel as it stands: how many went, got an answer, got an order; with none, the share is most likely below `below`. */
+export interface ChannelTruth {
+  channel: 'useme' | 'letters';
+  tries: number;
+  closed: number;
+  answered: number;
+  won: number;
+  below: number | null;
+}
+
+export interface VentureBoard {
+  opportunities: VentureOpportunity[];
+  experiments: VentureExperiment[];
+  cells: VentureCell[];
+  truth: ChannelTruth[];
+  /** the newest request read; the site's wall for programs, when it went up */
+  dataUntil: string | null;
+  wallSince: string | null;
+  windowDays: number;
+}
+
 export const marketContract = defineContract('market', {
   board: query(NoInput).returns<MarketBoard>(),
   history: query(z.object({ id: zId })).returns<{ at: string; score: number; shopSalesYr: number; results: number | null; via: string }[]>(),
@@ -80,4 +162,11 @@ export const marketContract = defineContract('market', {
   /** measure one phrase now (needs the key) */
   scan: mutation(z.object({ id: zId })).returns<MarketRow>(),
   importBrowser: mutation(z.object({ items: z.array(BrowserMeasure).min(1).max(200) })).returns<{ keywords: number; measurements: number }>(),
+  /** Opportunity → Experiment → Business cell */
+  ventures: query(NoInput).returns<VentureBoard>(),
+  ventureStart: mutation(z.object({ family: z.string().min(1).max(40), hypothesis: z.string().min(10).max(1000), maxOffers: z.number().int().min(1).max(40), maxHours: z.number().int().min(1).max(80), days: z.number().int().min(3).max(60) })).returns<VentureBoard>(),
+  ventureStop: mutation(z.object({ id: zId })).returns<VentureBoard>(),
+  ventureCell: mutation(z.object({ experimentId: zId, offer: z.string().max(1000) })).returns<VentureBoard>(),
+  ventureCellClose: mutation(z.object({ id: zId })).returns<VentureBoard>(),
+  ventureDecide: mutation(z.object({ family: z.string().min(1).max(40), status: z.enum(['open', 'dismissed']), note: z.string().max(300).optional() })).returns<VentureBoard>(),
 });
