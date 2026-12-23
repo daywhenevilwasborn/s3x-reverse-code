@@ -44,6 +44,15 @@ const safeStorageCipher: Cipher = {
 };
 
 let mainWindow: BrowserWindow | null = null;
+/**
+ * Electron's net.fetch rejects a request with `redirect: 'manual'` as soon as the server redirects («Redirect was
+ * cancelled», checked on Electron 44 on 23.12) instead of handing back the 3xx with its Location. The readers that follow
+ * redirects by hand, checking every hop against the private-network rule (the agents' web_read, the front office, the
+ * quality check), got nothing from any page that redirects: http→https, a moved document. Those go through Node's
+ * fetch, which hands the 3xx back; everything else stays on net.fetch.
+ */
+const appFetch = (url: string, init?: RequestInit): Promise<Response> => (init?.redirect === 'manual' ? fetch(url, init) : net.fetch(url, init));
+
 let booted: Booted | null = null;
 let tray: TrayHandle | null = null;
 let scheduler: Scheduler | null = null;
@@ -213,7 +222,7 @@ async function start(): Promise<void> {
     cipher: safeStorageCipher,
     log,
     notifier,
-    http: (url, init) => net.fetch(url, init),
+    http: appFetch,
     platform,
     modules: loadMainModules(),
     // a computer that could not reach the team database works on nothing but a read-only view (see team-runtime)
