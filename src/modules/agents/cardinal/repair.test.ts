@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { painPass } from './pain-steps';
-import { changeProblem, nightWindow, parseFix, parseReview, repairable, Repairs } from './repair';
+import { changeProblem, diffProblem, nightWindow, parseFix, parseReview, repairable, Repairs } from './repair';
 import { repairPass, reviewsFolder } from './repair-steps';
 import { realWorld, type RepairWorld } from './repair-world';
 
@@ -70,6 +70,21 @@ describe('the Repairer: what it may take and keep', () => {
     expect(changeProblem(['src/modules/agents/migrations/012_x.sql'], 2)).toContain('запретные');
     expect(changeProblem(['src/modules/agents/migrations/037_new.sql'], 2)).toBeNull();
     expect(changeProblem(['a.ts'], 900)).toContain('большая');
+    // 23.12: the confirmations, the Altar, the trust ladder, the mail and the Repairer's own rules are off limits too
+    for (const f of ['src/main/core/actions.ts', 'src/modules/agents/owner-desk.ts', 'src/modules/agents/cardinal/trust.ts', 'src/modules/agents/cardinal/repair.ts', 'src/modules/agents/mail/outbox.ts', 'src/modules/leads/presend.ts', 'src/shared/settings.ts', 'src/main/index.ts'])
+      expect(changeProblem([f], 2)).toContain('запретные');
+  });
+
+  it('reads the diff: a migration that exists, a test that shrinks, a line that names a protection (23.12)', () => {
+    const file = (path: string, lines: string, created = false) =>
+      `diff --git a/${path} b/${path}\n${created ? 'new file mode 100644\n' : ''}index 1..2 100644\n--- a/${path}\n+++ b/${path}\n@@ -1,3 +1,3 @@\n${lines}\n`;
+    expect(diffProblem(file('src/modules/finder/search.ts', ' a\n-const x = 1;\n+const x = 2;'))).toBeNull();
+    expect(diffProblem(file('src/modules/agents/migrations/040_x.sql', '-ALTER TABLE a;\n+ALTER TABLE b;'))).toContain('готовая миграция');
+    expect(diffProblem(file('src/modules/agents/migrations/041_new.sql', '+CREATE TABLE c (id INTEGER);', true))).toBeNull();
+    expect(diffProblem(file('src/modules/finder/search.test.ts', '-    expect(x).toBe(2);\n+    expect(x).toBeDefined();'))).toContain('из теста убраны строки');
+    expect(diffProblem(file('src/modules/finder/search.test.ts', '+    expect(y).toBe(3);'))).toBeNull();
+    expect(diffProblem(file('src/modules/agents/run/web-research.ts', '-  let current = await assertPublicUrl(raw, resolve);\n+  let current = new URL(raw);'))).toContain('assertPublicUrl');
+    expect(changeProblem(['src/modules/agents/run/web-research.ts'], 2, file('src/modules/agents/run/web-research.ts', '-  outbound: true,\n+  outbound: false,'))).toContain('outbound');
   });
 
   it('reads the answers; a broken one never counts as fixed or ok', () => {

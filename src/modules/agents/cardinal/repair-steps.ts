@@ -133,7 +133,7 @@ async function runRepair(ctx: AppContext, w: RepairWorld, r: RepairRow): Promise
       await stop({ status: 'nofix' }, `не в коде — ${answer.owner || answer.cause || 'Глаз не нашёл причину в коде'}`);
       return;
     }
-    const problem = changeProblem(change.files, change.lines);
+    const problem = changeProblem(change.files, change.lines, change.diff);
     if (problem) {
       await stop({ status: 'rejected', review_note: problem }, `отклонён до проверок: ${problem}`);
       return;

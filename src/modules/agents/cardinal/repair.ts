@@ -72,9 +72,44 @@ export const OUT_OF_QUOTA = /(quota|лимит|rate.?limit|too many requests|\b4
  * and the lead stock (a measure, not a bug) */
 export const NOT_FOR_REPAIR = /^(mail\.|inbox\.|autosend|backup|engine|leads\.supply)/;
 
-/** files a repair may never touch: the protections, the release, the secrets, sending mail, the dependencies */
+/**
+ * Files a repair may never touch: the protections, the release, the secrets, the mail (what leaves by itself and what
+ * waits), the dependencies; and, since 23.12, the confirmations and the decision journal, «Тишина», the backups, the
+ * trust ladder, the Altar, the lock before a letter, the guard against a page's commands, the autonomy settings, the
+ * main process's door and port, and the Repairer's own rules (a repair that loosened them would pass its own check).
+ */
 export const FORBIDDEN_PATH =
-  /^(bridge\/|scripts\/release\/|electron-builder\.yml|package(-lock)?\.json|AGENTS\.md|src\/main\/link-guard|src\/main\/security|src\/shared\/secrets\.ts|src\/modules\/agents\/mail\/send|src\/modules\/outbox\/|src\/main\/db\/connection|.*\/migrations\/0(?:[0-2]\d|3[0-5])_)/;
+  /^(bridge\/|scripts\/release\/|electron-builder\.yml|package(-lock)?\.json|AGENTS\.md|src\/main\/link-guard|src\/main\/security|src\/shared\/secrets\.ts|src\/modules\/agents\/mail\/|src\/modules\/outbox\/|src\/main\/db\/connection|.*\/migrations\/0(?:[0-2]\d|3[0-5])_|src\/main\/core\/(?:actions|secrets|silence|backup)\.ts|src\/main\/index\.ts|src\/main\/local-api|src\/main\/stranger-window|src\/modules\/agents\/cardinal\/(?:trust|repair)|src\/modules\/agents\/owner-desk|src\/modules\/agents\/run\/injection|src\/modules\/leads\/presend|src\/shared\/(?:settings|mechanics)\.ts)/;
+
+/**
+ * Words of the protections: a changed line (added or taken out) that names one is a change to a protection, wherever it
+ * stands (the check of a page's address against the owner's network lives in a file a repair may need for a broken search).
+ */
+export const PROTECTED_WORDS =
+  /assertPublicUrl|FORBIDDEN_PATH|PROTECTED_WORDS|OWNER_ONLY|NOT_FOR_REPAIR|\boutbound\b|autonomy|pending_actions|decision_journal|doNotContact|do_not_contact|TAINTED|PRACTICE_MARK|injectionIn|DEBUG_PORT|llivel-link/;
+
+/**
+ * What the diff itself says against a repair, or null. Pure. A migration that exists already is never rewritten (a base
+ * that ran it keeps the old one), a test that exists only grows (taking a line out of it weakens a check: AGENTS.md
+ * «a failing test is not fixed by loosening the check»), and no changed line names a protection.
+ */
+export function diffProblem(diff: string): string | null {
+  for (const part of diff.split(/^(?=diff --git )/m)) {
+    const path = /^diff --git a\/(\S+) b\//.exec(part)?.[1];
+    if (!path) continue;
+    const at = part.indexOf('\n@@');
+    const head = at < 0 ? part : part.slice(0, at);
+    const body = at < 0 ? '' : part.slice(at);
+    const isNew = /^new file mode/m.test(head);
+    if (!isNew && /\/migrations\//.test(path)) return `изменена готовая миграция: ${path}`;
+    const changed = body.split('\n').filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---) /.test(l));
+    if (!isNew && /\.test\.tsx?$/.test(path) && changed.some((l) => l.startsWith('-') && l.slice(1).trim()))
+      return `из теста убраны строки: ${path} (ослаблять проверку нельзя)`;
+    const word = changed.map((l) => PROTECTED_WORDS.exec(l)?.[0]).find(Boolean);
+    if (word) return `правка трогает защиту «${word}» в ${path}`;
+  }
+  return null;
+}
 
 /** Can the Repairer take this trouble? Pure. */
 export function repairable(s: Pick<PainSignal, 'job' | 'error' | 'hint' | 'level' | 'hours' | 'heavy'>): boolean {
@@ -85,13 +120,13 @@ export function repairable(s: Pick<PainSignal, 'job' | 'error' | 'hint' | 'level
 }
 
 /** A change the Repairer may install: allowed files only and small. Returns why not, or null. Pure. */
-export function changeProblem(files: readonly string[], lines: number): string | null {
+export function changeProblem(files: readonly string[], lines: number, diff = ''): string | null {
   if (!files.length) return 'ничего не изменено';
   const bad = files.filter((f) => FORBIDDEN_PATH.test(f.replace(/\\/g, '/')));
   if (bad.length) return `тронуты запретные файлы: ${bad.slice(0, 3).join(', ')}`;
   if (files.length > REPAIR.maxFiles) return `слишком много файлов: ${files.length} (предел ${REPAIR.maxFiles})`;
   if (lines > REPAIR.maxLines) return `слишком большая правка: ${lines} строк (предел ${REPAIR.maxLines})`;
-  return null;
+  return diffProblem(diff);
 }
 
 /** Inside the night window? Local hours. Pure. */
@@ -143,7 +178,7 @@ export function fixPrompt(r: Pick<RepairRow, 'id' | 'label' | 'error'>, s: { hin
     '3. Если в коде — исправь минимально, в стиле соседнего кода, и добавь или поправь тест, который ловит эту беду.',
     '4. Запусти npm run typecheck и npx vitest run <папка модуля>. Красное — чини или откатывай свою правку.',
     '',
-    `Нельзя: трогать отправку писем, пароли, ключи и секреты, bridge/, scripts/release/, electron-builder.yml, package.json, AGENTS.md, link-guard и защиты, старые миграции; больше ${REPAIR.maxFiles} файлов и ${REPAIR.maxLines} строк; коммитить, пушить, устанавливать — это сделает код после проверок.`,
+    `Нельзя: трогать почту (src/modules/agents/mail/), пароли, ключи и секреты, bridge/, scripts/release/, electron-builder.yml, package.json, AGENTS.md, link-guard и защиты, подтверждения и журнал решений (core/actions), «Тишину», бэкапы, лестницу доверия, Алтарь (owner-desk), замок перед письмом (leads/presend), настройки автономии (shared/settings, shared/mechanics), src/main/index.ts и файлы самого Ремонтника; менять уже существующую миграцию (новую добавить можно); убирать строки из существующих тестов (только добавлять); больше ${REPAIR.maxFiles} файлов и ${REPAIR.maxLines} строк; коммитить, пушить, устанавливать — это сделает код после проверок. Правку, задевшую защиту, код отклонит сам.`,
     lessons.length ? `\nУроки прошлых ремонтов (их учли Глаз и Лливель):\n${lessons.map((l) => `- ${l}`).join('\n')}` : '',
     '',
     'Последней строкой ответа — только JSON: {"fixed": true|false, "cause": "причина одной фразой", "summary": "что изменено", "owner": "что нужно от владельца, если причина не в коде"}',
