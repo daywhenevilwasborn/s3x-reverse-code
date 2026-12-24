@@ -12,7 +12,7 @@ import { useChanged } from '@renderer/lib/use-changed';
 
 const money = api(moneyContract);
 
-const usd = (n: number | null | undefined): string => (n === null || n === undefined ? '—' : `$${n.toFixed(2)}`);
+const usd = (n: number | null | undefined): string => (n === null || n === undefined ? '—' : `${n < 0 ? '−' : ''}$${Math.abs(n).toFixed(2)}`);
 const amt = (n: number, cur: string): string => `${n.toFixed(2)} ${cur}`;
 const CAT: Record<Category, string> = { ai: 'ИИ', mail: 'почта', tools: 'инструменты', domain: 'домен', work: 'работа', other: 'прочее' };
 const PERIOD = { month: 'в месяц', year: 'в год', once: 'разово' } as const;

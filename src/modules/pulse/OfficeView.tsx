@@ -97,7 +97,7 @@ export function OfficeView() {
         <div className="pulse__macro">
           {d.byAgent.map((a) => (
             <span key={a.by}>
-              {a.by === 'owner' ? t.owner : a.by.replace('agent:pulse-trader', t.trader)} · {a.closed} · {t.wins} {a.closed ? Math.round((a.wins / a.closed) * 100) : 0}% ·{' '}
+              {a.by === 'owner' ? t.owner : (a.name ?? a.by.replace('agent:pulse-trader', t.trader))} · {a.closed} · {t.wins} {a.closed ? Math.round((a.wins / a.closed) * 100) : 0}% ·{' '}
               <b className={a.pnlSol >= 0 ? 'pulse__up' : 'pulse__down'}>{`${a.pnlSol >= 0 ? '+' : ''}${a.pnlSol} SOL`}</b>
             </span>
           ))}

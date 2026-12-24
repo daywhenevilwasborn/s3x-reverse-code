@@ -6643,5 +6643,14 @@
 "> записала: агенты теперь это знают": "> noted: the agents know it now",
 "Готовых писем стоит:": "Letters ready and standing:",
 ". Уйдут сами, когда включишь автоотправку.": ". They will go by themselves once you switch the autosender on.",
-"· стоят, автоотправка выключена: {0}": "· standing, the autosender is off: {0}"
+"· стоят, автоотправка выключена: {0}": "· standing, the autosender is off: {0}",
+"GeckoTerminal · пулы и свечи": "GeckoTerminal · pools and candles",
+"DexScreener · цены и профили": "DexScreener · prices and profiles",
+"Helius · кошельки": "Helius · wallets",
+"Binance · крипта": "Binance · crypto",
+"Мир · небо, суда, ставки": "World · sky, ships, bets",
+"Лаборатория · наш поиск": "Lab · our own search",
+"Кривая счёта рисуется по часам: появится через два часа.": "The account's curve is drawn hour by hour: it appears in two hours.",
+"{0} из {1} — {2}. Монеты ходят вместе, поэтому это почти одна ставка: счёт двигается сразу весь.": "{0} of {1} are {2}. The coins move together, so this is nearly one bet: the whole account moves at once.",
+"Средняя — за сделку после комиссии, вперёд — вместе с открытыми по текущей цене; z — во сколько стандартных ошибок плюс отличается от нуля, считается по дням (24 монеты ходят вместе с BTC — сделки одного дня считаются за одно свидетельство). «Рынок» — те же выходы при входе в любой час: плюс, который давал любой вход в ту сторону, — заслуга рынка, а не стратегии. Допуск — только вперёд, выше планки удачи и лучше рынка.": "Mean — per trade after fees, forward — with the open ones at the current price; z — how many standard errors the plus is away from zero, counted by day (24 coins move with BTC, so one day's trades count as one piece of evidence). «Market» — the same exits entering at any hour: a plus that any entry on that side got is the market's, not the strategy's. Admitted only forward, above the luck bar and better than the market."
 }

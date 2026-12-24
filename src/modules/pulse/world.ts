@@ -452,6 +452,8 @@ export function worldBoard(ctx: AppContext): WorldBoard {
     .prepare("SELECT strftime('%Y-%m-%dT%H', first_seen_at) AS h, COUNT(*) AS n FROM pulse_tokens WHERE first_seen_at >= ? GROUP BY h ORDER BY h")
     .all(new Date(now - 48 * 3_600_000).toISOString()) as { h: string; n: number }[];
   const spark = hours.map((h) => h.n);
+  // an hour the collector was off or its source rested says nothing about the market: only the full hours are «usual»
+  const full = spark.slice(0, -1).filter((n) => n >= Math.max(...spark) / 5);
   const lastHour = (db.prepare('SELECT COUNT(*) AS n FROM pulse_tokens WHERE first_seen_at >= ?').get(new Date(now - 3_600_000).toISOString()) as { n: number }).n;
 
   // topics of the day against the coins trading now
@@ -492,7 +494,7 @@ export function worldBoard(ctx: AppContext): WorldBoard {
     },
     bets,
     attention: { day: attDay, items: attention },
-    heat: { lastHour, median: median(spark.slice(0, -1)), spark },
+    heat: { lastHour, median: median(full), spark },
     narratives,
     regimeInLab,
     readings: [],

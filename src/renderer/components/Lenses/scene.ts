@@ -213,6 +213,9 @@ export function mountLenses(root: HTMLElement, D: LensData): () => void {
     const L = lens();
     const leads = D.leads;
     const X0 = -40, DX = 19, H = 40;
+    // the tree keeps its height while the leads grow, and light adds up: past about a thousand strands each one is
+    // dimmer, so the whole stays as bright (at 5 281 leads the picture burnt out to white and hid its labels)
+    const thin = Math.min(1, 1100 / Math.max(1, leads.length));
     const reachOf = (l: LeadRow) => { const st = l[3], em = l[2], scr = l[1]; if (st !== 2) return 4; if (em !== 2) return 3; if (scr !== 5) return 2; return 1; };
     const root: PathNode = { key: 'r', level: 0, count: 0, kids: new Map(), leads: [], val: -1, x: 0, y: 0, z: 0, y0: 0, y1: 0 };
     const reach = new Int8Array(leads.length);
@@ -249,7 +252,7 @@ export function mountLenses(root: HTMLElement, D: LensData): () => void {
     const segFor = (P: Vec[], s: number, li: number): Curve => { const a = P[s]!, b = P[s + 1]!, j = HJ[li]![s]!; return [a, [a[0]! + DX * 0.45, a[1]! + j[0]!, a[2]! + j[1]!], [b[0]! - DX * 0.4, b[1]! + j[2]!, b[2]! + j[3]!], b]; };
     const list: Seg[] = [];
     PTS.forEach((P, li) => { const c = mul(colOf(li), 0.55), dies = reach[li]! < 4; for (let s = 0; s < P.length - 1; s++) list.push([...segFor(P, s, li), c, dies && s === P.length - 2 ? mul(c, 0.05) : c]); });
-    lines(L, ...curveSegs(list, 8), 0.16);
+    lines(L, ...curveSegs(list, 8), Math.max(0.02, 0.16 * thin));
     // sparks: leads moving down the tree, a sample of strands; the best path carries the most
     PTS.forEach((P, li) => { if (li % 3) return; for (let s = 0; s < P.length - 1; s++) flowBez(L, ...segFor(P, s, li), mul(colOf(li), 1.1), 1, 0.8 + s * 0.15); });
     // the best path, bright, three strands
@@ -286,7 +289,7 @@ export function mountLenses(root: HTMLElement, D: LensData): () => void {
       if (s < 0) { put(L, i, P[0]!, mul(GC[0]!, 0.4), 0.8); continue; }
       const [a, b, c, d] = segFor(P, s, e[3]); bez(a, b, c, d, 0.15 + R1[i]! * 0.85, p);
       const err = e[4];
-      put(L, i, [p[0]!, p[1]! + (R2[i]! - 0.5) * 0.3, p[2]! + (R3[i]! - 0.5) * 0.3], err ? RED : mul(colOf(e[3]!), 0.9), err ? 1.8 : 1.05);
+      put(L, i, [p[0]!, p[1]! + (R2[i]! - 0.5) * 0.3, p[2]! + (R3[i]! - 0.5) * 0.3], err ? RED : mul(colOf(e[3]!), Math.max(0.12, 0.9 * thin)), err ? 1.8 : 1.05);
     }
     const r2 = leads.filter((l) => l[1] !== 5).length, r3 = leads.filter((l) => l[2] !== 2).length, r4 = leads.filter((l) => l[3] !== 2).length, sent = leads.filter((l) => l[3] === 0).length;
     const chainTxt = bestChain.slice(1).map((n) => LEVEL_RU[n.level - 1]![n.val]).join(' → ');
@@ -337,6 +340,8 @@ export function mountLenses(root: HTMLElement, D: LensData): () => void {
       label(L, [cx[g]!, ORDER.indexOf(g) % 2 ? R[g]! + 2.4 : -R[g]! - 2.4, 0], `#${GROUP_RU[g]} · ${fmt(count[g]!)} · 7 дн ${fmt(last7[g]!)}${errs[g] ? ` · сбоев ${errs[g]}` : ''}`, g === best ? 'best' : '');
     }
     glow(L, [cx[best]!, 0, 0], R[best]! * 1.4, [0.8, 0.85, 1], 0.35);
+    // the liveliest sphere is silver: with thousands of points on a small ball it burnt out to a white disc
+    const bestLight = Math.min(0.6, (0.6 * 900) / Math.max(1, count[best]!));
     const seen = [0, 0, 0, 0, 0];
     for (let i = 0; i < N; i++) {
       const e = E[i]!, g = e[1], n = count[g]!, j = seen[g]!++;
@@ -344,7 +349,7 @@ export function mountLenses(root: HTMLElement, D: LensData): () => void {
       const rad = R[g]! * (e[4] ? 1.1 : 0.97 + R2[i]! * 0.05);
       const fresh = (NOW - START) / 60000 - e[0] < 7 * 1440;
       const k = Math.min(1, 900 / n) * (fresh ? 1.25 : 0.7) + 0.15;
-      put(L, i, [cx[g]! + Math.cos(ph) * r * rad, y * rad, Math.sin(ph) * r * rad], e[4] ? RED : mul(g === best ? SILVER : GC[g]!, g === best ? k * 0.6 : k), e[4] ? 1.8 : 0.85);
+      put(L, i, [cx[g]! + Math.cos(ph) * r * rad, y * rad, Math.sin(ph) * r * rad], e[4] ? RED : mul(g === best ? SILVER : GC[g]!, g === best ? k * bestLight : k), e[4] ? 1.8 : 0.85);
     }
     const totalErr = errs.reduce((a, b) => a + b, 0);
     return finish(L, { p: V(0, 6, 64), t: V(0, 0, 0) }, {
@@ -380,7 +385,10 @@ export function mountLenses(root: HTMLElement, D: LensData): () => void {
       return [a, [a[0]!, 4 + fr() * 3, a[2]! * 2], [end[0]! + (a[0]! - end[0]!) * 0.12, end[1]! + 7, end[2]! + a[2]! * 0.4], end];
     });
     const fc = (t: TaskRow) => (t[2] === 0 ? mul(GC[1]!, 0.85) : t[2] === 2 ? RED : mul(GC[2]!, 0.8));
-    lines(L, ...curveSegs(F.map((f, j): Seg => [...f, fc(T[j]!)]), 24), Math.min(0.22, 14 / Math.sqrt(Math.max(1, Math.max(...per)) * 40)));
+    // a department's strands share its light, and all of them dim towards the one point they meet in
+    const thinAt = (t: TaskRow) => Math.min(1, 110 / Math.max(1, per[t[1]]!));
+    const thinEnd = Math.min(1, 130 / Math.max(1, T.length));
+    lines(L, ...curveSegs(F.map((f, j): Seg => { const t = T[j]!, c = fc(t); return t[2] === 0 ? [...f, mul(c, thinAt(t)), mul(c, Math.min(thinAt(t), thinEnd))] : [...f, c]; }), 24), Math.min(0.22, 14 / Math.sqrt(Math.max(1, Math.max(...per)) * 40)));
     F.forEach((f, j) => flowBez(L, f[0], f[1], f[2], f[3], T[j]![2] === 2 ? RED : T[j]![2] === 0 ? [0.85, 0.75, 1] : mul(GC[2]!, 1.2), T[j]![2] === 2 ? 6 : 1, 0.7 + fr() * 0.6, 24));
     glow(L, SINK, 11, [0.92, 0.88, 1], 1);
     glow(L, SIDE, 4, [0.8, 0.6, 0.65], 0.5);
@@ -389,12 +397,13 @@ export function mountLenses(root: HTMLElement, D: LensData): () => void {
     label(L, [SINK[0]!, SINK[1]! - 3.2, 0], `готово · ${fmt(st[0]!)}`, 'best');
     label(L, [SIDE[0]!, SIDE[1]! - 2.6, SIDE[2]!], `ждёт ${st[1]} · сбой ${st[2]}`, st[2] ? 'red' : '');
     const p: Vec = [0, 0, 0];
+    const dots = Math.min(1, 700 / Math.max(1, E.reduce((n, e) => n + (e[1] === 1 ? 1 : 0), 0)));
     for (let i = 0; i < N; i++) {
       const e = E[i]!;
       if (e[1] !== 1) { toDust(L, i); continue; }
       const j = e[5] >= 0 ? e[5] : Math.floor(R4[i]! * T.length);
       const f = F[j]!; bez(f[0], f[1], f[2], f[3], e[5]! >= 0 ? 0.25 + R1[i]! * 0.75 : R1[i]!, p);
-      put(L, i, [p[0]! + (R2[i]! - 0.5) * 0.25, p[1]!, p[2]! + (R3[i]! - 0.5) * 0.25], e[4] ? RED : e[5] >= 0 ? [0.85, 0.78, 1] : mul(GC[1]!, 1.1), e[5] >= 0 ? 1.25 : 0.95);
+      put(L, i, [p[0]! + (R2[i]! - 0.5) * 0.25, p[1]!, p[2]! + (R3[i]! - 0.5) * 0.25], e[4] ? RED : e[5] >= 0 ? mul([0.85, 0.78, 1], dots) : mul(GC[1]!, 1.1 * dots), e[5] >= 0 ? 1.25 : 0.95);
     }
     const durs = T.filter((t) => t[2] === 0).map((t) => t[3]).sort((a, b) => a - b);
     const med = durs.length ? durs[Math.floor(durs.length / 2)]! : 0;

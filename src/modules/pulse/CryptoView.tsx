@@ -8,6 +8,7 @@ import { useQuery } from '@renderer/lib/use-query';
 import { useState } from 'react';
 import { pulseContract } from './contract';
 import type { CryptoBoard } from './crypto';
+import { priceText } from './price';
 
 const pulse = api(pulseContract);
 const t = ru.pulse.crypto;
@@ -31,10 +32,13 @@ function Constellation({ pairs, links, funding }: { pairs: CryptoBoard['pairs'];
     R = 200,
     ox = W / 2,
     oy = W / 2;
-  const at = (k: number) => ({ x: ox + R * Math.cos((k / names.length) * Math.PI * 2 - Math.PI / 2), y: oy + R * Math.sin((k / names.length) * Math.PI * 2 - Math.PI / 2) });
+  const turn = (k: number) => (k / names.length) * Math.PI * 2 - Math.PI / 2;
+  const at = (k: number) => ({ x: ox + R * Math.cos(turn(k)), y: oy + R * Math.sin(turn(k)) });
+  // room for the names outside the ring (with 40 coins they ran over each other and off the picture)
+  const PAD = 80;
   const pos = new Map(names.map((n, k) => [n, at(k)]));
   return (
-    <svg className="pulse-crypto__stars" viewBox={`0 0 ${W} ${W}`} role="img" aria-label={t.linksTitle}>
+    <svg className="pulse-crypto__stars" viewBox={`${-PAD} ${-PAD} ${W + PAD * 2} ${W + PAD * 2}`} role="img" aria-label={t.linksTitle}>
       {links.map((l) => {
         const a = pos.get(l.a),
           b = pos.get(l.b);
@@ -43,13 +47,16 @@ function Constellation({ pairs, links, funding }: { pairs: CryptoBoard['pairs'];
         const k = Math.max(0, Math.min(1, (l.r - 0.5) / 0.45));
         return <path key={`${l.a}-${l.b}`} d={`M${a.x},${a.y} Q${ox},${oy} ${b.x},${b.y}`} style={{ strokeWidth: 0.4 + k * 2.6, opacity: on ? 0.12 + k * 0.75 : 0.03 }} />;
       })}
-      {names.map((n) => {
+      {names.map((n, k) => {
         const p = pos.get(n)!;
+        // the name stands along the ray from the centre, turned over on the left half so that it reads left to right
+        const left = p.x < ox - 0.01;
+        const deg = (turn(k) * 180) / Math.PI + (left ? 180 : 0);
         const f = funding[n];
         return (
           <g key={n} onMouseEnter={() => setHot(n)} onMouseLeave={() => setHot(null)} className={cx(hot === n && 'is-hot')}>
             <circle cx={p.x} cy={p.y} r={hot === n ? 7 : 5} />
-            <text x={p.x + (p.x >= ox ? 10 : -10)} y={p.y + 4} textAnchor={p.x >= ox ? 'start' : 'end'}>
+            <text x={p.x + (left ? -12 : 12)} y={p.y + 4} textAnchor={left ? 'end' : 'start'} transform={`rotate(${deg.toFixed(2)} ${p.x.toFixed(2)} ${p.y.toFixed(2)})`}>
               {n.replace('USDT', '')}
               {f !== null && f !== undefined ? ` ${f > 0 ? '+' : ''}${f.toFixed(3)}%` : ''}
             </text>
@@ -103,7 +110,7 @@ export function CryptoView() {
         {b.pairs.map((p) => (
           <div key={p.pair}>
             <span>{p.pair.replace('USDT', '')}</span>
-            <b className="mono">{p.last === null ? '—' : `$${num(p.last, p.last < 1 ? 4 : 2)}`}</b>
+            <b className="mono">{p.last === null ? '—' : `$${priceText(p.last)}`}</b>
             <em className={cx('mono', tone(p.change24))}>{pct(p.change24)}</em>
           </div>
         ))}

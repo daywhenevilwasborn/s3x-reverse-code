@@ -97,9 +97,11 @@ export const atrOf = (s: { h: Float64Array; l: Float64Array; c: Float64Array }, 
  * The z of daily results: 24 coins move with BTC, so the trades of one day are not 24 separate pieces of
  * evidence. The trades are summed by the day they opened and the z is of those days — an honest measure, not inflated.
  */
-export function dayZ(trades: { entryT: number; ret: number | null }[]): number | null {
+export function dayZ(trades: { entryT: number; ret: number | null }[], span = 1): number | null {
+  // `span` days are one piece of evidence: trades held for four days that opened a day apart lived through the same move
+  const len = Math.max(1, span) * 86_400_000;
   const days = new Map<number, number>();
-  for (const x of trades) if (x.ret !== null) days.set(Math.floor(x.entryT / 86_400_000), (days.get(Math.floor(x.entryT / 86_400_000)) ?? 0) + x.ret);
+  for (const x of trades) if (x.ret !== null) days.set(Math.floor(x.entryT / len), (days.get(Math.floor(x.entryT / len)) ?? 0) + x.ret);
   if (days.size < 5) return null;
   return pctStats([...days.values()]).z;
 }
@@ -269,6 +271,23 @@ export function simulateTs(g: CGenome, all: Series[], from = 0): CTrade[] {
   return out;
 }
 
+/**
+ * The trades with the ones still open counted at the last close, as if closed there. Closed trades alone flatter a
+ * strategy with a near target and a far stop: its winners close in hours, its losers hang open and are not counted
+ * (24.12: +1.71 % a trade by the closed ones, +0.48 % with the twenty open ones).
+ */
+export function marked(trades: CTrade[], all: Series[]): { entryT: number; ret: number }[] {
+  const last = new Map(all.filter((s) => s.c.length).map((s) => [s.pair, s.c[s.c.length - 1]!]));
+  const out: { entryT: number; ret: number }[] = [];
+  for (const x of trades) {
+    const now = x.ret === null ? last.get(x.pair) : undefined;
+    if (x.ret === null && now === undefined) continue;
+    const raw = now === undefined ? 0 : x.side === 'long' ? (now / x.entry - 1) * 100 : (1 - now / x.entry) * 100;
+    out.push({ entryT: x.entryT, ret: x.ret ?? Math.round((raw - CRYPTO.costPct) * 100) / 100 });
+  }
+  return out;
+}
+
 /** BTC above (1) or below (−1) its 200-hour average at an hour; null when the genome does not ask */
 function btcUpOf(g: CGenome, all: Series[]): ((t: number) => number) | null {
   const btc = all.find((s) => s.pair === 'BTCUSDT');
@@ -334,7 +353,7 @@ export const marketTwin = (g: CGenome): CGenome => ({ ...g, fam: 'any', a: 0, b:
 const twins = new WeakMap<Series[], Map<string, number | null>>();
 
 /**
- * Mean % per closed trade of the twin from `from` on, the yardstick; null without trades. Many strategies share one
+ * Mean % per trade of the twin from `from` on (the open ones at the last close), the yardstick; null without trades. Many strategies share one
  * twin (the same side and exits), so it is worked out once per history and window.
  */
 export function twinMean(g: CGenome, all: Series[], from = 0): number | null {
@@ -342,8 +361,8 @@ export function twinMean(g: CGenome, all: Series[], from = 0): number | null {
   const key = `${cGenomeId(tw)}@${from}`;
   const cache = twins.get(all) ?? twins.set(all, new Map()).get(all)!;
   if (cache.has(key)) return cache.get(key)!;
-  const xs = simulate(tw, all, from).filter((x) => x.ret !== null);
-  const v = xs.length ? Math.round((xs.reduce((a, x) => a + x.ret!, 0) / xs.length) * 100) / 100 : null;
+  const xs = marked(simulate(tw, all, from), all);
+  const v = xs.length ? Math.round((xs.reduce((a, x) => a + x.ret, 0) / xs.length) * 100) / 100 : null;
   cache.set(key, v);
   return v;
 }

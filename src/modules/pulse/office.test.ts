@@ -3,7 +3,7 @@ import { createTestApp, type TestApp } from '@main/testing/harness';
 import { edgeReport } from './analysis';
 import { VARIANTS } from './backtest';
 import { checklist, scoreOf } from './checklist';
-import { applyReviewer, applyTrader, jsonBlock, traderCandidates, traderRecipe } from './office';
+import { activeLessons, applyReviewer, applyTrader, jsonBlock, lessonTopic, traderCandidates, traderRecipe } from './office';
 import type { SafetyReport } from './sources';
 
 let app: TestApp;
@@ -108,6 +108,23 @@ describe('pulse office', () => {
     const active = app.ctx.db.prepare('SELECT text FROM pulse_lessons WHERE active = 1').all() as { text: string }[];
     expect(active.map((l) => l.text)).toEqual(['инсайдеры > 15% → 4 из 5 в минус: не входить']);
     expect(jsonBlock('no json here')).toBeNull();
+  });
+
+  it('a newer lesson about the same rule, state and horizon takes the place of the older one (24.12)', () => {
+    expect(lessonTopic('bots_red_flag_6h')).toBe(lessonTopic('bots_rf_6h_conservative'));
+    expect(lessonTopic('bots_red_flag_1h')).not.toBe(lessonTopic('bots_red_flag_6h'));
+    expect(lessonTopic('score_40_69')).not.toBe(lessonTopic('score_70_100'));
+    expect(lessonTopic('lab_forward')).not.toBe(lessonTopic('lab_admission'));
+    app = createTestApp({ now: '2026-12-24T21:00:00', modules: ['pulse'] });
+    const put = app.ctx.db.prepare('INSERT INTO pulse_lessons (at, text, rule) VALUES (?, ?, ?)');
+    put.run('2026-12-20T10:00:00Z', 'боты, старые цифры', 'bots_red_flag_6h');
+    put.run('2026-12-21T10:00:00Z', 'боты, новее', 'bots_rf_6h_conservative');
+    put.run('2026-12-21T11:00:00Z', 'без темы', null);
+    // the Trader reads the newest on each subject even before the next evening
+    expect(activeLessons(app.ctx).map((l) => l.text)).toEqual(['без темы', 'боты, новее']);
+    const out = applyReviewer(app.ctx, '```json\n{"lessons":[{"text":"боты, сегодняшние цифры","rule":"bots_red_flag_6h_safe"}],"retire":[]}\n```');
+    expect(out).toEqual(['урок: боты, сегодняшние цифры', 'заменены новыми о том же: #2, #1']);
+    expect(activeLessons(app.ctx).map((l) => l.text)).toEqual(['боты, сегодняшние цифры', 'без темы']);
   });
 
   it('the history tells how each score band did after the check', () => {

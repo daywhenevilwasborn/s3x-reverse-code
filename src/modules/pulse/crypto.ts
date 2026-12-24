@@ -7,7 +7,7 @@ import { CRYPTO, PAIRS, READY_PAIRS } from './crypto-config';
 import { CDEMO, cryptoDemoByStrategy } from './crypto-demo';
 import { type Series, loadSeries, warmSeries } from './crypto-data';
 import { type CGenome, randomCGenome, crossC, mutateC, cGenomeId, cName } from './crypto-genome';
-import { dayZ, simulate, judgeC, twinMean } from './crypto-sim';
+import { dayZ, marked, simulate, judgeC, twinMean } from './crypto-sim';
 
 /**
  * «Крипта»: learning to trade the big coins too, not only memecoins. The big coins, where the edges are thin and the costs bite: a lab of its own,
@@ -108,15 +108,17 @@ export function cryptoForward(ctx: AppContext): string[] {
   const del = db.prepare('DELETE FROM pulse_crypto_trades WHERE strategy = ?');
   const ins = db.prepare('INSERT OR REPLACE INTO pulse_crypto_trades (strategy, pair, side, entry_t, entry, exit_t, exit, ret, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   for (const r of rows) {
-    const trades = simulate(JSON.parse(r.genome) as CGenome, all, r.shadow_at);
+    const genome = JSON.parse(r.genome) as CGenome;
+    const trades = simulate(genome, all, r.shadow_at);
     db.transaction(() => {
       del.run(r.id);
       for (const x of trades) ins.run(r.id, x.pair, x.side, x.entryT, x.entry, x.exitT, x.exit, x.ret, x.reason);
     })();
-    const closed = trades.filter((x) => x.ret !== null);
-    const st = { ...pctStats(closed.map((x) => x.ret!)), z: dayZ(closed) };
+    // how many are closed is the experience; what they earn is counted with the open ones at the last price
+    const xs = marked(trades, all);
+    const st = { ...pctStats(xs.map((x) => x.ret)), n: trades.filter((x) => x.ret !== null).length, z: dayZ(xs, Math.ceil(genome.hold / 24)) };
     // the market's twin over the same hours: a plus that any entry on that side got is the market's, not the strategy's
-    const twin = twinMean(JSON.parse(r.genome) as CGenome, all, r.shadow_at);
+    const twin = twinMean(genome, all, r.shadow_at);
     db.prepare('UPDATE pulse_crypto_lab SET fwd_n = ?, fwd_mean = ?, fwd_z = ?, fwd_sum = ?, fwd_twin = ? WHERE id = ?').run(st.n, st.mean, st.z, st.sum, twin, r.id);
     const z = st.z ?? 0;
     const edge = (st.mean ?? 0) - (twin ?? 0);
@@ -137,7 +139,7 @@ export function cryptoForward(ctx: AppContext): string[] {
         );
       else if (st.n >= CRYPTO.giveUpFwd) set('dropped', `за ${st.n} учебных сделок не поднялась выше планки удачи`, `крипта: отброшена — ${r.name}`);
     } else if (st.n >= CRYPTO.admit.minFwd && ((st.mean ?? 0) <= 0 || z < 1)) {
-      set('shadow', `вперёд перестала держать плюс (${st.mean}%, ${z}) — снята, учится дальше`, `крипта: снята с допуска — ${r.name}`);
+      set('shadow', `вперёд перестала держать плюс: с открытыми сделками ${st.mean}% в среднем, ${z} ст. ош. — снята, учится дальше`, `крипта: снята с допуска — ${r.name}`);
     } else if (r.status === 'admitted' && st.n >= CRYPTO.admit.minFwd && edge <= 0) {
       set('shadow', `вперёд не лучше рынка: ${st.mean}% против ${twin}% у входа в любой час — снята, учится дальше`, `крипта: снята с допуска — ${r.name}`);
     }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { correlations, cryptoBoard, cryptoForward, cryptoLabStep } from './crypto';
-import { atrOf, dayZ, ema, judgeC, rsi, simulate } from './crypto-sim';
+import { atrOf, dayZ, ema, judgeC, marked, rsi, simulate } from './crypto-sim';
 import { cName, crossC, type CGenome } from './crypto-genome';
 import { alignFunding, collectCandles, collectFunding, forgetCryptoCache, parseKlines, toSeries, type Candle } from './crypto-data';
 import { PAIRS } from './crypto-config';
@@ -90,6 +90,47 @@ describe('the big coins', () => {
     const b = cryptoBoard(app.ctx);
     expect(b.pairs).toHaveLength(PAIRS.length);
     expect(b.counts.tried + b.counts.shadow + b.counts.admitted).toBeGreaterThan(0);
+  });
+
+  it('a loser still open counts at the last price: closed trades alone flatter a near target and a far stop (24.12)', () => {
+    app = createTestApp({ now: '2026-11-30T12:00:00Z', modules: ['pulse'] });
+    const db = app.ctx.db;
+    const now = app.ctx.clock.now().getTime();
+    const ins = db.prepare('INSERT INTO pulse_bars (pair, t, o, h, l, c, v) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    // 30 days: BTC slides 0.1 % an hour (its shorts reach +2 % again and again), ETH climbs slowly, its shorts never close
+    const n = 1000;
+    for (const [pair, step] of [['BTCUSDT', -0.001], ['ETHUSDT', 0.0002]] as const) {
+      let p = 1000;
+      for (let i = 0; i < n; i++) {
+        const o = p;
+        p *= 1 + step;
+        ins.run(pair, now - (n - i) * H, o, Math.max(o, p), Math.min(o, p), p, 1000);
+      }
+    }
+    const g = G({ fam: 'any', side: 'short', a: 0, b: 0, tp: 2, sl: 40, hold: 2000 });
+    const from = now - 500 * H;
+    db.prepare("INSERT INTO pulse_crypto_lab (id, name, genome, status, shadow_at, created_at) VALUES ('c1', 'тест', ?, 'shadow', ?, '2026-11-01')").run(JSON.stringify(g), from);
+    cryptoForward(app.ctx);
+    const rows = db.prepare("SELECT ret FROM pulse_crypto_trades WHERE strategy = 'c1'").all() as { ret: number | null }[];
+    const closed = rows.filter((r) => r.ret !== null).map((r) => r.ret!);
+    expect(rows.length - closed.length).toBeGreaterThan(0);
+    const alone = closed.reduce((a, b) => a + b, 0) / closed.length;
+    const lab = db.prepare("SELECT fwd_n AS n, fwd_mean AS mean FROM pulse_crypto_lab WHERE id = 'c1'").get() as { n: number; mean: number };
+    // the experience is the closed trades, the result is all of them
+    expect(lab.n).toBe(closed.length);
+    expect(lab.mean).toBeLessThan(alone);
+    const all = (['BTCUSDT', 'ETHUSDT'] as const).map((p) => toSeries(p, db.prepare('SELECT t, o, h, l, c, v FROM pulse_bars WHERE pair = ? ORDER BY t').all(p) as Candle[]));
+    const xs = marked(simulate(g, all, from), all);
+    expect(xs).toHaveLength(rows.length);
+    expect(Math.min(...xs.map((x) => x.ret))).toBeLessThan(-5);
+  });
+
+  it('trades held for days that opened a day apart are one piece of evidence', () => {
+    const t0 = Date.parse('2026-01-01T00:00:00Z');
+    const daily = Array.from({ length: 12 }, (_, k) => ({ entryT: t0 + k * 24 * H, ret: 1 + (k % 3) / 10 }));
+    expect(dayZ(daily)).not.toBeNull();
+    // four-day holds: three or four stretches of the market, too few to judge
+    expect(dayZ(daily, 4)).toBeNull();
   });
 
   it('counts one market day once, stops by ATR, and knows the squeeze and the pullback (30.11 night)', () => {

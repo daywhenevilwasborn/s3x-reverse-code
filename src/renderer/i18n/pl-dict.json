@@ -6643,5 +6643,14 @@
 "> записала: агенты теперь это знают": "> zapisane: agenci już to wiedzą",
 "Готовых писем стоит:": "Gotowych listów stoi:",
 ". Уйдут сами, когда включишь автоотправку.": ". Wyjdą same, gdy włączysz automatyczną wysyłkę.",
-"· стоят, автоотправка выключена: {0}": "· stoją, automatyczna wysyłka wyłączona: {0}"
+"· стоят, автоотправка выключена: {0}": "· stoją, automatyczna wysyłka wyłączona: {0}",
+"GeckoTerminal · пулы и свечи": "GeckoTerminal · pule i świece",
+"DexScreener · цены и профили": "DexScreener · ceny i profile",
+"Helius · кошельки": "Helius · portfele",
+"Binance · крипта": "Binance · krypto",
+"Мир · небо, суда, ставки": "Świat · niebo, statki, zakłady",
+"Лаборатория · наш поиск": "Laboratorium · nasze poszukiwania",
+"Кривая счёта рисуется по часам: появится через два часа.": "Krzywa konta rysuje się co godzinę: pojawi się za dwie godziny.",
+"{0} из {1} — {2}. Монеты ходят вместе, поэтому это почти одна ставка: счёт двигается сразу весь.": "{0} z {1} to {2}. Monety chodzą razem, więc to prawie jeden zakład: całe konto rusza się naraz.",
+"Средняя — за сделку после комиссии, вперёд — вместе с открытыми по текущей цене; z — во сколько стандартных ошибок плюс отличается от нуля, считается по дням (24 монеты ходят вместе с BTC — сделки одного дня считаются за одно свидетельство). «Рынок» — те же выходы при входе в любой час: плюс, который давал любой вход в ту сторону, — заслуга рынка, а не стратегии. Допуск — только вперёд, выше планки удачи и лучше рынка.": "Średnia — na transakcję po prowizji, w przód — razem z otwartymi po bieżącej cenie; z — o ile błędów standardowych plus odbiega od zera, liczone po dniach (24 monety chodzą razem z BTC, więc transakcje jednego dnia liczą się jako jeden dowód). «Rynek» — te same wyjścia przy wejściu o dowolnej godzinie: plus, który dawało każde wejście w tę stronę, to zasługa rynku, nie strategii. Dopuszczenie tylko w przód, powyżej poprzeczki szczęścia i lepiej niż rynek."
 }

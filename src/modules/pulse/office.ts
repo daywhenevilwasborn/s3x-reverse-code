@@ -82,7 +82,36 @@ function candLine(c: Cand, now: number): string {
 
 export function activeLessons(ctx: AppContext, limit = 12): { id: number; text: string }[] {
   if (!hasTable(ctx.db, 'pulse_lessons')) return [];
-  return ctx.db.prepare('SELECT id, text FROM pulse_lessons WHERE active = 1 ORDER BY at DESC LIMIT ?').all(limit) as { id: number; text: string }[];
+  const rows = ctx.db.prepare('SELECT id, text, rule FROM pulse_lessons WHERE active = 1 ORDER BY at DESC, id DESC').all() as { id: number; text: string; rule: string | null }[];
+  return freshest(rows).slice(0, limit).map(({ id, text }) => ({ id, text }));
+}
+
+const ABOUT_RULE = /^(top10|top2|dev|insiders|linked|snipers|bundlers|authority|dexpaid|flow|bots|devhistory|score|hold)$/;
+
+/**
+ * What a lesson is about: the checklist rule, its state and the horizon. The reviewer names the same thing anew every
+ * evening (bots_red_flag_6h, bots_rf_6h_conservative, bots_red_flag_6h_safe), so 47 lessons stood where about half said
+ * the same with older numbers. A name that starts with no known rule stays its own subject.
+ */
+export function lessonTopic(rule: string | null): string | null {
+  if (!rule) return null;
+  const words = rule.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (!words[0] || !ABOUT_RULE.test(words[0])) return rule.toLowerCase();
+  const state = words.find((w) => ['red', 'rf', 'norm', 'warn'].includes(w));
+  const bands = words.slice(1).filter((w) => /^\d+$/.test(w));
+  return [words[0], state === 'rf' ? 'red' : state, words.find((w) => /^\d+h$/.test(w)), ...bands].filter(Boolean).join(' ');
+}
+
+/** Of the lessons on one subject only the newest (`rows` come newest first). */
+function freshest<T extends { rule: string | null }>(rows: T[]): T[] {
+  const seen = new Set<string>();
+  return rows.filter((l) => {
+    const topic = lessonTopic(l.rule);
+    if (topic === null) return true;
+    if (seen.has(topic)) return false;
+    seen.add(topic);
+    return true;
+  });
 }
 
 function macroLine(ctx: AppContext): string {
@@ -193,7 +222,7 @@ export function reviewerRecipe(ctx: AppContext): PulseRecipe {
   return {
     ask: [
       'Ты Ревизор отдела «Пульс». Разбери закрытые демо-сделки, то, что история говорит о правилах чек-листа, и проверку стратегий на истории. Найди, что повторяется у убыточных и у прибыльных, и запиши уроки для Трейдера. Смотри на объём, не на долю сделок в плюс: сколько SOL приносит средняя сделка и сколько забирает худшая. Стратегия, которая не лучше случайного входа, — не преимущество.',
-      'Урок — одно правило в одну строку, проверяемое по данным («инсайдеры > 15% → 4 из 5 сделок в минус: не входить»). Не больше 5 новых. Если старый урок опровергнут данными — укажи его номер в retire.',
+      'Урок — одно правило в одну строку, проверяемое по данным («инсайдеры > 15% → 4 из 5 сделок в минус: не входить»). Не больше 5 новых. Если старый урок опровергнут данными — укажи его номер в retire. Вход, который в среднем теряет, не бывает «базовым» или «безопасным», даже если он лучше случайного: такой урок звучит «не входить».',
       'Ответ: сначала блок ```json {"lessons":[{"text":"...","rule":"insiders","trades":[1,2]}],"retire":[3]}```, потом 3–6 строк разбора. Только цифры из данных; если данных мало — так и напиши и уроков не выдумывай.',
     ].join('\n'),
     evidence: [
@@ -310,6 +339,12 @@ export function applyReviewer(ctx: AppContext, answer: string): string[] {
   }
   const retire = Array.isArray(j?.retire) ? (j!.retire as unknown[]).map(Number).filter(Number.isFinite).slice(0, 10) : [];
   for (const id of retire) if (ctx.db.prepare('UPDATE pulse_lessons SET active = 0 WHERE id = ? AND active = 1').run(id).changes) out.push(`снят урок #${id}`);
+  // an older lesson on the same subject steps back for the newer one (its row stays: «вернуть» in Пульс → Агенты)
+  const active = ctx.db.prepare('SELECT id, rule FROM pulse_lessons WHERE active = 1 ORDER BY at DESC, id DESC').all() as { id: number; rule: string | null }[];
+  const keep = new Set(freshest(active).map((l) => l.id));
+  const old = active.filter((l) => !keep.has(l.id));
+  for (const l of old) ctx.db.prepare('UPDATE pulse_lessons SET active = 0 WHERE id = ?').run(l.id);
+  if (old.length) out.push(`заменены новыми о том же: ${old.map((l) => `#${l.id}`).join(', ')}`);
   ctx.state.set('pulse.reviewer.since', now);
   return out.length ? out : ['новых уроков нет'];
 }

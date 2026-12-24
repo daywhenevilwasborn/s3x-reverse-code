@@ -7,16 +7,20 @@ import type { PulseBoard } from './contract';
  * hands each frame over as an ImageBitmap: a WebGL canvas made or removed in the transparent window flashes white.
  * 30 frames a second while visible, nothing while the window is hidden; one still frame with reduced motion.
  */
-const SHORT: Record<string, string> = {
-  'gt-new': 'GeckoTerminal · новые',
-  'gt-trending': 'GeckoTerminal · тренд',
-  'dex-listed': 'DexScreener · профили',
-  'dex-refresh': 'DexScreener · цены',
-  rugcheck: 'Rugcheck · проверки',
-  macro: 'Рынок · страх/жадность',
-  news: 'Новости · RSS',
-  paper: 'Jupiter · демо-счёт',
-};
+// Where the data comes from, one tag per giver: the collector has 27 jobs, and 27 tags lay on top of each other.
+const GIVERS: { id: string; label: string; jobs: string[] }[] = [
+  { id: 'gecko', label: 'GeckoTerminal · пулы и свечи', jobs: ['gt-new', 'gt-trending', 'history', 'fate', 'new-pools', 'trending'] },
+  { id: 'dex', label: 'DexScreener · цены и профили', jobs: ['dex-listed', 'dex-refresh', 'dexscreener'] },
+  { id: 'rugcheck', label: 'Rugcheck · проверки', jobs: ['rugcheck', 'dev-fill'] },
+  { id: 'helius', label: 'Helius · кошельки', jobs: ['clusters', 'wallets', 'wallets-find'] },
+  { id: 'jupiter', label: 'Jupiter · демо-счёт', jobs: ['paper'] },
+  { id: 'binance', label: 'Binance · крипта', jobs: ['crypto-candles', 'crypto-funding', 'crypto-demo'] },
+  { id: 'macro', label: 'Рынок · страх/жадность', jobs: ['macro'] },
+  { id: 'news', label: 'Новости · RSS', jobs: ['news'] },
+  { id: 'world', label: 'Мир · небо, суда, ставки', jobs: ['world-bets', 'world-sky', 'world-attention', 'world-ships'] },
+  { id: 'lab', label: 'Лаборатория · наш поиск', jobs: ['backtest', 'lab', 'shadow', 'crypto-lab', 'crypto-shadow'] },
+];
+const giverOf = (job: string): string => GIVERS.find((g) => g.jobs.includes(job))?.id ?? job;
 
 const usd = (n: number | null): string => (n === null ? '—' : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}k` : `$${Math.round(n)}`);
 
@@ -95,13 +99,18 @@ export function BrainView({ board, onPick }: { board: PulseBoard; onPick: (id: n
     if (!brain) return;
     const now = Date.now();
     brain.setData(
-      board.sources.map((s) => ({ id: s.id, label: SHORT[s.id] ?? s.label, ageMs: s.lastAt ? now - new Date(s.lastAt).getTime() : null, error: !!s.lastError })),
+      // a job without a giver of its own (a new one) still gets its tag
+      [...GIVERS, ...board.sources.filter((s) => giverOf(s.id) === s.id && !GIVERS.some((g) => g.id === s.id)).map((s) => ({ id: s.id, label: s.label, jobs: [s.id] }))].map((g) => {
+        const own = board.sources.filter((s) => g.jobs.includes(s.id));
+        const last = Math.max(0, ...own.map((s) => (s.lastAt ? new Date(s.lastAt).getTime() : 0)));
+        return { id: g.id, label: g.label, ageMs: last ? now - last : null, error: own.some((s) => !!s.lastError) };
+      }),
       board.cloud,
     );
     const newest = board.events[0]?.id ?? 0;
     const fresh = lastEvent.current === null ? board.events.slice(0, 12) : board.events.filter((e) => e.id > lastEvent.current!);
     lastEvent.current = newest;
-    brain.spark(fresh.reverse().map((e) => ({ id: e.id, source: e.source, tokenId: e.tokenId, kind: e.kind })));
+    brain.spark(fresh.reverse().map((e) => ({ id: e.id, source: giverOf(e.source), tokenId: e.tokenId, kind: e.kind })));
   }, [board]);
 
   const at = (e: React.PointerEvent | React.MouseEvent) => {

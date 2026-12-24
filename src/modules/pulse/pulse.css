@@ -249,7 +249,7 @@
 /* ── «Крипта»: the lab of the big coins ── */
 .pulse-crypto { display: flex; flex-direction: column; gap: var(--space-2); animation: pulse-world-in 0.42s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 .pulse-crypto__ticks { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-.pulse-crypto__pairs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px var(--space-3); }
+.pulse-crypto__pairs { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px var(--space-4); }
 .pulse-crypto__pairs > div { display: grid; grid-template-columns: 52px 1fr auto; gap: 6px; align-items: baseline; padding: 4px 0; border-bottom: var(--border-width) solid var(--hair); font-size: var(--font-size-sm); }
 .pulse-crypto__table { display: flex; flex-direction: column; font-size: var(--font-size-sm); }
 .pulse-crypto__table > div { display: grid; grid-template-columns: minmax(0, 2.4fr) repeat(3, minmax(0, 1fr)); gap: var(--space-2); padding: 5px 0; border-bottom: var(--border-width) solid var(--hair); align-items: baseline; }
@@ -298,7 +298,7 @@
 @media (prefers-reduced-motion: reduce) { .pulse-world-map__ring, .pulse-world-map__pane, .pulse-world-map__tip { animation: none; } }
 
 /* who moves together */
-.pulse-crypto__stars { display: block; width: min(100%, 560px); margin: 0 auto; }
+.pulse-crypto__stars { display: block; width: min(100%, 700px); margin: 0 auto; }
 .pulse-crypto__stars path { fill: none; stroke: #b9c4dc; transition: opacity 0.3s ease; }
 .pulse-crypto__stars circle { fill: #e8ecf1; filter: drop-shadow(0 0 4px rgba(200, 210, 255, 0.7)); transition: r 0.25s ease; cursor: default; }
 .pulse-crypto__stars text { fill: var(--text-muted, #99a2ad); font-size: 11px; font-family: var(--font-mono, monospace); }

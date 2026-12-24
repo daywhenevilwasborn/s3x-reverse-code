@@ -151,6 +151,38 @@ describe('pulse collector', () => {
     expect(app.http.calls.length).toBe(before);
   });
 
+  it('a source that says «too many requests» rests three minutes, then twice as long, not half a day (24.12)', async () => {
+    const { limitRestMs } = await import('./service');
+    expect([1, 2, 3].map((n) => limitRestMs(n) / 60_000)).toEqual([3, 6, 12]);
+    expect(limitRestMs(40)).toBe(6 * 3_600_000);
+
+    app = createTestApp({ now: '2026-12-24T13:00:00Z', modules: ['pulse'] });
+    let asked = 0;
+    let refuse = true;
+    app.http.handler = (url) => {
+      if (!url.includes('/new_pools')) return new Response('nope', { status: 404 });
+      asked += 1;
+      return refuse ? new Response('slow down', { status: 429 }) : Response.json({ data: [], included: [] });
+    };
+    const { pulseService } = await import('./main');
+    const t0 = app.ctx.clock.now().getTime();
+    const at = async (min: number): Promise<number> => {
+      app.clock.set(new Date(t0 + min * 60_000));
+      await pulseService(app.ctx).tick(app.ctx.clock.now());
+      return asked;
+    };
+    expect(await at(0)).toBe(1);
+    expect(await at(1)).toBe(1);
+    expect(await at(4)).toBe(2);
+    expect(await at(8)).toBe(2);
+    refuse = false;
+    expect(await at(11)).toBe(3);
+    // it answered: back to every minute, and the next refusal starts from three minutes again
+    refuse = true;
+    expect(await at(12)).toBe(4);
+    expect(await at(16)).toBe(5);
+  }, 20_000);
+
   it('a source that fails is written down, not thrown', async () => {
     app = createTestApp({ now: '2026-11-28T13:00:00', modules: ['pulse'] });
     const pulse = app.client(pulseContract);

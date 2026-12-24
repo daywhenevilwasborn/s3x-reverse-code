@@ -110,6 +110,30 @@ describe('the crypto demo account', () => {
     expect(board.closed[0]).toMatchObject({ pair: 'BTCUSDT', side: 'short', reason: 'цель' });
   });
 
+  it('the drawdown, the curve and the «one bet» note count the open positions (24.12)', async () => {
+    app = createTestApp({ now: '2026-12-24T12:10:00Z', modules: ['pulse'] });
+    const db = app.ctx.db;
+    const now = app.ctx.clock.now().getTime();
+    const ins = db.prepare(
+      "INSERT INTO pulse_crypto_paper (strategy, name, pair, side, hour_t, opened_at, entry, ref, qty, size_usd, stop0, target, peak, hold_until, marked_at, last, funded_to) VALUES ('c1', 'Тренд · шорт', ?, 'short', 0, ?, 100, 100, 1, 100, 112, 95, 100, ?, ?, ?, ?)",
+    );
+    for (const pair of ['BTCUSDT', 'ETHUSDT', 'SOLUSDT']) ins.run(pair, now, now + 90 * H, now, 110, now);
+    app.http.handler = () => Response.json([]);
+    // three shorts, each 10 % under water: −30 of 1000
+    expect(cryptoDemoBoard(db)).toMatchObject({ closedN: 0, maxDrawdownPct: 3, oneWay: { side: 'short', n: 3, of: 3 } });
+    await cryptoDemoStep(app.ctx);
+    app.clock.set(new Date(now + H));
+    // the price comes back: the account is whole again, and the fall it lived through stays on record
+    db.prepare('UPDATE pulse_crypto_paper SET last = 100').run();
+    await cryptoDemoStep(app.ctx);
+    const b = cryptoDemoBoard(db);
+    expect(b.equityUsd).toBe(CDEMO.startUsd);
+    expect(b.maxDrawdownPct).toBe(3);
+    expect(b.curve.map((p) => p.equityUsd)).toEqual([970, 1000]);
+    db.prepare("UPDATE pulse_crypto_paper SET side = 'long' WHERE pair = 'BTCUSDT'").run();
+    expect(cryptoDemoBoard(db).oneWay).toBeNull();
+  });
+
   it('an admitted crypto strategy that loses on the demo account is dropped: it is the real test (23.12)', () => {
     app = createTestApp({ now: '2026-12-23T12:10:00Z', modules: ['pulse'] });
     const db = app.ctx.db;

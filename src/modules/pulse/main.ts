@@ -20,7 +20,12 @@ function officeBoard(ctx: AppContext): PulseOffice {
   const lessons = (ctx.db.prepare('SELECT id, at, text, rule, active FROM pulse_lessons ORDER BY active DESC, at DESC LIMIT 60').all() as { id: number; at: string; text: string; rule: string | null; active: number }[]).map((l) => ({ ...l, active: l.active === 1 }));
   const byAgent = (
     ctx.db.prepare("SELECT opened_by AS by, COUNT(*) AS closed, SUM(CASE WHEN pnl_sol > 0 THEN 1 ELSE 0 END) AS wins, ROUND(SUM(pnl_sol), 4) AS pnlSol FROM pulse_paper_trades WHERE status = 'closed' GROUP BY opened_by").all() as { by: string; closed: number; wins: number; pnlSol: number }[]
-  );
+  ).map((r) => {
+    // a strategy that entered by itself is told by its name, not by its number in the lab
+    const id = /^code:(.+)$/.exec(r.by)?.[1];
+    const name = id && (ctx.db.prepare('SELECT name FROM pulse_lab WHERE id = ?').get(id) as { name: string } | undefined)?.name;
+    return name ? { ...r, name } : r;
+  });
   const tasks = hasTable(ctx.db, 'agent_tasks')
     ? (
         ctx.db

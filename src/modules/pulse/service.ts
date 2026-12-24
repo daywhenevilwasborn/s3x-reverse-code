@@ -111,8 +111,12 @@ const REFRESH_BATCHES = 6;
 const SNAPSHOT_EVERY_MS = 5 * 60_000;
 /** a free source's «too many requests» (HTTP 429, or ArcGIS's error object with HTTP 200) */
 export const RATE_LIMITED = /too many requests|rate limit|HTTP 429/i;
-/** how long a limited source rests before it is asked again */
-export const LIMIT_REST_MS = 6 * 3_600_000;
+/**
+ * How long a limited source rests before it is asked again: three minutes, doubled with every refusal in a row, six
+ * hours at most. A flat six hours cost whole nights: GeckoTerminal lifts its limit within a minute, and one refusal
+ * left the lab without new coins until the evening.
+ */
+export const limitRestMs = (refusals: number): number => Math.min(6 * 3_600_000, 3 * 60_000 * 2 ** Math.max(0, refusals - 1));
 /** a limit that lasts this long is no pause any more: the source is marked broken */
 const LIMIT_ALARM_MS = 48 * 3_600_000;
 
@@ -288,6 +292,8 @@ export class PulseService {
   private readonly restUntil = new Map<string, number>();
   /** when a source's limit began, for the alarm when it never ends */
   private readonly limitedSince = new Map<string, number>();
+  /** refusals in a row, for the length of the rest */
+  private readonly refusals = new Map<string, number>();
 
   private async run(id: string): Promise<void> {
     const def = SOURCES.find((s) => s.id === id)!;
@@ -300,6 +306,7 @@ export class PulseService {
         .prepare('INSERT INTO pulse_sources (id, last_at, last_ok_at, last_error, items) VALUES (?, ?, ?, NULL, ?) ON CONFLICT(id) DO UPDATE SET last_at = excluded.last_at, last_ok_at = excluded.last_ok_at, last_error = NULL, items = pulse_sources.items + excluded.items')
         .run(id, at, at, items);
       this.limitedSince.delete(id);
+      this.refusals.delete(id);
       this.ctx.health.ok(`pulse.${id}`, def.label);
     } catch (error) {
       const message = String(error instanceof Error ? error.message : error).slice(0, 160);
@@ -311,8 +318,10 @@ export class PulseService {
       // a free source's limit is a pause, not a breakage: it rests, and only a limit that never ends is an alarm
       if (RATE_LIMITED.test(message) && t - (this.limitedSince.get(id) ?? t) < LIMIT_ALARM_MS) {
         if (!this.limitedSince.has(id)) this.limitedSince.set(id, t);
-        this.restUntil.set(id, t + LIMIT_REST_MS);
-        this.ctx.health.retire(`pulse.${id}`, `источник просит подождать (лимит запросов): отдых ${LIMIT_REST_MS / 3_600_000} ч`);
+        const n = (this.refusals.get(id) ?? 0) + 1;
+        this.refusals.set(id, n);
+        this.restUntil.set(id, t + limitRestMs(n));
+        this.ctx.health.retire(`pulse.${id}`, `источник просит подождать (лимит запросов): отдых ${Math.round(limitRestMs(n) / 60_000)} мин`);
         return;
       }
       this.ctx.health.fail(`pulse.${id}`, def.label, { error: message, hint: 'источник Пульса не ответил; если повторяется — он мог сменить адрес или лимиты', after: 5 });

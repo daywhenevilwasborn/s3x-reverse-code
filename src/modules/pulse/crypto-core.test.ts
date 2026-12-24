@@ -4,7 +4,7 @@ import { mulberry32 } from './backtest';
 import { resetCryptoCore, simulateCore } from './crypto-core';
 import { alignFunding, toSeries, type Candle, type Series } from './crypto-data';
 import { crossC, mutateC, randomCGenome, type CGenome } from './crypto-genome';
-import { judgeC, marketTwin, simulate, simulateTs, twinMean } from './crypto-sim';
+import { judgeC, marked, marketTwin, simulate, simulateTs, twinMean } from './crypto-sim';
 
 const HOUR = 3_600_000;
 
@@ -93,8 +93,8 @@ describe('the crypto simulator on the Rust core', () => {
       expect(simulateCore(tw, all)).toEqual(ts);
       traded += ts.length;
       // one twin per side and exits: the mean is the same whichever strategy asks
-      const closed = ts.filter((x) => x.ret !== null);
-      const mean = closed.length ? Math.round((closed.reduce((a, x) => a + x.ret!, 0) / closed.length) * 100) / 100 : null;
+      const xs = marked(ts, all);
+      const mean = xs.length ? Math.round((xs.reduce((a, x) => a + x.ret, 0) / xs.length) * 100) / 100 : null;
       expect(twinMean(g, all)).toBe(mean);
       expect(twinMean({ ...g, fam: 'trend', a: 8, b: 26, btc: 1 }, all)).toBe(mean);
     }

@@ -214,8 +214,21 @@ export async function cryptoDemoStep(ctx: AppContext): Promise<{ opened: string[
       }
     }
   }
+  noteEquity(db, now);
   if (failed.length) ctx.log.warn(`pulse: крипто-демо — ${failed.slice(0, 4).join('; ')}`);
   return out;
+}
+
+/** The account's value of this step, kept by the hour: the latest one and the lowest. */
+function noteEquity(db: Db, now: number): void {
+  if (!hasTable(db, 'pulse_crypto_equity')) return;
+  const b = cryptoDemoBoard(db);
+  if (!b.open.length && !b.closedN) return;
+  db.prepare('INSERT INTO pulse_crypto_equity (hour, equity, low) VALUES (?, ?, ?) ON CONFLICT(hour) DO UPDATE SET equity = excluded.equity, low = MIN(low, excluded.low)').run(
+    Math.floor(now / CRYPTO.hour) * CRYPTO.hour,
+    b.equityUsd,
+    b.equityUsd,
+  );
 }
 
 /** Each strategy's closed demo trades: how many and the dollars they made (crypto.ts drops the admitted in the minus). */
@@ -261,7 +274,10 @@ export interface CryptoDemoBoard {
   expectancyUsd: number | null;
   feesUsd: number;
   fundingUsd: number;
+  /** the deepest fall from the account's best value, the open positions counted */
   maxDrawdownPct: number;
+  /** most of the open positions stand on one side: the coins move together, so it is nearly one bet */
+  oneWay: { side: 'long' | 'short'; n: number; of: number } | null;
   admitted: number;
   rules: { share: number; maxOpen: number; feePct: number; slipPct: number };
   open: CryptoDemoPosition[];
@@ -310,6 +326,7 @@ export function cryptoDemoBoard(db: Db): CryptoDemoBoard {
     feesUsd: 0,
     fundingUsd: 0,
     maxDrawdownPct: 0,
+    oneWay: null,
     admitted: 0,
     rules: { share: CDEMO.share, maxOpen: CDEMO.maxOpen, feePct: CDEMO.feePct, slipPct: CDEMO.slipPct },
     open: [],
@@ -323,15 +340,21 @@ export function cryptoDemoBoard(db: Db): CryptoDemoBoard {
   const closed = closedRows.map(posOf);
   const realizedUsd = closed.reduce((a, p) => a + p.pnlUsd, 0);
   const openPnlUsd = open.reduce((a, p) => a + p.pnlUsd, 0);
-  let eq = CDEMO.startUsd,
-    top = eq,
+  const hours = hasTable(db, 'pulse_crypto_equity') ? (db.prepare('SELECT hour, equity, low FROM pulse_crypto_equity ORDER BY hour').all() as { hour: number; equity: number; low: number }[]) : [];
+  // before the first hourly value only the closed trades are known; after it the account itself, and its value now
+  let eq = CDEMO.startUsd;
+  const past = closed.map((p) => ({ at: p.closedAt ?? p.openedAt, value: (eq += p.pnlUsd), low: eq })).filter((p) => !hours.length || p.at < hours[0]!.hour);
+  const equityUsd = CDEMO.startUsd + realizedUsd + openPnlUsd;
+  const line = [...past, ...hours.map((h) => ({ at: h.hour, value: h.equity, low: h.low }))];
+  let top = CDEMO.startUsd,
     dd = 0;
-  const curve = closed.map((p) => {
-    eq += p.pnlUsd;
-    top = Math.max(top, eq);
-    dd = Math.max(dd, ((top - eq) / top) * 100);
-    return { at: p.closedAt ?? p.openedAt, equityUsd: Math.round(eq * 100) / 100 };
-  });
+  for (const p of [...line, { at: 0, value: equityUsd, low: equityUsd }]) {
+    top = Math.max(top, p.value);
+    dd = Math.max(dd, ((top - p.low) / top) * 100);
+  }
+  const curve = line.map((p) => ({ at: p.at, equityUsd: Math.round(p.value * 100) / 100 }));
+  const longs = open.filter((p) => p.side === 'long').length;
+  const most = Math.max(longs, open.length - longs);
   const by = new Map<string, { name: string; n: number; sumUsd: number }>();
   for (const p of closed) {
     const b = by.get(p.name) ?? { name: p.name, n: 0, sumUsd: 0 };
@@ -344,13 +367,14 @@ export function cryptoDemoBoard(db: Db): CryptoDemoBoard {
     ...empty,
     realizedUsd,
     openPnlUsd,
-    equityUsd: CDEMO.startUsd + realizedUsd + openPnlUsd,
+    equityUsd,
     closedN: closed.length,
     winRate: closed.length ? Math.round((wins / closed.length) * 100) : null,
     expectancyUsd: closed.length ? realizedUsd / closed.length : null,
     feesUsd: [...closed, ...open].reduce((a, p) => a + p.feeUsd, 0),
     fundingUsd: [...closed, ...open].reduce((a, p) => a + p.fundingUsd, 0),
     maxDrawdownPct: Math.round(dd * 10) / 10,
+    oneWay: open.length >= 3 && most / open.length >= 0.8 ? { side: longs === most ? 'long' : 'short', n: most, of: open.length } : null,
     admitted: (db.prepare("SELECT COUNT(*) AS n FROM pulse_crypto_lab WHERE status = 'admitted'").get() as { n: number }).n,
     open,
     closed: closed.slice(-40).reverse(),

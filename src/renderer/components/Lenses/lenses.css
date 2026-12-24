@@ -55,12 +55,12 @@
 .lenses .lz-time b { color: var(--lz-fg); font-weight: 400; min-width: 84px; display: inline-block; }
 .lenses .lz-keys { color: var(--lz-dim); font-size: 10px; text-align: right; line-height: 1.7; }
 .lenses .lz-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
-.lenses .lz-lb { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--lz-mut); opacity: 0; transition: opacity 0.7s; will-change: transform; }
+.lenses .lz-lb { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--lz-mut); text-shadow: 0 0 3px #000, 0 0 6px #000; opacity: 0; transition: opacity 0.7s; will-change: transform; }
 .lenses .lz-lb.on { opacity: 1; }
 .lenses .lz-lb.box { border: 1px solid rgba(232, 236, 241, 0.22); padding: 3px 7px; background: rgba(0, 0, 0, 0.65); color: var(--lz-fg); }
-.lenses .lz-lb.best { color: #fff; text-shadow: 0 0 12px rgba(255, 255, 255, 0.6); }
+.lenses .lz-lb.best { color: #fff; text-shadow: 0 0 3px #000, 0 0 6px #000, 0 0 12px rgba(255, 255, 255, 0.5); }
 .lenses .lz-lb.red { color: #ff8a92; }
-.lenses .lz-lb.faint { color: var(--lz-dim); }
+.lenses .lz-lb.faint { color: var(--lz-mut); }
 .lenses .lz-tip { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 4; background: rgba(4, 5, 7, 0.88); border: 1px solid rgba(232, 236, 241, 0.18); padding: 7px 10px; font-size: 11px; line-height: 1.55; color: var(--lz-mut); max-width: 300px; opacity: 0; transition: opacity 0.2s; backdrop-filter: blur(6px); }
 .lenses .lz-tip.on { opacity: 1; }
 .lenses .lz-tip b { color: var(--lz-fg); font-weight: 400; }

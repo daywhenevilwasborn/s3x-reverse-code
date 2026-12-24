@@ -7,13 +7,12 @@ import { formatDateTime } from '@renderer/lib/format';
 import { useQuery } from '@renderer/lib/use-query';
 import { pulseContract } from './contract';
 import type { CryptoDemoPosition } from './crypto-demo';
+import { priceText as price } from './price';
 
 const pulse = api(pulseContract);
 const t = ru.pulse.cdemo;
 
 const num = (n: number | null | undefined, d = 2) => (n === null || n === undefined ? '—' : n.toLocaleString(uiLocale(), { maximumFractionDigits: d }));
-/** a price: as many digits as a small coin needs */
-const price = (n: number | null | undefined) => (n === null || n === undefined ? '—' : num(n, n >= 100 ? 2 : n >= 1 ? 4 : 6));
 const usd = (n: number | null | undefined) => (n === null || n === undefined ? '—' : `${n > 0 ? '+' : n < 0 ? '−' : ''}$${num(Math.abs(n), 2)}`);
 const pct = (n: number | null | undefined) => (n === null || n === undefined ? '—' : `${n > 0 ? '+' : n < 0 ? '−' : ''}${num(Math.abs(n), 2)}%`);
 const tone = (n: number | null | undefined) => (n === null || n === undefined ? '' : n > 0 ? 'pulse__up' : n < 0 ? 'pulse__down' : '');
@@ -69,6 +68,7 @@ export function CryptoDemoView() {
       <h4 className="pulse__h">
         {t.openTitle} <Badge>{b.open.length}</Badge>
       </h4>
+      {b.oneWay && <p className="pulse__dim">{t.oneWay(b.oneWay.n, b.oneWay.of, b.oneWay.side === 'long' ? t.long : t.short)}</p>}
       {!b.open.length ? (
         <Empty>{t.waiting(b.admitted)}</Empty>
       ) : (

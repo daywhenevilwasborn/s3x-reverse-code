@@ -114,7 +114,7 @@ export interface PulseOffice {
   edge1: EdgeReport;
   edge6: EdgeReport;
   /** the paper results of each trader (owner, agent:…) */
-  byAgent: { by: string; closed: number; wins: number; pnlSol: number }[];
+  byAgent: { by: string; /** a lab strategy by its name */ name?: string; closed: number; wins: number; pnlSol: number }[];
   /** the latest tasks of the department's agents */
   tasks: { id: number; agent: string; title: string; status: string; updatedAt: string; result: string }[];
 }

@@ -513,6 +513,9 @@
   bottom: 2px;
   right: 34px;
   transform: rotate(180deg);
+  /* under the foot's text: its lines crossed the words */
+  z-index: 0;
+  opacity: 0.45;
 }
 .unitwin__trace {
   fill: none;
@@ -788,6 +791,8 @@
   border-top: 1px solid var(--hair);
 }
 .unitwin__foot p {
+  position: relative;
+  z-index: 1;
   margin: 0;
   font: 400 12px/1.4 var(--font-ui);
   color: var(--muted);
