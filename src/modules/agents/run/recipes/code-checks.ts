@@ -158,7 +158,7 @@ export async function qaChecks(c: Ctx): Promise<Recipe> {
 }
 
 const PATTERNS: { id: string; why: string; re: RegExp; multi?: RegExp }[] = [
-  { id: 'проглоченные ошибки', why: 'пустой catch или catch только с комментарием: поломка остаётся незамеченной', re: /(?!)/, multi: /catch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\/[^\n]*\s*)*\}/g },
+  { id: 'проглоченные ошибки', why: 'пустой catch или catch только с комментарием: поломка остаётся незамеченной', re: /(?!)/, multi: /catch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\/[^\n]*\n\s*)*\}/g },
   { id: 'запуск процессов', why: 'child_process / execFile / spawn: проверить, нет ли пользовательского ввода в команде', re: /\b(execFile|execSync|spawn|exec)\s*\(|child_process/ },
   { id: 'shell: true', why: 'запуск через оболочку = риск инъекции команд', re: /shell:\s*true/ },
   { id: 'eval / new Function', why: 'исполнение строки как кода', re: /\beval\s*\(|new Function\s*\(/ },

@@ -152,7 +152,7 @@ describe('pulse office rhythm', () => {
   it('gives the department its tasks only when the office runs by itself, never twice while one waits', async () => {
     app = createTestApp({ now: '2026-11-28T21:30:00', modules: ['pulse', 'agents'] });
     const { scheduleOffice } = await import('./main');
-    const { agentsService } = await import('../agents/main');
+    const { agentsService } = await import('../agents/services');
     const now = app.ctx.clock.now();
     expect(scheduleOffice(app.ctx, now)).toBe(0);
     agentsService(app.ctx).setMeta('autorun', '1');
@@ -171,7 +171,7 @@ describe('pulse office rhythm', () => {
   it('does not call the trader while no strategy is admitted: the code knows the answer (11.12)', async () => {
     app = createTestApp({ now: '2026-11-28T21:30:00', modules: ['pulse', 'agents'] });
     const { scheduleOffice } = await import('./main');
-    const { agentsService } = await import('../agents/main');
+    const { agentsService } = await import('../agents/services');
     const office = agentsService(app.ctx);
     office.setMeta('autorun', '1');
     const now = app.ctx.clock.now();

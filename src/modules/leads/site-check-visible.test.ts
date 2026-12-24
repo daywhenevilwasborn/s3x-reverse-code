@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { claimsOf, judge } from './presend';
 import { analyzeHtml, brokenParts, findingFor, pageImages, pageLinks, placeholderQuotes, rawCodeQuote, type SiteReport } from './site-check';
@@ -52,6 +54,26 @@ describe('visible faults, quoted', () => {
     const r = await brokenParts(html, 'https://cafe.com/', async (u) => status[new URL(u).pathname] ?? 200);
     expect(r.images).toEqual(['a.jpg']);
     expect(r.links).toEqual([{ label: 'Gallery', url: 'https://cafe.com/gallery' }]);
+  });
+
+  it('never asks this computer or the router for an «image» a stranger wrote into the page', async () => {
+    const asked: string[] = [];
+    const server = createServer((req, res) => {
+      asked.push(req.url ?? '');
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port } = server.address() as AddressInfo;
+    // by number, and by a name that leads to this computer: the second is stopped in the socket's own lookup
+    const page = `<img src="http://127.0.0.1:${port}/reboot.png"><img src="http://localhost:${port}/off.png">`;
+    const stranger = await brokenParts(page, 'https://cafe.example/');
+    expect(asked).toEqual([]);
+    expect(stranger.images).toEqual([]);
+    // a site that itself runs on this computer is checked as before, at its own address only
+    const own = await brokenParts(page, `http://127.0.0.1:${port}/`);
+    await new Promise((done) => server.close(done));
+    expect(own.images).toEqual(['reboot.png']);
+    expect(new Set(asked)).toEqual(new Set(['/reboot.png']));
   });
 
   it('the finding names a visible fault before a slow page and before a missing booking', () => {

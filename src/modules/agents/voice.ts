@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DeskError } from '@shared/ipc';
 import type { SecretKey } from '@shared/secrets';
-import { truncate } from '@shared/text';
+import { truncate, onDomain } from '@shared/text';
 import type { AppContext } from '@main/core/context';
 import ttsServerScript from '../../../resources/tts_server.py?raw';
 import sttServerScript from '../../../resources/stt_server.py?raw';
@@ -327,7 +327,7 @@ export class VoiceService {
   /** The Groq engine of the office, when it has a key (it carries Whisper too). */
   private groq(): { baseUrl: string; key: string } | null {
     for (const e of this.svc.engineBook.engineRows()) {
-      if (e.enabled !== 1 || !/api\.groq\.com/.test(e.base_url)) continue;
+      if (e.enabled !== 1 || !onDomain(e.base_url, 'api.groq.com')) continue;
       const key = (this.ctx.secrets.get(`agents.key.${e.slot}` as SecretKey) ?? '').split(/[,;]/)[0]?.trim() ?? '';
       if (key) return { baseUrl: e.base_url.replace(/\/+$/, ''), key };
     }

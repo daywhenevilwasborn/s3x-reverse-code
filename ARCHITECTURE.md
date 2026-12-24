@@ -39,7 +39,8 @@ find the halves by file name (`main.ts`, `ui.tsx`), so registering is the only w
 | `*.test.ts` | Tests next to the code they test. | Nobody |
 
 Big modules keep the same entry files and group the rest in folders (`agents/run`, `agents/mail`, `agents/cardinal`,
-see [its README](src/modules/agents/README.md)).
+see [its README](src/modules/agents/README.md)). When the wiring itself grows long, `main.ts` keeps the definition and the
+IPC, and each other member gets a file: `services.ts`, `proposals.ts`, `tools.ts`, `background.ts` (as in `agents`).
 
 **The system's own mechanics are switchable and reversible.** A behaviour that changes records by itself (the pain
 ladder, skills, …) is listed in `shared/mechanics.ts` with a switch in `settings.reverse.mechanics` and a journal
@@ -94,7 +95,8 @@ may run on their own, each with an undo, within the autonomy level the owner set
 
 **An address an agent chose is opened in one way.** `openPublic` (`src/main/web/`) for a page read by code,
 `strangerWindow` for a page that must be seen. The body of a stranger's page is read with `readCapped`, never with
-`res.text()`: it stops at a limit. The reasons are in [SECURITY.md](SECURITY.md).
+`res.text()`: it stops at a limit; and it is taken apart inside `withinTime`, because a page can keep a regular
+expression busy for ever. The reasons are in [SECURITY.md](SECURITY.md).
 
 **Imports go one way.** What two modules need sits below both, in `src/shared` or `src/main`. **Enforced by**
 `boundaries.test.ts` (no loop through any chain of files) and oxlint's `import/no-cycle`.

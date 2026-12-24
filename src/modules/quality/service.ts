@@ -12,6 +12,8 @@ import { crossPage, pageMeta, psiFindings, psiUrl, sitemapLocs, sitemapProblems,
 import { buildPitch, type PitchLanguage } from './pitch';
 import { RULE_BY_ID } from './rules';
 import type { Logger } from '@main/core/logger';
+import { publicLookup } from '@main/web/public-address';
+import { TooLongToRead, withinTime } from '@main/web/within-time';
 
 type Deps = Pick<AppContext, 'db' | 'http' | 'clock' | 'log' | 'platform'>;
 
@@ -40,6 +42,8 @@ const MAX_SITEMAP_URLS = 200;
 const MAX_FILES = 600;
 const MAX_CODE_BYTES = 300_000;
 const MAX_PAGE_BYTES = 2_000_000;
+/** the owner waits for this check himself, so a big page gets more time than one the app reads in passing */
+const PAGE_MS = 10_000;
 const SKIP_DIRS = new Set(['dist', 'build', 'node_modules', '.git', '.hyperframes', '.next', '.nuxt', 'coverage', '__pycache__', 'vendor', 'wp-includes', 'wp-admin', 'release', 'out', '.cache', '.turbo', 'generated']);
 const MAX_LINK_CHECKS = 40;
 const SKIP_LINKS = /\.(?:pdf|jpe?g|png|gif|webp|avif|svg|ico|zip|mp4|webm|mp3|css|js|json|xml|txt|woff2?)$/i;
@@ -135,9 +139,10 @@ export class QualityService {
         this.deps.log.warn('quality: browser check failed, using the plain HTML', error);
       }
     }
-    const plain = auditHtml(first.html, first.final, { https, host });
+    const audit = (html: string, where: string): Finding[] => withinTime(() => auditHtml(html, where, { https, host }), PAGE_MS);
+    const plain = audit(first.html, first.final);
     if (rendered) {
-      findings.push(...auditHtml(rendered.html, first.final, { https, host }).filter((f) => f.ruleId !== 'seo.spa'), ...plain.filter((f) => f.ruleId === 'seo.spa'), ...auditRendered(rendered, first.final));
+      findings.push(...audit(rendered.html, first.final).filter((f) => f.ruleId !== 'seo.spa'), ...plain.filter((f) => f.ruleId === 'seo.spa'), ...auditRendered(rendered, first.final));
     } else {
       findings.push(...plain);
     }
@@ -150,7 +155,7 @@ export class QualityService {
     } catch {
       // treated as missing
     }
-    const mapUrls = [...robotsText.matchAll(/^\s*sitemap:\s*(\S+)/gim)].map((m) => m[1]!).concat([`${origin}/sitemap.xml`, `${origin}/wp-sitemap.xml`]);
+    const mapUrls = [...robotsText.matchAll(/^[ \t]*sitemap:[ \t]*(\S+)/gim)].map((m) => m[1]!).concat([`${origin}/sitemap.xml`, `${origin}/wp-sitemap.xml`]);
     let hasMap = false;
     const listed: string[] = [];
     for (const url of mapUrls.slice(0, 3)) {
@@ -159,13 +164,13 @@ export class QualityService {
         if (map.status >= 400 || !/<\?xml|<urlset|<sitemapindex/i.test(map.html.slice(0, 400))) continue;
         hasMap = true;
         if (deep) {
-          const locs = sitemapLocs(map.html);
+          const locs = withinTime(() => sitemapLocs(map.html), PAGE_MS);
           listed.push(...locs.pages);
           for (const child of locs.nested.slice(0, 5)) {
             if (listed.length >= MAX_SITEMAP_URLS) break;
             try {
               const sub = await this.fetchPage(child);
-              if (sub.status < 400) listed.push(...sitemapLocs(sub.html).pages);
+              if (sub.status < 400) listed.push(...withinTime(() => sitemapLocs(sub.html), PAGE_MS).pages);
             } catch {
               // one broken child map does not stop the check
             }
@@ -193,12 +198,13 @@ export class QualityService {
         // a link that is not an address
       }
     };
-    const linksOf = (html: string, base: string) => {
-      for (const m of html.matchAll(/<a\b[^>]*\shref\s*=\s*["']([^"'#]+)["']/gi)) {
-        if (queue.length >= limit * 3) break;
-        enqueue(m[1]!, base);
-      }
-    };
+    const linksOf = (html: string, base: string) =>
+      withinTime(() => {
+        for (const m of html.matchAll(/<a\b[^>]*\shref\s*=\s*["']([^"'#]+)["']/gi)) {
+          if (queue.length >= limit * 3) break;
+          enqueue(m[1]!, base);
+        }
+      }, PAGE_MS);
     for (const url of listed) enqueue(url, first.final);
     linksOf(rendered?.html ?? first.html, first.final);
     const metas: PageMeta[] = [pageMeta(rendered?.html ?? first.html, first.final, first.headers['x-robots-tag'] ?? '')];
@@ -223,9 +229,14 @@ export class QualityService {
         }
         if (!/html/i.test(page.contentType)) continue;
         pages += 1;
-        findings.push(...auditHtml(page.html, page.final, { https, host }));
-        metas.push(pageMeta(page.html, page.final, page.headers['x-robots-tag'] ?? ''));
-        if (deep) linksOf(page.html, page.final);
+        try {
+          findings.push(...audit(page.html, page.final));
+          metas.push(pageMeta(page.html, page.final, page.headers['x-robots-tag'] ?? ''));
+          if (deep) linksOf(page.html, page.final);
+        } catch (error) {
+          if (!(error instanceof TooLongToRead)) throw error;
+          this.deps.log.warn(`quality: ${link}: ${error.message}`);
+        }
       }
     }
     if (deep) {
@@ -474,7 +485,7 @@ export function certFindings(host: string, where: string, now = Date.now()): Pro
       sock.destroy();
       resolve(out);
     };
-    const sock = tls.connect({ host, port: 443, servername: host, rejectUnauthorized: false, timeout: 8000 }, () => {
+    const sock = tls.connect({ host, port: 443, servername: host, rejectUnauthorized: false, timeout: 8000, lookup: publicLookup }, () => {
       const cert = sock.getPeerCertificate();
       const until = cert?.valid_to ? Date.parse(cert.valid_to) : NaN;
       if (Number.isFinite(until)) {

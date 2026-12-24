@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { agentsService } from '../main';
+import { agentsService } from '../services';
 import { Archive } from './archive';
 import { injectionIn } from '../run/injection';
 import { MAX_TRIES, QUESTIONS_PER_DAY, Questions, queueQuestionScout } from './questions';

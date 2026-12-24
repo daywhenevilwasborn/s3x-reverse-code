@@ -71,7 +71,7 @@ describe('the Repairer: what it may take and keep', () => {
     expect(changeProblem(['src/modules/agents/migrations/037_new.sql'], 2)).toBeNull();
     expect(changeProblem(['a.ts'], 900)).toContain('большая');
     // 23.12: the confirmations, the Altar, the trust ladder, the mail and the Repairer's own rules are off limits too
-    for (const f of ['src/main/core/actions.ts', 'src/modules/agents/owner-desk.ts', 'src/modules/agents/cardinal/trust.ts', 'src/modules/agents/cardinal/repair.ts', 'src/modules/agents/mail/outbox.ts', 'src/modules/leads/presend.ts', 'src/shared/settings.ts', 'src/main/index.ts'])
+    for (const f of ['src/main/core/actions.ts', 'src/modules/agents/owner-desk.ts', 'src/modules/agents/cardinal/trust.ts', 'src/modules/agents/cardinal/repair.ts', 'src/modules/agents/mail/outbox.ts', 'src/modules/agents/mail/mailboxes.ts', 'src/modules/agents/proposals.ts', 'src/modules/leads/presend.ts', 'src/shared/settings.ts', 'src/main/index.ts'])
       expect(changeProblem([f], 2)).toContain('запретные');
   });
 
@@ -85,9 +85,10 @@ describe('the Repairer: what it may take and keep', () => {
     expect(diffProblem(file('src/modules/finder/search.test.ts', '+    expect(y).toBe(3);'))).toBeNull();
     expect(diffProblem(file('src/main/web/page.ts', '-  let current = await assertPublicUrl(raw, resolve);\n+  let current = new URL(raw);'))).toContain('assertPublicUrl');
     expect(changeProblem(['src/main/web/page.ts'], 2, file('src/main/web/page.ts', '-  outbound: true,\n+  outbound: false,'))).toContain('outbound');
+    expect(diffProblem(file('src/modules/leads/site-check.ts', '-    if (literallyPrivate(target) && target.host !== home) {\n+    if (false) {'))).toContain('literallyPrivate');
     expect(diffProblem(file('src/main/web/page.ts', '-  const { res, url } = await openPublic(http, raw, headers);\n+  const res = await http(raw);'))).toContain('openPublic');
     // the rules themselves moved out of the agents' folder on 24.12 and stay out of a repair's reach
-    for (const path of ['src/main/web/public-address.ts', 'src/main/web/public-fetch.ts', 'src/main/web/open.ts', 'src/shared/fix-offers.ts', '.npmrc', '.github/workflows/ci.yml']) expect(FORBIDDEN_PATH.test(path), path).toBe(true);
+    for (const path of ['src/main/web/public-address.ts', 'src/main/web/public-fetch.ts', 'src/main/web/open.ts', 'src/main/web/within-time.ts', 'src/shared/fix-offers.ts', '.npmrc', '.github/workflows/ci.yml']) expect(FORBIDDEN_PATH.test(path), path).toBe(true);
     expect(FORBIDDEN_PATH.test('src/main/web/search.ts')).toBe(false);
   });
 

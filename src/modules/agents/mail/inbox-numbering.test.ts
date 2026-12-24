@@ -2,7 +2,7 @@ import type { ImapFlow } from 'imapflow';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { leadsService } from '@modules/leads/api';
-import { agentsService } from '../main';
+import { agentsService } from '../services';
 import { InboxService, readFrom } from './inbox';
 
 const now = new Date('2026-12-24T16:00:00.000Z');

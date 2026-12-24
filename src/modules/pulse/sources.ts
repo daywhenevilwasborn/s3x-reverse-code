@@ -1,3 +1,5 @@
+import { charOf } from '@shared/text';
+
 /**
  * Pulse sources: public, keyless market data on Solana memecoins (checked). Each parser reads defensively —
  * a field that is missing or of the wrong type becomes null — because these feeds change shape without notice.
@@ -256,7 +258,7 @@ const plain = (s: string, max: number) =>
   s
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
     .replace(/<[^>]*>/g, ' ')
-    .replace(/&(#?\w+);/g, (m, e: string) => ENTITIES[e] ?? (e.startsWith('#') ? String.fromCodePoint(Number(e.slice(1)) || 32) : m))
+    .replace(/&(#?\w+);/g, (m, e: string) => ENTITIES[e] ?? (e.startsWith('#') ? charOf(Number(e.slice(1)), ' ') : m))
     // escaped markup becomes markup after the first decode: strip it once more
     .replace(/<[^>]*>/g, ' ')
     .replace(/\s+/g, ' ')

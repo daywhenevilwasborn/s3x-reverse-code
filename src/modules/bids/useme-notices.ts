@@ -1,3 +1,4 @@
+import { charOf } from '@shared/text';
 import { addDays, type DayKey } from '@shared/dates';
 
 /**
@@ -28,7 +29,7 @@ function textOf(pasted: string): string {
     .replace(/<[^>]+>/g, ' ')
     .replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/gi, (whole, dec: string | undefined, hex: string | undefined, name: string | undefined) => {
       const code = dec ? Number(dec) : hex ? parseInt(hex, 16) : null;
-      if (code !== null) return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ' ';
+      if (code !== null) return charOf(code, ' ');
       return ENTITIES[name!.toLowerCase()] ?? whole;
     });
 }

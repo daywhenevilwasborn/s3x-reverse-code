@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { leadsContract } from '@modules/leads/contract';
 import { agentsContract } from '../contract';
-import { agentsService } from '../main';
+import { agentsService } from '../services';
 import { inWindow } from './send-window';
 import { OutboxService, PRACTICE_MARK, TAINTED_ISSUE } from './outbox';
 import { parseDraft, tidyBody, usDashes } from './letter-text';
@@ -198,7 +198,7 @@ describe('a draft from a task that read text nobody vouched for (22.11)', () => 
   it('waits for the owner even when the writer is trusted', async () => {
     const { api, svc, lead, task } = await setup();
     await api.mailboxVerify({ region: 'us' });
-    vi.spyOn(svc, 'trusted').mockReturnValue(true);
+    vi.spyOn(svc.boxes, 'trusted').mockReturnValue(true);
     expect(svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false, { tainted: true })).toBe(1);
     const [row] = svc.items();
     expect(row!.status).toBe('held');
@@ -255,8 +255,8 @@ describe('a letter that can never go gives its place back (2026-11-05)', () => {
     // the day's circle has run (a letters task exists today) and the writer is free: the freed place is refilled
     s.setMeta('autorun', '1');
     app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done' WHERE agent_id = (SELECT agent_id FROM agent_tasks WHERE id = ?)").run(task.id);
-    expect(svc.nudge()).toBe(1);
-    expect(svc.nudge()).toBe(0);
+    expect(svc.shifts.nudge()).toBe(1);
+    expect(svc.shifts.nudge()).toBe(0);
   });
 });
 
@@ -527,12 +527,12 @@ describe('the balance of the office (2026-12-09)', () => {
     expect(svc.draftRoom('us')).toMatchObject({ room: 0, reason: NO_PASSWORD_HERE });
     // the day's circle has run (the setup's letters task is today's) and the writer is free, yet nobody is woken
     app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done'").run();
-    expect(svc.nudge()).toBe(0);
+    expect(svc.shifts.nudge()).toBe(0);
     // the password typed again on this computer: after the check the writer works again at once
     await api.mailboxSave({ region: 'us', preset: 'proton', host: '127.0.0.1', port: 1025, secure: false, user: 'me@proton.me', fromName: 'Lulu', fromEmail: 'me@proton.me', perDay: 5, enabled: true, password: 'app pass word' });
     await api.mailboxVerify({ region: 'us' });
     expect(svc.draftRoom('us').room).toBe(5);
-    expect(svc.nudge()).toBe(1);
+    expect(svc.shifts.nudge()).toBe(1);
   });
 
   it('leaves released letters in the queue on a computer that cannot read the mailbox password: no attempt every minute', async () => {
@@ -557,8 +557,8 @@ describe('the balance of the office (2026-12-09)', () => {
     app.clock.set('2026-10-15T14:11:00Z'); // past the answer kept from the setup
     const get = vi.spyOn(app.ctx.secrets, 'get');
     for (let i = 0; i < 5; i += 1) {
-      expect(svc.mailboxes().find((m) => m.id === 'us')?.hasPassword).toBe(false);
-      expect(svc.readable()).toEqual([]);
+      expect(svc.boxes.list().find((m) => m.id === 'us')?.hasPassword).toBe(false);
+      expect(svc.boxes.readable()).toEqual([]);
     }
     expect(get.mock.calls.filter(([key]) => key === 'mail.pass.us')).toHaveLength(1);
   });
@@ -571,11 +571,11 @@ describe('the balance of the office (2026-12-09)', () => {
     // the writer's starting tasks are done: it is free
     app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done' WHERE agent_id = (SELECT agent_id FROM agent_tasks WHERE id = ?)").run(task.id);
     s.setTaskState(task.id, 'waiting', '**Письма США**\n\nСегодня писем не готовлю: в очереди нет подходящих лидов.');
-    expect(svc.nudge()).toBe(0);
+    expect(svc.shifts.nudge()).toBe(0);
     app.clock.set('2026-10-15T17:30:00Z');
-    expect(svc.nudge()).toBe(0); // three and a half hours later there is still nobody new to write to
+    expect(svc.shifts.nudge()).toBe(0); // three and a half hours later there is still nobody new to write to
     await leads.create({ name: 'Cafe Two', channel: 'email', contact: 'two@example.com', city: 'Austin, TX', niche: 'cafe', language: 'en', url: '' });
-    expect(svc.nudge()).toBe(1);
+    expect(svc.shifts.nudge()).toBe(1);
   });
 
   it('wakes a writer as before when its last run wrote letters', async () => {
@@ -585,7 +585,7 @@ describe('the balance of the office (2026-12-09)', () => {
     s.setMeta('autorun', '1');
     app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done' WHERE agent_id = (SELECT agent_id FROM agent_tasks WHERE id = ?)").run(task.id);
     s.setTaskState(task.id, 'waiting', '## Лид #1: Cafe One\n**Тема:** a website for cafe one');
-    expect(svc.nudge()).toBe(1);
+    expect(svc.shifts.nudge()).toBe(1);
   });
 
   it('gives the next letters although the last ones were rated «плохо»: a remark is a lesson, not a ban (16.12)', async () => {
@@ -595,15 +595,15 @@ describe('the balance of the office (2026-12-09)', () => {
     s.setMeta('autorun', '1');
     const free = () => app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done', result = '## Лид #1: Cafe One' WHERE status IN ('queued', 'running', 'waiting')").run();
     free();
-    expect(svc.nudge()).toBe(1);
+    expect(svc.shifts.nudge()).toBe(1);
     const first = app.ctx.db.prepare('SELECT id, agent_id AS agentId FROM agent_tasks ORDER BY id DESC LIMIT 1').get() as { id: number; agentId: number };
     s.addFeedback(first.agentId, first.id, 'bad', 'сцена не про их дело');
     free();
     // forty minutes after a run that met leads, not three hours; and it is a new task, not the rejected one again
     app.clock.set('2026-10-15T14:30:00Z');
-    expect(svc.nudge()).toBe(0);
+    expect(svc.shifts.nudge()).toBe(0);
     app.clock.set('2026-10-15T14:45:00Z');
-    expect(svc.nudge()).toBe(1);
+    expect(svc.shifts.nudge()).toBe(1);
     const second = app.ctx.db.prepare('SELECT id, status FROM agent_tasks ORDER BY id DESC LIMIT 1').get() as { id: number; status: string };
     expect(second.id).toBeGreaterThan(first.id);
     expect(second.status).toBe('queued');
@@ -619,14 +619,14 @@ describe('the balance of the office (2026-12-09)', () => {
     app.ctx.db.prepare("UPDATE agent_tasks SET status = 'done' WHERE agent_id = (SELECT agent_id FROM agent_tasks WHERE id = ?)").run(task.id);
     s.setTaskState(task.id, 'done', '## Лид #1: Cafe One');
     app.clock.set('2026-10-15T22:00:00Z');
-    svc.watchWriters();
+    svc.shifts.watch();
     expect(stands()).toHaveLength(0); // eight hours: a night is not a standstill
     app.clock.set('2026-10-16T03:00:00Z');
-    svc.watchWriters();
+    svc.shifts.watch();
     expect(stands()[0]!.lastError).toContain('13 ч ни одного письма');
     expect(stands()[0]!.lastError).toContain('1 лидов');
     s.setTaskState(task.id, 'done', '## Лид #1: Cafe One');
-    svc.watchWriters();
+    svc.shifts.watch();
     expect(stands()).toHaveLength(0);
   });
 });

@@ -1,7 +1,7 @@
 import type { AppContext } from '@main/core/context';
 import type { SecretKey } from '@shared/secrets';
 import { DeskError } from '@shared/ipc';
-import { truncate } from '@shared/text';
+import { truncate, onDomain } from '@shared/text';
 import { checkBaseUrl, OpenAICompatibleProvider } from '@main/system/openai-compatible';
 import { ProviderError, type ChatMessage, type ChatResponse, type ToolSpec } from '@main/system/provider';
 import type { AgentInfo, TraceMeta } from '../contract';
@@ -89,7 +89,7 @@ ${m.content}` });
   return out;
 }
 
-const isGemini = (baseUrl: string): boolean => baseUrl.includes('generativelanguage.googleapis.com');
+const isGemini = (baseUrl: string): boolean => onDomain(baseUrl, 'generativelanguage.googleapis.com');
 
 /** Reasoning models (Qwen, DeepSeek) may put their thinking into the answer: only the answer is kept. */
 export const stripThinking = (text: string): string => text.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^[\s\S]*?<\/think>/, '').trim();

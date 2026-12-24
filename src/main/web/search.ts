@@ -1,6 +1,8 @@
+import { onDomain } from '@shared/text';
 import type { Clock } from '@main/core/clock';
 import type { HttpFetch } from '@main/core/context';
 import { decodeEntities, stripTags } from './html';
+import { withinTime } from './within-time';
 
 /**
  * Search on the open web without a key: the public results pages of DuckDuckGo, Brave and Bing, one polite request at a
@@ -43,7 +45,7 @@ export function parseSearch(html: string, limit = 10): SearchHit[] {
 export function bingTarget(href: string): string {
   try {
     const u = new URL(decodeEntities(href), 'https://www.bing.com');
-    if (u.hostname.endsWith('bing.com') && u.pathname.startsWith('/ck/')) {
+    if (onDomain(u.href, 'bing.com') && u.pathname.startsWith('/ck/')) {
       const v = u.searchParams.get('u') ?? '';
       const b64 = v.replace(/^a1/, '').replace(/-/g, '+').replace(/_/g, '/');
       const real = Buffer.from(b64 + '='.repeat((4 - (b64.length % 4)) % 4), 'base64').toString('utf8');
@@ -62,7 +64,7 @@ export function parseBing(html: string, limit = 10): SearchHit[] {
     const h = /<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(b);
     if (!h) continue;
     const url = bingTarget(h[1]!);
-    if (!url || seen.has(url) || /bing\.com|microsoft\.com\/en-us\/bing/.test(new URL(url).hostname)) continue;
+    if (!url || seen.has(url) || onDomain(url, 'bing.com')) continue;
     seen.add(url);
     const p = /<p[^>]*>([\s\S]*?)<\/p>/.exec(b);
     hits.push({ title: stripTags(h[2]!), url, snippet: p ? stripTags(p[1]!).slice(0, 300) : '' });
@@ -168,7 +170,8 @@ async function searchBing(http: HttpFetch, query: string, lang: 'en' | 'pl' | 'r
   const q = new URLSearchParams({ q: query, setlang: mkt.slice(0, 2), mkt }).toString();
   const res = await http(`https://www.bing.com/search?${q}`, { headers: { 'user-agent': UA, 'accept-language': `${mkt},${mkt.slice(0, 2)};q=0.9,en;q=0.5` }, signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`bing HTTP ${res.status}`);
-  return parseBing(await res.text(), limit);
+  const html = await res.text();
+  return withinTime(() => parseBing(html, limit));
 }
 
 async function searchDdgLite(http: HttpFetch, query: string, lang: 'en' | 'pl' | 'ru', limit: number): Promise<SearchHit[]> {
@@ -180,7 +183,7 @@ async function searchDdgLite(http: HttpFetch, query: string, lang: 'en' | 'pl' |
   if (!res.ok || res.status === 202) throw new Error(`search HTTP ${res.status}`);
   const html = await res.text();
   if (/anomaly|captcha/i.test(html) && !/result-link/.test(html)) throw new Error('the search engine asked for a captcha');
-  return parseDdgLite(html, limit);
+  return withinTime(() => parseDdgLite(html, limit));
 }
 
 async function searchBrave(http: HttpFetch, query: string, lang: 'en' | 'pl' | 'ru', limit: number): Promise<SearchHit[]> {
@@ -191,7 +194,7 @@ async function searchBrave(http: HttpFetch, query: string, lang: 'en' | 'pl' | '
   if (!res.ok) throw new Error(`search HTTP ${res.status}`);
   const html = await res.text();
   if (/captcha/i.test(html) && !/,url:"https?:/.test(html)) throw new Error('the search engine asked for a captcha');
-  return parseBrave(html, limit);
+  return withinTime(() => parseBrave(html, limit));
 }
 
 /**

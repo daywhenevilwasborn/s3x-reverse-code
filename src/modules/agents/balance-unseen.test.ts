@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { agentsContract } from './contract';
-import { agentsService } from './main';
+import { agentsService } from './services';
 
 let app: TestApp;
 afterEach(() => app?.close());

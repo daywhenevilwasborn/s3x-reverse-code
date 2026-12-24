@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agentsContract } from '@modules/agents/contract';
-import { agentsService } from '@modules/agents/main';
+import { agentsService } from '@modules/agents/services';
 import { createTestApp, type TestApp } from '../testing/harness';
 import { compareVersions, guardVersion, heartbeat, latestRelease, readTeam, runsAgent, sendsOutside, SOLO, writeTeam, type Team } from './team';
 import { mkdtempSync } from 'node:fs';

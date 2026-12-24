@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codeMetrics, DEMO_MAP } from './run/recipes/code-checks';
 import { parseRecentInterface } from './run/recipes/references';
-import { agentRunner, agentsService } from './main';
+import { agentRunner, agentsService } from './services';
 import { createProvider, providerProblem } from '@main/system/factory';
 import { runTool } from '@main/testing/tools';
 import { voiceText } from '@main/system/assistant';

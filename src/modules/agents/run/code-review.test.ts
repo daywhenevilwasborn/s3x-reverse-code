@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { runTool } from '@main/testing/tools';
-import { agentsService } from '../main';
+import { agentsService } from '../services';
 import { applyReview, authorOf, codeReviewTick, DIFF_CAP, notesOnly, queueReview, readVerdict, REVIEW_SLUG, reviewRecipe, reviewStats, syncCommits, type Commit, type Git } from './code-review';
 import { dayReflection, reflectionText } from '../cardinal/reflection';
 

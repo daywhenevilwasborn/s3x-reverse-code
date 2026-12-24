@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { isPrivateCallsign, keepSky, parseBaltic, takeAisMessage, vesselKind, worldLive, worldTile } from './worldLive';
+import { aisSelfCheck, isPrivateCallsign, keepSky, parseBaltic, takeAisMessage, vesselKind, worldLive, worldTile } from './worldLive';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -51,5 +51,48 @@ describe('the live map', () => {
     expect(l.ships.slice(i, i + 5)).toEqual([56.3, 26.5, 11.5, 120, 1]);
     expect(await worldTile(app.ctx, 'night', 9, 0, 0)).toBeNull();
     expect(await worldTile(app.ctx, 'day', 2, 4, 0)).toBeNull();
+  });
+
+  it('closes the ship stream nobody looks at without calling it a failure, and still reports a real one', () => {
+    class Socket {
+      static last: Socket;
+      onopen?: () => void;
+      onmessage?: (ev: { data: string }) => void;
+      onerror?: () => void;
+      onclose?: (ev: { code: number; reason: string }) => void;
+      closed = 0;
+      constructor() {
+        Socket.last = this;
+      }
+      send(): void {}
+      close(): void {
+        this.closed += 1;
+        this.fail();
+      }
+      fail(): void {
+        this.onerror?.();
+        this.onclose?.({ code: 1006, reason: '' });
+      }
+    }
+    app = createTestApp({ now: '2026-11-30T12:00:00Z', modules: ['pulse'] });
+    app.ctx.secrets.set('pulse.aisstream', 'test-key');
+    const warn = vi.spyOn(app.ctx.log, 'warn');
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', Socket);
+    try {
+      aisSelfCheck(app.ctx);
+      Socket.last.onmessage?.({ data: '{}' });
+      vi.advanceTimersByTime(61_000);
+      expect(Socket.last.closed).toBe(1);
+      expect(warn).not.toHaveBeenCalled();
+
+      aisSelfCheck(app.ctx);
+      Socket.last.fail();
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });

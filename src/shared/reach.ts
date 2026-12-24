@@ -17,12 +17,12 @@ export function reachOf(url: string, contact = ''): ReachKind[] {
   const lower = text.toLowerCase();
   const found = new Set<ReachKind>();
   if (lower.includes('mailto:') || EMAIL.test(text)) found.add('email');
-  if (/instagram\.com\b/.test(lower)) found.add('instagram');
-  if (/(facebook\.com|fb\.com|fb\.me|m\.me)\b/.test(lower)) found.add('facebook');
-  if (/useme\.com\b/.test(lower)) found.add('useme');
+  if (/(?<![\w-])instagram\.com\b/.test(lower)) found.add('instagram');
+  if (/(?<![\w-])(?:facebook\.com|fb\.com|fb\.me|m\.me)\b/.test(lower)) found.add('facebook');
+  if (/(?<![\w-])useme\.com\b/.test(lower)) found.add('useme');
   if (PHONE.test(contact) || PHONE.test(url.replace(/https?:\/\/\S+/g, ''))) found.add('phone');
   const links = lower.match(/https?:\/\/[^\s]+/g) ?? [];
-  if (links.some((l) => !/(instagram|facebook|fb)\.(com|me)|m\.me|useme\.com/.test(l))) found.add('site');
+  if (links.some((l) => !/(?<![\w-])(?:(?:instagram|facebook|fb)\.(?:com|me)|m\.me|useme\.com)\b/.test(l))) found.add('site');
   return REACH_KINDS.filter((k) => found.has(k));
 }
 

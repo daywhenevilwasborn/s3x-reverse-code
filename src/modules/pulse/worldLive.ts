@@ -257,15 +257,20 @@ function watchStream(ctx: AppContext): void {
       // a broken message is skipped
     }
   };
-  ws.onerror = () => ctx.log.warn('pulse: aisstream — соединение не удалось (ключ?)');
+  // a socket we closed ourselves may still report an error on its way out: that is no trouble
+  ws.onerror = () => {
+    if (stream !== ws) return;
+    ctx.log.warn(aisSeen.messages > 0 ? 'pulse: aisstream — соединение оборвалось' : 'pulse: aisstream — соединение не удалось (ключ?)');
+  };
   ws.onclose = (ev) => {
     aisSeen.closed = `${ev.code}${ev.reason ? ` ${ev.reason}` : ''}`;
     if (stream === ws) stream = null;
   };
   streamTimer ??= setInterval(() => {
     if (stream && Date.now() > watchedUntil) {
-      stream.close();
+      const ours = stream;
       stream = null;
+      ours.close();
     }
     if (!stream && streamTimer) {
       clearInterval(streamTimer);

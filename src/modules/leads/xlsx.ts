@@ -1,3 +1,4 @@
+import { charOf } from '@shared/text';
 import { strFromU8, unzipSync } from 'fflate';
 import { decodeTextFile } from './encoding';
 import { sourceFromText, type ImportSource } from './csv';
@@ -13,8 +14,8 @@ const WANTED = /^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xm
 
 const decodeXml = (s: string): string =>
   s
-    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => charOf(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d: string) => charOf(Number(d)))
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')

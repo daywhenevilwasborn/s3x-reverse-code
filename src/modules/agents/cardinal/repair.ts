@@ -75,18 +75,18 @@ export const NOT_FOR_REPAIR = /^(mail\.|inbox\.|autosend|backup|engine|leads\.su
 /**
  * Files a repair may never touch: the protections, the release, the secrets, the mail (what leaves by itself and what
  * waits), the dependencies; and, since 23.12, the confirmations and the decision journal, «Тишина», the backups, the
- * trust ladder, the Altar, the lock before a letter, the guard against a page's commands, the autonomy settings, the
+ * trust ladder, the Altar, what a terminal may propose or answer, the lock before a letter, the guard against a page's commands, the autonomy settings, the
  * main process's door and port, the way to strangers' pages, the price list, and the Repairer's own rules (a repair that loosened them would pass its own check).
  */
 export const FORBIDDEN_PATH =
-  /^(bridge\/|scripts\/release\/|electron-builder\.yml|package(-lock)?\.json|AGENTS\.md|src\/main\/link-guard|src\/main\/security|src\/shared\/secrets\.ts|src\/modules\/agents\/mail\/|src\/modules\/outbox\/|src\/main\/db\/connection|.*\/migrations\/0(?:[0-2]\d|3[0-5])_|src\/main\/core\/(?:actions|secrets|silence|backup)\.ts|src\/main\/index\.ts|src\/main\/local-api|src\/main\/stranger-window|src\/main\/web\/(?:public-|open|body)|src\/shared\/fix-offers|\.npmrc|\.github\/|src\/modules\/agents\/cardinal\/(?:trust|repair)|src\/modules\/agents\/owner-desk|src\/modules\/agents\/run\/injection|src\/modules\/leads\/presend|src\/shared\/(?:settings|mechanics)\.ts)/;
+  /^(bridge\/|scripts\/release\/|electron-builder\.yml|package(-lock)?\.json|AGENTS\.md|src\/main\/link-guard|src\/main\/security|src\/shared\/secrets\.ts|src\/modules\/agents\/mail\/|src\/modules\/outbox\/|src\/main\/db\/connection|.*\/migrations\/0(?:[0-2]\d|3[0-5])_|src\/main\/core\/(?:actions|secrets|silence|backup)\.ts|src\/main\/index\.ts|src\/main\/local-api|src\/main\/stranger-window|src\/main\/web\/(?:public-|open|body|within-time)|src\/shared\/fix-offers|\.npmrc|\.github\/|src\/modules\/agents\/cardinal\/(?:trust|repair)|src\/modules\/agents\/(?:owner-desk|proposals)|src\/modules\/agents\/run\/injection|src\/modules\/leads\/presend|src\/shared\/(?:settings|mechanics)\.ts)/;
 
 /**
  * Words of the protections: a changed line (added or taken out) that names one is a change to a protection, wherever it
  * stands (the use of a check lives in files a repair may need for something else).
  */
 export const PROTECTED_WORDS =
-  /assertPublicUrl|openPublic|publicOnly|publicLookup|cliModel|FORBIDDEN_PATH|PROTECTED_WORDS|OWNER_ONLY|NOT_FOR_REPAIR|\boutbound\b|autonomy|pending_actions|decision_journal|doNotContact|do_not_contact|TAINTED|PRACTICE_MARK|injectionIn|DEBUG_PORT|llivel-link/;
+  /assertPublicUrl|openPublic|withinTime|publicOnly|publicLookup|privateAddress|literallyPrivate|cliModel|FORBIDDEN_PATH|PROTECTED_WORDS|OWNER_ONLY|NOT_FOR_REPAIR|\boutbound\b|autonomy|pending_actions|decision_journal|doNotContact|do_not_contact|TAINTED|PRACTICE_MARK|injectionIn|DEBUG_PORT|llivel-link/;
 
 /**
  * What the diff itself says against a repair, or null. Pure. A migration that exists already is never rewritten (a base

@@ -62,3 +62,16 @@ export function urlHostPreview(value: string): string {
     return '';
   }
 }
+
+/** The character of a numeric code («&#8217;»), or `otherwise` when no such character exists: a page may name any number. */
+export const charOf = (code: number, otherwise = ''): string => (code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : otherwise);
+
+/** The address is on this domain or below it: «api.groq.com» is on groq.com, «groq.com.example.org» is not. */
+export function onDomain(url: string, domain: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === domain || host.endsWith(`.${domain}`);
+  } catch {
+    return false;
+  }
+}

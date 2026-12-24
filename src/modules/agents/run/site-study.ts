@@ -1,6 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { truncate } from '@shared/text';
+import { assertPublicUrl, privateAddress } from '@main/web/public-address';
 
 /**
  * Studying a reference site the way a reverse engineer would: a separate, headless Chrome (its own profile on D:, never the
@@ -28,12 +30,9 @@ export function studyUrlProblem(raw: string): string | null {
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return 'only http(s) pages';
   if (u.username || u.password) return 'no credentials in the address';
   const h = u.hostname.toLowerCase();
-  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || h === '[::1]' || h.startsWith('[')) return 'local addresses are closed';
-  const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-  if (ip) {
-    const [a, b] = [Number(ip[1]), Number(ip[2])];
-    if (a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return 'private addresses are closed';
-  }
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return 'local addresses are closed';
+  const literal = h.replace(/^\[|\]$/g, '');
+  if (isIP(literal) !== 0 && privateAddress(literal)) return 'private addresses are closed';
   return null;
 }
 
@@ -141,6 +140,7 @@ async function ensureBrowser(): Promise<void> {
 export async function studySite(url: string): Promise<Record<string, unknown>> {
   const problem = studyUrlProblem(url);
   if (problem) throw new Error(problem);
+  await assertPublicUrl(url); // a public name may lead into the local network
   if (!existsSync(STUDY.node) || !existsSync(STUDY.rea)) throw new Error('REA не установлена (D:/Claude-work/rea-tool)');
   await ensureBrowser();
   const opened = (await (await fetch(`${endpoint}/json/new?${encodeURIComponent(url)}`, { method: 'PUT', signal: AbortSignal.timeout(10_000) })).json()) as { id?: string };

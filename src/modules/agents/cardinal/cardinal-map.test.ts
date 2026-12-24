@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { agentsService } from '../main';
-import { scoutRhythm, SCOUT_EVERY_HOURS } from '../main';
+import { agentsService } from '../services';
+import { scoutRhythm, SCOUT_EVERY_HOURS } from '../background';
 import { areaCard, areaStates, CARDINAL_AREAS, cardinalMapMarkdown, painArea, pickArea } from './cardinal-map';
 import { cardinalMapOf } from './quality';
 import { CARDINAL_SCOUT_TITLE } from './system-learning';

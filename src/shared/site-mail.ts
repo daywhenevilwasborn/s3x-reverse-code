@@ -69,8 +69,8 @@ export function mailsOnPage(html: string): string[] {
   // styles, scripts and comments hold builder, tracker and font-licence addresses; structured data (ld+json) is kept,
   // it often holds the business's own address
   const visible = html
-    .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<script\b(?![^>]*ld\+json)[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[\s\S]*?<\/style\b[^>]*>/gi, ' ')
+    .replace(/<script\b(?![^>]*ld\+json)[\s\S]*?<\/script\b[^>]*>/gi, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ');
   const text = unescapeMail(visible);
   const found: string[] = [];

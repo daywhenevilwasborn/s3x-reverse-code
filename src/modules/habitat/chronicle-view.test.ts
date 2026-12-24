@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { agentsService } from '@modules/agents/main';
+import { agentsService } from '@modules/agents/services';
 import { chronicleRecord, chronicleView, headlineOf } from './chronicle-view';
 
 let app: TestApp | null = null;

@@ -12,6 +12,7 @@ import { decodeEntities } from '@main/web/html';
 import { searchSite } from '@main/web/own-site';
 import { readCappedText } from '@main/web/body';
 import { contactPages, mailsOnPage, mailTier, ownMail as ownSiteMail, rankMails, spareLine } from '@shared/site-mail';
+import { TooLongToRead, withinTime } from '@main/web/within-time';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'events'>;
 
@@ -242,57 +243,63 @@ async function analyze(http: Deps['http'], url: string, name = ''): Promise<Sign
   const { html, final } = page;
   // the plain address redirected to a working secure one: the problem is only the other spelling, not worth a pitch
   if (certBroken && final.startsWith('https://')) certBroken = false;
-  const builder = BUILDERS.find(([, re]) => re.test(html))?.[0] ?? 'custom/unknown';
-  const years = [...html.matchAll(/(?:©|&copy;|copyright)[^0-9<]{0,30}((?:19|20)\d{2})/gi)].map((m) => Number(m[1]));
-  // what a visitor can read: styles, scripts and comments go first. Site builders inline web fonts whose licence
-  // comment names the font authors with their e-mails (type.designer@…, team@fontfoundry.com): those are never the business
-  const visible = html
-    .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
-    // structured data (ld+json) stays: it often holds the business's real address
-    .replace(/<script\b(?![^>]*ld\+json)[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/\/\*[\s\S]*?\*\//g, ' ');
-  const text = decodeEntities(visible.replace(/<[^>]+>/g, ' '));
+  const { builder, years, text } = withinTime(() => {
+    const builder = BUILDERS.find(([, re]) => re.test(html))?.[0] ?? 'custom/unknown';
+    const years = [...html.matchAll(/(?:©|&copy;|copyright)[^0-9<]{0,30}((?:19|20)\d{2})/gi)].map((m) => Number(m[1]));
+    // what a visitor can read: styles, scripts and comments go first. Site builders inline web fonts whose licence
+    // comment names the font authors with their e-mails (type.designer@…, team@fontfoundry.com): those are never the business
+    const visible = html
+      .replace(/<style\b[\s\S]*?<\/style\b[^>]*>/gi, ' ')
+      // structured data (ld+json) stays: it often holds the business's real address
+      .replace(/<script\b(?![^>]*ld\+json)[\s\S]*?<\/script\b[^>]*>/gi, ' ')
+      .replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/\/\*[\s\S]*?\*\//g, ' ');
+    const text = decodeEntities(visible.replace(/<[^>]+>/g, ' '));
+    return { builder, years, text };
+  });
   // escape-safe («\ninfo@» was read as «ninfo@»), and the contact page too when the home page shows no address a
   // person reads (Harborlight: home had only webmaster@, the contact page info@ and sales@)
-  const found = mailsOnPage(html).filter((m) => !JUNK_MAIL.test(m) && ownSiteMail(m, final));
+  const mailsOf = (page: string): string[] => withinTime(() => mailsOnPage(page)).filter((m) => !JUNK_MAIL.test(m) && ownSiteMail(m, final));
+  const found = mailsOf(html);
   if (!found.some((m) => mailTier(m) === 0)) {
-    for (const u of contactPages(html, final)) {
+    for (const u of withinTime(() => contactPages(html, final))) {
       const more = await readPage(http, u).catch(() => null);
-      if (more) found.push(...mailsOnPage(more.html).filter((m) => !JUNK_MAIL.test(m) && ownSiteMail(m, final)));
+      if (more) found.push(...mailsOf(more.html));
       if (found.some((m) => mailTier(m) === 0)) break;
     }
   }
   const emails = rankMails(found, final);
-  // the account that looks like this business, not the first link on the page (builder, designer, widget): see social.ts
-  const who = { name, domain: final };
-  const ig = pickSocial(html, 'instagram', who);
-  const fb = pickSocial(html, 'facebook', who);
-  const viewport = /<meta[^>]+name=["']?viewport/i.test(html);
-  const used = activityOf(signalsOf(html, null));
-  return {
-    https: final.startsWith('https://'),
-    viewport,
-    builder,
-    copyrightYear: years.length ? Math.max(...years) : null,
-    booking: BOOKING.test(html),
-    emails: emails.slice(0, 4),
-    instagram: ig.handle,
-    facebook: fb.handle,
-    unsure: [...ig.unsure.map((h) => `instagram.com/${h}`), ...fb.unsure.map((h) => `facebook.com/${h}`)],
-    bytes: html.length,
-    // parked, expired and placeholder pages are small; a big page that merely mentions "domain for sale" (a widget, an artwork) is a real site
-    dead: html.length < 60_000 && DEAD_PAGE.test(html),
-    certBroken,
-    unreadable: false,
-    legacy: LEGACY_GENERATOR.test(html) || (!viewport && /<font[\s>]|<center>/i.test(html)),
-    invites: INVITES.test(text),
-    telegram: telegramOf(html),
-    whatsapp: whatsappOf(html),
-    russian: speaksRussian(html, text),
-    activity: used.score,
-    activityWhy: used.why,
-  };
+  return withinTime(() => {
+    // the account that looks like this business, not the first link on the page (builder, designer, widget): see social.ts
+    const who = { name, domain: final };
+    const ig = pickSocial(html, 'instagram', who);
+    const fb = pickSocial(html, 'facebook', who);
+    const viewport = /<meta[^>]+name=["']?viewport/i.test(html);
+    const used = activityOf(signalsOf(html, null));
+    return {
+      https: final.startsWith('https://'),
+      viewport,
+      builder,
+      copyrightYear: years.length ? Math.max(...years) : null,
+      booking: BOOKING.test(html),
+      emails: emails.slice(0, 4),
+      instagram: ig.handle,
+      facebook: fb.handle,
+      unsure: [...ig.unsure.map((h) => `instagram.com/${h}`), ...fb.unsure.map((h) => `facebook.com/${h}`)],
+      bytes: html.length,
+      // parked, expired and placeholder pages are small; a big page that merely mentions "domain for sale" (a widget, an artwork) is a real site
+      dead: html.length < 60_000 && DEAD_PAGE.test(html),
+      certBroken,
+      unreadable: false,
+      legacy: LEGACY_GENERATOR.test(html) || (!viewport && /<font[\s>]|<center>/i.test(html)),
+      invites: INVITES.test(text),
+      telegram: telegramOf(html),
+      whatsapp: whatsappOf(html),
+      russian: speaksRussian(html, text),
+      activity: used.score,
+      activityWhy: used.why,
+    };
+  });
 }
 
 /** How much a place needs a better site: the reasons are written for the lead's note. */
@@ -593,8 +600,13 @@ export class FinderService {
   async firmSite(url: string, firm: { name: string; city: string }, niche: FinderNiche): Promise<Scored | null> {
     const page = await readPage(this.deps.http, url).catch(() => null);
     if (!page) return null;
-    const text = page.html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ');
-    if (!pageIsFirm(text, firm)) return null;
+    try {
+      const text = withinTime(() => page.html.replace(/<(script|style)\b[\s\S]*?<\/\1\b[^>]*>/gi, ' ').replace(/<[^>]+>/g, ' '));
+      if (!pageIsFirm(text, firm)) return null;
+    } catch (error) {
+      if (error instanceof TooLongToRead) return null;
+      throw error;
+    }
     const sig = await analyze(this.deps.http, url, firm.name).catch(() => null);
     if (!sig || sig.dead) return null;
     const { score, why } = pitchScore(sig, niche);

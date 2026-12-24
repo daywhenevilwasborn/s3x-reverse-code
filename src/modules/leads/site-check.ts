@@ -1,9 +1,11 @@
+import { charOf } from '@shared/text';
 import http from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
 import { privateAddress, publicLookup } from '@main/web/public-address';
 import { signalsOf, type SiteSignals } from './signals';
 import { visibleText } from './visible-text';
+import { TooLongToRead, withinTime } from '@main/web/within-time';
 
 /**
  * What is wrong with a lead's website, found by reading it the way a visitor's browser would, and a sentence for the
@@ -86,12 +88,17 @@ export function nextUrl(location: string, base: URL): string | null {
   }
 }
 
+/** A private address written as a number skips the socket's own lookup (`publicLookup`), so it is looked at here. */
+function literallyPrivate(target: URL): boolean {
+  const literal = target.hostname.replace(/^\[|\]$/g, '');
+  return isIP(literal) !== 0 && privateAddress(literal);
+}
+
 function request(url: string, verify: boolean, hops = 0, ua = UA): Promise<{ html: string; finalUrl: string; status: number }> {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
-    // a site may send its visitor to this computer or the router: a literal address skips the socket's own check
-    const literal = target.hostname.replace(/^\[|\]$/g, '');
-    if (hops > 0 && isIP(literal) !== 0 && privateAddress(literal)) return reject(new Error('redirect into a private network'));
+    // a site may send its visitor to this computer or the router
+    if (hops > 0 && literallyPrivate(target)) return reject(new Error('redirect into a private network'));
     const lib = target.protocol === 'https:' ? https : http;
     const req = lib.request(
       target,
@@ -474,8 +481,7 @@ export function pageImages(html: string, base: string, max = 12): string[] {
 /** Character codes (&#x73; &#115;) as the characters they stand for. */
 function numericEntities(s: string): string {
   return s.replace(/&#(x[0-9a-f]+|\d+);/gi, (_, n: string) => {
-    const code = n[0] === 'x' || n[0] === 'X' ? parseInt(n.slice(1), 16) : parseInt(n, 10);
-    return code > 0 && code < 0x110000 ? String.fromCodePoint(code) : '';
+    return charOf(n[0] === 'x' || n[0] === 'X' ? parseInt(n.slice(1), 16) : parseInt(n, 10));
   });
 }
 
@@ -507,8 +513,12 @@ export function pageLinks(html: string, base: string, max = 15): { url: string; 
   return out;
 }
 
-/** The HTTP status of an address without reading its body (GET: some servers answer HEAD wrongly); 0 = no answer. */
-function statusOf(url: string, hops = 0): Promise<number> {
+/**
+ * The HTTP status of an address without reading its body (GET: some servers answer HEAD wrongly); 0 = no answer. The
+ * address stands in a stranger's page, so an «image» at the router or on this computer is not asked for at all; only a
+ * page that itself lives here (`home`, a site on this computer) may point at its own server.
+ */
+function statusOf(url: string, home: string, hops = 0): Promise<number> {
   return new Promise((resolve) => {
     let target: URL;
     try {
@@ -517,13 +527,17 @@ function statusOf(url: string, hops = 0): Promise<number> {
       resolve(0);
       return;
     }
+    if (literallyPrivate(target) && target.host !== home) {
+      resolve(0);
+      return;
+    }
     const lib = target.protocol === 'https:' ? https : http;
-    const req = lib.request(target, { method: 'GET', headers: { 'User-Agent': UA, Accept: '*/*' }, timeout: 8000, ...(target.protocol === 'https:' ? { rejectUnauthorized: false } : {}) }, (res) => {
+    const req = lib.request(target, { method: 'GET', headers: { 'User-Agent': UA, Accept: '*/*' }, timeout: 8000, lookup: publicLookup, ...(target.protocol === 'https:' ? { rejectUnauthorized: false } : {}) }, (res) => {
       const status = res.statusCode ?? 0;
       res.destroy();
       if (status >= 300 && status < 400 && res.headers.location && hops < 4) {
         const next = nextUrl(res.headers.location, target);
-        resolve(next ? statusOf(next, hops + 1) : 0);
+        resolve(next ? statusOf(next, home, hops + 1) : 0);
         return;
       }
       resolve(status);
@@ -541,10 +555,9 @@ const GONE = (status: number): boolean => status === 404 || status === 410;
  * What a visitor clicks into and hits a wall: images that do not load (a broken-image box) and the site's own links
  * that lead to «Page not found». Each is looked at twice before it counts.
  */
-export async function brokenParts(html: string, base: string, look: (url: string) => Promise<number> = statusOf): Promise<NonNullable<SiteReport['broken']>> {
+export async function brokenParts(html: string, base: string, look: (url: string) => Promise<number> = (url) => statusOf(url, new URL(base).host)): Promise<NonNullable<SiteReport['broken']>> {
   const check = async (u: string): Promise<boolean> => GONE(await look(u)) && GONE(await look(u));
-  const imgs = pageImages(html, base);
-  const links = pageLinks(html, base);
+  const { imgs, links } = withinTime(() => ({ imgs: pageImages(html, base), links: pageLinks(html, base) }));
   const [imgHits, linkHits] = await Promise.all([Promise.all(imgs.map(check)), Promise.all(links.map((l) => check(l.url)))]);
   const name = (u: string): string => decodeURIComponent(new URL(u).pathname.split('/').filter(Boolean).pop() ?? u).slice(0, 40);
   return {
@@ -675,6 +688,16 @@ export function namesBusiness(html: string, name: string): boolean | undefined {
 }
 
 export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear(), name?: string): Promise<SiteReport> {
+  try {
+    return await readSite(rawUrl, nowYear, name);
+  } catch (error) {
+    // a page that could not be taken apart says nothing about the site: no fault may be read out of it
+    if (error instanceof TooLongToRead) return { url: rawUrl, problems: ['blocked'], builder: null, year: null, finding: '' };
+    throw error;
+  }
+}
+
+async function readSite(rawUrl: string, nowYear: number, name?: string): Promise<SiteReport> {
   let host: string;
   try {
     host = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`).hostname;
@@ -690,11 +713,12 @@ export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear
   // «Online Radio» page) while http shows the business. Then the business's page is the http one, and the fault a visitor
   // meets is «https opens another site», not a certificate warning on their own page.
   let otherOnHttps = '';
-  if (fetched.certProblem && name && namesBusiness(fetched.html, name) === false) {
+  const names = (page: string, business: string): boolean | undefined => withinTime(() => namesBusiness(page, business));
+  if (fetched.certProblem && name && names(fetched.html, name) === false) {
     for (const h of spellings(host)) {
       try {
         const plain = await request(`http://${h}/`, true);
-        if (plain.status < 400 && namesBusiness(plain.html, name) === true && !/^https:/i.test(plain.finalUrl)) {
+        if (plain.status < 400 && names(plain.html, name) === true && !/^https:/i.test(plain.finalUrl)) {
           const title = visibleText(fetched.html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '').slice(0, 40);
           otherOnHttps = `https://${host} opens a different website${title ? ` ("${title}")` : ''}`;
           fetched = { ...plain, certProblem: false, httpsFailed: true };
@@ -707,19 +731,22 @@ export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear
   }
   // the server answered our check with an error page (403 from a firewall, 5xx): nothing on it says anything about the site
   if (fetched.status >= 400) return { url: rawUrl, problems: ['blocked'], builder: null, year: null, finding: '' };
-  const page = analyzeHtml(fetched.html, nowYear, fetched.finalUrl);
+  const { html, finalUrl } = fetched;
+  const page = withinTime(() => analyzeHtml(html, nowYear, finalUrl));
   const problems: SiteProblem[] = [...page.problems];
   let evidence = page.evidence;
   // «no booking» is the finding the letters lean on most, and the home page often hides it (a «Book» page, a menu with an
   // order button, a consult form): read up to five inner pages before saying it (5 of 8 practice drafts were wrong here)
   if (problems.includes('no_booking')) {
-    const pages = secondLookPages(fetched.html, fetched.finalUrl);
+    const pages = withinTime(() => secondLookPages(html, finalUrl));
     const looks = await Promise.all(
       pages.map(async (u) => {
         try {
           const r = await request(u, false);
-          return r.status < 400 ? { u, ev: bookingEvidence(r.html, u) } : { u, ev: null };
-        } catch {
+          return r.status < 400 ? { u, ev: withinTime(() => bookingEvidence(r.html, u)) } : { u, ev: null };
+        } catch (error) {
+          // it answered and was not read: «no way to book» may stand on it, so it is not said
+          if (error instanceof TooLongToRead) throw error;
           return { u, ev: null };
         }
       }),
@@ -750,9 +777,10 @@ export async function checkSite(rawUrl: string, nowYear = new Date().getFullYear
       seen.broken_links = broken.links.slice(0, 3).map((l) => `${l.label ? `«${l.label}» → ` : ''}${new URL(l.url).pathname}`).join(', ');
     }
   }
-  const where = siteCountry(fetched.html, fetched.finalUrl);
-  const nameSeen = name ? namesBusiness(fetched!.html, name) : undefined;
-  const signals = problems.includes('parked') ? undefined : signalsOf(fetched.html, await robotsOf(fetched.finalUrl));
+  const where = withinTime(() => siteCountry(html, finalUrl));
+  const nameSeen = name ? names(html, name) : undefined;
+  const robots = problems.includes('parked') ? null : await robotsOf(finalUrl);
+  const signals = problems.includes('parked') ? undefined : withinTime(() => signalsOf(html, robots));
   // old software the page shows everyone (WordPress, jQuery, Bootstrap with known holes): the «site protection» fix
   if (signals?.outdated?.length) {
     problems.push('outdated_cms');
@@ -797,5 +825,11 @@ export async function readSignals(rawUrl: string): Promise<SiteSignals | null> {
   }
   const fetched = await fetchSite(host);
   if (!fetched || fetched.status >= 400 || !fetched.html) return null;
-  return signalsOf(fetched.html, await robotsOf(fetched.finalUrl));
+  const robots = await robotsOf(fetched.finalUrl);
+  try {
+    return withinTime(() => signalsOf(fetched.html, robots));
+  } catch (error) {
+    if (error instanceof TooLongToRead) return null;
+    throw error;
+  }
 }

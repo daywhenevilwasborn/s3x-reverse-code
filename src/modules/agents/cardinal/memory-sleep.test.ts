@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { agentsService } from '../main';
+import { agentsService } from '../services';
 import { foldCorrections, MEMORY_LINES, memorySleep } from './memory-sleep';
 
 let app: TestApp | null = null;

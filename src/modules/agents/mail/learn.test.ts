@@ -3,7 +3,7 @@ import { createTestApp, type TestApp } from '@main/testing/harness';
 import { AltarService } from '../../altar/service';
 import { telegramService } from '../../telegram/main';
 import { agentsContract } from '../contract';
-import { agentsService } from '../main';
+import { agentsService } from '../services';
 import { lengthIssue } from './letter-text';
 import { agentToolbox } from '../run/tools';
 

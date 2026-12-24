@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { agentsService } from './main';
+import { agentsService } from './services';
 import { closingLine, intentBlock, intentOf } from './intent';
 
 let app: TestApp | null = null;

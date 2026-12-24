@@ -11,6 +11,7 @@ import { searchText } from '@main/db/util';
 import { deskLeads, setLeadMark, type DeskLead, type LeadMark } from './desk-leads';
 import type { MailInfo } from './desk-sync';
 import { brandPart, compactName, domainRoot, gapsOf, isDirectory, mentioned, namesIn, needScore, nicheOf, notLocalReason, offerOf, pitchOf, promptsFor, readHomepage, signalsSeen, type SiteSignals } from './logic';
+import { TooLongToRead, withinTime } from '@main/web/within-time';
 
 type Deps = Pick<AppContext, 'db' | 'clock' | 'http' | 'log' | 'secrets'> & Partial<Pick<AppContext, 'platform'>>;
 
@@ -403,7 +404,8 @@ export class FrontOfficeService {
       pages.forEach((p, k) => {
         const origin = batch[k]!;
         if (p.status === 'rejected') return;
-        const h = readHomepage(p.value.html, origin, p.value.url, p.value.ms);
+        const h = this.readPage(p.value, origin);
+        if (!h) return;
         // the friend calls: a company without a phone on its site is no use to him
         if (!h.phone) return;
         // the search engine sometimes answers with anything (a drug maker, a ticket shop, a New York locksmith): the firm's own page names its city
@@ -453,6 +455,16 @@ export class FrontOfficeService {
     return { markets: markets.length };
   }
 
+  /** What a homepage tells, or null when it is built so that it cannot be read: the next company of the batch goes on. */
+  private readPage(page: { html: string; url: string; ms: number }, origin: string): ReturnType<typeof readHomepage> | null {
+    try {
+      return withinTime(() => readHomepage(page.html, origin, page.url, page.ms));
+    } catch (error) {
+      if (error instanceof TooLongToRead) return null;
+      throw error;
+    }
+  }
+
   /** Companies whose site nobody has seen yet: their homepage is read again and looked at in a real browser (the phone
    *  layout, the © year, booking drawn by a script), then they are compared again. Until 16.12 the caller was told
    *  what the page's code alone said. A few per call, in the background tick; returns how many were updated. */
@@ -468,11 +480,12 @@ export class FrontOfficeService {
       let next: SiteSignals;
       try {
         const page = await this.homepage(r.website);
-        next = { ...readHomepage(page.html, r.website, page.url, page.ms).signals };
+        next = { ...withinTime(() => readHomepage(page.html, r.website, page.url, page.ms)).signals };
         if (look) {
           const { computer, phone } = await look(page.url);
           if (computer.error || phone.error || computer.status >= 400) throw new Error(computer.error ?? phone.error ?? `HTTP ${computer.status}`);
-          next = signalsSeen(next, { url: computer.url, html: computer.html, text: computer.text, phoneWidth: phone.width });
+          const drawn = next;
+          next = withinTime(() => signalsSeen(drawn, { url: computer.url, html: computer.html, text: computer.text, phoneWidth: phone.width }));
         }
       } catch {
         // unreachable now: nothing about the site's own health is said, and it is not asked again forever

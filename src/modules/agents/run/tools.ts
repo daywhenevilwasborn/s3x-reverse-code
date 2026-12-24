@@ -1,3 +1,4 @@
+import { withinTime } from '@main/web/within-time';
 import type { SourcePage } from './fact-check';
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -159,7 +160,7 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
           if (!ctx.platform.renderPage) return null;
           const safe = await assertPublicUrl(a.url);
           const r = await ctx.platform.renderPage(safe.toString());
-          const { title, text } = readableText(r.html);
+          const { title, text } = withinTime(() => readableText(r.html));
           return text.length >= 200 ? { url: r.finalUrl, title, ...pagePart(text, from, PAGE) } : null;
         };
         try {

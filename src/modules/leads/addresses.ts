@@ -7,6 +7,7 @@ import type { checkEmail } from './email-check';
 import type { BounceResult, Lead, VerifyQueueResult } from './contract';
 import type { LeadsService, LeadsServiceDeps } from './service';
 import { readCappedText } from '@main/web/body';
+import { TooLongToRead, withinTime } from '@main/web/within-time';
 
 /** The line a bounce leaves in the lead's notes, by its reason. */
 const BOUNCE_NOTE: Record<BounceReason, string> = {
@@ -119,12 +120,17 @@ export class LeadAddresses {
     const start = /^https?:\/\//i.test(url) ? url : `https://${url}`;
     const home = (await read(start)) ?? (start.startsWith('https://') ? await read(start.replace(/^https:/, 'http:')) : null);
     if (!home) return [];
-    const found = mailsOnPage(home.html);
-    for (const u of contactPages(home.html, home.final)) {
-      const page = await read(u);
-      if (page) found.push(...mailsOnPage(page.html));
+    try {
+      const { found, pages } = withinTime(() => ({ found: mailsOnPage(home.html), pages: contactPages(home.html, home.final) }));
+      for (const u of pages) {
+        const page = await read(u);
+        if (page) found.push(...withinTime(() => mailsOnPage(page.html)));
+      }
+      return rankMails(found, home.final);
+    } catch (error) {
+      if (error instanceof TooLongToRead) return [];
+      throw error;
     }
-    return rankMails(found, home.final);
   }
 
   /** The other addresses to try for this lead: the ones the finder kept, else the ones its site shows now (read once, kept). */

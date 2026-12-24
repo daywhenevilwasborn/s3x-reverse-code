@@ -1,3 +1,5 @@
+import { charOf } from '@shared/text';
+
 /**
  * Front office (US local services): the pure part. What an AI assistant is asked, how the companies it recommends are
  * read from its answer, whether a company is among them, what a company's homepage says about how it answers clients,
@@ -343,8 +345,8 @@ export interface Homepage {
 
 const decodeEntities = (s: string): string =>
   s
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&#(\d+);/g, (whole, n: string) => charOf(Number(n), whole))
+    .replace(/&#x([0-9a-f]+);/gi, (whole, n: string) => charOf(parseInt(n, 16), whole))
     .replace(/&rsquo;|&lsquo;/g, "'")
     .replace(/&amp;/g, '&')
     .replace(/&#0?39;|&apos;|&#x27;/g, "'")
@@ -467,8 +469,8 @@ export function readHomepage(html: string, url: string, finalUrl = url, ms?: num
   const name = picked ?? prettyDomain(url);
   const tel = /href=["']tel:([+\d().\s-]{7,20})["']/i.exec(html)?.[1] ?? /\(?\b(\d{3})\)?[\s.-]?(\d{3})[\s.-](\d{4})\b/.exec(html.replace(/<[^>]+>/g, ' '))?.[0] ?? '';
   const phone = tel.replace(/[^\d+]/g, '').replace(/^\+?1(?=\d{10}$)/, '');
-  const email = /href=["']mailto:([^"'?]+)/i.exec(html)?.[1] ?? /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i.exec(html.replace(/<script[\s\S]*?<\/script>/gi, ''))?.[0] ?? '';
-  const text = html.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ');
+  const email = /href=["']mailto:([^"'?]+)/i.exec(html)?.[1] ?? /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i.exec(html.replace(/<script\b[\s\S]*?<\/script\b[^>]*>/gi, ''))?.[0] ?? '';
+  const text = html.replace(/<script\b[\s\S]*?<\/script\b[^>]*>/gi, ' ').replace(/<style\b[\s\S]*?<\/style\b[^>]*>/gi, ' ').replace(/<[^>]+>/g, ' ');
   return {
     name: name.slice(0, 80),
     nameSure: !!picked,

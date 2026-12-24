@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { actionsContract } from '@shared/contracts/core';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { settingsContract } from '@modules/settings/contract';
-import { agentsService } from '../main';
+import { agentsService } from '../services';
 import { trustLadder, trustLevel, trustOf } from './trust';
 
 let app: TestApp | null = null;

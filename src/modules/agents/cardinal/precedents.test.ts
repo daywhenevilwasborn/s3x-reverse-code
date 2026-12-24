@@ -3,7 +3,7 @@ import { createTestApp, type TestApp } from '@main/testing/harness';
 import { agentsContract } from '../contract';
 import { leadsContract } from '../../leads/contract';
 import { leadsService } from '../../leads/main';
-import { agentsService } from '../main';
+import { agentsService } from '../services';
 import { setMailerFactory } from '../mail/mailer';
 import { decidedLetters, openingOf, pickPrecedents, precedentsEffect, type Precedent } from './precedents';
 import { dayReflection, reflectionText } from './reflection';

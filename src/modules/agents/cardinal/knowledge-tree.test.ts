@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { MechanicsSchema } from '@shared/settings';
-import { agentsService } from '../main';
+import { agentsService } from '../services';
 import { Archive } from './archive';
 import { CARDINAL_AREAS, pickArea } from './cardinal-map';
 import { knowledgeTree, treeText } from './knowledge-tree';

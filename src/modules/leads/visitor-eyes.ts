@@ -1,3 +1,4 @@
+import { withinTime } from '@main/web/within-time';
 import { moveOf } from './moved';
 import type { PageSight, SiteLook, SiteSight } from '@main/core/context';
 import { compareVersions } from '@shared/web-versions';
@@ -266,7 +267,7 @@ function innerPages(report: SiteReport, first: PageSight): string[] {
 }
 
 /** What the browser has to open besides the first page to settle this report. */
-export const lookFor = (report: SiteReport): SiteLook => ({ inner: (first) => innerPages(report, first) });
+export const lookFor = (report: SiteReport): SiteLook => ({ inner: (first) => withinTime(() => innerPages(report, first)) });
 
 const hostOf = (url: string): string => new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`).hostname;
 
@@ -288,7 +289,7 @@ export async function proveReport(report: SiteReport, eyes: Eyes, name?: string,
     sight = await eyes.lookAtSite(door.address, look);
   }
   if (sight.computer.error || sight.phone.error) throw new Error(`браузер не открыл сайт (${sight.computer.error ?? sight.phone.error})`);
-  return throughEyes(report, sight, door, name, nowYear);
+  return withinTime(() => throughEyes(report, sight, door, name, nowYear));
 }
 
 /** Pure part: every suspicion of the report against what the two screens show. */

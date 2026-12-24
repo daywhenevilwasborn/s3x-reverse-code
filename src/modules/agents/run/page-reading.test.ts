@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@main/system/provider';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { agentsContract } from '../contract';
-import { agentsService } from '../main';
+import { agentsService } from '../services';
 import { SHRINK_STEPS, shrinkMessages } from './guards';
 
 let app: TestApp;

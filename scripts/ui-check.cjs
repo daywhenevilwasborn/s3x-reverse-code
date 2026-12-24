@@ -28,7 +28,7 @@ const [PART, PARTS] = partAt >= 0 ? args.splice(partAt, 2)[1].split('/').map(Num
 const siteAt = args.indexOf('--site');
 const SITE = siteAt >= 0 ? args[siteAt + 1].replace(/\/$/, '') : null;
 const PAGES = SITE ? (args.slice(siteAt + 2).length ? args.slice(siteAt + 2) : ['/']) : [];
-const OUT = (siteAt === 0 ? null : args[0]) || path.join(require('os').tmpdir(), SITE ? 'site-ui-check' : 'reverse-ui-check');
+const OUT = (siteAt === 0 ? null : args[0]) || fs.mkdtempSync(path.join(require('os').tmpdir(), SITE ? 'site-ui-check-' : 'reverse-ui-check-'));
 const URL = process.env.PREVIEW_URL || 'http://127.0.0.1:5199/src/renderer/index.html';
 const SIZES = SITE
   ? [

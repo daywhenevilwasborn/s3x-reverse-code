@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { agentsService, presenceTick } from './main';
+import { agentsService } from './services';
+import { presenceTick } from './background';
 import { awaySections, awayText } from './away';
 
 let app: TestApp;

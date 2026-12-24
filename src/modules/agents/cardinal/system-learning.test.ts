@@ -3,12 +3,12 @@ import { createTestApp, type TestApp } from '@main/testing/harness';
 import { runTool } from '@main/testing/tools';
 import { localTools } from '@main/local-api';
 import { agentsContract } from '../contract';
-import { agentsService } from '../main';
+import { agentsService } from '../services';
 import { Archive, confirmed, fingerprintOf, normUrl } from './archive';
 import { NO_MODEL_LOG } from './lesson-cases';
 import { jsonFrom } from '@shared/model-json';
 import { CARDINAL_SCOUT_TITLE, QUEST_BRIEF, SCOUT_SLUG, SIEVE_SLUG, TERMINAL_QUEST } from './system-learning';
-import { scoutRhythm } from '../main';
+import { scoutRhythm } from '../background';
 
 let app: TestApp;
 afterEach(() => app?.close());

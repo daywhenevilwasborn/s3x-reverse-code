@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { agentsContract } from './contract';
-import { agentsService } from './main';
+import { agentsService } from './services';
 import { isPhantom, keptSpeech, speakable, VoiceService, type Exec, type LocalStt, type NeuralVoice } from './voice';
 
 let app: TestApp;

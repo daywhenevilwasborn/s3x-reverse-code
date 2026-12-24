@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { outboxService } from '../agents/main';
+import { outboxService } from '../agents/services';
 import { telegramService } from './main';
 import type { TgUpdate } from './service';
 import { commandOf } from './service';

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { agentsContract } from '../contract';
-import { agentsService, stallCheck } from '../main';
+import { agentsService } from '../services';
+import { stallCheck } from '../background';
 import { judgeSeries, seriesKey, type SeriesRun } from './stall';
 import { runSchedulerTick } from '@main/scheduler';
 import { isSilent } from '@main/core/silence';

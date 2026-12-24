@@ -31,8 +31,12 @@ and what is left open on purpose. Paths are inside `src/`, those that start with
 * `main/web/public-address.ts` holds one rule for what the public internet is: private, loopback, link-local and
   reserved ranges are closed, also when an IPv4 address is wrapped in IPv6 (mapped, NAT64, 6to4, Teredo).
 * `openPublic` follows redirects by hand and checks every hop. `publicFetch` checks again **in the socket's own lookup**,
-  so a name that turns private between the check and the connection (DNS rebinding) is refused.
+  so a name that turns private between the check and the connection (DNS rebinding) is refused. The raw connections of
+  the site check (the page, its images and links, the certificate, the mail server) go through the same lookup.
 * Bodies are read up to a limit counted after unpacking, so a small archive cannot fill the memory.
+* A page is taken apart under a clock (`main/web/within-time.ts`). A page can be built so that an innocent regular
+  expression runs for ever and the whole app stands still; the engine itself stops it after 3 seconds. Such a page counts
+  as not read: no finding, and so no letter, may stand on it.
 * Pages that must be seen are opened in a hidden, sandboxed window with a throwaway session: no permissions, downloads,
   dialogs, pop-ups, sound or addresses of the local network (`main/stranger-window.ts`).
 
@@ -67,6 +71,8 @@ program refuses to store them.
 * The interface is loaded from `file://`, not from a custom protocol as the Electron checklist prefers. The content
   policy, the sandbox and the sender check cover the known ways to use that; moving it would drop the settings the window
   keeps in local storage, so it waits for a migration.
+* The site check also opens sites whose certificate is broken, because that is one of the faults it looks for. It sends
+  nothing there, and a page read that way is only a reason to look with a real browser.
 * Styles allow `'unsafe-inline'`, because the built-in terminal writes its own style elements.
 * The lead finder reads a business's home page through Chromium's network stack, which follows redirects by itself. The
   size is limited, the hops are not checked; code looks for the business's contacts in the text.

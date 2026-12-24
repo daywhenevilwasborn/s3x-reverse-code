@@ -3,7 +3,7 @@ import { createTestApp, type TestApp } from '@main/testing/harness';
 import { runTool } from '@main/testing/tools';
 import { localTools } from '@main/local-api';
 import { agentsContract } from '../contract';
-import { agentsService } from '../main';
+import { agentsService } from '../services';
 import { backfillEngines, engineClass, kindOf, OPUS_DAY_CAP, qualityBySlot, route, type EngineLike, type SlotQuality } from './dispatch';
 
 let app: TestApp;

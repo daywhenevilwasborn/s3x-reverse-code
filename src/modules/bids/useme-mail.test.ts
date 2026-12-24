@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { agentsService, inboxService } from '@modules/agents/main';
+import { agentsService, inboxService } from '@modules/agents/services';
 import { bidsContract } from './contract';
 import { isUsemeMail, readClosedMail } from './useme-mail';
 

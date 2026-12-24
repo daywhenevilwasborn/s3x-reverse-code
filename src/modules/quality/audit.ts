@@ -70,7 +70,7 @@ export interface HtmlContext {
 export function auditHtml(html: string, where: string, ctx: HtmlContext = { https: true, host: '' }): Finding[] {
   const out: Finding[] = [];
   const clean = html.replace(/<!--[\s\S]*?-->/g, '');
-  const body = clean.replace(/<script\b[\s\S]*?<\/script>/gi, '').replace(/<style\b[\s\S]*?<\/style>/gi, '');
+  const body = clean.replace(/<script\b[\s\S]*?<\/script\b[^>]*>/gi, '').replace(/<style\b[\s\S]*?<\/style\b[^>]*>/gi, '');
   const metas = tags(clean, 'meta');
   const headMatch = /<head\b[\s\S]*?<\/head>/i.exec(clean);
   const head = headMatch?.[0] ?? '';

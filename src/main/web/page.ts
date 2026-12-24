@@ -4,6 +4,7 @@ import { decodeEntities, stripTags } from './html';
 import { openPublic } from './open';
 import type { Resolve } from './public-address';
 import { UA } from './search';
+import { withinTime } from './within-time';
 
 /**
  * One public page or picture for an agent: the title and the readable text of a page, a picture as a data URL. The address
@@ -33,7 +34,7 @@ export const PAGE_CHARS = 7000;
 export function withoutAgentNote(html: string): string {
   return html
     .replace(/<(blockquote|div|section|aside|p)\b[^>]*\bdata-agent-docs-index\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/fetch the complete documentation index at:?(?:\s|<!--[\s\S]*?-->|<[^>]+>)*[^\s<]*llms(?:-full)?\.txt(?:<\/a>)?/gi, ' ')
+    .replace(/fetch the complete documentation index at:?(?:\s|<!--(?:(?!-->)[\s\S])*-->|<(?!!--)[^>]+>)*[^\s<]*llms(?:-full)?\.txt(?:<\/a>)?/gi, ' ')
     .replace(/use this file to discover all available pages before exploring further\.?/gi, ' ');
 }
 
@@ -64,7 +65,7 @@ export async function webRead(http: HttpFetch, raw: string, resolve?: Resolve, o
   if (!/text\/html|text\/plain|application\/xhtml/i.test(type)) throw new Error(`not a text page (${type || 'unknown type'})`);
   if (Number(res.headers.get('content-length') ?? 0) > PAGE_BYTES) throw new Error('the page is too large');
   const html = await readCappedText(res, PAGE_BYTES);
-  const { title, text } = /text\/plain/i.test(type) ? { title: '', text: withoutAgentNote(html) } : readableText(html);
+  const { title, text } = withinTime(() => (/text\/plain/i.test(type) ? { title: '', text: withoutAgentNote(html) } : readableText(html)));
   return { url, title, ...pagePart(text, offset, size) };
 }
 

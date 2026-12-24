@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { altarContract } from '@modules/altar/contract';
-import { agentsService } from '@modules/agents/main';
+import { agentsService } from '@modules/agents/services';
 import { modelFree, NO_MODEL_LOG } from '@modules/agents/api';
 import { loadDemoData, removeDemoData } from '@modules/settings/main';
 import { habitatContract, type KeyId } from './contract';

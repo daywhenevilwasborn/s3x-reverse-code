@@ -3,7 +3,7 @@ import { createTestApp, type TestApp } from '@main/testing/harness';
 import { ownerHour } from '@shared/dates';
 import { leadsContract } from '@modules/leads/contract';
 import { agentsContract } from '../contract';
-import { agentsService } from '../main';
+import { agentsService } from '../services';
 import { OutboxService } from './outbox';
 import { sendSlotOf } from './send-window';
 import { setMailerFactory } from './mailer';

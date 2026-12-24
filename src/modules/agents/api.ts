@@ -29,4 +29,5 @@ export { DEPARTMENT_INFO } from './run/roster';
 export { COMMON_RULES, unsupportedLinks } from './run/runner';
 export { supersededLesson } from './service';
 export type { AgentsService } from './service';
-export { agentRunner, agentsService, outboxService, SCOUT_EVERY_HOURS } from './main';
+export { agentRunner, agentsService, outboxService } from './services';
+export { SCOUT_EVERY_HOURS } from './background';

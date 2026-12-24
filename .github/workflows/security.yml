@@ -49,4 +49,15 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-extended
+          # tests hold made-up hostile pages and addresses on purpose; the two rules left out speak of what this program
+          # is: it reads its owner's own files (nobody else can swap them), and its local bridge reads the port and the
+          # token of the running app from a file
+          config: |
+            paths-ignore:
+              - '**/*.test.ts'
+            query-filters:
+              - exclude:
+                  id: js/file-system-race
+              - exclude:
+                  id: js/file-access-to-http
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7

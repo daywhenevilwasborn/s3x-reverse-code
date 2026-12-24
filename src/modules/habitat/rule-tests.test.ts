@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@main/system/provider';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { agentsService } from '@modules/agents/main';
+import { agentsService } from '@modules/agents/services';
 import { chronicle } from '@modules/agents/cardinal/chronicle';
 import { caseFor, freezeCase, needsCase } from '@modules/agents/cardinal/lesson-cases';
 import { ruleTestsOf } from '@modules/agents/cardinal/quality';

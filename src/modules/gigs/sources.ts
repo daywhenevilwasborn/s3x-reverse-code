@@ -1,3 +1,4 @@
+import { charOf } from '@shared/text';
 import type { GigKind } from './contract';
 
 /**
@@ -36,7 +37,7 @@ const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"'
 /** HTML (maybe escaped, maybe CDATA) → one line of text. */
 export function plain(html: string, max = 400): string {
   const unwrapped = html.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
-  const decoded = unwrapped.replace(/&(#?\w+);/g, (m, e: string) => ENTITIES[e] ?? (e.startsWith('#') && /^#\d+$/.test(e) ? String.fromCodePoint(Number(e.slice(1))) : m));
+  const decoded = unwrapped.replace(/&(#?\w+);/g, (m, e: string) => ENTITIES[e] ?? (e.startsWith('#') && /^#\d+$/.test(e) ? charOf(Number(e.slice(1)), m) : m));
   // escaped markup arrives as text after the first decode, so strip tags once more
   const text = decoded.replace(/<[^>]*>/g, ' ').replace(/&(#?\w+);/g, (m, e: string) => ENTITIES[e] ?? m);
   return unmojibake(text.replace(/\s+/g, ' ').trim()).slice(0, max);

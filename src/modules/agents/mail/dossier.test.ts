@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { leadsContract } from '@modules/leads/contract';
 import { agentsContract } from '../contract';
-import { agentsService } from '../main';
+import { agentsService } from '../services';
 import { changesOf, factsOf } from './dossier';
 import { MOVED_MARK, OutboxService, UNSURE_MARK } from './outbox';
 import { setMailerFactory } from './mailer';

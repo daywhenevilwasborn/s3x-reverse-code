@@ -1,5 +1,6 @@
 import { promises as dns } from 'node:dns';
 import net from 'node:net';
+import { publicLookup } from '@main/web/public-address';
 import { ACCEPT_ALL, classifyRcpt, SENDER_SIDE, type EmailState } from '@shared/email';
 
 export interface EmailCheck {
@@ -74,7 +75,7 @@ export async function checkEmail(address: string, from: string, helo: string, de
 /** One SMTP conversation: banner → EHLO → MAIL FROM → RCPT TO → QUIT. */
 function smtpProbe(host: string, from: string, rcpt: string, helo: string): Promise<{ code: number; message: string }> {
   return new Promise((resolve, reject) => {
-    const socket = net.connect({ host, port: 25 });
+    const socket = net.connect({ host, port: 25, lookup: publicLookup });
     socket.setTimeout(9000);
     let buffer = '';
     let step: 'banner' | 'ehlo' | 'mail' | 'rcpt' | 'done' = 'banner';

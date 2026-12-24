@@ -4,7 +4,7 @@ import { studyUrlProblem, summarizeInspection } from './site-study';
 describe('site study (REA)', () => {
   it('opens only public http(s) pages', () => {
     expect(studyUrlProblem('https://example.com/path')).toBeNull();
-    for (const bad of ['file:///C:/x', 'http://localhost:3000', 'http://127.0.0.1/', 'http://192.168.1.5/', 'http://10.0.0.2', 'http://169.254.169.254/', 'http://[::1]/', 'https://user:pw@example.com', 'http://nas.local/', 'not a url']) {
+    for (const bad of ['file:///C:/x', 'http://localhost:3000', 'http://127.0.0.1/', 'http://192.168.1.5/', 'http://10.0.0.2', 'http://169.254.169.254/', 'http://[::1]/', 'http://[::ffff:c0a8:1]/', 'http://100.64.0.1/', 'https://user:pw@example.com', 'http://nas.local/', 'not a url']) {
       expect(studyUrlProblem(bad), bad).not.toBeNull();
     }
   });
