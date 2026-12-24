@@ -30,7 +30,7 @@ import { shieldUp } from '../cardinal/shield';
 import { type Route } from './dispatch';
 import { applyLearning } from '../cardinal/system-learning';
 import { applyReview, gitOf, REVIEW_SLUG } from './code-review';
-import { LoopBreaker, callKey, echoedCalls, looksLikeToolMarkup, textToolCalls, type TurnCall } from './guards';
+import { LoopBreaker, callKey, echoedCalls, isPromise, looksLikeToolMarkup, textToolCalls, type TurnCall } from './guards';
 import { RunnerEngines } from './runner-engines';
 import type { UiLanguage } from '@shared/domain';
 
@@ -46,6 +46,9 @@ type FullCtx = AppContext;
 const PROMPT_TAIL = 'Работай по шагам: при необходимости бери данные инструментами, потом дай итог. Ответь по делу, без вступлений. Если не хватает данных — скажи, каких именно.';
 const MAX_CALLS_PER_STEP = 4;
 const TOOL_BUDGET = 3500;
+/** a part of a page, a file or a note is the work itself: it goes to the model whole (tools.ts PAGE) */
+const PAGE_BUDGET = 7500;
+const PAGED_TOOLS = new Set(['web_read', 'code_read', 'vault_read']);
 
 /** Rules every agent carries, whatever its role (distilled from OWASP's rules for AI tools and from our own). */
 export const COMMON_RULES = [
@@ -325,7 +328,7 @@ ${truth}${langLine}` },
           const out = await box.call(call.name, call.arguments);
           result = out ? out.result : { error: `unknown tool "${call.name}"` };
         }
-        const json = truncateToolResult(result, TOOL_BUDGET).json;
+        const json = truncateToolResult(result, PAGED_TOOLS.has(call.name) ? PAGE_BUDGET : TOOL_BUDGET).json;
         if (!toolFailed(json)) done.push(call.name);
         evidence += `\n${json}`;
         materials += `\n### ${call.name}(${truncate(call.arguments, 200)})\n${json}`;
@@ -382,6 +385,7 @@ ${truth}${langLine}` },
       const breaker = new LoopBreaker();
       const steps = recipe?.parts?.length ? 0 : recipe ? 1 : levelOf(this.svc.agent(agent.id)).layer.steps;
       let stopped = '';
+      let promises = 0;
       for (let step = 0; step < steps; step += 1) {
         // a word from the owner while the task runs (svc.steer) joins the conversation before the next call
         this.stepNo.set(taskId, step + 1);
@@ -402,8 +406,16 @@ ${truth}${langLine}` },
             response.message.content = parsed.rest;
           }
         }
+        const said = response.message.content.trim();
+        // a promise of more pages, or a half-written call, while steps are left: the agent goes back to its tools
+        if (calls.length === 0 && specs.length > 0 && step < steps - 1 && promises < 2 && (looksLikeToolMarkup(said) || isPromise(said))) {
+          promises += 1;
+          this.svc.appendLog(taskId, 'это обещание, а не итог: возвращаю к инструментам', 'wait');
+          messages.push({ role: 'assistant', content: said }, { role: 'user', content: 'Это ещё не итог. Инструменты у тебя есть: вызови нужный сейчас настоящим вызовом, без слов о намерениях. Если данных уже хватает, пиши итог целиком.' });
+          continue;
+        }
         if (calls.length === 0) {
-          answer = response.message.content.trim();
+          answer = said;
           // cut off by the output limit: ask for the rest (up to twice) instead of storing half an answer
           let cut = response.finishReason === 'length';
           for (let more = 0; cut && more < 2; more += 1) {
@@ -420,11 +432,9 @@ ${truth}${langLine}` },
             const fix = await this.engines.chat(taskId, [...messages, { role: 'user', content: 'Ты прислала разметку вызова инструмента вместо ответа. Вызывай инструменты только через механизм вызова, а сейчас дай итог текстом по тому, что уже прочитала.' }], [], stock?.heavy === true);
             answer = fix && !looksLikeToolMarkup(fix.message.content) ? fix.message.content.trim() : '';
           }
-          // silence is not an answer: one nudge to another engine before the task is written off
-          if (!answer) {
-            const nudge = await this.engines.chat(taskId, [...messages, { role: 'user', content: 'Ответ пустой. Дай итог по задаче по тому, что уже известно, или скажи, чего не хватает.' }], [], stock?.heavy === true);
-            answer = nudge?.message.content.trim() ?? '';
-          }
+          if (isPromise(answer)) answer = '';
+          // silence is not an answer: the other engines are asked before the task is written off
+          if (!answer) answer = await this.askOthers(taskId, messages, 'Ответ пустой. Дай итог по задаче по тому, что уже известно, или скажи, чего не хватает.', stock?.heavy === true);
           break;
         }
         if (response.message.content.trim()) this.svc.appendLog(taskId, response.message.content.trim(), 'say');
@@ -466,6 +476,8 @@ ${truth}${langLine}` },
         // the step budget is spent: ask once more without tools for the final write-up
         const last = await this.engines.chat(taskId, [...messages, { role: 'user', content: 'Хватит инструментов. Дай итог по тому, что уже узнала.' }], [], stock?.heavy === true);
         answer = last?.message.content.trim() ?? '';
+        if (isPromise(answer)) answer = '';
+        if (!answer) answer = await this.askOthers(taskId, messages, 'Хватит инструментов. Дай итог по тому, что уже узнала.', stock?.heavy === true);
       }
       if (!answer) {
         answer = workLeft(done);
@@ -579,6 +591,24 @@ ${factBlock(doubts)}`;
     } catch (error) {
       this.deps.log.warn('agents: a lesson could not be drafted', error);
     }
+  }
+
+  /**
+   * The engine that answered last kept silent (every failed task of December ended so: the nudge went to the same free
+   * model, and four idle engines stood by): the same conversation goes to up to two others, one after another.
+   */
+  private async askOthers(taskId: number, messages: ChatMessage[], word: string, heavy: boolean): Promise<string> {
+    const silent = new Set<number>();
+    for (let i = 0; i < 2; i += 1) {
+      const slot = this.svc.engineSlot(taskId);
+      if (slot === null || silent.has(slot)) break;
+      silent.add(slot);
+      this.svc.appendLog(taskId, 'движок промолчал: прошу итог у другого', 'wait');
+      const r = await this.engines.chat(taskId, [...messages, { role: 'user', content: word }], [], heavy, undefined, 0, silent);
+      const text = r?.message.content.trim() ?? '';
+      if (text && !isPromise(text)) return text;
+    }
+    return '';
   }
 
   /**

@@ -111,11 +111,14 @@ export function roomAfterRefusal(error: string, chars: number): number {
   return Math.floor(chars * share * 0.95);
 }
 
+/** How much of an old tool answer stays when a talk does not fit an engine: half a page first, then a paragraph. */
+export const SHRINK_STEPS = [1800, 500] as const;
+
 /** Cuts old tool output down (the last two messages stay whole). Returns the same array when there was nothing to cut. */
 export function shrinkMessages(messages: ChatMessage[], keepChars = 500): ChatMessage[] {
   let changed = false;
   const out = messages.map((m, i) => {
-    if (m.role !== 'tool' || i >= messages.length - 2 || m.content.length <= keepChars + 60 || m.content.includes('[обрезано')) return m;
+    if (m.role !== 'tool' || i >= messages.length - 2 || m.content.length <= keepChars + 60) return m;
     changed = true;
     return { ...m, content: `${m.content.slice(0, keepChars)}… [обрезано для экономии контекста]` };
   });
@@ -158,6 +161,11 @@ export function textToolCalls(content: string, known: Set<string>): { calls: { i
 
 /** An «answer» that is really an unfinished tool call (or its leftovers) is not an answer. */
 export const looksLikeToolMarkup = (text: string): boolean => /<tool_call>|<function=[\w.-]+>|<\/function>|<parameter=/.test(text);
+
+/** «I go on working, now I open two more pages» is a promise, not a result: short, and all it says is what comes next. */
+export const isPromise = (text: string): boolean =>
+  text.length < 600 &&
+  /продолжаю работу|вызываю инструмент|(?:нужно|надо|осталось) (?:ещё )?(?:открыть|найти|прочитать)|(?:сейчас|теперь|сначала) (?:я )?(?:открою|поищу|прочитаю|проверю|вызову|найду)|\b(?:let me|i will now|i'll now|next,? i(?:'ll| will)) (?:open|search|read|look|check|call|fetch)/i.test(text);
 
 
 /** A call's identity: its name and its arguments with the keys in order, so the same call written twice compares equal. */

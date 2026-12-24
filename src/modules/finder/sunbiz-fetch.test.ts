@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { firmsFolder } from './new-firms';
-import { fetchDailyFiles, filesToFetch, type Opener } from './sunbiz-fetch';
+import { fetchDailyFiles, filesToFetch, keepTrace, type Opener } from './sunbiz-fetch';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -82,5 +82,22 @@ describe('new firms: the state files fetched by REVERSE', () => {
     expect(await fetchDailyFiles(app.ctx, breaks)).toBe(0);
     const row = app.ctx.db.prepare("SELECT last_error FROM job_health WHERE job = 'sunbiz.fetch'").get() as { last_error: string };
     expect(row.last_error).toBe('сервер штата (файл 20261216c.txt): Received unexpected SFTP session termination');
+  });
+
+  it('keeps the last lines of the talk with the server when it hangs up, and nothing else', async () => {
+    app = createTestApp({ now: '2026-12-17T10:00:00' });
+    app.ctx.secrets.set('sunbiz.pass', 'made-up-pass');
+    const hangsUp: Opener = async (_pass, _run, trace) => {
+      for (const line of ["Remote ident: 'SSH-2.0-VShell_5_0_0_3938 VShell'", 'Handshake: (local) KEX method: x', 'Inbound: Received CHANNEL_CLOSE (r:0)']) keepTrace(trace!, line);
+      throw new Error('Received unexpected SFTP session termination');
+    };
+    expect(await fetchDailyFiles(app.ctx, hangsUp)).toBe(0);
+    const kept = JSON.parse(app.ctx.state.get('finder.firms.trace')!) as { step: string; trace: string[] };
+    expect(kept.step).toBe('вход');
+    expect(kept.trace).toEqual(["Remote ident: 'SSH-2.0-VShell_5_0_0_3938 VShell'", 'Inbound: Received CHANNEL_CLOSE (r:0)']);
+    const long: string[] = [];
+    for (let i = 0; i < 50; i += 1) keepTrace(long, `Inbound: CHANNEL_DATA ${i}`);
+    expect(long).toHaveLength(30);
+    expect(long.at(-1)).toContain('49');
   });
 });

@@ -118,6 +118,8 @@ const LIMIT_ALARM_MS = 48 * 3_600_000;
 
 /** tokens that never traded seriously are forgotten after a day; the rest are history to learn from */
 const FORGET_AFTER_MS = 24 * 3_600_000;
+/** the sweep of old rows, not every minute */
+const SWEEP_EVERY_MS = 10 * 60_000;
 /**
  * The coins whose prices the refresh asks for: followed and lab-traded ones first, then the oldest-updated living ones.
  * Asked in parts, each from its own index (migration 023): as one OR the whole table was read, 750 ms of a frozen window.
@@ -643,8 +645,16 @@ export class PulseService {
     this.db.prepare('INSERT INTO pulse_events (at, source, kind, text, token_id) VALUES (?, ?, ?, ?, ?)').run(this.now(), source, kind, text.slice(0, 300), tokenId);
   }
 
-  /** Tokens that never traded seriously go after a day; the log keeps its last few thousand lines. */
+  /** when the tables were last swept, ms */
+  private sweptAt = 0;
+
+  /**
+   * Tokens that never traded seriously go after a day; the log keeps its last few thousand lines. Every ten minutes:
+   * the sweep reads whole tables, and what it removes is a day old or more, so a minute sooner changes nothing.
+   */
   private forget(): void {
+    if (this.nowMs() - this.sweptAt < SWEEP_EVERY_MS) return;
+    this.sweptAt = this.nowMs();
     const before = new Date(this.nowMs() - FORGET_AFTER_MS).toISOString();
     this.db.prepare('DELETE FROM pulse_candles WHERE born_at < ?').run(new Date(this.nowMs() - HISTORY_KEEP_MS).toISOString());
     // a coin with a price story stays while the story does: the replay needs the losers as much as the winners

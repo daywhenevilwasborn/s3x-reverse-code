@@ -218,13 +218,15 @@ export class LeadAddresses {
   /**
    * A message came back. A dead mailbox pauses the lead for good and puts the address on the do-not-contact list;
    * a spam filter or a full mailbox only pauses it (the address is fine, the way in is not).
+   * `at` = when the message arrived: a message read a second time (the mailbox was numbered anew) changes nothing.
    */
-  bounce(input: { text?: string | undefined; leadId?: number | undefined; reason?: BounceReason | undefined }): BounceResult {
+  bounce(input: { text?: string | undefined; leadId?: number | undefined; reason?: BounceReason | undefined; at?: Date | undefined }): BounceResult {
     const parsed = input.text ? parseBounce(input.text) : { reason: 'other' as BounceReason, address: null };
     const reason = input.reason ?? parsed.reason;
     const lead = input.leadId ? this.svc.find(input.leadId) : parsed.address ? this.findByAddress(parsed.address) : null;
     if (!lead) throw new DeskError('NOT_FOUND', parsed.address ? `no lead has the address ${parsed.address}` : 'lead not found');
     const address = parsed.address ?? extractEmail(lead.contact);
+    if (input.at && this.deps.db.prepare("SELECT 1 FROM activity WHERE kind = 'lead.bounced' AND ref_id = ? AND at >= ?").get(lead.id, input.at.toISOString())) return { lead, reason, address, known: true };
     this.svc.update(lead.id, { status: 'paused', nextFollowUpOn: null, notes: this.appendNote(lead, BOUNCE_NOTE[reason]) });
     const state: EmailState = reason === 'no_user' ? 'bad' : reason === 'mailbox_full' ? 'risky' : 'blocked';
     this.setEmailState(lead.id, state, address ? `${reason}: ${address}` : reason);

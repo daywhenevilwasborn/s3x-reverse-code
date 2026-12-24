@@ -132,6 +132,8 @@ export interface BounceResult {
   lead: Lead;
   reason: BounceReason;
   address: string | null;
+  /** this very message was handled before: nothing was changed */
+  known?: true;
 }
 
 export interface SiteAnalysis {

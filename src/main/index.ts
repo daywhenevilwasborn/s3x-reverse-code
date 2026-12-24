@@ -434,7 +434,7 @@ if (!app.requestSingleInstanceLock()) {
     event.preventDefault();
     void shutdown().finally(() => app.quit());
   });
-  app.on('child-process-gone', (_event, details) => log.warn(`child process gone: ${details.type} ${details.reason}`));
+  app.on('child-process-gone', (_event, details) => log.warn(`child process gone: ${details.type} ${details.reason} (${details.serviceName ?? details.name ?? '?'}, code ${details.exitCode})`));
 
   app
     .whenReady()

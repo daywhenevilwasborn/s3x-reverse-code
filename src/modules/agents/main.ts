@@ -31,6 +31,8 @@ import { isSilent } from '@main/core/silence';
 import { judgeSeries, type SeriesRun } from './cardinal/stall';
 import { painActions, painPass } from './cardinal/pain-steps';
 import { questGoalActions, questGoalPass } from './cardinal/quest-goals';
+import { vaultCopyPass } from './cardinal/vault-copy';
+import { goalRunsPass } from './cardinal/goal-runs';
 import { questAutostartActions, questAutostartPass } from './cardinal/quest-autostart';
 import { risingBarActions, risingBarPass } from './cardinal/rising-bar';
 import { treeActions, treePass } from './cardinal/tree-growth';
@@ -896,6 +898,10 @@ export default defineModule({
         questGoalPass(ctx, now);
         // a cheap office quest that waited a day is taken by the office itself (cardinal/quest-autostart.ts)
         questAutostartPass(ctx, now);
+        // a goal whose conveyor broke or hung goes on (cardinal/goal-runs.ts)
+        goalRunsPass(ctx, svc, now);
+        // what the archive knows, as one note in the owner's vault, once a day (cardinal/vault-copy.ts)
+        if (!silent) vaultCopyPass(ctx, now);
         // at night the agents' memory is sorted (cardinal/memory-sleep.ts)
         memorySleep(ctx, now);
         // the Repairer (cardinal/repair.ts): one repair at a time runs on in the background, the pass never waits for it

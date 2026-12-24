@@ -10,7 +10,7 @@ import type { AgentsService } from '../service';
 import { CLI_MODELS, ClaudeCliProvider, isCli } from './claude-cli';
 import { kindOf, OPUS_DAY_CAP, qualityBySlot, route, type Route } from './dispatch';
 import { KeyPool, resolveKey, splitKeys } from './keypool';
-import { isContextOverflow, isTransient, retryDelayMs, roomAfterRefusal, shrinkMessages } from './guards';
+import { isContextOverflow, isTransient, retryDelayMs, roomAfterRefusal, SHRINK_STEPS, shrinkMessages } from './guards';
 import type { AgentRunner } from './runner';
 
 const keyOf = (slot: number): SecretKey => `agents.key.${slot}` as SecretKey;
@@ -262,8 +262,11 @@ export class RunnerEngines {
     return route({ kind, engines, favourite, cliYoung, opusLeft: this.svc.engineBook.opusToday() < OPUS_DAY_CAP, quality: qualityBySlot(this.svc.engineBook.ledger(14), kind) });
   }
 
-  /** One model call; if the first engine refuses, the next takes the very same conversation. Returns null when nobody can answer. */
-  async chat(taskId: number | null, messages: ChatMessage[], tools: ToolSpec[], heavy = false, signal?: AbortSignal, preferSlot = 0): Promise<ChatResponse | null> {
+  /**
+   * One model call; if the first engine refuses, the next takes the very same conversation. Returns null when nobody can
+   * answer. `after` = engines that just kept silent on this very conversation: they are asked last.
+   */
+  async chat(taskId: number | null, messages: ChatMessage[], tools: ToolSpec[], heavy = false, signal?: AbortSignal, preferSlot = 0, after?: ReadonlySet<number>): Promise<ChatResponse | null> {
     const note = (text: string, kind: string, meta: TraceMeta | null = null): void => {
       if (taskId !== null) this.svc.appendLog(taskId, text, kind, null, meta);
     };
@@ -278,6 +281,7 @@ export class RunnerEngines {
       const pos = new Map(routed.order.map((slot, i) => [slot, i]));
       order.sort((x, y) => (pos.get(x.slot) ?? Number.MAX_SAFE_INTEGER) - (pos.get(y.slot) ?? Number.MAX_SAFE_INTEGER));
     } else if (favourite) order.sort((x, y) => Number(y.slot === favourite) - Number(x.slot === favourite));
+    if (after?.size) order.sort((x, y) => Number(after.has(x.slot)) - Number(after.has(y.slot)));
     const nowMs = (): number => this.ctx.clock.now().getTime();
     const size = messages.reduce((n, m) => n + m.content.length, tools.length ? JSON.stringify(tools).length : 0);
     for (const e of order) {
@@ -307,22 +311,25 @@ export class RunnerEngines {
               });
           const problem = isCli(e.base_url) ? null : checkBaseUrl(e.base_url);
           if (problem) throw new ProviderError(problem);
-          let wire = quiet(isGemini(e.base_url) ? flattenToolHistory(messages) : messages, e.base_url);
+          // asked for the final word without tools, a model that sees its earlier calls makes one more, and Groq refuses the
+          // whole answer («tool choice is none, but model called a tool»): the calls are retold as text then, as for Gemini
+          const plain = isGemini(e.base_url) || tools.length === 0;
+          let wire = quiet(plain ? flattenToolHistory(messages) : messages, e.base_url);
           const once = (): Promise<ChatResponse> => provider.chat({ messages: wire, ...(tools.length ? { tools } : {}), ...(signal ? { signal } : {}) });
           // a blip (5xx, timeout, dropped connection) gets a short jittered wait on the same key; an overlong prompt is cut back once
           const send = async (): Promise<ChatResponse> => {
             let blips = 0;
-            let shrunk = false;
+            const room: number[] = [...SHRINK_STEPS];
             for (;;) {
               try {
                 return await once();
               } catch (err) {
                 if (signal?.aborted) throw err;
                 const text = err instanceof Error ? err.message : String(err);
-                if (!shrunk && isContextOverflow(text)) {
-                  const cut = shrinkMessages(wire);
+                if (isContextOverflow(text)) {
+                  let cut = wire;
+                  while (cut === wire && room.length) cut = shrinkMessages(wire, room.shift()!);
                   if (cut !== wire) {
-                    shrunk = true;
                     wire = cut;
                     note(`${e.name}: контекст слишком длинный — обрезала старые ответы инструментов, повторяю`, 'wait');
                     continue;

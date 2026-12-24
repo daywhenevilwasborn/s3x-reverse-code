@@ -1,4 +1,5 @@
 import { DeskError } from '@shared/ipc';
+import { truncate } from '@shared/text';
 import { nowIso } from '@main/core/clock';
 import { hasTable } from '@main/db/util';
 import { toDayKey } from '@shared/dates';
@@ -269,6 +270,11 @@ export class AgentsService {
     this.db.prepare("UPDATE agent_tasks SET kind = ? WHERE id = ? AND kind = ''").run(kind, id);
   }
 
+  /** The slot of the engine that answered this task last. */
+  engineSlot(id: number): number | null {
+    return (this.db.prepare('SELECT engine_slot AS slot FROM agent_tasks WHERE id = ?').get(id) as { slot: number | null } | undefined)?.slot ?? null;
+  }
+
   /** The engine and model that gave a task's answer: the quality ledger reads it. */
   markEngine(id: number, slot: number, model: string): void {
     this.db.prepare('UPDATE agent_tasks SET engine_slot = ?, engine_model = ? WHERE id = ?').run(slot, model, id);
@@ -333,7 +339,15 @@ export class AgentsService {
     const st = steps[stage]!;
     const agent = this.db.prepare('SELECT id, name FROM agents WHERE slug = ?').get(st.agent) as { id: number; name: string } | undefined;
     if (!agent) throw new DeskError('NOT_FOUND', `в конвейере нет агента «${st.agent}»`);
-    const brief = [st.brief, input && `Вход конвейера: ${input}`, previous && `Результат предыдущей стадии:\n${previous.slice(0, 3500)}`, `(конвейер «${pipelineName}», стадия ${stage + 1} из ${steps.length}, запуск #${runId})`].filter(Boolean).join('\n\n');
+    // the stage before is given whole; what the ones before it found, in short: a judge at the third stage was asked to
+    // weigh a report nobody had shown him (24.12). Llivel's summary reads all of them from the base itself
+    const earlier =
+      stage > 1 && st.agent !== 'llivel'
+        ? (this.db.prepare("SELECT stage, title, result FROM agent_tasks WHERE run_id = ? AND stage < ? AND result != '' ORDER BY stage, id").all(runId, stage - 1) as { stage: number; title: string; result: string }[])
+            .map((r) => `Результат стадии ${r.stage + 1} («${r.title}»):\n${truncate(r.result.trim(), 2500)}`)
+            .join('\n\n')
+        : '';
+    const brief = [st.brief, input && `Вход конвейера: ${input}`, earlier, previous && `Результат предыдущей стадии:\n${previous.slice(0, 3500)}`, `(конвейер «${pipelineName}», стадия ${stage + 1} из ${steps.length}, запуск #${runId})`].filter(Boolean).join('\n\n');
     const now = nowIso(this.deps.clock);
     const id = Number(
       this.db.prepare('INSERT INTO agent_tasks (agent_id, title, brief, status, created_at, updated_at, run_id, stage) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(agent.id, st.title, brief, 'queued', now, now, runId, stage).lastInsertRowid,

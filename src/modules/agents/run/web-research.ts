@@ -22,8 +22,10 @@ export interface PageText {
   url: string;
   title: string;
   text: string;
-  /** the text was longer than the cap and was cut */
+  /** there is more text after this part */
   cut: boolean;
+  /** characters of the whole readable text */
+  total: number;
 }
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
@@ -337,7 +339,10 @@ export function readableText(html: string): { title: string; text: string } {
   return { title, text };
 }
 
-export async function webRead(http: HttpFetch, raw: string, resolve?: (host: string) => Promise<string[]>): Promise<PageText> {
+/** One part of a page's readable text, from `offset`. */
+export const pagePart = (text: string, offset = 0, size = PAGE_CHARS): Pick<PageText, 'text' | 'cut' | 'total'> => ({ text: text.slice(offset, offset + size), cut: text.length > offset + size, total: text.length });
+
+export async function webRead(http: HttpFetch, raw: string, resolve?: (host: string) => Promise<string[]>, offset = 0, size = PAGE_CHARS): Promise<PageText> {
   let current = await assertPublicUrl(raw, resolve);
   let res: Response | null = null;
   // redirects are followed by hand, so every hop is checked against the private-network rule
@@ -359,7 +364,7 @@ export async function webRead(http: HttpFetch, raw: string, resolve?: (host: str
   const buf = await res.arrayBuffer();
   const html = new TextDecoder('utf-8', { fatal: false }).decode(buf.byteLength > MAX_BYTES ? buf.slice(0, MAX_BYTES) : buf);
   const { title, text } = /text\/plain/i.test(type) ? { title: '', text: withoutAgentNote(html) } : readableText(html);
-  return { url: current.toString(), title, text: text.slice(0, PAGE_CHARS), cut: text.length > PAGE_CHARS };
+  return { url: current.toString(), title, ...pagePart(text, offset, size) };
 }
 
 const IMAGE_BYTES = 4_000_000;

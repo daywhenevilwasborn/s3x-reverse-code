@@ -861,7 +861,8 @@ export class OutboxService {
   /**
    * A letters task waits for the owner only while it has a letter to decide on. One whose drafts were all sent, skipped
    * or deleted, or that wrote none at all («no leads today»), is finished: after two quiet hours it is closed, so the
-   * «waiting» list shows only what really needs a «yes».
+   * «waiting» list shows only what really needs a «yes». A task that asked the owner a question waits for his answer:
+   * closed under it, the answer reached nobody and the headquarters' goal it belonged to hung for good.
    */
   closeSettled(now: Date): number {
     const before = new Date(now.getTime() - 2 * 3_600_000).toISOString();
@@ -869,7 +870,8 @@ export class OutboxService {
       .prepare(
         `SELECT t.id FROM agent_tasks t JOIN agents a ON a.id = t.agent_id
          WHERE t.status = 'waiting' AND a.slug IN (${WRITER_SLUGS.map((s) => `'${s}'`).join(', ')}) AND t.updated_at < ?
-           AND NOT EXISTS (SELECT 1 FROM agent_outbox o WHERE o.task_id = t.id AND o.status IN ('ready', 'held', 'failed'))`,
+           AND NOT EXISTS (SELECT 1 FROM agent_outbox o WHERE o.task_id = t.id AND o.status IN ('ready', 'held', 'failed'))
+           AND NOT EXISTS (SELECT 1 FROM agent_proposals p WHERE p.task_id = t.id AND p.kind = 'question' AND p.status = 'proposed')`,
       )
       .all(before) as { id: number }[];
     for (const r of rows) {
@@ -1028,12 +1030,19 @@ export class OutboxService {
   /** Real results of the world, a day or a week after the letter: an answer, a call and a deal add experience to the writer; a dead address takes some. Each event once. */
   awardOutcomes(): number {
     let n = 0;
+    // only the letters the world answered: every sent letter was walked through each minute (276 of the 350 ms of the step)
     const rows = this.db
-      .prepare("SELECT o.id, o.region, o.mailbox, o.lead_id, o.subject, o.body, l.name, l.status, l.email_state AS emailState FROM agent_outbox o JOIN leads l ON l.id = o.lead_id WHERE o.status = 'sent'")
+      .prepare(
+        `SELECT o.id, o.region, o.mailbox, o.lead_id, o.subject, o.body, l.name, l.status, l.email_state AS emailState FROM agent_outbox o JOIN leads l ON l.id = o.lead_id
+         WHERE o.status = 'sent' AND (l.status IN ('replied', 'call', 'won') OR l.email_state = 'bad')`,
+      )
       .all() as { id: number; region: Region; mailbox: string | null; lead_id: number; subject: string; body: string; name: string; status: string; emailState: string }[];
+    const writers = new Map<MailboxId, number | null>();
     for (const r of rows) {
       // the writer of the mailbox the letter went from gets the world's answer
-      const writer = this.writerId(asMailbox(r.mailbox) ?? r.region);
+      const box = asMailbox(r.mailbox) ?? r.region;
+      let writer = writers.get(box);
+      if (writer === undefined) writers.set(box, (writer = this.writerId(box)));
       if (writer === null) continue;
       const before = (this.db.prepare('SELECT COUNT(*) AS n FROM agent_xp WHERE agent_id = ?').get(writer) as { n: number }).n;
       if (['replied', 'call', 'won'].includes(r.status)) {

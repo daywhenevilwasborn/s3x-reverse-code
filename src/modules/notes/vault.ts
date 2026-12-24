@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DeskError } from '@shared/ipc';
@@ -5,6 +6,9 @@ import { parseFrontmatter, parseNote } from '@shared/vault';
 import { folderMayOpen, frontmatterClosed, normalizeFolder, zoneOf, type ZoneConfig } from '@shared/vault-zones';
 import type { AppContext } from '@main/core/context';
 import type { VaultFolder, VaultNoteMeta, VaultScan, VaultStatus } from './contract';
+
+/** What a note's text was, in a few letters: an editor that only turned the line ends round has not changed it. */
+export const noteStamp = (text: string): string => createHash('sha256').update(text.replace(/\r\n/g, '\n').trimEnd()).digest('hex').slice(0, 16);
 
 export const MAX_NOTES = 5000;
 export const MAX_NOTE_BYTES = 2 * 1024 * 1024;
@@ -184,6 +188,26 @@ export class VaultService {
     this.cache.delete(rel);
     this.ctx.events.emit({ type: 'data:changed', namespace: 'vault' });
     return { path: rel };
+  }
+
+  /**
+   * A note the system keeps up to date in its own folder, under one name. It is written over only while it is still
+   * what the system wrote last (`last` = the text it wrote, as `noteStamp` gives it): a note the owner has changed or
+   * put there himself stays, and `null` says so.
+   */
+  keep(name: string, content: string, last: string | null): { path: string; stamp: string } | null {
+    const folder = this.zones().system;
+    const rel = `${folder}/${name.replace(/\.md$/i, '')}.md`;
+    const root = this.root();
+    const there = root && folder ? join(root, ...rel.split('/')) : '';
+    if (!there || !existsSync(there)) return { path: this.create(name, content).path, stamp: noteStamp(content) };
+    if (noteStamp(readFileSync(this.safePath(rel), 'utf8')) !== last) return null;
+    if (noteStamp(content) !== last) {
+      writeFileSync(this.safePath(rel), content, 'utf8');
+      this.cache.delete(rel);
+      this.ctx.events.emit({ type: 'data:changed', namespace: 'vault' });
+    }
+    return { path: rel, stamp: noteStamp(content) };
   }
 
   /** Notes whose `desk:` frontmatter points at an entity (`lead:12`). */

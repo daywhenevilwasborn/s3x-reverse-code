@@ -34,6 +34,7 @@ const MECHANIC_AREA: Partial<Record<MechanicId, string>> = {
   questAutostart: 'self',
   risingBar: 'self',
   treeGrowth: 'knowledge',
+  vaultCopy: 'knowledge',
 };
 
 /** The part a quest without a card belongs to, by the deficit it aims at (drives.ts). */

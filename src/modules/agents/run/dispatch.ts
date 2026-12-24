@@ -67,6 +67,9 @@ export interface EngineLike {
   model: string;
 }
 
+/** Groq's free minute holds 8 000 tokens: one page and the talk about it, not three. */
+const tightMinute = (e: { base_url: string }): boolean => /^https?:\/\/(?:[\w-]+\.)*groq\.com(?:[:/]|$)/i.test(e.base_url);
+
 export interface SlotQuality {
   runs: number;
   /** useful answers minus answers the owner called bad, per run (0…1) */
@@ -107,8 +110,9 @@ const NAME_HINT: Record<WorkKind, RegExp | null> = {
  * the local model already last), and that order stays the base: the dispatcher only moves what the kind clearly asks
  * for. Claude goes first for plans (and for code and texts while its day is young) and last for research and sorting;
  * sorting puts the small fast models and the local one first; an engine whose name says it is meant for this kind comes
- * first among the others; an engine whose answers for this kind kept failing goes last. The agent's own favourite, set
- * by hand, still leads.
+ * first among the others; an engine whose answers for this kind kept failing goes last. Research reads whole pages, so
+ * engines with a tight minute come after the roomy ones. The agent's own favourite, set by hand, still leads, except a
+ * tight one for research while a roomy one is there.
  */
 export function route(input: {
   kind: WorkKind;
@@ -132,14 +136,15 @@ export function route(input: {
     if (cls === 'cli') return cliFirst ? 0 : cliLast ? 4 : 2;
     if (kind === 'quick' && (cls === 'fast' || cls === 'local')) return 1;
     if (hint && hint.test(e.name)) return 1;
-    return 2;
+    return kind === 'research' && tightMinute(e) ? 3 : 2;
   };
   // a stable sort: inside one band the office's own order stays
   const sorted = engines
     .map((e, i) => ({ e, i }))
     .sort((a, b) => Number(weak(a.e.slot)) - Number(weak(b.e.slot)) || band(a.e) - band(b.e) || a.i - b.i)
     .map((x) => x.e);
-  const fav = sorted.find((e) => e.slot === favourite);
+  const roomy = kind === 'research' && engines.some((e) => !tightMinute(e) && engineClass(e) === 'big');
+  const fav = sorted.find((e) => e.slot === favourite && !(roomy && tightMinute(e)));
   const order = fav ? [fav, ...sorted.filter((e) => e !== fav)] : sorted;
   const cli = engines.find((e) => engineClass(e) === 'cli');
   const cliModel = cliModelFor(kind, cli?.model ?? 'sonnet', opusLeft);

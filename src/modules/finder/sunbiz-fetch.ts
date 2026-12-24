@@ -38,9 +38,16 @@ export function filesToFetch(listing: readonly { name: string; size: number }[],
 
 /** One SFTP session: list the folder, hand back the listing and a downloader; closed when done. */
 type Session = { list: () => Promise<{ name: string; size: number }[]>; get: (name: string, to: string) => Promise<void> };
-export type Opener = (password: string, use: (s: Session) => Promise<void>) => Promise<void>;
+export type Opener = (password: string, use: (s: Session) => Promise<void>, trace?: string[]) => Promise<void>;
 
-export const openSftp: Opener = (password, use) =>
+/** How the talk with the server went, the last lines only: its own words when it ends the session. The library never writes the password there. */
+export function keepTrace(trace: string[], line: string): void {
+  if (!/remote ident|channel|subsystem|sftp|disconnect|userauth_(?:success|failure|banner)|global_request|socket/i.test(line)) return;
+  trace.push(line.slice(0, 200));
+  if (trace.length > 30) trace.shift();
+}
+
+export const openSftp: Opener = (password, use, trace) =>
   new Promise<void>((resolve, reject) => {
     const conn = new Client();
     const timer = setTimeout(() => {
@@ -68,7 +75,14 @@ export const openSftp: Opener = (password, use) =>
         }),
       )
       .on('error', done)
-      .connect({ host: SUNBIZ.host, port: 22, username: SUNBIZ.user, password, readyTimeout: 30_000 });
+      .connect({
+        host: SUNBIZ.host,
+        port: 22,
+        username: SUNBIZ.user,
+        password,
+        readyTimeout: 30_000,
+        ...(trace ? { debug: (line: string) => keepTrace(trace, line) } : {}),
+      });
   });
 
 /**
@@ -95,6 +109,7 @@ export async function fetchDailyFiles(ctx: AppContext, open: Opener = openSftp):
   // where the session broke (23.12: «unexpected SFTP session termination» for a day, the server answering and taking
   // the password): at the login, at the listing or at one file — the next attempt says which
   let step = 'вход';
+  const trace: string[] = [];
   try {
     await open(password, async (s) => {
       step = 'список файлов';
@@ -111,9 +126,11 @@ export async function fetchDailyFiles(ctx: AppContext, open: Opener = openSftp):
         renameSync(part, join(dir, name));
         got++;
       }
-    });
+    }, trace);
   } catch (error) {
     ctx.state.set('finder.firms.fetchDoneAt', String(now.getTime()));
+    // the talk itself, for whoever repairs it (finder.firms.trace): «session termination» alone does not say who hung up
+    ctx.state.set('finder.firms.trace', JSON.stringify({ at: now.toISOString(), step, trace }));
     const msg = error instanceof Error ? error.message : String(error);
     const login = /auth|password|permission/i.test(msg);
     ctx.health.fail('sunbiz.fetch', LABEL, {

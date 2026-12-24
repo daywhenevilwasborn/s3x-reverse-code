@@ -185,6 +185,8 @@ export const MechanicsSchema = z.object({
   risingBar: z.boolean().default(true),
   /** the Cardinal's map grows and thins out by itself: new branches out of knowledge, dry ones closed (agents/cardinal/tree-growth.ts) */
   treeGrowth: z.boolean().default(true),
+  /** the archive's knowledge is copied into the Obsidian vault, one note in the system's own folder */
+  vaultCopy: z.boolean().default(true),
 });
 export type Mechanics = z.infer<typeof MechanicsSchema>;
 

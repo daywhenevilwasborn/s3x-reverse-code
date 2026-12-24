@@ -19,6 +19,23 @@ describe('tool result budget', () => {
     expect(parsed.leads.length + parsed._omitted_items).toBe(200);
   });
 
+  it('a page keeps all of its text that fits, not its first 400 characters', () => {
+    const text = 'Слово "в кавычках"\n'.repeat(600);
+    const { json, truncated } = truncateToolResult({ source: 1, url: 'https://example.com', text, all_sources: ['[1] a', '[2] b'], more: false }, 5000);
+    expect(truncated).toBe(true);
+    expect(json.length).toBeLessThanOrEqual(5000);
+    const out = JSON.parse(json) as { text: string; all_sources: string[]; _text_cut_at: number };
+    expect(out.text.length).toBeGreaterThan(3500);
+    expect(out._text_cut_at).toBe(out.text.length - 1);
+    expect(text.startsWith(out.text.slice(0, -1))).toBe(true);
+    expect(out.all_sources).toHaveLength(2);
+  });
+
+  it('a result that is one bare text is cut the same way', () => {
+    const out = JSON.parse(truncateToolResult('x'.repeat(9000), 1000).json) as { text: string };
+    expect(out.text.length).toBeGreaterThan(900);
+  });
+
   it('falls back to a preview for huge scalars', () => {
     const { json } = truncateToolResult({ body: 'я'.repeat(10_000) }, 300);
     expect(json.length).toBeLessThanOrEqual(300);

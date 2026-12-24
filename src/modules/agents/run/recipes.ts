@@ -20,6 +20,7 @@ import { hasTable } from '@main/db/util';
 import { newsRecipe, reviewerRecipe, scoutRecipe, traderRecipe } from '@modules/pulse/api';
 import { gitOf, REVIEW_SLUG, REVIEW_TASK, reviewRecipe } from './code-review';
 import { QUEST_TASK, questRecipe, SCOUT_SLUG, SIEVE_SLUG, systemScoutRecipe, systemSieveRecipe } from '../cardinal/system-learning';
+import { lettersCount } from './letters-count';
 import { dayReflection, reflectionText } from '../cardinal/reflection';
 import { decidedLetters, pickPrecedents, precedentsText } from '../cardinal/precedents';
 
@@ -917,6 +918,26 @@ function pivotMemo(c: Ctx): Recipe {
   };
 }
 
+/** a question about the letters sent («писем» has no «письм» in it) */
+const LETTERS = /пис(?:ьм|ем)|рассыл/i;
+
+/** What the Analyst counts by code alone: the week, or the letters sent; null = another question. */
+function analystCount(title: string): 'week' | 'letters' | null {
+  const t = title.toLowerCase();
+  if (/недел/.test(t)) return 'week';
+  return LETTERS.test(t) ? 'letters' : null;
+}
+
+/** The Strategist inside a goal's plan: that goal's own question on the same facts, not one more memo of the week. */
+function stageJudgement(c: Ctx): Recipe {
+  const facts = pivotMemo(c).evidence;
+  const letters = LETTERS.test(`${c.taskTitle} ${c.taskBrief}`) ? `\n\n${lettersCount(c.ctx.db)}` : '';
+  return {
+    ask: 'Ты стратег. Реши именно эту задачу, записку недели не пиши. Опирайся на вход задачи и на ДАННЫЕ. Порядок: 1) ответ в двух-трёх фразах; 2) причины или варианты по убыванию вероятности, у каждого — на какой цифре держится и как дёшево проверить; 3) что сделать первым и каким числом это измерить. Группу с пометкой «мало» доказательством не считай. Чего в данных нет, так и назови: «не измерено».',
+    evidence: `${facts}${letters}`,
+  };
+}
+
 /** The office as a user sees it: the same reads the window makes, timed. */
 function dogfoodRun(c: Ctx): Recipe {
   const checks: [string, () => unknown][] = [
@@ -1209,7 +1230,7 @@ export function isCodeOnly(slug: string, title: string, brief: string): boolean 
   const text = `${title} ${brief}`.toLowerCase();
   if (slug === 'fo-hunter' || slug === 'fo-auditor') return true;
   if (slug === 'curator' && /recent\.design|интерфейс/.test(title.toLowerCase())) return true;
-  return (slug === 'qa' && /typecheck|run_check|тест/.test(text)) || slug === 'dispatcher' || (slug === 'llivel' && /сводк/.test(text)) || slug === 'auditor' || slug === 'dogfood' || slug === 'janitor' || slug === 'ledger' || slug === 'analyst' || (slug === 'hunter' && /свеж\S* заказ|новые заказы|заказы за сутки/i.test(title)) || (slug === 'memory' && /памят|дайджест/i.test(text)) || (slug === 'border' && /Результат предыдущей стадии/.test(brief)) || (slug === 'llivel' && /Итог конвейера/.test(title));
+  return (slug === 'qa' && /typecheck|run_check|тест/.test(text)) || slug === 'dispatcher' || (slug === 'llivel' && /сводк/.test(text)) || slug === 'auditor' || slug === 'dogfood' || slug === 'janitor' || slug === 'ledger' || (slug === 'analyst' && analystCount(title) !== null) || (slug === 'hunter' && /свеж\S* заказ|новые заказы|заказы за сутки/i.test(title)) || (slug === 'memory' && /памят|дайджест/i.test(text)) || (slug === 'border' && /Результат предыдущей стадии/.test(brief)) || (slug === 'llivel' && /Итог конвейера/.test(title));
 }
 
 /** The recipe for a task, or null when the agent should simply work with tools. */
@@ -1237,13 +1258,18 @@ export async function pickRecipe(slug: string, c: Ctx): Promise<Recipe | null> {
   if (slug === 'security' && /аудит|owasp|код/.test(text)) return securityScan(c);
   if (slug === 'dispatcher') return enginesReport(c);
   if (slug === 'ledger') return ledgerDay(c);
-  if (slug === 'analyst') return weeklyStats(c);
+  if (slug === 'analyst') {
+    const count = analystCount(c.taskTitle);
+    if (count === 'letters') return { ask: null, evidence: '', final: lettersCount(c.ctx.db) };
+    // any other question of a plan: he works on it with his own tools, not with the week's numbers
+    return count === 'week' ? weeklyStats(c) : null;
+  }
   if (slug === 'hunter' && /свеж\S* заказ|новые заказы|заказы за сутки/.test(text)) return freshGigs(c);
   if (slug === 'memory' && /памят|дайджест/.test(text)) return memoryDigest(c);
   if (slug === 'auditor') return truthAudit(c);
   if (slug === 'dogfood') return dogfoodRun(c);
   if (slug === 'janitor') return janitorReport(c);
-  if (slug === 'strategist') return pivotMemo(c);
+  if (slug === 'strategist') return /записк|недел/.test(text) ? pivotMemo(c) : stageJudgement(c);
   if (slug === 'curator' && /recent\.design|интерфейс/.test(text)) return interfaceRefs(c);
   if (slug === 'curator' && /библиот|референс|стил/.test(text)) return referenceInventory(c);
   if (slug === 'border') return draftBorderCheck(c, c.taskBrief) ?? leakScan(c);

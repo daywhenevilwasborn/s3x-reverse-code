@@ -75,6 +75,26 @@ export function imapOf(preset: string): { host: string; port: number; secure: bo
 }
 
 const POLL_MS = 5 * 60_000;
+const DAY_MS = 86_400_000;
+
+/**
+ * Where a folder is read from. A message's number means something only together with the folder's own stamp
+ * (UIDVALIDITY): after a new login Proton Bridge numbers the whole mailbox again, and «everything after №30» silently
+ * skipped the answers numbered 1–30. Another stamp (or a counter behind our number) = read by date, from a day before
+ * the last good read. A number kept from before the stamps = three days back, once.
+ */
+export function readFrom(
+  known: { uid: number; stamp: string | null; at: string | null },
+  box: { stamp: string; uidNext: number },
+  days: number,
+  now: Date,
+): { uid: number; since: Date | null; renumbered: boolean } {
+  if (known.uid <= 0) return { uid: 0, since: new Date(now.getTime() - days * DAY_MS), renumbered: false };
+  const behind = box.uidNext > 0 && box.uidNext <= known.uid;
+  if (known.stamp === box.stamp && !behind) return { uid: known.uid, since: null, renumbered: false };
+  const last = known.at ? Date.parse(known.at) : NaN;
+  return { uid: 0, since: new Date(Number.isFinite(last) ? last - DAY_MS : now.getTime() - 3 * DAY_MS), renumbered: known.stamp !== null || behind };
+}
 
 export class InboxService {
   private last = 0;
@@ -149,8 +169,12 @@ export class InboxService {
     let handled = 0;
     const lock = await client.getMailboxLock(f.path, { readOnly: true });
     try {
-      const lastUid = Number(this.svc.meta(f.key) || 0);
-      const range = lastUid > 0 ? { uid: `${lastUid + 1}:*` } : { since: new Date(this.ctx.clock.now().getTime() - f.days * 86_400_000) };
+      const now = this.ctx.clock.now();
+      const box = client.mailbox ? { stamp: String(client.mailbox.uidValidity ?? ''), uidNext: Number(client.mailbox.uidNext ?? 0) } : { stamp: '', uidNext: 0 };
+      const known = { uid: Number(this.svc.meta(f.key) || 0), stamp: this.svc.meta(`${f.key}.stamp`), at: this.svc.meta(`${f.key}.at`) };
+      const { uid: lastUid, since, renumbered } = readFrom(known, box, f.days, now);
+      if (renumbered) this.ctx.log.info(`inbox: ${f.path} of ${id} was numbered anew, read again since ${since?.toISOString() ?? '?'}`);
+      const range = since ? { since } : { uid: `${lastUid + 1}:*` };
       let maxUid = lastUid;
       for await (const m of client.fetch(range as never, { uid: true, envelope: true, source: { maxLength: 64_000 } }, { uid: true })) {
         if (m.uid <= lastUid) continue;
@@ -160,7 +184,11 @@ export class InboxService {
         const raw = m.source ? m.source.toString('utf8') : '';
         if (await this.handle((asMailbox(id) ?? region), { from, subject, raw, at: new Date(m.envelope?.date ?? this.ctx.clock.now()) })) handled += 1;
       }
-      if (maxUid > lastUid) this.svc.setMeta(f.key, String(maxUid));
+      // read by date = everything the folder held is behind us, also when nothing in it was recent
+      const reached = since ? Math.max(maxUid, box.uidNext - 1) : maxUid;
+      if (reached !== known.uid) this.svc.setMeta(f.key, String(reached));
+      this.svc.setMeta(`${f.key}.stamp`, box.stamp);
+      this.svc.setMeta(`${f.key}.at`, now.toISOString());
     } finally {
       lock.release();
     }
@@ -199,10 +227,11 @@ export class InboxService {
     if (kind === 'bounce') {
       let r: ReturnType<typeof leads.addresses.bounce>;
       try {
-        r = leads.addresses.bounce({ text: m.raw.slice(0, 20_000) });
+        r = leads.addresses.bounce({ text: m.raw.slice(0, 20_000), at: m.at });
       } catch {
         return false;
       }
+      if (r.known) return false;
       this.note(`возврат письма: ${r.lead.name} (${r.reason})`);
       // a dead box is not a dead business: the site's other live address gets the same letter, held for the owner
       if (r.reason === 'no_user') await this.recover(r.lead.id, r.address ?? '', 'ящика нет (письмо вернулось)');
@@ -236,11 +265,15 @@ export class InboxService {
       return true;
     }
     if (kind === 'optout') {
+      // the same «no», read a second time
+      if (lead.doNotContact && lead.status === 'lost') return false;
       if (!lead.doNotContact) leads.addresses.optOut(lead.id);
       this.note(`отписка: ${lead.name} ответил «${snippet.slice(0, 60)}», больше не пишем`);
       return true;
     }
     if (lead.status === 'replied' || lead.status === 'call' || lead.status === 'won') return false;
+    // an answer already in the lead's notes, read a second time: the owner may have closed the lead since
+    if (snippet && lead.notes.includes(`]: ${snippet}`)) return false;
     const day = this.ctx.clock.now().toISOString().slice(0, 10);
     leads.update(lead.id, { status: 'replied', notes: `${lead.notes}\nответ [${day}]: ${snippet}`.trim().slice(0, 5000) });
     this.ctx.notifier.show({ title: `Ответ: ${lead.name}`, body: snippet || '(пустой текст)', kind: 'signals', tone: 'new' });

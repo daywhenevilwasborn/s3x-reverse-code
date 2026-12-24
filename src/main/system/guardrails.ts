@@ -52,13 +52,47 @@ function shortenStrings(node: Json, max: number): Json {
   return node;
 }
 
+/** The longest text anywhere in the value, with the place it is written back to. */
+function longestText(node: Json, put: (v: string) => void, best: { text: string; put: (v: string) => void }): void {
+  if (typeof node === 'string') {
+    if (node.length > best.text.length) {
+      best.text = node;
+      best.put = put;
+    }
+  } else if (Array.isArray(node)) node.forEach((v, i) => longestText(v, (x) => (node[i] = x), best));
+  else if (node && typeof node === 'object') for (const [k, v] of Object.entries(node)) longestText(v, (x) => (node[k] = x), best);
+}
+
 /**
- * Serialises a tool result within `budget` characters and keeps it valid JSON: halves the longest
- * arrays, then shortens long strings, then falls back to a preview. Omitted items are reported.
+ * Serialises a tool result within `budget` characters and keeps it valid JSON. When most of it is one text (a page, a
+ * file, a note), that text loses only its end, and `_text_cut_at` says how much of it is here: until 24.12 it was cut to
+ * 400 characters, so an agent that «read» a page had its first paragraph. Otherwise it halves the longest arrays, then
+ * shortens long strings, then falls back to a preview. Omitted items are reported.
  */
 export function truncateToolResult(value: unknown, budget: number): { json: string; truncated: boolean } {
   const full = JSON.stringify(value) ?? 'null';
   if (full.length <= budget) return { json: full, truncated: false };
+
+  const whole = { value: JSON.parse(full) as Json };
+  const best: { text: string; put: (v: string) => void } = { text: '', put: () => undefined };
+  longestText(whole.value, (x) => (whole.value = x), best);
+  if (best.text.length > full.length / 2) {
+    const show = (keep: number): string => {
+      best.put(`${best.text.slice(0, keep)}…`);
+      const v = whole.value;
+      return JSON.stringify(v && typeof v === 'object' && !Array.isArray(v) ? { ...v, _text_cut_at: keep } : { text: v, _text_cut_at: keep });
+    };
+    // the most that fits: quotes and line ends take two characters in JSON, so the length is searched for, not counted
+    let keep = 0;
+    for (let lo = 100, hi = Math.min(best.text.length, budget); lo <= hi; ) {
+      const mid = (lo + hi) >> 1;
+      if (show(mid).length <= budget) {
+        keep = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
+    }
+    if (keep) return { json: show(keep), truncated: true };
+  }
 
   let data = JSON.parse(full) as Json;
   let omitted = 0;

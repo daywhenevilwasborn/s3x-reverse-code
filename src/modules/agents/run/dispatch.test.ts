@@ -58,6 +58,12 @@ describe('S3X://SYSTEM dispatcher: kinds and engines (2026-12-09)', () => {
   it('keeps the owner’s order for research and puts Claude last; sorting goes to the small and local models first', () => {
     const engines = [LOCAL, BIG, CLI, FAST];
     expect(order(route({ kind: 'research', engines, favourite: 0, cliYoung: true, opusLeft: true, quality: none }))).toEqual([LOCAL.slot, BIG.slot, FAST.slot, CLI.slot]);
+    // whole pages do not fit a tight minute: a roomy engine goes before Groq, also when Groq is the agent's favourite
+    const roomy = route({ kind: 'research', engines: [BIG, FAST, LETTERS, CLI], favourite: BIG.slot, cliYoung: true, opusLeft: true, quality: none });
+    expect(order(roomy)).toEqual([LETTERS.slot, BIG.slot, FAST.slot, CLI.slot]);
+    // other work keeps the favourite, and with no roomy engine the favourite stays
+    expect(order(route({ kind: 'general', engines: [LETTERS, BIG], favourite: BIG.slot, cliYoung: true, opusLeft: true, quality: none }))[0]).toBe(BIG.slot);
+    expect(order(route({ kind: 'research', engines: [FAST, BIG, CLI], favourite: BIG.slot, cliYoung: true, opusLeft: true, quality: none }))[0]).toBe(BIG.slot);
     const quick = route({ kind: 'quick', engines: [BIG, CLI, FAST, LOCAL], favourite: 0, cliYoung: true, opusLeft: true, quality: none });
     expect(order(quick)).toEqual([FAST.slot, LOCAL.slot, BIG.slot, CLI.slot]);
     expect(quick.cliModel).toBe('haiku');

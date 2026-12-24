@@ -19,7 +19,7 @@ import type { AgentInfo } from '../contract';
 import type { AgentsService } from '../service';
 import { fixOffers } from '../mail/letter-style';
 import { studySite } from './site-study';
-import { assertPublicUrl, PAGE_CHARS, readableText, webRead, webSearch } from './web-research';
+import { assertPublicUrl, pagePart, readableText, webRead, webSearch } from './web-research';
 import { injectionIn, injectionNote } from './injection';
 import { PER_TASK, Questions, queueQuestionScout } from '../cardinal/questions';
 import { REPO_DIR } from './code-review';
@@ -29,7 +29,8 @@ const BRAND_PATH = /(projects\/s3x-|br3nd|s3x-lore|тенеллия|sigil|collec
 
 export const allowedPath = (agent: Pick<AgentInfo, 'scope'>, rel: string): boolean => agent.scope !== 'client' || !BRAND_PATH.test(rel.replace(/\\/g, '/'));
 
-const PAGE = 6000;
+/** one part of a long text: it has to fit the tools' budget whole, with the marks JSON adds (runner.ts PAGE_BUDGET) */
+const PAGE = 5000;
 
 /** Code an agent may read (never write): a virtual prefix → a folder. The brand site is closed to client-work agents. */
 export const CODE_ROOTS: { id: string; dir: string; brand: boolean }[] = [
@@ -143,12 +144,13 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
     tool({
       name: 'web_read',
       description:
-        'Read one public web page: its title and readable text (up to ~7000 characters). The page gets a source number [n] for this task: cite it as [n] after every claim taken from it. Only public http(s) pages. At most 25 pages per task.',
-      args: z.object({ url: z.string().url().max(2000) }),
-      run: async (a: { url: string }) => {
+        `Read one public web page: its title and readable text, ${PAGE} characters at a time: when \`more\` is true, call it again with the next \`offset\` if the answer is further down. The page gets a source number [n] for this task: cite it as [n] after every claim taken from it. Only public http(s) pages. At most 25 pages per task.`,
+      args: z.object({ url: z.string().url().max(2000), offset: z.number().int().min(0).optional() }),
+      run: async (a: { url: string; offset?: number | undefined }) => {
         if (!allowWeb) throw new Error('web_read is not available for this agent');
         if (reads >= 25) throw new Error('at most 25 pages per task: write the report from what you have read');
         reads += 1;
+        const from = a.offset ?? 0;
         let page: Awaited<ReturnType<typeof webRead>>;
         // the app's own Chromium: sees pages that refuse a plain request (403) or are drawn by scripts. Public addresses only.
         const viaBrowser = async (): Promise<Awaited<ReturnType<typeof webRead>> | null> => {
@@ -156,26 +158,26 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
           const safe = await assertPublicUrl(a.url);
           const r = await ctx.platform.renderPage(safe.toString());
           const { title, text } = readableText(r.html);
-          return text.length >= 200 ? { url: r.finalUrl, title, text: text.slice(0, PAGE_CHARS), cut: text.length > PAGE_CHARS } : null;
+          return text.length >= 200 ? { url: r.finalUrl, title, ...pagePart(text, from, PAGE) } : null;
         };
         try {
-          page = await webRead((u, i) => ctx.http(u, i), a.url);
+          page = await webRead((u, i) => ctx.http(u, i), a.url, undefined, from, PAGE);
         } catch (e) {
           const m = e instanceof Error ? e.message : String(e);
           const real = /HTTP 40[13]|HTTP 429|not a text page/.test(m) ? await viaBrowser().catch(() => null) : null;
           if (!real) throw new Error(/HTTP 40[13]|HTTP 429|not a text page/.test(m) && allowStudy ? `${m}; open it in the real browser with study_site` : m);
           page = real;
         }
-        if (page.text.length < 200) page = (await viaBrowser().catch(() => null)) ?? page;
+        if (page.total < 200) page = (await viaBrowser().catch(() => null)) ?? page;
         tainted = true;
-        if (allowStudy && page.text.length < 200) {
+        if (allowStudy && page.total < 200) {
           return { source: null, url: page.url, title: page.title, text: page.text, hint: 'almost no text: the page is drawn by scripts; open it with study_site (a real Chrome)' };
         }
         let src = sources.get(page.url);
         if (!src) {
           src = { n: sources.size + 1, title: page.title || page.url, text: page.text };
           sources.set(page.url, src);
-        }
+        } else if (!src.text.includes(page.text)) src.text += `\n${page.text}`;
         // code, not the model, looks for text that talks to an AI (injection.ts): it is quoted beside the page and in the log
         const talks = injectionIn(page.text);
         if (talks.length) svc.appendLog(taskId, `${injectionNote(talks)} — ${truncate(page.url, 120)}`, 'error');
@@ -185,7 +187,9 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
           url: page.url,
           title: page.title,
           text: page.text,
-          cut: page.cut,
+          offset: from,
+          total: page.total,
+          more: page.cut,
           note: DATA_NOTE,
           ...(talks.length ? { warning: injectionNote(talks) } : {}),
           all_sources: [...sources].map(([u, s]) => `[${s.n}] ${s.title} — ${u}`),
