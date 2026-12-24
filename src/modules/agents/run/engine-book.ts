@@ -23,6 +23,9 @@ interface EngineRow {
   day_tokens: number;
 }
 
+const PARALLEL = 8;
+export const PARALLEL_MAX = 16;
+
 /** The model engines of the office: their list, the daily budget and spend, the ledger, the leash on parallel runs. */
 export class EngineBook {
   constructor(
@@ -68,9 +71,12 @@ export class EngineBook {
     return true;
   }
 
-  /** How many different agents may work at the same moment. */
+  /**
+   * How many different agents may work at the same moment. Four until 23.12: the gate stood full only when the day's
+   * duties came all at once (07:00 and midnight), and the last of them waited up to 19 minutes.
+   */
   parallel(): number {
-    return Math.min(8, Math.max(1, Number(this.svc.meta('parallel') ?? '') || 4));
+    return Math.min(PARALLEL_MAX, Math.max(1, Number(this.svc.meta('parallel') ?? '') || PARALLEL));
   }
 
   engineRows(): EngineRow[] {

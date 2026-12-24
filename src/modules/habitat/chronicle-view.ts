@@ -7,7 +7,7 @@ import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
 import { DeskError } from '@shared/ipc';
 import { truncate } from '@shared/text';
-import { chronicle, examDecisions, memoryGain } from '@modules/agents/api';
+import { chronicle, examDecisions, memoryGain, memoryProof, PROOF_WORDS } from '@modules/agents/api';
 import { CHRONICLE_KINDS, type ChronicleChapter, type ChronicleKind, type ChronicleRecord, type ChronicleView } from './contract';
 import { VERDICT_WORDS } from './rule-tests';
 
@@ -174,7 +174,7 @@ export function chronicleRecord(db: Db, ref: string): ChronicleRecord {
       if (d && gain !== null) {
         const dside = (x: typeof d.memory): string =>
           `${Math.round((x.score ?? 0) * 100)} %${x.rightDeclines ? `, верно отказался ${x.rightDeclines}` : ''}${x.wrongDeclines ? `, зря отказался ${x.wrongDeclines}` : ''}`;
-        add('итог решений', `с памятью ${dside(d.memory)} · без памяти ${dside(d.bare)} · память ${gain > 0 ? '+' : ''}${gain} п.п. (на ${d.paired} одинаковых лидах; отказ верен, если ты этого лида снял, письмо — по оценке ключей)`);
+        add('итог решений', `с памятью ${dside(d.memory)} · без памяти ${dside(d.bare)} · память ${gain > 0 ? '+' : ''}${gain} п.п.${d.margin === null ? '' : ` при шуме ±${Math.round(d.margin * 100)}: ${PROOF_WORDS[memoryProof(d) ?? 'unclear']}`} (на ${d.paired} одинаковых лидах; отказ верен, если ты этого лида снял, письмо — по оценке ключей)`);
       }
       add('письма с памятью', side(s.memory));
       add('письма без памяти', side(s.bare));
@@ -220,7 +220,7 @@ export function chronicleRecord(db: Db, ref: string): ChronicleRecord {
     const r = (db.prepare('SELECT finished_at, holds, quiet, broken, no_case, unanswered FROM habitat_rule_test_runs WHERE id = ?').get(id) as
       | { finished_at: string | null; holds: number; quiet: number; broken: number; no_case: number; unanswered: number }
       | undefined) ?? gone();
-    add('итог', `держатся ${r.holds}, случай не повторился ${r.quiet}, не держат ${r.broken}${r.no_case ? `, без случая ${r.no_case}` : ''}${r.unanswered ? `, без ответа ${r.unanswered}` : ''}`);
+    add('итог', `держатся ${r.holds}, не доказано ${r.quiet}, не держат ${r.broken}${r.no_case ? `, без случая ${r.no_case}` : ''}${r.unanswered ? `, без ответа ${r.unanswered}` : ''}`);
     for (const t of db
       .prepare('SELECT t.verdict, t.note, t.with_answer, r.text, a.name FROM habitat_rule_tests t JOIN habitat_rules r ON r.id = t.rule_id JOIN agents a ON a.id = r.agent_id WHERE t.run_id = ? ORDER BY t.id')
       .all(id) as { verdict: string; note: string; with_answer: string; text: string; name: string }[])

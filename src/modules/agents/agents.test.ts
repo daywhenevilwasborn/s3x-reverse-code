@@ -373,7 +373,9 @@ describe('agents module', () => {
     await api.taskCreate({ agentId: b.id, title: 'Третья', brief: '' });
 
     // two different agents at once, the same agent never twice
-    expect(svc.engineBook.parallel()).toBe(4);
+    expect(svc.engineBook.parallel()).toBe(8);
+    svc.setMeta('parallel', '99');
+    expect(svc.engineBook.parallel()).toBe(16);
     svc.setMeta('parallel', '2');
     expect(svc.engineBook.parallel()).toBe(2);
     expect(await runner.runWave()).toBe(2);

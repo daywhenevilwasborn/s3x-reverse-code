@@ -181,6 +181,10 @@ export const MechanicsSchema = z.object({
   idleDuties: z.boolean().default(true),
   /** no letter goes on the region's quiet days: 24.12–01.01 and the days its small businesses close (agents/mail/send-window.ts) */
   holidays: z.boolean().default(true),
+  /** a part of the Cardinal's map that held its bar for a week gets the next step of it (agents/cardinal/rising-bar.ts) */
+  risingBar: z.boolean().default(true),
+  /** the Cardinal's map grows and thins out by itself: new branches out of knowledge, dry ones closed (agents/cardinal/tree-growth.ts) */
+  treeGrowth: z.boolean().default(true),
 });
 export type Mechanics = z.infer<typeof MechanicsSchema>;
 

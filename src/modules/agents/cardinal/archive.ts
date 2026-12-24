@@ -68,6 +68,9 @@ export interface ArchiveItem {
   createdAt: string;
   updatedAt: string;
   expiresAt: string | null;
+  /** what became of it: 'taken' = it changed REVERSE, 'dropped' = looked at and not needed, '' = no answer yet */
+  settled: '' | 'taken' | 'dropped';
+  settledNote: string;
 }
 
 /** The sieve's word on one find. */
@@ -141,6 +144,8 @@ interface Row {
   created_at: string;
   updated_at: string;
   expires_at: string | null;
+  settled: string;
+  settled_note: string;
 }
 
 const parseList = (raw: string): string[] => {
@@ -173,6 +178,8 @@ const toItem = (r: Row): ArchiveItem => ({
   createdAt: r.created_at,
   updatedAt: r.updated_at,
   expiresAt: r.expires_at,
+  settled: r.settled === 'taken' || r.settled === 'dropped' ? r.settled : '',
+  settledNote: r.settled_note ?? '',
 });
 
 export class Archive {
@@ -201,7 +208,7 @@ export class Archive {
       .prepare(
         'INSERT INTO archive_items (layer, title, summary, benefit, url, sources, source_date, topic, found_by, task_id, fingerprint, created_at, updated_at, expires_at, question_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
-      .run('raw', title, truncate(f.what.trim(), 1200), truncate((f.benefit ?? '').trim(), 400), url, JSON.stringify(sources), truncate((f.date ?? '').trim(), 40), truncate((f.topic ?? '').trim(), 80), by.foundBy, by.taskId ?? null, fp, now, now, this.iso(RAW_DAYS), by.questionId ?? null);
+      .run('raw', title, truncate(f.what.trim(), 1200), truncate((f.benefit ?? '').trim(), 400), url, JSON.stringify(sources), truncate((f.date ?? '').trim(), 40), truncate((f.topic ?? '').trim(), 240), by.foundBy, by.taskId ?? null, fp, now, now, this.iso(RAW_DAYS), by.questionId ?? null);
     return { id: Number(r.lastInsertRowid), fresh: true };
   }
 
@@ -349,7 +356,7 @@ export class Archive {
 
   /** Knowledge no quest or lesson has used yet, best first. */
   unusedKnowledge(limit = 15): ArchiveItem[] {
-    return (this.db.prepare("SELECT * FROM archive_items WHERE layer = 'knowledge' AND proposal_id IS NULL ORDER BY score DESC, id DESC LIMIT ?").all(limit) as Row[]).map(toItem);
+    return (this.db.prepare("SELECT * FROM archive_items WHERE layer = 'knowledge' AND proposal_id IS NULL AND settled = '' ORDER BY score DESC, id DESC LIMIT ?").all(limit) as Row[]).map(toItem);
   }
 
   /** The headquarters built a quest or a lesson on these cards: they are not offered again. */
@@ -370,6 +377,24 @@ export class Archive {
   /** Expired raw, dropped and checked finds go; anything a quest or lesson used stays. */
   burn(): number {
     return this.db.prepare("DELETE FROM archive_items WHERE layer IN ('raw', 'dropped', 'checked') AND expires_at IS NOT NULL AND expires_at < ? AND proposal_id IS NULL").run(this.iso()).changes;
+  }
+
+  /** A terminal's answer to a knowledge card: it changed REVERSE, or it was held against the code and is not needed. */
+  settle(id: number, how: 'taken' | 'dropped', note: string): boolean {
+    return (
+      this.db.prepare("UPDATE archive_items SET settled = ?, settled_note = ?, settled_at = ?, updated_at = ? WHERE id = ? AND layer IN ('knowledge', 'rule')").run(how, truncate(note.trim(), 400), this.iso(), this.iso(), id)
+        .changes > 0
+    );
+  }
+
+  /** Takes the answer back: the card waits for a quest or a terminal again. */
+  unsettle(id: number): boolean {
+    return this.db.prepare("UPDATE archive_items SET settled = '', settled_note = '', settled_at = NULL, updated_at = ? WHERE id = ?").run(this.iso(), id).changes > 0;
+  }
+
+  /** The last answers, newest first: what the headquarters and the scout need not propose again. */
+  settledCards(limit = 12): ArchiveItem[] {
+    return (this.db.prepare("SELECT * FROM archive_items WHERE settled <> '' ORDER BY settled_at DESC, id DESC LIMIT ?").all(limit) as Row[]).map(toItem);
   }
 
   /** Takes back a find a terminal added, while nobody has judged it. */

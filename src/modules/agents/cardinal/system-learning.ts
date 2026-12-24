@@ -8,7 +8,10 @@ import type { Recipe } from '../run/recipes';
 import type { AgentsService } from '../service';
 import { OWNER_BAD } from './owner-bad';
 import { drivesText, questDeficits, snapshotDrives, systemDrives } from './drives';
-import { checkedGoal, goalFromText } from './quest-goals';
+import { checkedGoal, goalFromText, TERMINAL_QUEST } from './quest-goals';
+import { treeText } from './knowledge-tree';
+import { applyTree } from './tree-growth';
+import { ensureBranches, noteVisit, topicOf } from './tree-branches';
 import { areaCard, areaStates, CARDINAL_AREAS, pickArea, type ScoutPick } from './cardinal-map';
 import { webRead, webSearch, type SearchHit } from '../run/web-research';
 import { injectionIn, injectionNote } from '../run/injection';
@@ -29,7 +32,7 @@ export const SIEVE_SLUG = 'sys-sieve';
 /** The headquarters' look at what the system learned (a llivel task with this title). */
 export const QUEST_TASK = /^квесты саморазвития/i;
 /** A quest only Llivel or the Eye can do (code of REVERSE): «да» queues nothing in the office. */
-export const TERMINAL_QUEST = 'Квест для терминала: ';
+export { TERMINAL_QUEST };
 /** Unused knowledge cards that call the quests before Sunday. */
 export const QUEST_EARLY = 5;
 export const QUEST_BRIEF = 'Знания из архива и сигналы системы → до 3 квестов и до 3 уроков агентам на Алтарь. Решает владелец.';
@@ -140,11 +143,13 @@ export async function systemScoutRecipe(ctx: AppContext, emit: (kind: string, te
   const archive = archiveOf(ctx);
   const need = scoutNeed(ctx);
   const pick = need ? null : scoutPick(ctx, title);
-  const topic = need ? need.topic : `Кардинал · ${pick!.area.name}: ${pick!.direction}`;
+  const topic = need ? need.topic : topicOf(pick!.area, pick!.direction);
   const queries = need ? need.queries : pick!.queries.map((q) => ({ q, lang: 'en' as const }));
   const setMeta = (key: string, value: string): void => void ctx.db.prepare('INSERT OR REPLACE INTO agent_meta (key, value) VALUES (?, ?)').run(key, value);
   if (need) setMeta(`scout.need:${need.key}`, ctx.clock.now().toISOString());
   if (pick) {
+    ensureBranches(ctx.db, CARDINAL_AREAS, ctx.clock.now());
+    noteVisit(ctx.db, pick.area.key, pick.direction);
     setMeta(`scout.area:${pick.area.key}`, ctx.clock.now().toISOString());
     setMeta(`scout.turn:${pick.area.key}`, String(metaNum(ctx, `scout.turn:${pick.area.key}`) + 1));
   }
@@ -439,6 +444,49 @@ export function applySieve(ctx: AppContext, svc: AgentsService, taskId: number, 
   return lines;
 }
 
+/** The goals of the quests offered or approved and not finished: goal → quest id. */
+export function openGoals(db: AppContext['db']): Map<string, number> {
+  const rows = db
+    .prepare(
+      `SELECT q.goal, p.id FROM archive_quests q JOIN agent_proposals p ON p.id = q.proposal_id
+        WHERE q.done_at IS NULL AND p.status IN ('proposed', 'approved') AND (q.goal LIKE 'drive:%' OR q.goal LIKE 'job:%') ORDER BY p.id`,
+    )
+    .all() as { goal: string; id: number }[];
+  return new Map(rows.map((r) => [r.goal, r.id]));
+}
+
+/**
+ * What the system already has, for the headquarters: how every part works today, the quests finished lately with what
+ * showed it, the cards a terminal answered, and what is being worked on. Until 23.12 it saw only finds and failures,
+ * and six of its eight quests for the terminal were closed as «уже сделано».
+ */
+export function alreadyThere(db: AppContext['db'], archive: Archive): string {
+  const done = db
+    .prepare(
+      `SELECT p.title, q.note FROM archive_quests q JOIN agent_proposals p ON p.id = q.proposal_id
+        WHERE q.done_at IS NOT NULL AND q.closed_by <> 'merged' ORDER BY q.done_at DESC LIMIT 12`,
+    )
+    .all() as { title: string; note: string }[];
+  const open = db
+    .prepare(
+      `SELECT p.id, p.title FROM archive_quests q JOIN agent_proposals p ON p.id = q.proposal_id
+        WHERE q.done_at IS NULL AND p.status IN ('proposed', 'approved') AND q.who <> 'lesson' ORDER BY p.id DESC LIMIT 8`,
+    )
+    .all() as { id: number; title: string }[];
+  const plain = (t: string): string => t.replace(TERMINAL_QUEST, '').replace(/^Цель:\s*/, '');
+  return [
+    `УЖЕ ЕСТЬ В СИСТЕМЕ (как устроено сейчас):\n${CARDINAL_AREAS.map((a) => `- ${a.name}: ${a.now}`).join('\n')}`,
+    done.length ? `УЖЕ СДЕЛАНО (последние квесты):\n${done.map((d) => `- ${truncate(plain(d.title), 110)} — ${truncate(d.note, 170)}`).join('\n')}` : '',
+    (() => {
+      const cards = archive.settledCards();
+      return cards.length ? `ЗНАНИЯ, НА КОТОРЫЕ УЖЕ ОТВЕТИЛИ:\n${cards.map((c) => `- #${c.id} ${truncate(c.title, 90)}: ${c.settled === 'taken' ? 'в деле' : 'не нужно'} — ${truncate(c.settledNote, 140)}`).join('\n')}` : '';
+    })(),
+    open.length ? `УЖЕ В РАБОТЕ (второй квест о том же не нужен):\n${open.map((q) => `- #${q.id} ${truncate(plain(q.title), 110)}`).join('\n')}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 /** The headquarters' quests: unused knowledge and the system's own failures; the model proposes, the owner decides. */
 export function questRecipe(ctx: AppContext, svc: AgentsService, notPlanned: ReadonlySet<string>, emit: (kind: string, text: string) => void): Recipe {
   const archive = archiveOf(ctx);
@@ -458,7 +506,11 @@ export function questRecipe(ctx: AppContext, svc: AgentsService, notPlanned: Rea
   // the system's own deficits against its set points (drives.ts): the quests aim at the biggest first
   const drives = systemDrives(ctx.db, ctx.clock.now());
   snapshotDrives(ctx.db, ctx.clock.now(), drives);
-  const aims = questDeficits(drives);
+  // a goal somebody already works on is not a goal for one more quest (#39, #45 and #54 all asked why nobody answers)
+  const busy = openGoals(ctx.db);
+  const aims = questDeficits(drives, 6)
+    .filter((d) => !busy.has(`drive:${d.id}`))
+    .slice(0, 3);
   const signals = [
     // the pain ladder's view of each: how long it hangs and what the system found (cardinal/pain.ts)
     ...broken.map((b) => {
@@ -498,15 +550,20 @@ export function questRecipe(ctx: AppContext, svc: AgentsService, notPlanned: Rea
       'Квест — одно улучшение системы: title (что улучшить), aim (на какой дефицит нацелен и по какому числу будет видно, что он закрылся; "" если ни на какой), why (зачем), plan (2–5 шагов), who: "office" — если справятся агенты Офиса (поиск, тексты, правила, сбор данных), "terminal" — если нужна правка кода REVERSE (это сделают Лливель или Глаз в терминале), cards (номера знаний, на которые он опирается), cost (сколько примерно запросов Claude или часов работы), risk, rollback (как откатить).',
       'У квеста есть goal — что его закрывает, проверяемое кодом: "job:<id>" — если квест чинит сломанную работу из СИГНАЛОВ (id в квадратных скобках), "drive:<id>" — если он нацелен на дефицит из СОСТОЯНИЯ (id в скобках), "" — если ни то ни другое. Когда цель достигнута и держится сутки, квест закрывается сам.',
       'Урок — одно правило одному агенту из КОМАНДЫ: agent (slug), rule (одна фраза: как работать иначе), why, cards. Урок не повторяет то, что у агента «уже действует»: «плохо», на которое правило уже есть, — не повод для нового урока, а урок из общего знания, а не из ошибки этого агента, не нужен.',
+      'Не предлагай того, что УЖЕ ЕСТЬ, УЖЕ СДЕЛАНО или УЖЕ В РАБОТЕ. Квест для терминала называет, чего сейчас нет и в какой части из «УЖЕ ЕСТЬ» это появится; не видишь такого пробела — квеста нет: пустой список лучше квеста о готовом.',
       'Каждое предложение опирается на знание (#номер), на сигнал или на дефицит. Ничего не выдумывай; опереться не на что — пустые списки. Не предлагай отправлять что-то наружу без «да» и не трогай защиты.',
       'Сначала закрывай САМЫЕ БОЛЬШИЕ ДЕФИЦИТЫ (до 3, по порядку): каждый квест, который на них нацелен, называет дефицит в поле "aim" и говорит, по какому числу будет видно, что он закрылся. Энергия — это бюджет: при её нехватке квесты дешёвые (бесплатные движки, без Claude).',
-      'Ответ: 2–3 строки по-русски, затем ОДИН блок ```json {"quests": [...], "lessons": [...]}.',
+      'ДРЕВО КАРТЫ — куда система растёт. branches: до 2 новых веток, если знание из архива открывает направление, которого в ДРЕВЕ нет (в первую очередь там, где РАСТИ НЕКУДА): {"area": "id области", "text": "куда расти, одной фразой до 140 знаков", "query": "что искать, по-английски", "card": номер знания, "why": "что это даст"}. Пустой узел — повод для квеста: починить его или убрать.',
+      'answers: до 5 знаний, которые система уже закрыла: {"card": номер, "why": "чем именно из УЖЕ ЕСТЬ или УЖЕ СДЕЛАНО"}. Не уверена — не отвечай: знание подождёт.',
+      'Ответ: 2–3 строки по-русски, затем ОДИН блок ```json {"quests": [...], "lessons": [...], "branches": [...], "answers": [...]}.',
     ].join('\n'),
     evidence: [
       ABOUT,
       `ЗНАНИЯ ИЗ АРХИВА (ещё не использованы):\n${cards.map((c) => `#${c.id} · ${c.title} — польза: ${c.benefit || '—'} (${c.url || 'без адреса'}${c.sourceDate ? `, ${c.sourceDate}` : ''}; сито: ${c.score ?? '—'})`).join('\n') || '(нет)'}`,
       `СИГНАЛЫ СИСТЕМЫ:\n${signals.join('\n') || '(нет)'}`,
       `СОСТОЯНИЕ СИСТЕМЫ (дефициты от уставок, посчитаны кодом по журналу; в скобках — их id для goal):\n${drivesText(drives).split('\n').map((l, i) => (drives[i] ? l.replace(/^- /, `- [drive:${drives[i]!.id}] `) : l)).join('\n')}\nСАМЫЕ БОЛЬШИЕ ДЕФИЦИТЫ: ${aims.map((d) => `${d.title} — ${d.quest}`).join('; ') || 'нет: всё у уставок'}`,
+      alreadyThere(ctx.db, archive),
+      treeText(ctx.db, ctx.clock.now(), ctx.settings.get().reverse.mechanics),
       `КОМАНДА (для уроков):\n${team}`,
     ].join('\n\n'),
   };
@@ -526,9 +583,11 @@ export function applyQuests(ctx: AppContext, svc: AgentsService, taskId: number,
   const mark = ctx.db.prepare('INSERT OR IGNORE INTO archive_quests (proposal_id, who, cards, created_at) VALUES (?, ?, ?, ?)');
   const drives = systemDrives(ctx.db, ctx.clock.now());
   const cardsLine = (cards: number[]): string => (cards.length ? ` · знания ${cards.map((c) => `#${c}`).join(', ')}` : '');
+  const busy = openGoals(ctx.db);
   let office = 0;
   let terminal = 0;
   let lessons = 0;
+  let same = 0;
   for (const q of (Array.isArray(obj['quests']) ? obj['quests'] : []).slice(0, 3)) {
     if (!q || typeof q !== 'object') continue;
     const o = q as Record<string, unknown>;
@@ -542,12 +601,18 @@ export function applyQuests(ctx: AppContext, svc: AgentsService, taskId: number,
     const why = truncate(`квест S3X://SYSTEM${aim ? ` (дефицит: ${aim})` : ''}: ${str(o['why']) || 'без пояснения'}${cardsLine(cards)}`, 400);
     // what closes it: named by the headquarters and checked, else read from its text (cardinal/quest-goals.ts)
     const goal = checkedGoal(ctx.db, str(o['goal']), drives) || goalFromText(ctx.db, `${full}\n${why}`, drives);
+    // one quest per goal: while it is open, another one with the same goal only splits the work
+    if (busy.has(goal)) {
+      same += 1;
+      continue;
+    }
     // the same quest is offered once: a dismissed one stays dismissed (the fingerprint is kept)
     const ins = ctx.db.prepare('INSERT OR IGNORE INTO agent_proposals (fingerprint, agent_id, title, brief, why, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(`quest:${norm(full)}`, hq.id, full, truncate(brief, 2000), why, at);
     if (!ins.changes) continue;
     const pid = Number(ins.lastInsertRowid);
     mark.run(pid, who, JSON.stringify(cards), at);
     ctx.db.prepare('UPDATE archive_quests SET goal = ? WHERE proposal_id = ?').run(goal, pid);
+    if (/^(?:drive|job):/.test(goal)) busy.set(goal, pid);
     archive.use(cards, pid);
     if (who === 'office') office += 1;
     else terminal += 1;
@@ -578,7 +643,10 @@ export function applyQuests(ctx: AppContext, svc: AgentsService, taskId: number,
     lessons += 1;
   }
   if (office + terminal + lessons) ctx.events.emit({ type: 'data:changed', namespace: 'agents' });
-  return [`на Алтарь: квестов ${office + terminal} (Офису ${office}, терминалу ${terminal}), уроков ${lessons}`];
+  // a card a quest of this very plan stands on is not an unanswered one any more
+  const free = new Set(archive.unusedKnowledge(100).map((c) => c.id));
+  const tree = applyTree(ctx, obj, free);
+  return [`на Алтарь: квестов ${office + terminal} (Офису ${office}, терминалу ${terminal}), уроков ${lessons}${same ? `; не поставлено с целью, которая уже в работе: ${same}` : ''}`, ...tree];
 }
 
 /** What code does with the answer of the scout, the sieve and the quest planner; null for any other task. */

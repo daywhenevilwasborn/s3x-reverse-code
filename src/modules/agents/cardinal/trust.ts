@@ -11,6 +11,7 @@
  *   a kind        — the owner rejected or undid this agent's action of that kind in 14 days → 0 for that kind.
  *
  * The owner's autonomy level (settings) stays the ceiling, and outbound actions never reach the autopilot (core/actions.ts).
+ * What a terminal says for the owner (OWNER_WORDS) no agent does by itself at any level.
  * Letters the reviewer took off are not breaks: a writer's letters go out only by the owner's «да» anyway.
  */
 import type { Db } from '@main/db/connection';
@@ -73,8 +74,16 @@ export function trustOf(db: Db, agentId: number): Trust {
   return { streak, level, next: up ? up.streak - streak : null, broke };
 }
 
+/**
+ * Words the terminals pass on for the owner: an answer to a quest or a card, a rule taken out, the learning stopped. No
+ * streak gives an office agent these: it could approve its own quest or take out the very rule that binds it (seen
+ * 23.12, before any agent did). From an agent they always wait for his click.
+ */
+const OWNER_WORDS: ReadonlySet<string> = new Set(['habitat.rule_drop', 'archive.quest_decide', 'archive.quest_done', 'archive.settle', 'system.selfdev']);
+
 /** The level an agent has for one kind of action: the ladder's, or 0 after a recent break on that very kind. */
 export function trustLevel(db: Db, agentId: number, kind: string, now: Date): number {
+  if (OWNER_WORDS.has(kind)) return 0;
   if (hasTable(db, 'agent_trust_breaks')) {
     const since = new Date(now.getTime() - KIND_BREAK_DAYS * DAY).toISOString();
     const recent = db.prepare('SELECT 1 FROM agent_trust_breaks WHERE agent_id = ? AND kind = ? AND at >= ? LIMIT 1').get(agentId, kind, since);

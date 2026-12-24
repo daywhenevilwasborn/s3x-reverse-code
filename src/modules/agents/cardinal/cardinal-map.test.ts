@@ -36,7 +36,10 @@ describe('the Cardinal’s map (14.12)', () => {
     // a broken job is the clearest gap in an empty office
     db.prepare("INSERT INTO job_health (job, label, ok, fails, last_error, hint, checked_at) VALUES ('x', 'x', 0, 3, 'e', '', ?)").run('2026-12-14T09:00:00Z');
     db.prepare("INSERT INTO job_health (job, label, ok, fails, last_error, hint, checked_at) VALUES ('y', 'y', 0, 3, 'e', '', ?)").run('2026-12-14T09:00:00Z');
-    // an empty archive is the biggest gap, then the two broken jobs; a part not looked into for 20 hours comes back
+    // knowledge nobody answered for a week is the biggest gap, then the two broken jobs; a part not looked into for 20
+    // hours comes back
+    for (let i = 0; i < 3; i += 1)
+      db.prepare("INSERT INTO archive_items (fingerprint, layer, title, summary, url, created_at, updated_at) VALUES (?, 'knowledge', ?, 's', ?, '2026-12-01T09:00:00Z', '2026-12-01T09:00:00Z')").run(`f${i}`, `t${i}`, `https://a.example/${i}`);
     const pick = () => pickArea(db, app!.clock.now(), (k) => seen[k] ?? null, (k) => turns[k] ?? 0);
     const visit = (key: string) => {
       seen[key] = app!.clock.now().toISOString();

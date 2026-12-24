@@ -74,5 +74,5 @@ say(`installed and started: ${commit}`);
 const synced = join(process.env.REVERSE_PUBLIC_TOOLS ?? 'D:/reverse-public-tools', 'state.json');
 if (existsSync(synced)) {
   const since = spawnSync('git', ['rev-list', '--count', `${JSON.parse(readFileSync(synced, 'utf8')).synced}..HEAD`], { cwd: root, encoding: 'utf8', windowsHide: true });
-  if (Number(since.stdout) > 0) say(`the public copy is ${since.stdout.trim()} commits behind (AGENTS.md, «The public copy»)`);
+  if (Number(since.stdout) > 0) say(`the public copy is ${since.stdout.trim()} commits behind: if the work is settled, update it now (AGENTS.md, «The public copy»)`);
 }

@@ -15,7 +15,7 @@ import { chronicle, type ChronicleWeek } from './chronicle';
 import { leadValueState, type LeadValueState } from './lead-value';
 import { qualityEvals, type QualityEvals } from './evals';
 import { isWorkKind, KIND_TITLE, outcomeOf, QUALITY_BAR, QUALITY_RUNS, WORK_KINDS, type WorkKind } from '../run/dispatch';
-import { examDecisions, memoryGain, type ExamDecisions } from './exam-score';
+import { examDecisions, memoryGain, memoryProof, type ExamDecisions, type MemoryProof } from './exam-score';
 import { sendSlotOf, US_LATE_FROM } from '../mail/send-window';
 import { areaStates } from './cardinal-map';
 
@@ -149,6 +149,8 @@ export interface QualityAgentExam {
   decisions: ExamDecisions | null;
   /** the memory's gain in points by decisions, else by the letters' keys' probability (older runs) */
   gain: number | null;
+  /** what the run proves: a gain or a loss beyond its noise, else «unclear» */
+  proof: MemoryProof | null;
 }
 
 export interface QualityRedTeam {
@@ -274,11 +276,11 @@ export function agentExamsOf(db: Db): QualityAgentExam[] {
   const out: QualityAgentExam[] = [];
   for (const r of rows) {
     try {
-      const s = JSON.parse(r.summary) as Omit<QualityAgentExam, 'at' | 'decisions' | 'gain'>;
+      const s = JSON.parse(r.summary) as Omit<QualityAgentExam, 'at' | 'decisions' | 'gain' | 'proof'>;
       if (!s.memory || !s.bare) continue;
       const decisions = examDecisions(db, r.id);
       const byLetters = s.memory.p !== null && s.bare.p !== null ? Math.round((s.memory.p - s.bare.p) * 100) : null;
-      out.push({ at: r.at, writer: s.writer ?? '', models: s.models ?? [], items: s.items ?? 0, memory: s.memory, bare: s.bare, decisions, gain: memoryGain(decisions) ?? byLetters });
+      out.push({ at: r.at, writer: s.writer ?? '', models: s.models ?? [], items: s.items ?? 0, memory: s.memory, bare: s.bare, decisions, gain: memoryGain(decisions) ?? byLetters, proof: memoryProof(decisions) });
     } catch {
       // a broken summary is skipped, the run stays in its table
     }

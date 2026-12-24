@@ -220,7 +220,7 @@ const COMPOSE_FS = /* glsl */ `
 
   void main() {
     vec2 p = uv - 0.5;
-    // no bending (27.11, Lelouch: the hole, the planet and the cosmos must keep their shape): the layers only slide
+    // no bending (27.11: the hole, the planet and the cosmos must keep their shape): the layers only slide
     // by their depth; the picture is taken a hair inside its edges so a sliding layer never shows its border
     vec3 col;
     if (smear <= 0.0) {

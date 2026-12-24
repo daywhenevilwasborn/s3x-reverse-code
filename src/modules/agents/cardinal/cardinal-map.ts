@@ -11,12 +11,11 @@ import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
 import { computeUse, core } from '@main/native/core';
 import { takenFurther } from './taken-further';
-import { systemDrives } from './drives';
+import { keysExam } from './drives';
+import { lastMemoryProof, PROOF_WORDS } from './exam-score';
+import { barOf } from './rising-bar';
 import { EXAM_MIN, questExam } from './self-exam';
-
-/** the office's bars: a decided task taken further, and work no record downstream can judge */
-const TAKEN_BAR = 0.6;
-const UNSEEN_BAR = 0.5;
+import { AREA_FULL, branchesOf, openCards, pickBranch } from './tree-branches';
 
 export interface AreaState {
   /** the number as shown («полезных 81 %», «нет данных») */
@@ -72,7 +71,9 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
     ],
     measure(db, now) {
       // not «the model answered» (the trader's 44 «не вхожу» were all useful by that), but what came of the work after
-      const target = `дошло до дела ≥ ${pct(TAKEN_BAR)} решённых, без свидетеля ≤ ${pct(UNSEEN_BAR)}`;
+      const takenBar = barOf(db, 'office.taken');
+      const unseenBar = barOf(db, 'office.unseen');
+      const target = `дошло до дела ≥ ${pct(takenBar)} решённых, без свидетеля ≤ ${pct(unseenBar)}`;
       if (!hasTable(db, 'agent_tasks')) return NO_DATA(target);
       const f = takenFurther(db, iso(now, 14));
       const all = f.taken + f.dropped + f.waiting + f.unseen;
@@ -80,7 +81,7 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
       if (all < 10 || decided < 5) return NO_DATA(target);
       const taken = f.taken / decided;
       const unseen = f.unseen / all;
-      const deficit = Math.max(clamp((TAKEN_BAR - taken) / TAKEN_BAR), clamp((unseen - UNSEEN_BAR) / UNSEEN_BAR));
+      const deficit = Math.max(clamp((takenBar - taken) / takenBar), clamp((unseen - unseenBar) / unseenBar));
       return { value: `дошло до дела ${pct(taken)} из ${decided} решённых; без свидетеля ${f.unseen} из ${all} задач за 14 дней`, deficit, target };
     },
   },
@@ -117,7 +118,7 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
     short: 'Память',
     name: 'Память и правила',
     why: 'Система не должна наступать на те же грабли. Урок из ошибки становится правилом, но только правило, прошедшее проверку, делает агентов лучше, а не длиннее.',
-    now: 'habitat/service.ts: уроки → два ключа → правило на пробе → страж; habitat/rule-tests.ts: у каждого правила свой тест; agents/lesson-cases.ts замораживает случай; ночной «сон» ищет противоречия.',
+    now: 'habitat/service.ts: уроки → два ключа → правило на пробе → страж; habitat/rule-tests.ts: случай каждого правила повторяется по нескольку раз с правилом и без него, счёт копится неделями; agents/lesson-cases.ts замораживает случай; ночной «сон» сводит поправки и ищет противоречия.',
     grow: [
       'память, которая сама забывает устаревшее и сливает похожее',
       'правила с условиями: когда правило применять, а когда нет',
@@ -131,16 +132,19 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
       'regression testing prompts rules LLM',
     ],
     measure(db) {
-      if (!hasTable(db, 'habitat_rules')) return NO_DATA('у всех правил пройденный тест');
+      // a rule shown to work counts whole, a rule that does no harm but is not shown to help counts half
+      const target = 'каждое правило доказано повторами своего случая';
+      if (!hasTable(db, 'habitat_rules')) return NO_DATA(target);
       const rules = db.prepare("SELECT id FROM habitat_rules WHERE status IN ('trial', 'proven')").all() as { id: number }[];
-      if (!rules.length) return { value: 'действующих правил нет', deficit: null, target: 'у всех правил пройденный тест' };
-      const tested = hasTable(db, 'habitat_rule_tests')
-        ? rules.filter((r) => {
-            const t = db.prepare("SELECT verdict FROM habitat_rule_tests WHERE rule_id = ? AND verdict IN ('holds', 'quiet', 'broken') ORDER BY id DESC LIMIT 1").get(r.id) as { verdict: string } | undefined;
-            return t && t.verdict !== 'broken';
-          }).length
-        : 0;
-      return { value: `тест пройден у ${tested} из ${rules.length} правил`, deficit: clamp(1 - tested / rules.length), target: 'у всех правил пройденный тест' };
+      if (!rules.length) return { value: 'действующих правил нет', deficit: null, target };
+      const n = { holds: 0, quiet: 0, broken: 0, none: 0 };
+      const last = hasTable(db, 'habitat_rule_tests') ? db.prepare("SELECT verdict FROM habitat_rule_tests WHERE rule_id = ? AND verdict IN ('holds', 'quiet', 'broken') ORDER BY id DESC LIMIT 1") : null;
+      for (const r of rules) n[((last?.get(r.id) as { verdict: 'holds' | 'quiet' | 'broken' } | undefined)?.verdict ?? 'none') as keyof typeof n] += 1;
+      return {
+        value: `правил ${rules.length}: доказано ${n.holds}, пока не доказано ${n.quiet}, не держат ${n.broken}, без теста ${n.none}`,
+        deficit: clamp(1 - (n.holds + n.quiet / 2) / rules.length),
+        target,
+      };
     },
   },
   {
@@ -148,7 +152,7 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
     short: 'Оценка',
     name: 'Оценка: ключи и экзамены',
     why: 'Система сама решает, что хорошо. Если её судьи ошибаются, она учится не тому. Экзамены показывают, можно ли им верить и помогает ли память.',
-    now: 'habitat/keys.ts: два ключа разных семей моделей; еженедельный экзамен ключей на решениях владельца; habitat/agent-exam.ts: экзамен агентов с памятью и без; exam-score.ts.',
+    now: 'habitat/keys.ts: два ключа разных семей моделей; еженедельный экзамен ключей на решениях владельца, третий ключ при споре; habitat/agent-exam.ts: экзамен автора писем с памятью и без, с ловушками; exam-score.ts отличает пользу памяти от случая.',
     grow: [
       'судья, который объясняет оценку и сверяется с примерами',
       'калибровка: «70 %» должно значить «прав в 70 % случаев»',
@@ -161,9 +165,16 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
       'evaluating AI agents benchmark methodology 2026',
       'pairwise comparison LLM judge reliability',
     ],
-    measure(db, now) {
-      const c = systemDrives(db, now).find((d) => d.id === 'calibration');
-      return c ? { value: `экзамен ключей: ${c.value}`, deficit: c.deficit, target: c.target } : NO_DATA('≥ 80 %');
+    measure(db) {
+      // two judges' questions: do the keys see what the owner sees, and is it shown that the memory helps
+      const bar = barOf(db, 'judging.keys');
+      const target = `ключи ≥ ${pct(bar)}, польза памяти доказана`;
+      const { agree } = keysExam(db);
+      const m = lastMemoryProof(db);
+      if (agree === null && !m) return NO_DATA(target);
+      const memory = m ? `${PROOF_WORDS[m.proof]} (${m.gain > 0 ? '+' : ''}${m.gain} п.п.${m.margin === null ? '' : `, шум ±${Math.round(m.margin * 100)}`})` : 'польза памяти не измерена';
+      const gap = m?.proof === 'helps' ? 0 : m?.proof === 'hurts' ? 0.8 : 0.3;
+      return { value: `экзамен ключей: ${agree === null ? '—' : pct(agree)}; ${memory}`, deficit: Math.max(gap, agree === null ? 0 : clamp((bar - agree) / bar)), target };
     },
   },
   {
@@ -197,7 +208,7 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
     short: 'Разведка',
     name: 'Разведка и знания',
     why: 'Система растёт, только если узнаёт новое сама. Находка без проверки — шум, проверенное знание, которое не дошло до агента, — мёртвый груз.',
-    now: 'agents/system-learning.ts: разведчик по карте Кардинала, сито проверяет, archive.ts: слои сырьё → проверено → знание → правило; знания подставляются агентам по теме задачи; вопросы агентов системе (questions.ts).',
+    now: 'agents/system-learning.ts: разведчик по карте Кардинала, сито проверяет, archive.ts: слои сырьё → проверено → знание → правило; знания подставляются агентам по теме задачи; вопросы агентов системе (questions.ts); у каждого знания есть ответ: в деле или не нужно (archive.settle).',
     grow: [
       'поиск по пробелам: что системе нужно, а не по кругу тем',
       'проверка факта по двум независимым источникам',
@@ -211,9 +222,22 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
       'self-directed learning agent curiosity exploration',
     ],
     measure(db, now) {
-      if (!hasTable(db, 'archive_items')) return NO_DATA('≥ 5 знаний в неделю');
-      const n = (db.prepare("SELECT COUNT(*) AS n FROM archive_items WHERE layer IN ('knowledge', 'rule') AND created_at >= ?").get(iso(now, 7)) as { n: number }).n;
-      return { value: `новых знаний за 7 дней: ${n}`, deficit: clamp(1 - n / 5), target: '≥ 5 знаний в неделю' };
+      // not how much was found (14 cards a week and «at the target» while most of them lay unread by anyone), but how many
+      // cards older than a week got an answer: they changed REVERSE, stand in a quest that was decided, or were looked at
+      // against the code and not needed
+      const bar = barOf(db, 'knowledge.settled');
+      const target = `ответ за неделю у ≥ ${pct(bar)} знаний`;
+      if (!hasTable(db, 'archive_items')) return NO_DATA(target);
+      const rows = db
+        .prepare(
+          `SELECT i.layer, i.settled, COALESCE(p.status, '') AS quest FROM archive_items i LEFT JOIN agent_proposals p ON p.id = i.proposal_id
+            WHERE i.layer IN ('knowledge', 'rule') AND i.created_at >= ? AND i.created_at <= ?`,
+        )
+        .all(iso(now, 60), iso(now, 7)) as { layer: string; settled: string; quest: string }[];
+      if (rows.length < 3) return NO_DATA(target);
+      const taken = rows.filter((r) => r.settled === 'taken' || (r.settled === '' && r.layer === 'rule')).length;
+      const answered = rows.filter((r) => r.settled !== '' || r.layer === 'rule' || r.quest === 'approved' || r.quest === 'dismissed').length;
+      return { value: `знания старше недели: ${rows.length}, получили ответ ${answered}, из них изменили систему ${taken}`, deficit: clamp((bar - answered / rows.length) / bar), target };
     },
   },
   {
@@ -253,7 +277,7 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
     short: 'Стабильность',
     name: 'Стабильность и скорость',
     why: 'Сломанная фоновая работа или зависание незаметно останавливают часть системы. Программа должна сама видеть, что у неё что-то не работает.',
-    now: 'main/core/health: журнал работ (job_health) и тревоги; agents/stall.ts: страж застоя; спидометр (perf.json) ищет зависания; ядро на Rust для тяжёлого.',
+    now: 'main/core/health: журнал работ (job_health) и тревоги; pain.ts и repair.ts: сигнал боли и Ремонтник; agents/stall.ts: страж застоя; спидометр (perf.json) ищет зависания; main/db/wal-watch.ts следит за журналом базы; ядро на Rust для тяжёлого.',
     grow: [
       'самопочинка: известная поломка → известное действие',
       'фоновая работа без зависаний окна',
@@ -377,6 +401,13 @@ export function areaStates(db: Db, now: Date): AreaView[] {
 
 /** A part with no number yet still gets looked into, after the parts that clearly lag. */
 const UNKNOWN_PRIORITY = 0.3;
+/**
+ * A part nobody looked into for so long goes before the unknown ones. Without it a part at its target never came up: in
+ * the map's first ten days the scout went three times round five parts and not once into the office, the engines,
+ * judging or security.
+ */
+const FORGOTTEN_DAYS = 7;
+const FORGOTTEN_PRIORITY = 0.35;
 const RESCOUT_HOURS = 20;
 
 export interface ScoutPick {
@@ -387,8 +418,9 @@ export interface ScoutPick {
 }
 
 /**
- * The part the scout looks into now: the biggest gap among the parts not looked into in the last hours; then the
- * queries and the direction of growth by turns, so each visit reads something new.
+ * The part the scout looks into now: the biggest gap among the parts not looked into in the last hours, a part full of
+ * unanswered finds after the others; then its least visited living branch (tree-branches.ts) and the queries by turns,
+ * so each visit reads something new.
  */
 export function pickArea(db: Db, now: Date, lastScouted: (key: string) => string | null, turn: (key: string) => number, perRun = 3): ScoutPick {
   const states = areaStates(db, now);
@@ -396,13 +428,25 @@ export function pickArea(db: Db, now: Date, lastScouted: (key: string) => string
     const at = lastScouted(key);
     return !!at && now.getTime() - Date.parse(at) < RESCOUT_HOURS * 3_600_000;
   };
+  const open = openCards(db, CARDINAL_AREAS);
+  const full = (key: string): boolean => open.filter((c) => c.area === key).length >= AREA_FULL;
+  const need = (key: string, deficit: number | null): number => {
+    const at = lastScouted(key);
+    const forgotten = !at || now.getTime() - Date.parse(at) >= FORGOTTEN_DAYS * DAY;
+    return Math.max(deficit ?? UNKNOWN_PRIORITY, forgotten ? FORGOTTEN_PRIORITY : 0);
+  };
   const ranked = CARDINAL_AREAS.map((a, i) => ({ a, s: states[i]!.state, at: lastScouted(a.key) ?? '' })).sort(
-    (x, y) => Number(recent(x.a.key)) - Number(recent(y.a.key)) || (y.s.deficit ?? UNKNOWN_PRIORITY) - (x.s.deficit ?? UNKNOWN_PRIORITY) || x.at.localeCompare(y.at),
+    (x, y) => Number(recent(x.a.key)) - Number(recent(y.a.key)) || Number(full(x.a.key)) - Number(full(y.a.key)) || need(y.a.key, y.s.deficit) - need(x.a.key, x.s.deficit) || x.at.localeCompare(y.at),
   );
   const { a, s } = ranked[0]!;
   const n = turn(a.key);
-  const queries = Array.from({ length: Math.min(perRun, a.queries.length) }, (_, i) => a.queries[(n * perRun + i) % a.queries.length]!);
-  return { area: a, state: s, queries, direction: a.grow[n % a.grow.length]! };
+  const waiting = new Map<string, number>();
+  for (const c of open) if (c.area === a.key && c.branch) waiting.set(c.branch, (waiting.get(c.branch) ?? 0) + 1);
+  const branch = pickBranch(branchesOf(db, a), waiting, n);
+  const own = Array.from({ length: Math.min(perRun, a.queries.length) }, (_, i) => a.queries[(n * perRun + i) % a.queries.length]!);
+  // a branch the system grew brings its own query; the part's queries fill the rest
+  const queries = [...new Set([branch.query, ...own].filter(Boolean))].slice(0, perRun);
+  return { area: a, state: s, queries, direction: branch.text };
 }
 
 /** The part of the map the scout and the sieve read: the part looked into, in full, and the whole map in one line each. */
@@ -412,7 +456,7 @@ export function areaCard(pick: ScoutPick, all: readonly AreaView[]): string {
     `Зачем: ${pick.area.why}`,
     `Как устроено сейчас: ${pick.area.now}`,
     `Показатель: ${pick.state.value} (цель: ${pick.state.target})`,
-    `Куда расти:\n${pick.area.grow.map((g) => `- ${g}`).join('\n')}`,
+    `Куда расти:\n${[...new Set([...pick.area.grow, pick.direction])].map((g) => `- ${g}`).join('\n')}`,
     `Направление этого поиска: ${pick.direction}`,
     `Вся карта (область — показатель):\n${all.map((v) => `- ${v.name}: ${v.state.value}`).join('\n')}`,
   ].join('\n');

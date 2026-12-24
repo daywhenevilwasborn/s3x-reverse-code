@@ -32,6 +32,9 @@ import { judgeSeries, type SeriesRun } from './cardinal/stall';
 import { painActions, painPass } from './cardinal/pain-steps';
 import { questGoalActions, questGoalPass } from './cardinal/quest-goals';
 import { questAutostartActions, questAutostartPass } from './cardinal/quest-autostart';
+import { risingBarActions, risingBarPass } from './cardinal/rising-bar';
+import { treeActions, treePass } from './cardinal/tree-growth';
+import { walWatch } from '@main/db/wal-watch';
 import { memorySleep } from './cardinal/memory-sleep';
 import { repairActions, repairPass } from './cardinal/repair-steps';
 import { REPAIR_WORD, type RepairStatus } from './cardinal/repair';
@@ -262,6 +265,11 @@ export default defineModule({
       const sieve = selfdevOn(svc) ? queueSieve(ctx, svc) : null;
       return { ...r, text: `в архив (сырьё): #${r.id}${sieve ? `; сито получило задачу #${sieve}` : ''}` };
     };
+    const settleCard = (p: { item: number; how: 'taken' | 'dropped'; note: string; from: string }): string => {
+      if (!archiveOf(ctx).settle(p.item, p.how, `${p.note} (${p.from.toLowerCase()})`)) throw new Error(`#${p.item} — не знание: ответ нужен только слоям «знание» и «правило»`);
+      ctx.events.emit({ type: 'data:changed', namespace: 'agents' });
+      return `знание #${p.item}: ${p.how === 'taken' ? 'в деле' : 'не нужно'} — ${truncate(p.note, 160)}`;
+    };
     // done in a terminal: a quest with the owner's «да», or (since 22.12) one still waiting that a terminal found already
     // done — then it is closed as «уже сделано» with what shows it, and the undo puts it back on the Altar
     const finishQuest = (p: { quest: number; note: string; from?: string }): { message: string; prev: string } => {
@@ -437,6 +445,30 @@ export default defineModule({
         },
       }),
       defineAction({
+        kind: 'archive.settle',
+        module: 'agents',
+        outbound: false,
+        assistant: true,
+        // a terminal answers a knowledge card: most cards are about REVERSE's own code, which no agent of the office changes
+        schema: z.object({
+          item: z.number().int().positive().describe('the card id (archive_items), of the layer «знание» or «правило»'),
+          how: z.enum(['taken', 'dropped']).describe('taken = it changed REVERSE; dropped = held against the code and not needed'),
+          note: z.string().trim().min(1).max(400).describe('taken: the commit and the file; dropped: why not'),
+          from: z.string().trim().max(20).describe("who answers: 'llivel' or 'eye'"),
+        }),
+        describe: (p) => ({ title: `Знание #${p.item}: ${p.how === 'taken' ? 'в деле' : 'не нужно'}`, preview: p.note }),
+        execute: (p) => settleCard(p),
+        autonomy: {
+          level: 1,
+          run: (p) => ({ message: settleCard(p), undo: { item: p.item } }),
+          undo: (data) => {
+            const { item } = data as { item: number };
+            archiveOf(ctx).unsettle(item);
+            return `знание #${item} снова ждёт ответа`;
+          },
+        },
+      }),
+      defineAction({
         kind: 'archive.quest_done',
         module: 'agents',
         outbound: false,
@@ -496,6 +528,8 @@ export default defineModule({
       ...painActions(ctx),
       ...questGoalActions(ctx),
       ...questAutostartActions(ctx, svc),
+      ...risingBarActions(ctx),
+      ...treeActions(ctx),
       ...repairActions(ctx),
       ...nightPrepActions(ctx),
       defineAction({
@@ -578,7 +612,7 @@ export default defineModule({
         "S3X://SYSTEM's archive, what the system learned, by layer: сырьё (raw, not confirmed yet, burns in 14 days), проверено (confirmed, of little use now), знание (confirmed and useful, waits for a quest), правило (the owner said «да»), отсеяно (dropped by the sieve: advert, duplicate, foreign text). Newest first, with the count of every layer. Add a find with propose_action archive.add.",
       args: z.object({ layer: z.enum(LAYERS).optional(), q: z.string().trim().max(80).optional(), limit: z.number().int().min(1).max(50).default(20) }),
       run: (args, t) => {
-        type Row = { id: number; layer: string; title: string; summary: string; benefit: string; url: string; source_date: string; score: number | null; verdict: string; found_by: string; checked_by: string; proposal_id: number | null; created_at: string };
+        type Row = { id: number; layer: string; title: string; summary: string; benefit: string; url: string; source_date: string; score: number | null; verdict: string; found_by: string; checked_by: string; proposal_id: number | null; settled: string; settled_note: string; created_at: string };
         const where: string[] = [];
         const params: unknown[] = [];
         if (args.layer) {
@@ -592,12 +626,12 @@ export default defineModule({
         params.push(args.limit);
         const title = (layer: string): string => LAYER_TITLE[layer as Layer] ?? layer;
         const rows = t.db.all<Row>(
-          `SELECT id, layer, title, summary, benefit, url, source_date, score, verdict, found_by, checked_by, proposal_id, created_at FROM archive_items ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`,
+          `SELECT id, layer, title, summary, benefit, url, source_date, score, verdict, found_by, checked_by, proposal_id, settled, settled_note, created_at FROM archive_items ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`,
           params,
         );
         return {
           counts: Object.fromEntries(t.db.all<{ layer: string; n: number }>('SELECT layer, COUNT(*) AS n FROM archive_items GROUP BY layer').map((r) => [title(r.layer), r.n])),
-          items: rows.map((r) => ({ id: r.id, layer: title(r.layer), title: r.title, what: truncate(r.summary, 300), benefit: r.benefit, url: r.url, date: r.source_date, score: r.score, verdict: r.verdict, found_by: r.found_by, checked_by: r.checked_by, quest: r.proposal_id, at: r.created_at })),
+          items: rows.map((r) => ({ id: r.id, layer: title(r.layer), title: r.title, what: truncate(r.summary, 300), benefit: r.benefit, url: r.url, date: r.source_date, score: r.score, verdict: r.verdict, answer: r.settled === 'taken' ? `в деле: ${r.settled_note}` : r.settled === 'dropped' ? `не нужно: ${r.settled_note}` : '', found_by: r.found_by, checked_by: r.checked_by, quest: r.proposal_id, at: r.created_at })),
         };
       },
     }),
@@ -943,6 +977,11 @@ export function mapSnapshot(ctx: AppContext, now: Date): void {
   if (now.getTime() - last < 3_600_000) return;
   lastMapSnapshot.set(ctx, now.getTime());
   snapshotAreas(ctx.db, now);
+  // a part that held its bar for a week gets the next step of it (cardinal/rising-bar.ts)
+  risingBarPass(ctx, now);
+  // the tree: what dried up, what waited too long, and its count for the day (cardinal/tree-growth.ts)
+  treePass(ctx, now);
+  walWatch(ctx);
 }
 
 const lastStallCheck = new WeakMap<AppContext, number>();

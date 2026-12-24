@@ -505,7 +505,18 @@ export class HabitatService {
       const s = this.runsOf(r.agent_id, r.trial_from);
       if (s.runs !== r.runs || s.useful !== r.useful || s.bad !== r.bad) this.db.prepare('UPDATE habitat_rules SET runs = ?, useful = ?, bad = ?, updated_at = ? WHERE id = ?').run(s.runs, s.useful, s.bad, this.now(), r.id);
       // a rule the guard already put to the owner waits for him (his own rules are never taken out by the guard)
-      if (r.status !== 'trial' || s.runs < TRIAL_RUNS || r.decided_by === 'guard') continue;
+      if (r.status !== 'trial' || r.decided_by === 'guard') continue;
+      const test = lastTestOf(this.db, r.id);
+      if (s.runs < TRIAL_RUNS) {
+        // an agent that works once a week needs over a month for its trial runs and the rule was put aside at 30 days
+        // unproven. Its replays are the proof instead: the mistake comes back without the rule and not with it
+        if (test?.verdict !== 'holds' || s.runs < 1 || s.bad > 0) continue;
+        const note = `доказано повторами своего случая; в работе ${s.runs} ${pluralRu(s.runs, 'задача', 'задачи', 'задач')}, «плохо» нет`;
+        this.db.prepare("UPDATE habitat_rules SET status = 'proven', decided_at = ?, decided_by = 'guard', note = ?, updated_at = ? WHERE id = ?").run(this.now(), note, this.now(), r.id);
+        this.log('proven', `правило закреплено: «${truncate(r.text, 110)}» (${note})`, r.agent_id, `rule:${r.id}`);
+        proven += 1;
+        continue;
+      }
       const rate = s.useful / s.runs;
       const base = r.base_runs >= 3 ? r.base_useful / r.base_runs : null;
       const worse = base !== null && rate < base - GUARD_DROP;
@@ -522,9 +533,8 @@ export class HabitatService {
         rolled += 1;
       } else {
         // a rule without a passed test is not made proven (rule-tests.ts): it waits on trial for its weekly test
-        const test = lastTestOf(this.db, r.id);
         if (!test || test.verdict === 'broken') continue;
-        const note = `проба: ${s.runs} ${pluralRu(s.runs, 'задача', 'задачи', 'задач')}, с толком ${pct(rate)}${base !== null ? `, до правила ${pct(base)}` : ''}; тест: ${test.verdict === 'holds' ? 'без правила ошибка возвращается' : 'случай чист'}`;
+        const note = `проба: ${s.runs} ${pluralRu(s.runs, 'задача', 'задачи', 'задач')}, с толком ${pct(rate)}${base !== null ? `, до правила ${pct(base)}` : ''}; тест: ${test.verdict === 'holds' ? 'без правила ошибка возвращается' : 'вреда нет, польза пока не доказана'}`;
         this.db.prepare("UPDATE habitat_rules SET status = 'proven', decided_at = ?, decided_by = 'guard', note = ?, updated_at = ? WHERE id = ?").run(this.now(), note, this.now(), r.id);
         this.log('proven', `правило закреплено: «${truncate(r.text, 110)}» (${note})`, r.agent_id, `rule:${r.id}`);
         proven += 1;

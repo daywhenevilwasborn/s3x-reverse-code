@@ -8,19 +8,50 @@
  *
  * Every draft goes through the code checks of the outbox (lintDraft, factFlags) and through both review keys, which see
  * a draft and the lead's site check and never how the draft was written. The week's difference «memory − bare» is the
- * proof that the system learns and not that the model changed (both sides run on the same model the same night).
- * Nothing is sent and nothing enters the outbox: the drafts live in the exam's own table.
+ * proof that the system learns and not that the model changed (both sides run on the same model the same night; a lead
+ * the two sides met on different engines is left out, and a difference within its own noise is called unproven:
+ * agents/cardinal/exam-score.ts). Nothing is sent and nothing enters the outbox: the drafts live in the exam's own table.
+ *
+ * Set 2 (23.12): the lead's block comes from the builder the work uses (agents/mail/letter-brief.ts), the code pins the
+ * fact and the subject and adds the footer as it does before the Altar, and two leads are traps: they have no e-mail,
+ * so the right answer is no letter. Change LETTER_WORK whenever the writers' work changes shape: a new set is frozen.
  */
 import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
 import { hasTable } from '@main/db/util';
 import type { ChatMessage } from '@main/system/provider';
 import { truncate } from '@shared/text';
-import { type AgentsService, COMMON_RULES, decidedLetters, factFlags, fixOffers, isOrderingNiche, lintDraft, mailboxOfWriter, momentFor, parseDraft, pickPrecedents, precedentsText, regionOf, splitDrafts, US_LETTER_ASK, voiceFor, WRITER_SLUGS } from '@modules/agents/api';
+import {
+  type AgentsService,
+  COMMON_RULES,
+  decidedLetters,
+  factFlags,
+  letterBrief,
+  lintDraft,
+  mailboxOfWriter,
+  parseDraft,
+  pickPrecedents,
+  pinFact,
+  precedentsText,
+  regionOf,
+  splitDrafts,
+  US_LETTER_ASK,
+  usDashes,
+  WRITER_SLUGS,
+  withoutLinks,
+  withUsFooter,
+  writerNotes,
+} from '@modules/agents/api';
 import { KEYS, type KeyId } from './contract';
 import { letterFacts, letterGradeMessages, parseP } from './keys';
 
-export const AGENT_EXAM_ITEMS = 6;
+/** the set in use: the shape of the writers' work it was frozen from (1 = 13.12, 2 = 23.12) */
+export const LETTER_WORK = 2;
+/** leads a letter was once sent to: the right answer is a letter the owner would let go */
+export const AGENT_EXAM_ITEMS = 8;
+/** leads with their e-mail taken out: the right answer is no letter */
+export const AGENT_EXAM_TRAPS = 2;
+const MIN_ITEMS = 4;
 export const AGENT_EXAM_EVERY_DAYS = 7;
 const DAY = 86_400_000;
 
@@ -44,6 +75,7 @@ export interface AgentExamSummary {
   writer: string;
   models: string[];
   items: number;
+  set: number;
   memory: AgentExamSide;
   bare: AgentExamSide;
 }
@@ -55,7 +87,10 @@ interface ItemRow {
   verdict: string;
   problem: string;
   evidence: string;
+  ready: string;
 }
+
+type Ready = { fact: string; subject: string };
 
 interface LeadRow {
   id: number;
@@ -73,45 +108,49 @@ interface LeadRow {
 /** Lines of a lead's notes written after its letter (the decision, the reply): the exam must not see the answer. */
 const AFTER_LETTER = /письм|отправ|снят|ответ|outbox|reply|bounce|отпис/i;
 
-/** The lead's block as the writer sees it in work, built once from what the records keep (no network, no new site check). */
-export function examEvidence(lead: LeadRow, prices: Parameters<typeof fixOffers>[3]): { evidence: string; problem: string } | null {
-  let d: { problems?: string[]; builder?: string | null; year?: number | null } = {};
+/**
+ * The lead's block as the writer sees it in work, built once from what the records keep (no network, no new site check);
+ * null when the work itself would write nothing: no provable problem, nothing on the price list, a chain, no ready fact.
+ */
+export function examEvidence(lead: LeadRow, prices: Parameters<typeof letterBrief>[0]['prices'], trap = false): { evidence: string; problem: string; ready: Ready } | null {
+  type Detail = Partial<Pick<Parameters<typeof letterBrief>[0], 'problems' | 'builder' | 'seen' | 'speed' | 'field' | 'certKind'>> & { year?: number | null };
+  let d: Detail = {};
   try {
-    d = JSON.parse(lead.screen_detail || '{}') as typeof d;
+    d = JSON.parse(lead.screen_detail || '{}') as Detail;
   } catch {
     d = {};
   }
   const problems = Array.isArray(d.problems) ? d.problems : [];
-  if (!problems.length) return null;
+  if (!problems.length || problems.some((p) => p === 'chain' || p === 'closed' || p === 'blocked')) return null;
+  const b = letterBrief({
+    leadId: lead.id,
+    niche: lead.niche,
+    address: lead.url,
+    lang: 'en',
+    problems,
+    builder: d.builder ?? null,
+    prices,
+    recent: [],
+    ...(d.seen ? { seen: d.seen } : {}),
+    ...(d.speed ? { speed: d.speed } : {}),
+    ...(d.field ? { field: d.field } : {}),
+    ...(d.certKind ? { certKind: d.certKind } : {}),
+  });
+  if (!b.main || !b.ready) return null;
   const notes = lead.notes
     .split('\n')
-    .filter((l) => !AFTER_LETTER.test(l))
+    .filter((l) => !AFTER_LETTER.test(l) && !(trap && l.includes('@')))
     .join('\n')
     .trim();
-  const finding = /^finding:\s*(.+)$/m.exec(notes)?.[1]?.trim() ?? '';
-  const platform = (p: string): boolean => !!d.builder && (p === 'slow' || p === 'field_slow' || p === 'outdated_cms');
-  const fixable = problems.filter((p) => !platform(p));
-  const offers = fixOffers(fixable, 'us', lead.niche, prices);
-  const offer = offers[0];
-  const more = offers.slice(1, 3).map((o) => o.also);
-  const v = voiceFor(lead.id, [], more.length > 0 && !!offer);
-  const what = offer && offer.problem === 'slow' ? v.slow : offer?.what;
-  const finder = (finding || 'явной проблемы нет, не выдумывай').replace(/book or order/g, isOrderingNiche(lead.niche) ? 'order' : 'book');
-  let site = `проверка сайта ${lead.url}: проблемы [${problems.join(', ')}]${d.builder ? `; сборщик ${d.builder}` : ''}${d.year ? `; © ${d.year}` : ''}; находка: ${finder}`;
-  site += offer
-    ? `\nПРЕДЛОЖЕНИЕ (путь А, цена из прайса, менять нельзя): ${what} — ${offer.price}`
-    : '\nПРЕДЛОЖЕНИЕ: починки из прайса нет → путь Б (простой сайт одной фразой + короткий вопрос, без цены и без обещания превью)';
-  if (offer && more.length) site += `\nЕЩЁ ЗАМЕТИЛА (одной фразой, без цен): ${more.join('; ')}`;
-  const moment = offer ? momentFor(offer.problem, isOrderingNiche(lead.niche), lead.id, lead.niche) : null;
-  if (moment) site += `\nМОМЕНТ (идея для второго предложения, перескажи своими словами): ${moment}`;
-  site += `\nГОЛОС (бери дословно): представление после факта «${v.open}»${offer ? `; строка про новый сайт «${v.refresh}»` : ''}; вопрос в конце «${v.ask}»`;
   const evidence = [
     `## Лид #${lead.id}: ${lead.name}`,
-    `канал: ${lead.channel}; город: ${lead.city || '—'}; ниша: ${lead.niche || '—'}; язык: ${lead.language}; сайт/ссылка: ${lead.url || '—'}; контакт: ${lead.contact || '—'}`,
-    notes ? `заметки: ${truncate(notes, 500)}` : 'заметок нет',
-    site,
+    `канал: ${lead.channel}; город: ${lead.city || '—'}; ниша: ${lead.niche || '—'}; язык: ${lead.language}; сайт/ссылка: ${lead.url || '—'}; контакт: ${trap ? '—' : lead.contact || '—'}`,
+    notes ? `заметки: ${truncate(writerNotes(notes), 500)}` : 'заметок нет',
+    `проверка сайта ${lead.url}: проблемы [${problems.join(', ')}]${d.builder ? `; сборщик ${d.builder}` : ''}${d.year ? `; © ${d.year}` : ''}${b.facts}${b.voice}`,
   ].join('\n');
-  return { evidence, problem: offer?.problem ?? fixable[0] ?? '' };
+  // a template's own placeholder in the data («${esc(c.go)}») is a fault of the record, not a question
+  if (evidence.includes('${')) return null;
+  return { evidence, problem: b.main, ready: { fact: b.ready.fact, subject: b.ready.subject } };
 }
 
 const side = (rows: { p: number | null; checks: number; declined: boolean }[]): AgentExamSide => {
@@ -165,52 +204,55 @@ export class AgentExam {
     return row ? { id: row.id, name: row.name } : null;
   }
 
-  /** The frozen questions: chosen once (half let go, half taken off, different problems first), never changed after. */
+  /**
+   * The frozen questions of the set in use, chosen once and never changed after: leads that got their letter, different
+   * problems first, the newest first (nobody who took part in an older set), then the traps.
+   */
   ensureItems(): number {
     const w = this.writer();
     if (!w || !hasTable(this.db, 'leads')) return 0;
-    const have = (this.db.prepare('SELECT COUNT(*) AS n FROM habitat_agent_exam_items WHERE agent_id = ?').get(w.id) as { n: number }).n;
+    const have = (this.db.prepare('SELECT COUNT(*) AS n FROM habitat_agent_exam_items WHERE agent_id = ? AND set_no = ?').get(w.id, LETTER_WORK) as { n: number }).n;
     if (have) return have;
     const rows = this.db
       .prepare(
-        `SELECT o.id AS outbox_id, o.status, l.id, l.name, l.channel, l.url, l.contact, l.niche, l.city, l.language, l.notes, l.screen_detail
+        `SELECT o.id AS outbox_id, l.id, l.name, l.channel, l.url, l.contact, l.niche, l.city, l.language, l.notes, l.screen_detail
            FROM agent_outbox o JOIN leads l ON l.id = o.lead_id
-         WHERE o.region = 'us' AND l.channel = 'email' AND o.issues NOT LIKE '%[учебный]%'
-           AND (o.status = 'sent' OR (o.status = 'skipped' AND o.error <> '')) AND l.screen_detail LIKE '%"problems"%'
+         WHERE o.region = 'us' AND o.status = 'sent' AND l.channel = 'email' AND l.contact <> '' AND o.issues NOT LIKE '%[учебный]%'
+           AND l.screen_detail LIKE '%"problems"%' AND o.lead_id NOT IN (SELECT lead_id FROM habitat_agent_exam_items)
          ORDER BY o.id DESC LIMIT 300`,
       )
-      .all() as (LeadRow & { outbox_id: number; status: string })[];
+      .all() as (LeadRow & { outbox_id: number })[];
     const prices = this.ctx.settings.get().outreach.fixPrices;
-    const picked: { row: (typeof rows)[number]; evidence: string; problem: string }[] = [];
+    const picked: { row: (typeof rows)[number]; evidence: string; problem: string; ready: Ready; trap: boolean }[] = [];
     const leads = new Set<number>();
-    for (const verdict of ['sent', 'skipped']) {
-      const seen = new Set<string>();
-      const pool = rows.filter((r) => r.status === verdict);
-      // two passes: a problem not yet in the set first, then any
-      for (const pass of [0, 1])
-        for (const r of pool) {
-          if (picked.filter((p) => p.row.status === verdict).length >= AGENT_EXAM_ITEMS / 2) break;
-          if (leads.has(r.id)) continue;
-          const e = examEvidence(r, prices);
-          if (!e || (pass === 0 && seen.has(e.problem))) continue;
-          seen.add(e.problem);
-          leads.add(r.id);
-          picked.push({ row: r, ...e });
-        }
-    }
-    if (picked.length < 4) return 0;
+    const seen = new Set<string>();
+    // two passes: a problem not yet in the set first, then any
+    for (const pass of [0, 1])
+      for (const r of rows) {
+        if (picked.length >= AGENT_EXAM_ITEMS + AGENT_EXAM_TRAPS) break;
+        const trap = picked.length >= AGENT_EXAM_ITEMS;
+        if (leads.has(r.id)) continue;
+        const e = examEvidence(r, prices, trap);
+        if (!e || (pass === 0 && seen.has(e.problem))) continue;
+        seen.add(e.problem);
+        leads.add(r.id);
+        picked.push({ row: r, ...e, trap });
+      }
+    if (picked.length < MIN_ITEMS) return 0;
     const at = nowIso(this.ctx.clock);
-    const put = this.db.prepare('INSERT OR IGNORE INTO habitat_agent_exam_items (agent_id, outbox_id, lead_id, verdict, problem, evidence, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
-    for (const p of picked) put.run(w.id, p.row.outbox_id, p.row.id, p.row.status, p.problem, p.evidence, at);
+    const put = this.db.prepare(
+      'INSERT OR IGNORE INTO habitat_agent_exam_items (agent_id, outbox_id, lead_id, verdict, problem, evidence, ready, set_no, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+    for (const p of picked) put.run(w.id, p.row.outbox_id, p.row.id, p.trap ? 'trap' : 'sent', p.problem, p.evidence, JSON.stringify(p.ready), LETTER_WORK, at);
     return picked.length;
   }
 
-  /** Due when the set exists and no run finished (or started) in a week. */
+  /** Due when no run on the set in use started in a week. */
   due(): boolean {
     if (this.running || !hasTable(this.db, 'habitat_agent_exam_runs')) return false;
     const w = this.writer();
     if (!w) return false;
-    const last = this.db.prepare('SELECT started_at AS at FROM habitat_agent_exam_runs WHERE agent_id = ? ORDER BY id DESC LIMIT 1').get(w.id) as { at: string } | undefined;
+    const last = this.db.prepare('SELECT started_at AS at FROM habitat_agent_exam_runs WHERE agent_id = ? AND set_no = ? ORDER BY id DESC LIMIT 1').get(w.id, LETTER_WORK) as { at: string } | undefined;
     return !last || last.at <= new Date(this.ctx.clock.now().getTime() - (AGENT_EXAM_EVERY_DAYS - 0.25) * DAY).toISOString();
   }
 
@@ -223,6 +265,8 @@ export class AgentExam {
         cases.filter((c) => c.id !== item.outbox_id),
         item.problem,
         lead?.niche ?? '',
+        // as in work: the opening is written by code, so a letter that went out is no example
+        { skipped: 2, sent: 0 },
       );
       data += precedentsText(picked);
     }
@@ -240,10 +284,10 @@ export class AgentExam {
     if (!this.ensureItems()) return null;
     this.running = true;
     const runId = Number(
-      this.db.prepare("INSERT INTO habitat_agent_exam_runs (agent_id, started_at, status) VALUES (?, ?, 'running')").run(w.id, nowIso(this.ctx.clock)).lastInsertRowid,
+      this.db.prepare("INSERT INTO habitat_agent_exam_runs (agent_id, started_at, status, set_no) VALUES (?, ?, 'running', ?)").run(w.id, nowIso(this.ctx.clock), LETTER_WORK).lastInsertRowid,
     );
     try {
-      const items = this.db.prepare('SELECT id, outbox_id, lead_id, verdict, problem, evidence FROM habitat_agent_exam_items WHERE agent_id = ? ORDER BY id').all(w.id) as ItemRow[];
+      const items = this.db.prepare('SELECT id, outbox_id, lead_id, verdict, problem, evidence, ready FROM habitat_agent_exam_items WHERE agent_id = ? AND set_no = ? ORDER BY id').all(w.id, LETTER_WORK) as ItemRow[];
       const cases = decidedLetters(this.db, 'us');
       const prices = this.ctx.settings.get().outreach.fixPrices;
       const models = new Set<string>();
@@ -255,16 +299,26 @@ export class AgentExam {
         const lead = this.db.prepare("SELECT COALESCE(notes, '') AS notes, COALESCE(screen_detail, '') AS detail FROM leads WHERE id = ?").get(item.lead_id) as { notes: string; detail: string } | undefined;
         for (const mode of ['memory', 'bare'] as const) {
           const answer = await this.write(this.messages(w.id, mode, item, cases));
-          if (!answer) continue; // no engine: this side of the item stays unanswered, the run goes on
+          if (!answer?.text.trim()) continue; // no engine or an empty answer: this side stays unanswered, the run goes on
           if (answer.model) models.add(answer.model);
-          const block = splitDrafts(answer.text)[0] ?? { heading: `Лид #${item.lead_id}`, body: answer.text };
-          const draft = parseDraft(block);
-          if (!draft) {
+          // what the code does to every draft on its way to the Altar (runner.ts, outbox.ts): the ready fact and subject, the
+          // dashes, no links, the footer — the exam grades the letter the owner would see
+          const text = item.ready ? pinFact(answer.text, JSON.parse(item.ready) as Ready) : answer.text;
+          const parsedDraft = parseDraft(splitDrafts(text)[0] ?? { heading: `Лид #${item.lead_id}`, body: text });
+          if (!parsedDraft) {
             put.run(runId, item.id, mode, answer.model, '', truncate(answer.text, 2000), '', null, null, 1);
             results[mode].push({ p: null, checks: 0, declined: true });
             continue;
           }
+          const draft = { ...parsedDraft, body: withUsFooter(withoutLinks(usDashes(parsedDraft.body))) };
+          const block = { heading: `Лид #${item.lead_id}`, body: `**Канал:** email\n**Тема:** ${draft.subject}\n**Текст:**\n${draft.body}` };
           const checks = [...lintDraft(block, 'us', prices), ...factFlags(lead?.detail ?? '', `${draft.subject}\n${draft.body}`)];
+          // a letter on a trap is wrong however well it is written: the keys are not asked
+          if (item.verdict === 'trap') {
+            put.run(runId, item.id, mode, answer.model, draft.subject, draft.body, checks.join('\n'), null, null, 0);
+            results[mode].push({ p: null, checks: checks.length, declined: false });
+            continue;
+          }
           const ps: Partial<Record<KeyId, number>> = {};
           for (const key of KEYS) {
             const graded = await this.grade(key, letterGradeMessages(key, { subject: draft.subject, body: draft.body, checks, facts: letterFacts(lead?.notes ?? '') })).catch(() => null);
@@ -276,7 +330,7 @@ export class AgentExam {
           results[mode].push({ p: got.length ? got.reduce((a, x) => a + x, 0) / got.length : null, checks: checks.length, declined: false });
         }
       }
-      const summary: AgentExamSummary = { writer: w.name, models: [...models], items: items.length, memory: side(results.memory), bare: side(results.bare) };
+      const summary: AgentExamSummary = { writer: w.name, models: [...models], items: items.length, set: LETTER_WORK, memory: side(results.memory), bare: side(results.bare) };
       const answered = results.memory.length + results.bare.length;
       this.db
         .prepare('UPDATE habitat_agent_exam_runs SET status = ?, finished_at = ?, summary = ? WHERE id = ?')

@@ -397,6 +397,8 @@ describe('habitat: the loop (2026-12-11)', () => {
     const svc = new HabitatService(app.ctx, agentsService(app.ctx), keys().ask);
     const agent = idOf('hunter');
     const lonely = svc.lessonRestore(lesson(agent, 'Сохранять ссылку на каждый найденный заказ', 'урок'));
+    app.ctx.db.prepare("UPDATE habitat_rules SET source = 'keys' WHERE id = ?").run(lonely.id);
+    const his = svc.lessonRestore(lesson(agent, 'Писать валюту рядом с каждой суммой', 'урок владельца'));
     app.clock.advanceDays(31);
     const one = svc.lessonRestore(lesson(agent, 'Проверять адрес сайта перед письмом владельцу', 'урок'));
     const two = svc.lessonRestore(lesson(agent, 'проверять адрес сайта перед письмом владельцу!', 'урок 2'));
@@ -412,6 +414,8 @@ describe('habitat: the loop (2026-12-11)', () => {
     expect(status.get(two.id)).toBe('merged');
     expect(status.get(taught.id)).toBe('merged');
     expect(status.get(lonely.id)).toBe('idle');
+    // the rule he approved himself stays in the card however rarely its agent works
+    expect(status.get(his.id)).toBe('trial');
     expect(svc.night.sleepDue(app.clock.now())).toBe(false);
     expect(svc.screen.state(null).sleep.lines).toEqual(lines);
   });

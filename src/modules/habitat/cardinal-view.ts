@@ -1,6 +1,7 @@
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
-import { areaHistory, areaStates, CARDINAL_AREAS, CARDINAL_SCOUT_TITLE, pickArea, SCOUT_EVERY_HOURS, SCOUT_SLUG } from '@modules/agents/api';
+import type { Mechanics } from '@shared/settings';
+import { areaHistory, areaStates, CARDINAL_AREAS, CARDINAL_SCOUT_TITLE, knowledgeTree, pickArea, SCOUT_EVERY_HOURS, SCOUT_SLUG } from '@modules/agents/api';
 import type { CardinalMapView } from './contract';
 
 /**
@@ -9,7 +10,7 @@ import type { CardinalMapView } from './contract';
  */
 const meta = (db: Db, key: string): string | null => (db.prepare('SELECT value FROM agent_meta WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? null;
 
-export function cardinalMapView(db: Db, now: Date): Omit<CardinalMapView, 'pain'> {
+export function cardinalMapView(db: Db, now: Date, mechanics: Partial<Mechanics> = {}): Omit<CardinalMapView, 'pain'> {
   const states = areaStates(db, now);
   const history = areaHistory(db, now, 30);
   const days = [...new Set(history.map((h) => h.day))];
@@ -53,10 +54,11 @@ export function cardinalMapView(db: Db, now: Date): Omit<CardinalMapView, 'pain'
   for (const a of areas) for (const h of a.history) if (h.readiness !== null) byDay.set(h.day, [...(byDay.get(h.day) ?? []), h.readiness]);
   const progress = [...byDay.entries()].sort(([x], [y]) => x.localeCompare(y)).map(([day, v]) => ({ day, readiness: v.reduce((s, x) => s + x, 0) / v.length }));
 
-  return { areas, readiness, progress, scout: scoutOf(db, now) };
+  const { next, ...scout } = scoutOf(db, now);
+  return { areas, tree: { ...knowledgeTree(db, now, mechanics), next }, readiness, progress, scout };
 }
 
-function scoutOf(db: Db, now: Date): CardinalMapView['scout'] {
+function scoutOf(db: Db, now: Date): CardinalMapView['scout'] & { next: string | null } {
   const held = meta(db, 'selfdev') === '0' ? 'саморазвитие остановлено' : meta(db, 'autorun') !== '1' ? 'автозапуск офиса выключен' : null;
   const agent = hasTable(db, 'agents') ? (db.prepare('SELECT id FROM agents WHERE slug = ?').get(SCOUT_SLUG) as { id: number } | undefined) : undefined;
   const nameOf = (title: string | undefined): string | null => (title?.startsWith(CARDINAL_SCOUT_TITLE) ? title.slice(CARDINAL_SCOUT_TITLE.length).trim() : null);
@@ -75,6 +77,7 @@ function scoutOf(db: Db, now: Date): CardinalMapView['scout'] {
     lastArea: nameOf(last?.title),
     nextAt: busyTask ? null : nextAt,
     nextArea: busyTask ? null : next.area.name,
+    next: busyTask || held ? null : `branch:${next.area.key}:${next.direction}`,
     held,
   };
 }

@@ -12,7 +12,7 @@ function LeashPanel() {
   const leash = useQuery(() => agents.leash(), [], ['agents']);
   const cap = leash.data?.cap ?? 60;
   const used = leash.data?.used ?? 0;
-  const parallel = leash.data?.parallel ?? 2;
+  const parallel = leash.data?.parallel ?? 8;
   return (
     <Panel title="Поводок: сколько офис делает сам">
       <p className="dim" style={{ margin: '0 0 10px' }}>
@@ -27,7 +27,7 @@ function LeashPanel() {
       </div>
       <div className="leash" style={{ marginTop: 8 }}>
         <span className="mono">одновременно агентов</span>
-        {[1, 2, 3, 4, 6, 8].map((n) => (
+        {[2, 4, 6, 8, 12, 16].map((n) => (
           <Button key={n} small variant={parallel === n ? 'primary' : 'ghost'} onClick={() => void run(() => agents.leashSet({ parallel: n }), `> одновременно: ${n}`)}>{n}</Button>
         ))}
       </div>

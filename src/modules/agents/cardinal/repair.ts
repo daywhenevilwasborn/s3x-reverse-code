@@ -3,7 +3,7 @@ import { truncate } from '@shared/text';
 import type { PainSignal } from './pain';
 
 /**
- * The Repairer (mechanic «Ремонтник», 17.12, Lelouch: «нужно чтобы система научилась сама себя чинить»). It is not a new
+ * The Repairer (mechanic «Ремонтник», 17.12): the system learns to mend itself. It is not a new
  * being: it is the Eye, run without a window on the same plan, with hands only in its own copy of the code. The ladder:
  *
  *   recipes      known troubles the jobs heal themselves (retries, fallbacks): nothing here;

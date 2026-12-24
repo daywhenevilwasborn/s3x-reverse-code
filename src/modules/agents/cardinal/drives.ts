@@ -45,6 +45,19 @@ export const OUTCOME_TARGET = 0.02;
 export const CURIOSITY_TARGET = 3;
 export const CALIBRATION_TARGET = 0.8;
 
+/** The last finished exam of the review keys: how often they agreed with the owner, on how many questions. */
+export function keysExam(db: Db): { agree: number | null; brier: number | null; n: number; at: string | null } {
+  const run = hasTable(db, 'habitat_exam_runs')
+    ? (db.prepare("SELECT summary, finished_at AS at FROM habitat_exam_runs WHERE status = 'done' ORDER BY id DESC LIMIT 1").get() as { summary: string; at: string | null } | undefined)
+    : undefined;
+  try {
+    const pair = (JSON.parse(run?.summary || '{}') as { pair?: { n?: number; agree?: number | null; brier?: number | null } }).pair;
+    return { agree: typeof pair?.agree === 'number' ? pair.agree : null, brier: typeof pair?.brier === 'number' ? pair.brier : null, n: pair?.n ?? 0, at: run?.at ?? null };
+  } catch {
+    return { agree: null, brier: null, n: 0, at: run?.at ?? null };
+  }
+}
+
 export function systemDrives(db: Db, now: Date): Drive[] {
   const iso = (days: number): string => new Date(now.getTime() - days * DAY).toISOString();
   const out: Omit<Drive, 'before'>[] = [];
@@ -113,25 +126,14 @@ export function systemDrives(db: Db, now: Date): Drive[] {
   }
 
   if (hasTable(db, 'habitat_exam_runs')) {
-    const run = db.prepare("SELECT summary, finished_at AS at FROM habitat_exam_runs WHERE status = 'done' ORDER BY id DESC LIMIT 1").get() as { summary: string; at: string | null } | undefined;
-    let agree: number | null = null;
-    let brier: number | null = null;
-    let n = 0;
-    try {
-      const pair = (JSON.parse(run?.summary || '{}') as { pair?: { n?: number; agree?: number | null; brier?: number | null } }).pair;
-      agree = typeof pair?.agree === 'number' ? pair.agree : null;
-      brier = typeof pair?.brier === 'number' ? pair.brier : null;
-      n = pair?.n ?? 0;
-    } catch {
-      agree = null;
-    }
+    const { agree, brier, n, at } = keysExam(db);
     out.push({
       id: 'calibration',
       title: 'честность проверки',
       value: agree === null ? '—' : pct(agree),
       target: `≥ ${pct(CALIBRATION_TARGET)}`,
       deficit: agree === null ? null : clamp((CALIBRATION_TARGET - agree) / CALIBRATION_TARGET),
-      note: agree === null ? 'экзамена ключей ещё не было' : `экзамен ключей ${run?.at?.slice(0, 10) ?? ''}: совпали с тобой на ${n} ${pluralRu(n, 'вопросе', 'вопросах', 'вопросах')}${brier !== null ? `, Брайер ${brier.toFixed(2)}` : ''}`,
+      note: agree === null ? 'экзамена ключей ещё не было' : `экзамен ключей ${at?.slice(0, 10) ?? ''}: совпали с тобой на ${n} ${pluralRu(n, 'вопросе', 'вопросах', 'вопросах')}${brier !== null ? `, Брайер ${brier.toFixed(2)}` : ''}`,
       quest: 'показать ключам, где они ошиблись, и пересобрать вопросы экзамена',
     });
   }

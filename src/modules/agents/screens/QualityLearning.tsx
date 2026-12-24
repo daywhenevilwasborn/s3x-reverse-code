@@ -13,7 +13,10 @@ import { tr } from '@renderer/i18n/language';
 // the red team, the quests and the owner's decisions on them, and the switch of self-development.
 
 /** the rules' tests in words (habitat/rule-tests.ts) */
-const RULE_TEST_WORDS: Record<string, string> = { holds: 'держится', quiet: 'случай не повторился', broken: 'не держит', no_case: 'нет случая', unanswered: 'без ответа', none: 'ждёт теста' };
+const RULE_TEST_WORDS: Record<string, string> = { holds: 'держится', quiet: 'не доказано', broken: 'не держит', no_case: 'нет случая', unanswered: 'без ответа', none: 'ждёт теста' };
+
+/** what an exam run proves (cardinal/exam-score.ts) */
+const EXAM_PROOF: Record<string, string> = { helps: 'память помогает', hurts: 'память мешает', unclear: 'разница в пределах случая' };
 
 const LAYER_STEPS = [
   { id: 'raw' as const, label: 'сырьё' },
@@ -110,7 +113,7 @@ export function Learning({ r, onChanged }: { r: QualityReport; onChanged: () => 
         {l.exams.length === 0 ? (
           <div className="q-list">
             <div className="q-item">
-              <span className="q-item__text">Первый экзамен пройдёт ночью: автор писем пишет 6 прошлых лидов дважды — со всем, что система выучила, и «голым».</span>
+              <span className="q-item__text">Первый экзамен пройдёт ночью: автор писем пишет 10 прошлых лидов дважды — со всем, что система выучила, и «голым».</span>
             </div>
           </div>
         ) : (
@@ -122,15 +125,16 @@ export function Learning({ r, onChanged }: { r: QualityReport; onChanged: () => 
                 <div key={e.at} className="q-item" title={`движок: ${e.models.join(', ') || '—'}`}>
                   <span className="q-item__head mono">
                     {e.at.slice(0, 10)} · {e.writer} · {e.items} лидов
-                    <span className={cx('q-decision', delta === null ? 'is-waiting' : delta > 0 ? 'is-approved' : 'is-dismissed')}>
+                    <span className={cx('q-decision', e.proof === 'helps' ? 'is-approved' : e.proof === 'hurts' ? 'is-dismissed' : 'is-waiting')}>
                       {delta === null ? 'нет оценки' : `память ${delta > 0 ? '+' : ''}${delta} п.п.`}
                     </span>
                   </span>
                   {d && d.memory.score !== null && d.bare.score !== null && (
                     <span className="q-item__text">
-                      верных решений с памятью {Math.round(d.memory.score * 100)}\u202f%
+                      {d.margin === null ? '' : `шум ±${Math.round(d.margin * 100)} п.п.: ${EXAM_PROOF[e.proof ?? 'unclear']} · `}
+                      верных решений с памятью {`${Math.round(d.memory.score * 100)}\u202f%`}
                       {d.memory.rightDeclines ? `, верно отказался ${d.memory.rightDeclines}` : ''}
-                      {d.memory.wrongDeclines ? `, зря отказался ${d.memory.wrongDeclines}` : ''} · без памяти {Math.round(d.bare.score * 100)}\u202f%
+                      {d.memory.wrongDeclines ? `, зря отказался ${d.memory.wrongDeclines}` : ''} · без памяти {`${Math.round(d.bare.score * 100)}\u202f%`}
                       {d.bare.rightDeclines ? `, верно отказался ${d.bare.rightDeclines}` : ''}
                       {d.bare.wrongDeclines ? `, зря отказался ${d.bare.wrongDeclines}` : ''}
                     </span>

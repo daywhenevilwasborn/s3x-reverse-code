@@ -284,7 +284,7 @@ export const HOLE_FS = `#version 300 es
       if (r > D * 1.2 && dot(pos, v) > 0.0) { gone = true; break; }
     }
     col += haze + tails;
-    // The shadow's edge, exact and smooth (27.11, Lelouch saw its pixels): a ray falls in exactly when its impact
+    // The shadow's edge, exact and smooth (27.11, its pixels showed): a ray falls in exactly when its impact
     // parameter b = |r × v| is under 3√3/2 radii, whatever the steps did; a band one pixel wide around that value
     // fades the shadow out, so the circle is clean at any size.
     float b = sqrt(h2);

@@ -358,7 +358,7 @@ export const agentsContract = defineContract('agents', {
   /** a word to a task: a running one takes it at its next step, a waiting one in its brief */
   taskNote: mutation(z.object({ id: zId, text: z.string().trim().min(1).max(2000) })).returns<{ ok: true; live: boolean }>(),
   leash: query(NoInput).returns<{ used: number; cap: number; parallel: number }>(),
-  leashSet: mutation(z.object({ cap: z.number().int().min(0).max(1000).optional(), parallel: z.number().int().min(1).max(8).optional() })).returns<{ used: number; cap: number; parallel: number }>(),
+  leashSet: mutation(z.object({ cap: z.number().int().min(0).max(1000).optional(), parallel: z.number().int().min(1).max(16).optional() })).returns<{ used: number; cap: number; parallel: number }>(),
   /** The prompt to hand to Claude Code for this agent: role, rules, what it was told before, then the task. */
   brief: query(z.object({ agentId: zId, taskId: zId.optional() })).returns<string>(),
   /** The session bridge: is it there, which sessions run, limits and context of both accounts. Starts it if needed. */

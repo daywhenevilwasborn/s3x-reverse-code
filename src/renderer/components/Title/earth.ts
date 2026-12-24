@@ -49,9 +49,9 @@ const FS = /* glsl */ `
     float sun = max(ndl, 0.0);
     vec3 dayCol = day * sun * 1.55 * (1.0 - 0.45 * shade) + vec3(0.95, 0.97, 1.0) * cloud * sun * 1.15 + vec3(1.0, 0.96, 0.9) * glint;
     // the night side: the land barely seen in a cold light, the clouds a breath lighter, the cities warm gold
-    // a cold moonlight, so the night side reads as a planet and not a hole (27.11, «она тёмная»)
+    // a cold moonlight, so the night side reads as a planet and not a hole (27.11)
     vec3 nightCol = day * vec3(0.03, 0.036, 0.055) + vec3(0.03, 0.035, 0.05) * cloud;
-    // 27.11, Lelouch: «больше огней, а то тёмная» — the small towns brought up (a softer curve), brighter cores, and a
+    // 27.11, more lights on the dark side: the small towns brought up (a softer curve), brighter cores, and a
     // warm haze around the lit regions from a blurred read of the same map (its smaller mip levels)
     // the map has a dim glow over all the land (the Sahara is not lit): cut that floor first, keep only the cities
     vec3 cities = max(texture2D(nightMap, vUv).rgb - 0.007, 0.0) / 0.993;

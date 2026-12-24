@@ -5,7 +5,7 @@ import type { AppContext } from '@main/core/context';
 import { FIRMS, firmsFolder } from './new-firms';
 
 /**
- * The state's daily files fetched by REVERSE itself (17.12, Lelouch: «пусть само всё берётся»). Florida puts each work
+ * The state's daily files fetched by REVERSE itself (17.12), nobody downloads them by hand. Florida puts each work
  * day's new companies on its public SFTP server as doc/cor/yyyymmddc.txt; the login is the one the state prints for
  * everyone on its data page, kept here as the owner's secret 'sunbiz.pass' (never in the code). A few times a day the
  * files of the last days not yet here are downloaded into import\sunbiz, where new-firms.ts reads each once.

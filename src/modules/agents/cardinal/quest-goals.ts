@@ -6,6 +6,9 @@ import { hasTable } from '@main/db/util';
 import { truncate } from '@shared/text';
 import { systemDrives, type Drive } from './drives';
 
+/** how a quest whose work is REVERSE's own code begins: Llivel or the Eye do it in a terminal */
+export const TERMINAL_QUEST = 'Квест для терминала: ';
+
 /**
  * A quest closes itself (the mechanic «Квест закрывается сам», 22.12). Every quest of S3X://SYSTEM names what closes it:
  * a broken job that works again (`job:<id>`) or a deficit back at its set point (`drive:<id>`). Once its goal is

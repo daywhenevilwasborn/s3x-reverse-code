@@ -11,7 +11,7 @@ afterEach(() => {
   app = null;
 });
 
-const PROBLEMS = ['no_booking', 'no_https', 'broken_links', 'no_mobile', 'raw_code', 'placeholder'];
+const PROBLEMS = ['no_booking', 'no_https', 'no_mobile', 'no_booking', 'no_https', 'no_mobile'];
 
 const seed = (a: TestApp): void => {
   const db = a.ctx.db;
@@ -24,7 +24,7 @@ const seed = (a: TestApp): void => {
   PROBLEMS.forEach((p, i) => {
     const notes = `site-check [2026-12-01]: ${p}\nfinding: could not find a way to book or order online on your website.\nписьмо отправлено 2026-12-02`;
     const id = Number(lead.run(`Shop ${i}`, `https://shop${i}.example`, `s${i}@shop${i}.example`, notes, JSON.stringify({ problems: [p], builder: null, year: 2020, reachable: true })).lastInsertRowid);
-    letter.run(id, `s${i}@shop${i}.example`, i % 2 ? 'skipped' : 'sent', i % 2 ? 'факт не подтвердился' : '');
+    letter.run(id, `s${i}@shop${i}.example`, 'sent', '');
   });
 };
 
@@ -54,11 +54,11 @@ describe('the agents’ exam: the same leads with the system’s memory and with
     // the writer with memory writes the better letter; the bare one writes a generic opener
     const write: Write = async (messages) => {
       const learned = messages[0]!.content.includes('Первое предложение — факт про их сайт');
-      return { text: draft(learned ? "I couldn't find a way to book online on shop.example." : 'Hope you are well! I am a web designer.'), model: 'test-model' };
+      return { text: draft(learned ? 'Someone looks for a cut tonight and gives up.\n\nWant me to fix it?' : 'Someone looks.\n\nHope you are well! I am a web designer.'), model: 'test-model' };
     };
     const grade: Grade = async (_key, messages) => {
       seen.push(messages);
-      const good = messages[1]!.content.includes("I couldn't find a way to book online");
+      const good = messages[1]!.content.includes('Want me to fix it?');
       return { text: JSON.stringify({ p: good ? 0.8 : 0.3, reason: 'x' }), model: 'k' };
     };
     const exam = new AgentExam(app.ctx, svc, write, grade);
@@ -96,5 +96,36 @@ describe('the agents’ exam: the same leads with the system’s memory and with
     const summary = await new AgentExam(app.ctx, svc, write, grade).run();
     expect(summary!.memory.declined + summary!.bare.declined).toBe(6);
     expect(summary!.memory.n + summary!.bare.n).toBe(6);
+  });
+
+  it('asks what the work asks: the ready fact and subject, the footer, and two leads with no e-mail as traps (set 2)', async () => {
+    app = createTestApp({ now: '2026-12-23T02:30:00Z', modules: ['agents', 'leads', 'habitat'] });
+    seed(app);
+    seed(app); // twelve letters: eight questions and two traps
+    const db = app.ctx.db;
+    // the items of the old set stay in their table and are not asked again
+    const writer = agentsService(app.ctx).overview().find((x) => x.slug === 'letters')!;
+    db.prepare("INSERT INTO habitat_agent_exam_items (agent_id, outbox_id, lead_id, verdict, problem, evidence, created_at) VALUES (?, 999, 1, 'sent', 'no_booking', 'old', '2026-12-13T02:30:00Z')").run(writer.id);
+    const asked: string[] = [];
+    const write: Write = async (messages) => {
+      const data = messages[1]!.content;
+      asked.push(data);
+      return { text: /контакт: —/.test(data) ? 'Пропущены: #1 — у лида нет e-mail' : draft('Hello from the model.\n\nWant me to fix it?'), model: 'm' };
+    };
+    const graded: string[] = [];
+    const grade: Grade = async (_key, messages) => {
+      graded.push(messages[1]!.content);
+      return { text: '{"p":0.7,"reason":"x"}', model: 'k' };
+    };
+    const summary = await new AgentExam(app.ctx, agentsService(app.ctx), write, grade).run();
+    expect(summary).toMatchObject({ items: 10, set: 2, memory: { n: 8, declined: 2 }, bare: { n: 8, declined: 2 } });
+    expect(asked.every((a) => a.includes('ФАКТ (первое предложение письма, дословно):') && a.includes('ТЕМА (дословно):'))).toBe(true);
+    expect(asked.some((a) => a.includes('old'))).toBe(false);
+    // the keys see the letter as the owner would: with the code's own subject and footer, and no remark about a missing one
+    expect(graded).toHaveLength(8 * 2 * 2);
+    expect(graded.every((g) => g.includes('Przykładowa 1') && !g.includes('нет подвала'))).toBe(true);
+    const run = agentExamsOf(db)[0]!;
+    expect(run.decisions).toMatchObject({ paired: 10, margin: 0, memory: { rightDeclines: 2, wrongDeclines: 0 } });
+    expect(run.proof).toBe('unclear');
   });
 });

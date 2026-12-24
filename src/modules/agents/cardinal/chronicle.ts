@@ -7,7 +7,7 @@
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
 import { truncate } from '@shared/text';
-import { examDecisions, memoryGain } from './exam-score';
+import { examDecisions, memoryGain, memoryProof, PROOF_WORDS } from './exam-score';
 
 export interface ChronicleLine {
   at: string;
@@ -84,7 +84,8 @@ export function chronicle(db: Db, now: Date, weeks = 4, perWeek = PER_WEEK): Chr
         const m = d?.memory.score ?? s.memory?.p;
         const b = d?.bare.score ?? s.bare?.p;
         const delta = memoryGain(d) ?? (typeof m === 'number' && typeof b === 'number' ? Math.round((m - b) * 100) : null);
-        add(r.at, 'exam', `экзамен агентов (${s.writer ?? 'автор писем'}): верных решений с памятью ${typeof m === 'number' ? pct(m) : '—'}, без памяти ${typeof b === 'number' ? pct(b) : '—'}${delta !== null ? ` — память ${delta > 0 ? '+' : ''}${delta} п.п.` : ''}`, `habitat_agent_exam_runs#${r.id}`);
+        const proof = d && d.margin !== null ? memoryProof(d) : null;
+        add(r.at, 'exam', `экзамен агентов (${s.writer ?? 'автор писем'}): верных решений с памятью ${typeof m === 'number' ? pct(m) : '—'}, без памяти ${typeof b === 'number' ? pct(b) : '—'}${delta !== null ? ` — память ${delta > 0 ? '+' : ''}${delta} п.п.` : ''}${proof ? `, ${PROOF_WORDS[proof]}` : ''}`, `habitat_agent_exam_runs#${r.id}`);
       } catch {
         // a broken summary gives no line
       }
@@ -109,7 +110,7 @@ export function chronicle(db: Db, now: Date, weeks = 4, perWeek = PER_WEEK): Chr
       quiet: number;
       broken: number;
     }[])
-      add(r.at, 'exam', `тесты правил: держатся ${r.holds}, случай не повторился ${r.quiet}, не держат ${r.broken}`, `habitat_rule_test_runs#${r.id}`);
+      add(r.at, 'exam', `тесты правил: держатся ${r.holds}, не доказано ${r.quiet}, не держат ${r.broken}`, `habitat_rule_test_runs#${r.id}`);
 
   if (hasTable(db, 'archive_items'))
     for (const r of db.prepare("SELECT id, created_at AS at, title, url FROM archive_items WHERE layer IN ('knowledge', 'rule') AND created_at >= ?").all(since) as { id: number; at: string; title: string; url: string }[]) {

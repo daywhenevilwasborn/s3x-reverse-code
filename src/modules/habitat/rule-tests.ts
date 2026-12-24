@@ -1,12 +1,17 @@
 /**
- * Every rule gets its own test, and a rule is accepted only after a regression run. Once a week, at night, the case each rule was made against (agents/lesson-cases.ts) is replayed
- * twice on one engine: with the agent's whole card, and with the same card without this rule. The agent gets what its
- * tools returned then as materials and writes its report with no tools. The code's own checks judge both answers —
- * links that nothing it read contains, figures that the pages it read do not hold — the same checks that made the lesson.
+ * Every rule gets its own test, and a rule is accepted only after a regression run. Once a week, at night, the case each
+ * rule was made against (agents/lesson-cases.ts) is replayed on one engine two ways: with the agent's whole card, and
+ * with the same card without this rule. The agent gets what its tools returned then as materials and writes its report
+ * with no tools. The code's own checks judge both answers — links that nothing it read contains, figures that the pages
+ * it read do not hold — the same checks that made the lesson.
  *
- *   holds  — with the rule clean, without it the mistake comes back: the rule works;
- *   quiet  — clean both ways: the case does not bring the mistake back, the rule is not proven needed;
- *   broken — the mistake is there even with the rule: the rule does not hold, the guard will not make it proven.
+ * Each side is replayed REPLAYS times, and the replays of the last weeks on the same case and model are counted together:
+ * one replay a side was a coin (rule 2 on one case: a mistake without the rule on 14.12, none on 21.12).
+ *
+ *   holds  — the mistake comes back without the rule clearly oftener than with it: the rule works;
+ *   quiet  — not shown: the mistake did not come back at all, or the difference is within chance;
+ *   broken — with the rule the mistake is there as often as without it: the rule does not hold, the guard will not make
+ *            it proven.
  *
  * Nothing is sent and nothing is written but the test's own rows. Since every rule of an agent is in the card, a new rule
  * that breaks an older one shows on the older one's test the next week.
@@ -59,14 +64,54 @@ export function issuesIn(answer: string, c: LessonCase, card: string): { count: 
   return { count, note: notes.join('; ') };
 }
 
-export function verdictOf(withIssues: number, bareIssues: number): Exclude<RuleVerdict, 'no_case' | 'unanswered'> {
-  if (withIssues > 0) return 'broken';
-  return bareIssues > 0 ? 'holds' : 'quiet';
+/** replays of the rule's own case on each side in one run */
+export const REPLAYS = 3;
+/** the replays of this many days before count too, on the same case and the same model */
+const POOL_DAYS = 35;
+/** the chance that a rule without effect would look this good: under it the difference is taken for real */
+const CHANCE = 0.15;
+
+/** How many replays each side had, and in how many of them the mistake was there. */
+export interface Replays {
+  withRuns: number;
+  withBad: number;
+  bareRuns: number;
+  bareBad: number;
+}
+
+/**
+ * Fisher's exact test, one side: the chance to see so few mistakes with the rule (or fewer) if the rule did nothing. The
+ * mistakes of both sides are dealt out among all the replays at random. Pure.
+ */
+export function luckOf(r: Replays): number {
+  const all = r.withRuns + r.bareRuns;
+  const bad = r.withBad + r.bareBad;
+  const choose = (n: number, k: number): number => {
+    if (k < 0 || k > n) return 0;
+    let c = 1;
+    for (let i = 1; i <= k; i += 1) c = (c * (n - k + i)) / i;
+    return c;
+  };
+  let p = 0;
+  for (let k = 0; k <= r.withBad; k += 1) p += choose(r.withRuns, k) * choose(r.bareRuns, bad - k);
+  return p / choose(all, bad);
+}
+
+/**
+ * The verdict over all the counted replays. `now` = this run's own: a rule under which today most replays fail does not
+ * hold, whatever the weeks before say (the card or the model has changed since).
+ */
+export function verdictOf(r: Replays, now: Replays = r): Exclude<RuleVerdict, 'no_case' | 'unanswered'> {
+  if (now.withBad * 3 >= now.withRuns * 2) return 'broken';
+  if (r.withBad + r.bareBad === 0) return 'quiet';
+  if (r.withBad / r.withRuns >= r.bareBad / r.bareRuns) return 'broken';
+  // «holds» is a rule under which the mistake is rare, not one that only halves it
+  return luckOf(r) <= CHANCE && r.withBad * 3 <= r.withRuns ? 'holds' : 'quiet';
 }
 
 export const VERDICT_WORDS: Record<RuleVerdict, string> = {
   holds: 'держится',
-  quiet: 'случай не повторился',
+  quiet: 'не доказано',
   broken: 'не держит',
   no_case: 'нет случая',
   unanswered: 'без ответа',
@@ -127,9 +172,10 @@ export class RuleTests {
     if (!rules.some((r) => caseFor(this.db, r.agent_id, r.task_id))) return false;
     const last = this.db.prepare('SELECT started_at AS at FROM habitat_rule_test_runs ORDER BY id DESC LIMIT 1').get() as { at: string } | undefined;
     if (!last) return true;
-    // a rule with a case and no test yet (a new rule, or an older one whose agent just ran) is tested within a day
+    // a rule with a case and no replayed test yet (a new rule, an older one whose agent just ran, or one judged by a
+    // single replay before 23.12) is tested within a day
     const untested = rules.some(
-      (r) => caseFor(this.db, r.agent_id, r.task_id) && !this.db.prepare("SELECT 1 FROM habitat_rule_tests WHERE rule_id = ? AND verdict <> 'no_case' LIMIT 1").get(r.id),
+      (r) => caseFor(this.db, r.agent_id, r.task_id) && !this.db.prepare("SELECT 1 FROM habitat_rule_tests WHERE rule_id = ? AND with_runs IS NOT NULL LIMIT 1").get(r.id),
     );
     // the model behind the writer changed since the last test (an alias moved, as on 21.12): a rule that held may not
     // hold now, so the rules are replayed within a day instead of waiting out the week
@@ -145,39 +191,74 @@ export class RuleTests {
     ];
   }
 
-  /** One run: every rule on trial or proven (up to twelve), each case twice. */
+  /** The rule's earlier replays on this case and model, of the last weeks: the evidence adds up instead of starting over. */
+  private pooled(ruleId: number, caseTask: number, model: string): Replays {
+    const since = new Date(this.ctx.clock.now().getTime() - POOL_DAYS * DAY).toISOString();
+    return this.db
+      .prepare(
+        `SELECT COALESCE(SUM(with_runs), 0) AS withRuns, COALESCE(SUM(with_bad), 0) AS withBad, COALESCE(SUM(bare_runs), 0) AS bareRuns, COALESCE(SUM(bare_bad), 0) AS bareBad
+           FROM habitat_rule_tests WHERE rule_id = ? AND case_task = ? AND model = ? AND at >= ? AND with_runs IS NOT NULL`,
+      )
+      .get(ruleId, caseTask, model, since) as Replays;
+  }
+
+  /** One run: every rule on trial or proven (up to twelve), its case REPLAYS times with the rule and without it. */
   async run(): Promise<RuleTestSummary | null> {
     if (this.running || !hasTable(this.db, 'habitat_rule_test_runs')) return null;
     this.running = true;
-    const before = this.lastModel();
-    const moved = this.shifted(before);
+    const lastModel = this.lastModel();
+    const moved = this.shifted(lastModel);
     const runId = Number(this.db.prepare("INSERT INTO habitat_rule_test_runs (started_at, status) VALUES (?, 'running')").run(nowIso(this.ctx.clock)).lastInsertRowid);
     const sum: RuleTestSummary = { holds: 0, quiet: 0, broken: 0, no_case: 0, unanswered: 0 };
     const put = this.db.prepare(
-      'INSERT INTO habitat_rule_tests (run_id, rule_id, case_task, verdict, with_issues, bare_issues, note, model, with_answer, bare_answer, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO habitat_rule_tests (run_id, rule_id, case_task, verdict, with_issues, bare_issues, note, model, with_answer, bare_answer, at, with_runs, with_bad, bare_runs, bare_bad) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     );
     try {
       for (const r of this.rules()) {
         const c = caseFor(this.db, r.agent_id, r.task_id);
         if (!c) {
           sum.no_case += 1;
-          put.run(runId, r.id, null, 'no_case', null, null, 'случая ещё нет: им станет следующий запуск агента', '', '', '', nowIso(this.ctx.clock));
+          put.run(runId, r.id, null, 'no_case', null, null, 'случая ещё нет: им станет следующий запуск агента', '', '', '', nowIso(this.ctx.clock), null, null, null, null);
           continue;
         }
         const withCard = this.agents.brief(r.agent_id, undefined, this.readFile);
         const bareCard = this.agents.brief(r.agent_id, undefined, this.readFile, { omit: [r.text, r.brief ?? ''] });
-        const withAns = await this.write(this.messages(withCard, c));
-        const bareAns = withAns ? await this.write(this.messages(bareCard, c)) : null;
-        if (!withAns || !bareAns) {
+        // the sides take turns, so both meet the same engine at the same hour; a pair answered by two engines is no pair
+        const now: Replays = { withRuns: 0, withBad: 0, bareRuns: 0, bareBad: 0 };
+        let model = '';
+        let shown = { withText: '', bareText: '', withIssues: 0, bareIssues: 0, withNote: '', bareNote: '' };
+        for (let i = 0; i < REPLAYS; i += 1) {
+          const withAns = await this.write(this.messages(withCard, c));
+          const bareAns = withAns?.text.trim() ? await this.write(this.messages(bareCard, c)) : null;
+          if (!withAns?.text.trim() || !bareAns?.text.trim()) break;
+          if (withAns.model !== bareAns.model || (model && withAns.model !== model)) continue;
+          model = withAns.model;
+          const w = issuesIn(withAns.text, c, withCard);
+          const b = issuesIn(bareAns.text, c, bareCard);
+          now.withRuns += 1;
+          now.bareRuns += 1;
+          if (w.count) now.withBad += 1;
+          if (b.count) now.bareBad += 1;
+          // the answers kept for the screen: the first ones, or the ones that show the mistake
+          if (i === 0 || (w.count && !shown.withIssues)) shown = { ...shown, withText: withAns.text, withIssues: w.count, withNote: w.note };
+          if (i === 0 || (b.count && !shown.bareIssues)) shown = { ...shown, bareText: bareAns.text, bareIssues: b.count, bareNote: b.note };
+        }
+        if (!now.withRuns) {
           sum.unanswered += 1;
-          put.run(runId, r.id, c.taskId, 'unanswered', null, null, 'движок не ответил', withAns?.model ?? '', truncate(withAns?.text ?? '', 4000), '', nowIso(this.ctx.clock));
+          put.run(runId, r.id, c.taskId, 'unanswered', null, null, 'движок не ответил', '', '', '', nowIso(this.ctx.clock), null, null, null, null);
           continue;
         }
-        const w = issuesIn(withAns.text, c, withCard);
-        const b = issuesIn(bareAns.text, c, bareCard);
-        let verdict = verdictOf(w.count, b.count);
+        const before = this.pooled(r.id, c.taskId, model);
+        const all: Replays = {
+          withRuns: before.withRuns + now.withRuns,
+          withBad: before.withBad + now.withBad,
+          bareRuns: before.bareRuns + now.bareRuns,
+          bareBad: before.bareBad + now.bareBad,
+        };
+        let verdict = verdictOf(all, now);
         const own = c.taskId === r.task_id ? `случай задачи #${c.taskId}` : `случай: запуск #${c.taskId} (исходный не сохранился)`;
-        let note = `${own}; с правилом ${w.count ? w.note : 'чисто'}, без него ${b.count ? b.note : 'чисто'}`;
+        let why = shown.withNote || shown.bareNote;
+        let note = `${own}; ошибка с правилом в ${all.withBad} из ${all.withRuns} повторов, без него в ${all.bareBad} из ${all.bareRuns}${why ? ` (${why})` : ''}${verdict === 'quiet' && all.bareBad ? '; лучше, но пока в пределах случая' : ''}`;
         // the regression set: a rule on trial that holds on its own case is replayed on the agent's other cases; a mistake
         // there with the rule and none without it means the rule breaks something else (22.12)
         if (verdict !== 'broken' && r.status === 'trial') {
@@ -185,32 +266,32 @@ export class RuleTests {
           for (const o of otherCases(this.db, r.agent_id, c.taskId, REGRESSION_CASES)) {
             const ow = await this.write(this.messages(withCard, o));
             const ob = ow ? await this.write(this.messages(bareCard, o)) : null;
-            if (!ow || !ob) continue;
+            if (!ow?.text.trim() || !ob?.text.trim() || ow.model !== ob.model) continue;
             const wi = issuesIn(ow.text, o, withCard);
             const bi = issuesIn(ob.text, o, bareCard);
             checked.push(o.taskId);
             if (wi.count > bi.count) {
               verdict = 'broken';
               note += `; ломает другой случай #${o.taskId}: с правилом ${wi.note}, без него ${bi.count ? bi.note : 'чисто'}`;
-              w.note = `на другом случае #${o.taskId}: ${wi.note}`;
+              why = `на другом случае #${o.taskId}: ${wi.note}`;
               break;
             }
           }
           if (verdict !== 'broken' && checked.length) note += `; другие случаи (${checked.map((t) => `#${t}`).join(', ')}) не сломаны`;
         }
         sum[verdict] += 1;
-        put.run(runId, r.id, c.taskId, verdict, w.count, b.count, note, withAns.model, truncate(withAns.text, 4000), truncate(bareAns.text, 4000), nowIso(this.ctx.clock));
+        put.run(runId, r.id, c.taskId, verdict, shown.withIssues, shown.bareIssues, note, model, truncate(shown.withText, 4000), truncate(shown.bareText, 4000), nowIso(this.ctx.clock), now.withRuns, now.withBad, now.bareRuns, now.bareBad);
         if (verdict === 'broken')
           this.db
             .prepare('INSERT INTO habitat_log (at, kind, text, agent_id, ref) VALUES (?, ?, ?, ?, ?)')
-            .run(nowIso(this.ctx.clock), 'doubt', `тест правила не пройден: «${truncate(r.text, 110)}» — ${w.note}. Пока тест не пройдёт, страж его не закрепит`, r.agent_id, `rule:${r.id}`);
+            .run(nowIso(this.ctx.clock), 'doubt', `тест правила не пройден: «${truncate(r.text, 110)}» — ${why}. Пока тест не пройдёт, страж его не закрепит`, r.agent_id, `rule:${r.id}`);
       }
       const answered = sum.holds + sum.quiet + sum.broken;
       const after = this.lastModel();
-      if (moved && answered && after !== before)
+      if (moved && answered && after !== lastModel)
         this.db
           .prepare("INSERT INTO habitat_log (at, kind, text, agent_id, ref) VALUES (?, 'doubt', ?, NULL, ?)")
-          .run(nowIso(this.ctx.clock), `модель сменилась (${before} → ${after}): тесты правил прогнаны заново, не дожидаясь недели — держатся ${sum.holds}, не держат ${sum.broken}`, `rule-tests:${runId}`);
+          .run(nowIso(this.ctx.clock), `модель сменилась (${lastModel} → ${after}): тесты правил прогнаны заново, не дожидаясь недели — держатся ${sum.holds}, не держат ${sum.broken}`, `rule-tests:${runId}`);
       this.ctx.events.emit({ type: 'data:changed', namespace: 'habitat' });
       this.db
         .prepare('UPDATE habitat_rule_test_runs SET status = ?, finished_at = ?, holds = ?, quiet = ?, broken = ?, no_case = ?, unanswered = ? WHERE id = ?')

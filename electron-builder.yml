@@ -22,7 +22,7 @@ electronFuses:
   enableNodeCliInspectArguments: false
   enableNodeOptionsEnvironmentVariable: false
   # the app runs only from its own app.asar, and the exe checks that app.asar is the one it was built with: a changed
-  # or swapped-in copy of the code next to the exe is refused (26.11, Lelouch: «закрывай»)
+  # or swapped-in copy of the code next to the exe is refused (26.11)
   onlyLoadAppFromAsar: true
   enableEmbeddedAsarIntegrityValidation: true
 # better-sqlite3 ships Node-API prebuilds that load in Electron as-is: never rebuild from source.

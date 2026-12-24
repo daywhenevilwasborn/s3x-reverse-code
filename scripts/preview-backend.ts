@@ -1,6 +1,6 @@
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { DeskEvent } from '@shared/events';
 import type { Envelope } from '@shared/ipc';
 import type { NavTarget } from '@shared/types';
@@ -9,7 +9,7 @@ import type { AppContext } from '@main/core/context';
 import { systemClock } from '@main/core/clock';
 import { silentLogger } from '@main/core/logger';
 import { fakeCipher } from '@main/core/secrets';
-import { openMemoryDatabase } from '@main/db/connection';
+import { openDatabase, openMemoryDatabase } from '@main/db/connection';
 import { loadMainModules } from '@main/modules';
 import { dataPaths } from '@main/paths';
 import { runSchedulerTick } from '@main/scheduler';
@@ -23,6 +23,10 @@ import { loadDemoData } from '@modules/settings/main';
  * Node, so the renderer can run in a browser (Vite dev server) with a `window.desk` shim that
  * forwards `invoke` here and receives main-process events. Used to check visuals with Playwright:
  * the Electron GUI is not needed. Outbound HTTP always fails (503), secrets use a fake cipher.
+ *
+ * PREVIEW_DB=<file> opens a COPY of a real database instead (e.g. to record a demo video on real
+ * numbers): still no network, no secrets and no scheduler, so nothing can leave the computer.
+ * The app's own live database is refused: only a copy, never the original.
  */
 export interface PreviewBackend {
   dispatch(channel: unknown, input: unknown): Promise<Envelope<unknown>>;
@@ -33,7 +37,8 @@ export interface PreviewBackend {
 
 export function startPreviewBackend(options: { demo?: boolean } = {}): PreviewBackend {
   const dir = mkdtempSync(join(tmpdir(), 's3x-preview-'));
-  const db = openMemoryDatabase();
+  const copy = process.env['PREVIEW_DB'];
+  const db = copy ? openDatabase(guardCopy(copy)) : openMemoryDatabase();
   const listeners = new Set<(event: DeskEvent) => void>();
   const emit = (event: DeskEvent) => {
     for (const listener of listeners) listener(event);
@@ -54,7 +59,7 @@ export function startPreviewBackend(options: { demo?: boolean } = {}): PreviewBa
     modules: loadMainModules(),
   });
   booted.ctx.events.addSink(emit);
-  if (options.demo) {
+  if (options.demo && !copy) {
     loadDemoData(booted.ctx);
     waitingLetter(booted.ctx);
   }
@@ -71,6 +76,14 @@ export function startPreviewBackend(options: { demo?: boolean } = {}): PreviewBa
       rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+/** The preview may open a copy of the app's database, never the live file the app itself writes to. */
+function guardCopy(file: string): string {
+  const full = realpathSync(resolve(file)).toLowerCase();
+  const live = process.env['APPDATA'] ? join(process.env['APPDATA'], 'S3X DESK').toLowerCase() : '';
+  if (live && full.startsWith(live)) throw new Error(`PREVIEW_DB must be a copy outside ${live}, not the live database`);
+  return full;
 }
 
 /** One letter held for a yes (Altar, Mail); PREVIEW_PHOTO = a JPEG to stand in for the picture of its fault. */

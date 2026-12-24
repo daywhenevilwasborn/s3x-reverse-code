@@ -9,6 +9,7 @@
 //
 //   npm run preview:web               http://127.0.0.1:5199/src/renderer/index.html
 //   npm run preview:web -- --empty    same, without demo data
+//   PREVIEW_DB=<copy.db> npm run preview:web   on a COPY of a real database (never the live one; no network either)
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +19,7 @@ import { makeSampleMemory } from './make-sample-memory.mjs';
 
 const dir = (path) => fileURLToPath(new URL(path, import.meta.url));
 const port = Number(process.env.PREVIEW_PORT ?? 5199);
-const demo = !process.argv.includes('--empty');
+const demo = !process.argv.includes('--empty') && !process.env.PREVIEW_DB;
 
 // what the preview shows ends up in screenshots: a made-up memory instead of the one on this computer
 process.env.REVERSE_MEMORY = join(tmpdir(), 'reverse-sample-memory');
@@ -108,7 +109,7 @@ backend = startPreviewBackend({ demo });
 backend.onEvent((event) => plugin.broadcast(event));
 
 await server.listen();
-console.log(`> preview: http://127.0.0.1:${port}/src/renderer/index.html${demo ? ' (demo data)' : ''}`);
+console.log(`> preview: http://127.0.0.1:${port}/src/renderer/index.html${demo ? ' (demo data)' : process.env.PREVIEW_DB ? ' (copy of a real database)' : ''}`);
 
 const stop = async () => {
   backend?.close();

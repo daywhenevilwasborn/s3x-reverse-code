@@ -4,8 +4,8 @@ import { truncate } from '@shared/text';
 import { siblingOf, type SiblingLead } from '@shared/siblings';
 import { RULE_BY_ID } from '@modules/quality/api';
 import type { AppContext } from '@main/core/context';
-import { alsoFact, domainOf, letterFact } from '../mail/letter-facts';
-import { demoForNiche, fixOffers, isOrderingNiche, lintDraft, momentFor, splitDrafts, voiceFor } from '../mail/letter-style';
+import { letterBrief, platformProblem } from '../mail/letter-brief';
+import { demoForNiche, isOrderingNiche, lintDraft, splitDrafts } from '../mail/letter-style';
 import { leadsService } from '@modules/leads/api';
 import { countryOfCity } from '@modules/finder/api';
 import { notWorthWhy } from '../mail/letter-text';
@@ -557,69 +557,50 @@ async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm = false
         // on a builder (Square/Weebly, Wix, Squarespace, GoDaddy) the weight is the platform's: we cannot make it
         // fast, so speed is never sold there (9 such letters were held). nor the old jQuery of its template —
         // the platform ships it (letter #189 was taken off for that, and the writers declined five more). Nothing else → no letter.
-        const platform = (p: string): boolean => !!r.builder && (p === 'slow' || p === 'field_slow' || p === 'outdated_cms');
-        const platforms = r.problems.filter(platform);
-        const fixable = r.problems.filter((p) => !platform(p));
+        const platforms = r.problems.filter((p) => platformProblem(r.builder, p));
+        const fixable = r.problems.filter((p) => !platformProblem(r.builder, p));
         if (platforms.length && fixable.every((p) => ['dated', 'no_tel'].includes(p))) {
           const what = platforms.map((p) => (p === 'slow' || p === 'field_slow' ? 'скорость' : 'старое ПО шаблона')).join(' и ');
           skipped.push(`${l.name}: сайт на конструкторе ${r.builder}, ${what} там в руках платформы, другой проблемы нет; убран из очереди`);
           if (l.status === 'queued') leads.update(l.id, { status: 'new' });
           continue;
         }
-        const offers = fixOffers(fixable, lang === 'pl' ? 'pl' : 'us', l.niche, c.ctx.settings.get().outreach.fixPrices);
-        const offer = offers[0];
-        // the site works and its fault is not on the price list (no booking at a music school): the writer then offered
-        // «a simple site» to people who have one. A new site is the offer only where the old one is past fixing
-        const beyondRepair = (['unreachable', 'parked', 'flash', 'legacy'] as const).find((p) => r.problems.includes(p));
-        if (lang === 'en' && !offer && !beyondRepair) {
+        // the offer, the ready first sentence and subject, the moment and the voice (mail/letter-brief.ts); the site works
+        // and its fault is not on the price list (no booking at a music school): the writer then offered «a simple site»
+        // to people who have one, so with neither a fix nor a site past fixing there is no letter
+        const b = letterBrief({
+          leadId: l.id,
+          niche: l.niche,
+          address,
+          lang: lang === 'pl' ? 'pl' : 'en',
+          problems: r.problems,
+          builder: r.builder,
+          prices: c.ctx.settings.get().outreach.fixPrices,
+          recent: lang === 'en' ? [...outbox.recentBodies('us', 12), ...voices] : [],
+          ...(r.seen ? { seen: r.seen } : {}),
+          ...(r.speed ? { speed: r.speed } : {}),
+          ...(r.field ? { field: r.field } : {}),
+          ...(r.certKind ? { certKind: r.certKind } : {}),
+        });
+        if (lang === 'en' && !b.main) {
           skipped.push(`${l.name}: проблема не из прайса (${fixable.join(', ')}), предложить нечего; убран из очереди`);
           if (l.status === 'queued') leads.update(l.id, { status: 'new' });
           continue;
         }
-        const main = offer?.problem ?? beyondRepair;
-        const seenOf = (p: string): string | undefined => r.seen?.[p as keyof typeof r.seen];
-        const more = offers.slice(1, 3).map((o) => (lang === 'en' ? alsoFact(o.problem, seenOf(o.problem), o.also) : o.also));
-        // the US letter gets its first sentence and its subject ready-made (letter-facts.ts); without one, the finding
-        const ready =
-          lang === 'en' && main
-            ? letterFact({
-                problem: main,
-                domain: domainOf(address),
-                ordering: isOrderingNiche(l.niche),
-                salt: l.id,
-                ...(seenOf(main) ? { seen: seenOf(main)! } : {}),
-                ...(r.speed ? { speed: r.speed } : {}),
-                ...(r.field ? { field: r.field } : {}),
-                ...(r.certKind ? { certKind: r.certKind } : {}),
-              })
-            : null;
-        if (!ready) site += found;
-        else pinned = { fact: ready.fact, subject: ready.subject };
+        if (!b.ready) site += found;
+        else pinned = { fact: b.ready.fact, subject: b.ready.subject };
         // a picture of the fault for whoever decides on the letter; the writing does not wait for it
-        if (main) void leads.site.photos.take(l.id, main, seenOf(main) ?? '', address).catch((e: unknown) => c.ctx.log.warn(`letters: no picture for lead #${l.id}`, e));
-        const v = lang === 'en' ? voiceFor(l.id, [...outbox.recentBodies('us', 12), ...voices], more.length > 0 && !!offer) : null;
-        // the speed offer in other words each time, the same meaning and price
-        const what = offer && v && offer.problem === 'slow' ? v.slow : (ready?.what ?? offer?.what);
-        if (ready) site += `\nФАКТ (первое предложение письма, дословно): ${ready.fact}\nТЕМА (дословно): ${ready.subject}`;
-        site += offer
-          ? `\nПРЕДЛОЖЕНИЕ (путь А, цена из прайса, менять нельзя): ${what} — ${offer.price}`
-          : '\nПРЕДЛОЖЕНИЕ: починки из прайса нет → путь Б (простой сайт одной фразой + короткий вопрос, без цены и без обещания превью)';
-        if (offer && more.length) site += `\nЕЩЁ ЗАМЕТИЛА (одной фразой, без цен): ${more.join('; ')}`;
-        const quote = offer && seenOf(offer.problem);
-        if (quote && !ready) site += `\nЧТО ВИДНО (цитируй в факте дословно, в кавычках): ${quote}`;
-        const moment = lang === 'en' && main ? momentFor(main, isOrderingNiche(l.niche), l.id, l.niche) : null;
-        if (moment) site += `\nМОМЕНТ (идея, перескажи под дело этого бизнеса): ${moment}`;
+        if (b.main) void leads.site.photos.take(l.id, b.main, r.seen?.[b.main as keyof typeof r.seen] ?? '', address).catch((e: unknown) => c.ctx.log.warn(`letters: no picture for lead #${l.id}`, e));
+        site += b.facts;
         // decided letters about the same problem, the same trade first — what was taken off and why, what went out
         // (the opening of a letter that went out is no example when the opening is written by code)
-        const cases = pickPrecedents(reviewed, offer?.problem ?? fixable[0] ?? '', l.niche, ready ? { skipped: 2, sent: 0 } : undefined);
+        const cases = pickPrecedents(reviewed, b.offer?.problem ?? fixable[0] ?? '', l.niche, b.ready ? { skipped: 2, sent: 0 } : undefined);
         if (cases.length) {
           site += precedentsText(cases);
           c.emit('tool', `похожие решения для ${l.name}: ${cases.map((x) => `${x.verdict === 'sent' ? 'ушло' : 'снято'} #${x.id}`).join(', ')}`);
         }
-        if (v) {
-          voices.push(`${v.open} ${v.refresh} ${v.ask} ${what ?? ''}`);
-          site += `\nГОЛОС (бери дословно): представление после факта «${v.open}»${offer ? `; строка про новый сайт «${v.refresh}»` : ''}; вопрос в конце «${v.ask}»`;
-        }
+        if (b.said) voices.push(b.said);
+        site += b.voice;
         // what worked: letters after which the owner opened the portfolio through the letter's own link (outbox withTag)
         // (a US letter carries no link since 01.12: its old examples teach the letter that went to Spam)
         const clicked = lang === 'pl' ? clickedLetters(c.ctx, 'pl') : [];

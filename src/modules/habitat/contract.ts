@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { defineContract, mutation, NoInput, query } from '@shared/ipc';
 import { zId } from '@shared/schemas';
+import type { KnowledgeTree } from '@shared/cardinal-tree';
 
 /**
  * The habitat of S3X://SYSTEM: the screen where the system's learning loop lives and can be watched. Types
@@ -288,6 +289,8 @@ export interface PainView {
 
 export interface CardinalMapView {
   areas: CardinalMapArea[];
+  /** the map as a tree that grows (agents/cardinal/knowledge-tree.ts); `next` = the branch the scout takes next */
+  tree: KnowledgeTree & { next: string | null };
   /** the open troubles on the pain ladder, oldest first (empty when the mechanic never ran) */
   pain: PainView[];
   /** the mean readiness of the parts with a number; null when none has one */
@@ -315,6 +318,8 @@ export const habitatContract = defineContract('habitat', {
   chronicleRecord: query(z.object({ ref: z.string().min(3).max(80) })).returns<ChronicleRecord>(),
   /** the Cardinal's map with its history (read only) */
   cardinalMap: query(NoInput).returns<CardinalMapView>(),
+  /** the owner's click on a bud of the tree: «вырастить» = a quest for the terminal, «не нужно» = let it go */
+  treeAnswer: mutation(z.object({ card: zId, how: z.enum(['grow', 'drop']) })).returns<{ message: string }>(),
   state: query(NoInput).returns<HabitatState>(),
   modeSet: mutation(z.object({ mode: z.enum(HABITAT_MODES) })).returns<HabitatMode>(),
   /** veto = out of the agent's brief; pin = proven now; retry = a rule taken out goes on trial again */

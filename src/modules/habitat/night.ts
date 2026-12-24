@@ -87,8 +87,9 @@ export class HabitatNight {
     // a rule the agent keeps breaking: one repeat this week is a warning before the second one rewrites it
     const broken = this.deps.db.prepare("SELECT id, text, repeats FROM habitat_rules WHERE status IN ('trial', 'proven') AND repeats > 0 AND repeat_at >= ?").all(this.ago(7)) as { id: number; text: string; repeats: number }[];
     if (broken.length) lines.push(`ошибка повторилась при действующем правиле: ${broken.slice(0, 3).map((b) => `#${b.id} «${truncate(b.text, 70)}» (${b.repeats})`).join('; ')}`);
+    // (a rule the owner approved is never put aside by code: only he takes his own rule out)
     const idle = this.deps.db
-      .prepare("UPDATE habitat_rules SET status = 'idle', decided_at = ?, decided_by = 'sleep', note = ?, updated_at = ? WHERE status = 'trial' AND trial_from < ? AND runs < ?")
+      .prepare("UPDATE habitat_rules SET status = 'idle', decided_at = ?, decided_by = 'sleep', note = ?, updated_at = ? WHERE status = 'trial' AND source <> 'owner' AND trial_from < ? AND runs < ?")
       .run(now, `за ${IDLE_DAYS} дней меньше ${TRIAL_RUNS} задач: не на чем проверить`, now, this.ago(IDLE_DAYS), TRIAL_RUNS).changes;
     if (idle) lines.push(`отложено проб без задач: ${idle}`);
     const cut = this.deps.db.prepare('SELECT id FROM habitat_log ORDER BY id DESC LIMIT 1 OFFSET ?').get(LOG_KEEP) as { id: number } | undefined;

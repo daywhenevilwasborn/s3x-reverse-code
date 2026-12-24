@@ -5,7 +5,7 @@ import { migrationsFromFiles } from '@main/db/migrate';
 import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { DeskError } from '@shared/ipc';
-import { agentRunner, agentsService, painArea, painSignals } from '@modules/agents/api';
+import { agentRunner, agentsService, answerBud, painArea, painSignals } from '@modules/agents/api';
 import { habitatContract, type KeyId } from './contract';
 import { seedHabitatDemo } from './demo';
 import { HabitatService, type Ask } from './service';
@@ -17,6 +17,7 @@ import { cardinalMapView } from './cardinal-view';
 import type { ChatMessage } from '@main/system/provider';
 import { ownerHour } from '@shared/dates';
 import { skillActions, skillPass } from './skills';
+import { ruleActions } from './rule-actions';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
 
@@ -109,9 +110,10 @@ export default defineModule({
         chronicle: () => chronicleView(ctx.db, ctx.clock.now()),
         chronicleRecord: ({ ref }) => chronicleRecord(ctx.db, ref),
         cardinalMap: () => ({
-          ...cardinalMapView(ctx.db, ctx.clock.now()),
+          ...cardinalMapView(ctx.db, ctx.clock.now(), ctx.settings.get().reverse.mechanics),
           pain: painSignals(ctx).map((p) => ({ id: p.id, label: p.label, area: painArea(p.job), heavy: p.heavy, hours: p.hours, level: p.level, error: p.error, hint: p.hint, fix: p.fix && { title: p.fix.title, url: p.fix.url } })),
         }),
+        treeAnswer: ({ card, how }) => ({ message: answerBud(ctx, agentsService(ctx), card, how) }),
         modeSet: ({ mode }) => svc.setMode(mode),
         ruleAct: ({ id, act }) => svc.ruleAct(id, act),
         lessonRestore: ({ proposalId }) => svc.lessonRestore(proposalId),
@@ -138,7 +140,7 @@ export default defineModule({
       }),
     ];
   },
-  actionKinds: (ctx) => skillActions(ctx),
+  actionKinds: (ctx) => [...skillActions(ctx), ...ruleActions(ctx, () => habitatService(ctx))],
 
   tick: (ctx, now) => {
     const svc = habitatService(ctx);

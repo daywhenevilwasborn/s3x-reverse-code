@@ -61,7 +61,7 @@ export function withoutLinks(body: string): string {
 /** The part of a US letter above its footer still names a pages.dev address (the letter waits for a hand). */
 export const portfolioLeft = (body: string): boolean => /pages\.dev/i.test(body.split(/\n\s*Lulu,\s*madetobetouched/i)[0]!);
 
-/** A subject as a person writes it: no quotes or markdown around it, the first letter capital («angel's tattoos …»). */
+/** A subject as a person writes it: no quotes or markdown around it, the first letter capital («abbott's tattoos …»). */
 export function tidySubject(subject: string): string {
   let s = subject.replace(/^[\s*«»“”]+|[\s*«»“”]+$/g, '').replace(/\s+/g, ' ');
   // quotes around the whole subject go; a quote the subject itself opened stays closed («shows "Not secure» lost its end)

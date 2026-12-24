@@ -63,6 +63,18 @@ describe('the trust ladder: autonomy earned by clean work, lost at the first mis
     expect(app.ctx.actions.propose({ kind: 'task.create', payload: { title: 'D' }, source: 'assistant', agentId: id }).status).toBe('pending');
   });
 
+  it('the owner’s words a terminal passes on wait for his click from an agent at any level (23.12)', () => {
+    app = createTestApp({ now: NOW, modules: ['agents', 'habitat'] });
+    const id = agentsService(app.ctx).overview().find((x) => x.slug === 'market')!.id;
+    work(app, id, 100);
+    expect(trustLevel(app.ctx.db, id, 'task.create', app.clock.now())).toBe(4);
+    for (const kind of ['habitat.rule_drop', 'archive.quest_decide', 'archive.quest_done', 'archive.settle', 'system.selfdev']) {
+      // the name must be a real action: a renamed one would slip out of the list
+      expect(app.ctx.actions.definition(kind), kind).toBeDefined();
+      expect(trustLevel(app.ctx.db, id, kind, app.clock.now()), kind).toBe(0);
+    }
+  });
+
   it('a rejection or an Undo takes the trust away at once, for that kind for two weeks', async () => {
     app = createTestApp({ now: NOW, modules: ['agents', 'tasks', 'notes', 'settings'] });
     await app.client(settingsContract).update({ section: 'reverse', patch: { autonomy: 2 } });

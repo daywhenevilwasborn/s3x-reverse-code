@@ -9,7 +9,7 @@ import type { Write } from './agent-exam';
 import { chronicleRecord } from './chronicle-view';
 import { modelShifted } from '@modules/agents/api';
 import { servedOf } from '@modules/agents/run/claude-cli';
-import { checksOf, lastTestOf, RuleTests, verdictOf } from './rule-tests';
+import { checksOf, lastTestOf, luckOf, REPLAYS, RuleTests, verdictOf } from './rule-tests';
 import { HabitatService } from './service';
 
 let app: TestApp | null = null;
@@ -46,9 +46,18 @@ describe('every rule gets its own test (14.12)', () => {
     expect(checksOf('ссылки без источника: 2')).toEqual({ links: true, facts: false });
     expect(checksOf('цифры расходятся с источниками')).toEqual({ links: false, facts: true });
     expect(checksOf('')).toEqual({ links: true, facts: true });
-    expect(verdictOf(0, 2)).toBe('holds');
-    expect(verdictOf(0, 0)).toBe('quiet');
-    expect(verdictOf(1, 0)).toBe('broken');
+    const v = (withBad: number, bareBad: number, runs = 3) => verdictOf({ withRuns: runs, withBad, bareRuns: runs, bareBad });
+    expect(v(0, 3)).toBe('holds');
+    expect(v(0, 0)).toBe('quiet');
+    expect(v(1, 0)).toBe('broken');
+    expect(v(2, 2)).toBe('broken');
+    expect(v(2, 3)).toBe('broken');
+    // better, but one mistake more or less is chance; the same share over more replays is not
+    expect(v(0, 1)).toBe('quiet');
+    expect(v(0, 2)).toBe('quiet');
+    expect(v(0, 4, 6)).toBe('holds');
+    // 0 of 3 against 3 of 3: one deal of 20
+    expect(luckOf({ withRuns: 3, withBad: 0, bareRuns: 3, bareBad: 3 })).toBeCloseTo(1 / 20);
   });
 
   it('replays the frozen case with the rule and without it; a rule that fails is not made proven', async () => {
@@ -80,7 +89,8 @@ describe('every rule gets its own test (14.12)', () => {
     const tests = new RuleTests(app.ctx, agents, write);
     expect(tests.due()).toBe(true);
     expect(await tests.run()).toEqual({ holds: 1, quiet: 0, broken: 0, no_case: 1, unanswered: 0 });
-    expect(seen).toHaveLength(2);
+    expect(seen).toHaveLength(2 * REPLAYS);
+    expect(app.ctx.db.prepare('SELECT with_runs, with_bad, bare_runs, bare_bad FROM habitat_rule_tests WHERE rule_id = ?').get(r1.id)).toEqual({ with_runs: 3, with_bad: 0, bare_runs: 3, bare_bad: 3 });
     expect(seen[0]![1]!.content).toContain(READ);
     expect(seen[0]![1]!.content).toContain('Сейчас инструментов нет');
     expect(lastTestOf(app.ctx.db, r1.id)?.verdict).toBe('holds');
@@ -97,7 +107,7 @@ describe('every rule gets its own test (14.12)', () => {
     expect(q.find((x) => x.rule === RULE_LINKS)).toMatchObject({ verdict: 'holds', agent: expect.any(String) });
     expect(q.find((x) => x.rule === RULE_FIGURES)?.verdict).toBe('no_case');
     const line = chronicle(app.ctx.db, app.clock.now()).flatMap((w) => w.lines).find((l) => l.text.startsWith('тесты правил'));
-    expect(line?.text).toBe('тесты правил: держатся 1, случай не повторился 0, не держат 0');
+    expect(line?.text).toBe('тесты правил: держатся 1, не доказано 0, не держат 0');
     const rec = chronicleRecord(app.ctx.db, line!.ref!);
     expect(rec.lines.map((l) => l.text).join('\n')).toContain('держится — случай задачи');
 
@@ -146,6 +156,58 @@ describe('every rule gets its own test (14.12)', () => {
     const t2 = app.ctx.db.prepare('SELECT verdict, note FROM habitat_rule_tests WHERE rule_id = ? ORDER BY id DESC').get(rule.id) as { verdict: string; note: string };
     expect(t2.verdict).toBe('holds');
     expect(t2.note).toContain(`другие случаи (#${older}) не сломаны`);
+  });
+});
+
+describe('replays add up and prove a rule (23.12)', () => {
+  const setup = () => {
+    app = createTestApp({ now: '2026-12-14T23:30:00Z', modules: ['agents', 'habitat'] });
+    const agents = agentsService(app.ctx);
+    const habitat = new HabitatService(app.ctx, agents, async () => null);
+    const guard = idOf('security');
+    const t1 = task(guard);
+    freezeCase(app.ctx.db, { taskId: t1, agentId: guard, what: 'ссылки без источника: 2', ask: 'Аудит кода', materials: `\n### scan({})\n{"report":"${READ}"}`, pages: [], answer: `см. ${INVENTED}` }, '2026-12-14T10:00:00Z');
+    return { agents, habitat, guard, rule: habitat.lessonRestore(lesson(guard, RULE_LINKS, 'ссылки без источника: 2', t1)) };
+  };
+  const ruled = (m: ChatMessage[]): boolean => m[0]!.content.includes(RULE_LINKS.slice(0, 40));
+
+  it('a difference within chance proves nothing the first week, the same difference the second week does', async () => {
+    const { agents, rule } = setup();
+    // without the rule the mistake comes in two replays of three
+    let n = 0;
+    const write: Write = async (m) => {
+      if (ruled(m)) return { text: `Находка: ${READ}`, model: 'm' };
+      n += 1;
+      return { text: n % 3 ? `Находка: ${INVENTED}` : `Находка: ${READ}`, model: 'm' };
+    };
+    await new RuleTests(app!.ctx, agents, write, undefined, () => false).run();
+    expect(lastTestOf(app!.ctx.db, rule.id)?.verdict).toBe('quiet');
+    app!.clock.advanceDays(7);
+    await new RuleTests(app!.ctx, agents, write, undefined, () => false).run();
+    expect(lastTestOf(app!.ctx.db, rule.id)?.verdict).toBe('holds');
+    const t = app!.ctx.db.prepare('SELECT note FROM habitat_rule_tests WHERE rule_id = ? ORDER BY id DESC').get(rule.id) as { note: string };
+    expect(t.note).toContain('с правилом в 0 из 6 повторов, без него в 4 из 6');
+  });
+
+  it('two engines in one pair are no pair', async () => {
+    const { agents, rule } = setup();
+    const write: Write = async (m) => ({ text: ruled(m) ? `Находка: ${READ}` : `Находка: ${INVENTED}`, model: ruled(m) ? 'a' : 'b' });
+    expect((await new RuleTests(app!.ctx, agents, write).run())?.unanswered).toBe(1);
+    expect(lastTestOf(app!.ctx.db, rule.id)).toBeNull();
+  });
+
+  it('an agent that works once a week gets its rule proven by the replays, after one clean run', async () => {
+    const { agents, habitat, guard, rule } = setup();
+    const write: Write = async (m) => ({ text: ruled(m) ? `Находка: ${READ}` : `Находка: ${INVENTED}`, model: 'm' });
+    await new RuleTests(app!.ctx, agents, write).run();
+    // proven on its case, but never read in work yet
+    expect(habitat.evaluateTrials()).toEqual({ proven: 0, rolled: 0 });
+    app!.clock.advanceMinutes(60);
+    app!.ctx.db.prepare('UPDATE agent_tasks SET engine_slot = 1 WHERE id = ?').run(task(guard));
+    expect(habitat.evaluateTrials()).toEqual({ proven: 1, rolled: 0 });
+    const r = habitat.screen.state(null).rules.find((x) => x.id === rule.id)!;
+    expect(r.status).toBe('proven');
+    expect(r.note).toContain('доказано повторами');
   });
 });
 
