@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { Client, type SFTPWrapper } from 'ssh2';
+import { Client, type ClientChannel, type SFTPWrapper } from 'ssh2';
 import type { AppContext } from '@main/core/context';
 import { FIRMS, firmsFolder } from './new-firms';
 
@@ -47,7 +47,35 @@ export function keepTrace(trace: string[], line: string): void {
   if (trace.length > 30) trace.shift();
 }
 
-export const openSftp: Opener = (password, use, trace) =>
+/** The first word of every SFTP client: «version 3». */
+const SFTP_HELLO = Buffer.from([0, 0, 0, 5, 1, 0, 0, 0, 3]);
+
+/**
+ * Why the server closed the file channel, in its own words. It writes them to the channel's error stream (24.12: 86
+ * bytes, then the door), and the library's SFTP class throws that stream away; the same channel is opened once more as
+ * a plain one, only to read them. Empty when it says nothing within the time.
+ */
+const serverWords = (conn: Client, waitMs = 8_000): Promise<string> =>
+  new Promise((resolve) => {
+    let said = '';
+    const end = (): void => {
+      clearTimeout(timer);
+      resolve(said.replace(/\s+/g, ' ').trim().slice(0, 200));
+    };
+    const timer = setTimeout(end, waitMs);
+    try {
+      conn.subsys('sftp', (error: Error | undefined, channel: ClientChannel) => {
+        if (error) return end();
+        channel.stderr.on('data', (b: Buffer) => (said += b.toString('utf8')));
+        channel.on('data', () => undefined).on('error', end).on('close', end);
+        channel.write(SFTP_HELLO);
+      });
+    } catch {
+      end();
+    }
+  });
+
+export const sftpAt = (host: string, port: number): Opener => (password, use, trace) =>
   new Promise<void>((resolve, reject) => {
     const conn = new Client();
     const timer = setTimeout(() => {
@@ -63,7 +91,7 @@ export const openSftp: Opener = (password, use, trace) =>
     conn
       .on('ready', () =>
         conn.sftp((err: Error | undefined, sftp: SFTPWrapper) => {
-          if (err) return done(err);
+          if (err) return void serverWords(conn).then((said) => done(said ? new Error(`${err.message}. Сервер говорит: «${said}»`) : err));
           const session: Session = {
             list: () =>
               new Promise((ok, fail) =>
@@ -76,14 +104,16 @@ export const openSftp: Opener = (password, use, trace) =>
       )
       .on('error', done)
       .connect({
-        host: SUNBIZ.host,
-        port: 22,
+        host,
+        port,
         username: SUNBIZ.user,
         password,
         readyTimeout: 30_000,
         ...(trace ? { debug: (line: string) => keepTrace(trace, line) } : {}),
       });
   });
+
+export const openSftp: Opener = sftpAt(SUNBIZ.host, 22);
 
 /**
  * Fetches the new daily files when it is time. No password yet: one quiet line in the pulse, so the owner sees what
@@ -132,10 +162,11 @@ export async function fetchDailyFiles(ctx: AppContext, open: Opener = openSftp):
     // the talk itself, for whoever repairs it (finder.firms.trace): «session termination» alone does not say who hung up
     ctx.state.set('finder.firms.trace', JSON.stringify({ at: now.toISOString(), step, trace }));
     const msg = error instanceof Error ? error.message : String(error);
-    const login = /auth|password|permission/i.test(msg);
+    const quoted = msg.includes('Сервер говорит');
+    const login = !quoted && /auth|password|permission/i.test(msg);
     ctx.health.fail('sunbiz.fetch', LABEL, {
-      error: login ? 'сервер штата не принял пароль' : `сервер штата (${step}): ${msg.slice(0, 160)}`,
-      hint: login ? 'штат сменил общий пароль — впиши новый: Настройки → Секреты' : 'повторит сам через 6 часов',
+      error: login ? 'сервер штата не принял пароль' : `сервер штата (${step}): ${msg.slice(0, 300)}`,
+      hint: login ? 'штат сменил общий пароль — впиши новый: Настройки → Секреты' : quoted ? 'поломка на стороне штата: вход принят, файлы закрыты; повторит сам через 6 часов' : 'повторит сам через 6 часов',
       after: login ? 1 : 2,
     });
     return 0;

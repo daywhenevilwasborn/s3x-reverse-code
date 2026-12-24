@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Server, utils } from 'ssh2';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { firmsFolder } from './new-firms';
-import { fetchDailyFiles, filesToFetch, keepTrace, type Opener } from './sunbiz-fetch';
+import { fetchDailyFiles, filesToFetch, keepTrace, sftpAt, type Opener } from './sunbiz-fetch';
 
 let app: TestApp;
 afterEach(() => app?.close());
@@ -82,6 +83,35 @@ describe('new firms: the state files fetched by REVERSE', () => {
     expect(await fetchDailyFiles(app.ctx, breaks)).toBe(0);
     const row = app.ctx.db.prepare("SELECT last_error FROM job_health WHERE job = 'sunbiz.fetch'").get() as { last_error: string };
     expect(row.last_error).toBe('сервер штата (файл 20261216c.txt): Received unexpected SFTP session termination');
+  });
+
+  it('a server that takes the login and closes the file channel is quoted in its own words', async () => {
+    app = createTestApp({ now: '2026-12-17T10:00:00' });
+    app.ctx.secrets.set('sunbiz.pass', 'made-up-pass');
+    const door = new Server({ hostKeys: [utils.generateKeyPairSync('ed25519').private] }, (client) => {
+      client.on('error', () => undefined);
+      client.on('authentication', (a) => a.accept());
+      client.on('ready', () =>
+        client.on('session', (accept) =>
+          accept().on('subsystem', (take: () => { stderr: { write: (s: string) => void }; on: (e: string, f: () => void) => void; close: () => void }) => {
+            const channel = take();
+            channel.on('data', () => {
+              channel.stderr.write('The user has no\r\n home folder on this server');
+              channel.close();
+            });
+          }),
+        ),
+      );
+    });
+    const port = await new Promise<number>((ok) => door.listen(0, '127.0.0.1', () => ok((door.address() as { port: number }).port)));
+    try {
+      expect(await fetchDailyFiles(app.ctx, sftpAt('127.0.0.1', port))).toBe(0);
+    } finally {
+      door.close();
+    }
+    const row = app.ctx.db.prepare("SELECT last_error, hint FROM job_health WHERE job = 'sunbiz.fetch'").get() as { last_error: string; hint: string };
+    expect(row.last_error).toContain('Сервер говорит: «The user has no home folder on this server»');
+    expect(row.hint).toContain('на стороне штата');
   });
 
   it('keeps the last lines of the talk with the server when it hangs up, and nothing else', async () => {
