@@ -546,13 +546,14 @@
   padding: 0;
 }
 
-/* the presence orb floats in the bottom-right corner: a list's last rows can scroll out from under it */
+/* the presence orb and the microphone float in the bottom-right corner: a list's last rows can scroll out from under
+   them. A table ends in small buttons right there, so it needs their whole height */
 .screen__body:not(.screen__body--flush) {
   padding-bottom: calc(var(--space-6) + 64px);
 }
 
 .screen__body--flush > :last-child:not(.chat, .settings, .split, .galaxy, .mgx) {
-  margin-bottom: 72px;
+  margin-bottom: 152px;
 }
 
 .split {

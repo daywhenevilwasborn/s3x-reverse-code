@@ -9,6 +9,7 @@ import { parseDraft, tidyBody, usDashes } from './letter-text';
 import { setMailerFactory } from './mailer';
 import { splitDrafts } from './letter-style';
 import { NO_PASSWORD_HERE } from './mail-reach';
+import { lettersCount } from '../run/letters-count';
 
 let app: TestApp;
 afterEach(() => {
@@ -459,6 +460,33 @@ describe('test letters', () => {
     expect(after.status).toBe(item.status);
     await expect(api.mailboxTest({ id: 'us', to: 'owner-test@example.com', copyOf: 999999 })).rejects.toThrow('нет');
   });
+  it('keeps where a copy of a real letter landed, and the report on unanswered letters stops asking for a check already made', async () => {
+    const { api, sent, svc, lead, task } = await setup();
+    await expect(api.placementTest({ id: 'us', to: 'owner@mail.example' })).rejects.toThrow('копировать нечего');
+    svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false);
+    const item = (await api.outbox()).find((i) => i.leadId === lead.id)!;
+    app.ctx.db.prepare("UPDATE agent_outbox SET status = 'sent', sent_at = ?, mailbox = 'us' WHERE id = ?").run(IN_WINDOW, item.id);
+    const box = async () => (await api.mailboxes()).find((b) => b.id === 'us')!;
+    expect((await box()).placement).toBeNull();
+    expect(lettersCount(app.ctx.db)).toContain('Чего данные не покажут');
+
+    await api.placementTest({ id: 'us', to: 'owner@Mail.example' });
+    expect(sent.at(-1)).toMatchObject({ to: 'owner@Mail.example', subject: item.subject });
+    const check = (await box()).placement!;
+    expect(check).toMatchObject({ service: 'mail.example', letter: item.id, where: null });
+    expect(JSON.stringify(check)).not.toContain('owner@');
+    // sent, not looked at yet: still an open question
+    expect(lettersCount(app.ctx.db)).toContain('Чего данные не покажут');
+
+    await api.placementMark({ id: 'us', at: check.at, where: 'inbox' });
+    expect((await box()).placement?.where).toBe('inbox');
+    const report = lettersCount(app.ctx.db);
+    expect(report).toContain('mail.example, ящик us');
+    expect(report).toContain('«Входящие» (копия письма');
+    expect(report).not.toContain('Чего данные не покажут');
+    await expect(api.placementMark({ id: 'us', at: 'never', where: 'spam' })).rejects.toThrow('нет');
+  });
+
   it('a lead whose letter was skipped or sent is closed for the writers (14.11: their drafts vanished in ingest)', async () => {
     const { svc, lead, task } = await setup();
     expect(svc.decidedFor(lead.id)).toBeNull();

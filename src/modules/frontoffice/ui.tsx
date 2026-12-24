@@ -337,7 +337,11 @@ function OnlineDesk({ onChange }: { onChange: () => void }) {
   );
 }
 
-const BUSY_TEXT = (a: AgentInfo): string => (a.running ? 'работает' : a.open ? `в очереди ${a.open}` : a.waiting ? `ждёт «да» ${a.waiting}` : 'свободен');
+const BUSY_TEXT = (a: AgentInfo): string => {
+  // `open` counts the waiting tasks too: they are not in the queue
+  const queued = a.open - a.waiting - a.running;
+  return a.running ? 'работает' : queued > 0 ? `в очереди ${queued}` : a.waitingOwner ? `ждёт «да» ${a.waitingOwner}` : 'свободен';
+};
 
 /** The front office's own agents (they live in the general office): state, a quick job, and the way to their room. */
 function AgentsStrip({ coach }: { coach: { ok: number; bad: number; trusted: boolean; waiting: number } | undefined }) {

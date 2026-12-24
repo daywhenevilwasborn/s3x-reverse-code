@@ -14,7 +14,7 @@ import { correctionsBlock } from './cardinal/memory-sleep';
 import { EngineBook } from './run/engine-book';
 import { OwnerDesk } from './owner-desk';
 import { OfficeDay } from './office-day';
-import { OWNER_WAITS } from './owner-waits';
+import { OWNER_WAITS, standingLetters } from './owner-waits';
 import { noteSkillUses, pickSkills } from '@modules/habitat/api';
 import { closingLine, intentBlock, intentOf, type Intent } from './intent';
 
@@ -569,7 +569,7 @@ export class AgentsService {
       totals: {
         light: stars.reduce((n, s) => n + s.light, 0),
         done: stars.reduce((n, s) => n + s.done, 0),
-        waitingYes: count(`SELECT COUNT(*) AS n FROM agent_tasks t WHERE ${OWNER_WAITS}`) + (has('altar_items') ? count("SELECT COUNT(*) AS n FROM altar_items WHERE status = 'waiting'") : 0),
+        waitingYes: count(`SELECT COUNT(*) AS n FROM agent_tasks t WHERE ${OWNER_WAITS}`) + standingLetters(this.db).size + (has('altar_items') ? count("SELECT COUNT(*) AS n FROM altar_items WHERE status = 'waiting'") : 0),
         sent: has('outreach_log') ? count('SELECT COUNT(*) AS n FROM outreach_log WHERE sent_at >= ?', since) : 0,
         companies: has('fo_prospects') ? count('SELECT COUNT(*) AS n FROM fo_prospects WHERE created_at >= ?', since) : 0,
         offers: has('bids') ? count('SELECT COUNT(*) AS n FROM bids WHERE sent_on >= ?', sinceDay) : 0,

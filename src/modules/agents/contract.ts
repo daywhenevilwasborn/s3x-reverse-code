@@ -165,6 +165,7 @@ export interface AgentDecision {
 /** An idea the office staged by itself, with the reason; it waits for a «да». */
 export type { DossierChange, DossierClaim, DossierSource, LetterDossier, MailboxInfo, OutboxItem } from './mail/outbox-types';
 import { MAILBOX_IDS, type LetterDossier, type MailboxInfo, type OutboxItem } from './mail/outbox-types';
+import { PLACES } from './mail/placement';
 
 /** A mailbox by its id ('us', 'us.2', …); older callers name only the region = the region's first mailbox. */
 const zBox = { id: z.enum(MAILBOX_IDS).optional(), region: z.enum(['us', 'pl']).optional() };
@@ -274,6 +275,9 @@ export const agentsContract = defineContract('agents', {
   mailboxVerify: mutation(z.object(zBox)).returns<MailboxInfo[]>(),
   /** A test letter to the owner's own address; copyOf = an exact copy (subject, body, headers) of that outbox letter, to see where real letters land. */
   mailboxTest: mutation(z.object({ ...zBox, to: z.string().min(5).max(200), copyOf: zId.optional() })).returns<{ ok: true }>(),
+  /** A copy of the mailbox's last real letter to the owner's own address, and his mark: which folder it landed in. */
+  placementTest: mutation(z.object({ ...zBox, to: z.string().min(5).max(200) })).returns<MailboxInfo[]>(),
+  placementMark: mutation(z.object({ ...zBox, at: z.string().max(40), where: z.enum(PLACES) })).returns<MailboxInfo[]>(),
   mailboxAuto: mutation(z.object({ ...zBox, on: z.boolean() })).returns<MailboxInfo[]>(),
   /** One more mailbox for the region (up to four); it starts off and empty. */
   mailboxAdd: mutation(z.object({ region: z.enum(['us', 'pl']) })).returns<MailboxInfo[]>(),

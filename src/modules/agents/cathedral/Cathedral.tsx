@@ -114,7 +114,7 @@ export function Cathedral({
   const avatarRef = useLatest(avatar);
 
   const figures = useMemo<FigureState[]>(
-    () => list.map((a) => ({ id: a.id, slug: a.slug, name: a.name, department: a.department, busy: busy.has(a.id) || a.running > 0, waiting: a.waiting > 0 })),
+    () => list.map((a) => ({ id: a.id, slug: a.slug, name: a.name, department: a.department, busy: busy.has(a.id) || a.running > 0, waiting: a.waitingOwner > 0 })),
     [list, busy],
   );
   const figuresRef = useLatest(figures);

@@ -134,6 +134,8 @@ export default defineModule({
         mailboxClearPassword: (x) => outboxService(ctx).clearPassword(boxOf(x)),
         mailboxVerify: (x) => outboxService(ctx).verify(boxOf(x)),
         mailboxTest: (x) => outboxService(ctx).testSend(boxOf(x), x.to, x.copyOf),
+        placementTest: (x) => outboxService(ctx).placementTest(boxOf(x), x.to),
+        placementMark: (x) => outboxService(ctx).placementMark(boxOf(x), x.at, x.where),
         mailboxAuto: (x) => outboxService(ctx).setAuto(boxOf(x), x.on),
         mailboxAdd: ({ region }) => outboxService(ctx).addMailbox(region),
         mailboxRemove: ({ id }) => outboxService(ctx).removeMailbox(id),

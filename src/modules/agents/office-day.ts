@@ -246,6 +246,13 @@ export class OfficeDay {
     const serial = (agentId: number, title: string): boolean =>
       (this.deps.db.prepare('SELECT title FROM agent_tasks WHERE agent_id = ?').all(agentId) as { title: string }[]).filter((r) => stem(r.title) === stem(title)).length > 1;
     for (const l of liked) if (!/^\s*\[урок/i.test(l.note) && !serial(l.agentId, l.title) && stage(l.agentId, `Развить: ${l.title.replace(/^Развить: /, '')}`, `Ты отметил прошлый результат «${l.title}» как хороший: «${l.note}». Сделай следующий шаг в том же направлении, не повторяя сделанное.`, `ты отметил «${l.title}» как хорошее: «${l.note.slice(0, 120)}»`)) made += 1;
+    // «again» is offered only while the work is undone: once the task went through, or its plan reached the end without
+    // it, the card asks for something that is already there (two such cards waited on the Altar on 24.12)
+    const undone = this.deps.db.prepare("SELECT 1 FROM agent_tasks t WHERE t.id = ? AND t.status = 'failed' AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.id = t.run_id AND r.status = 'done')");
+    for (const p of this.deps.db.prepare("SELECT id, why FROM agent_proposals WHERE status = 'proposed' AND title LIKE 'Ещё раз: %'").all() as { id: number; why: string }[]) {
+      const task = /^задача #(\d+) упала/.exec(p.why)?.[1];
+      if (task && !undone.get(Number(task))) this.deps.db.prepare('DELETE FROM agent_proposals WHERE id = ?').run(p.id);
+    }
     // the system's own learning (scout, sieve, quests) comes back by itself: no «again» or «make it a routine» for it
     const failed = this.deps.db
       .prepare(
@@ -253,7 +260,7 @@ export class OfficeDay {
       )
       .all(since(3)) as { agentId: number; title: string; brief: string; id: number }[];
     for (const f of failed) {
-      if (f.title.startsWith('Ещё раз: ')) continue;
+      if (f.title.startsWith('Ещё раз: ') || !undone.get(f.id)) continue;
       if (stage(f.agentId, `Ещё раз: ${f.title}`, f.brief, `задача #${f.id} упала за последние три дня и не повторялась`)) made += 1;
     }
     // skill ladder (done by hand three times → automate): the same job done again and again, no complaints, nothing outbound

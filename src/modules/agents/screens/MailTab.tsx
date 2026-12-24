@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ProofShot } from '@renderer/components/ProofShot';
 import { Badge, Button, Empty, Field, Input, Panel, Toggle } from '@renderer/components/ui';
+import { formatDay } from '@renderer/lib/format';
 import { useQuery } from '@renderer/lib/use-query';
 import { notify } from '@renderer/store/ui';
 import { type MailboxInfo, type OutboxItem } from '../contract';
@@ -82,7 +83,9 @@ function MailboxCard({ box }: { box: MailboxInfo }) {
       <div className="tagrow" style={{ marginTop: 8 }}>
         <Input value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder="тест на адрес (например, свой)" />
         <Button small busy={busy === 'test'} disabled={!box.verifiedAt || !testTo.includes('@')} onClick={() => void act('test', () => agents.mailboxTest({ ...ref, to: testTo }), '> тестовое письмо ушло')}>тест</Button>
+        <Button small busy={busy === 'copy'} disabled={!box.verifiedAt || !testTo.includes('@')} onClick={() => void act('copy', () => agents.placementTest({ ...ref, to: testTo.trim() }), '> копия последнего письма ушла: посмотри, в какой она папке')}>копия письма</Button>
       </div>
+      <PlacementRow box={box} />
       <div style={{ marginTop: 10 }}>
         <Toggle
           checked={box.auto}
@@ -90,12 +93,36 @@ function MailboxCard({ box }: { box: MailboxInfo }) {
           onChange={(on) => void run(() => agents.mailboxAuto({ ...ref, on }), on ? '> автоотправка включена' : '> автоотправка выключена')}
           label={`Автоотправка: ${box.window}`}
         />
+        {box.standing > 0 && <p style={{ margin: '6px 0 0', color: 'var(--glitch)' }}>Готовых писем стоит: {box.standing}. Уйдут сами, когда включишь автоотправку.</p>}
         <p className="dim" style={{ margin: '6px 0 0' }}>
           Сегодня отправлено {box.sentToday} из {box.capToday} (разгон ящика: 6 в день первые 3 дня, 10 с 4-го, 15 со 2-й недели, 20 с 3-й, 25 с 4-й; не больше твоего максимума {box.perDay}). У этого ящика свой автор писем ({box.main ? (box.region === 'us' ? 'Автор писем · США' : 'Автор писем · Польша') : `Автор писем · ${box.region === 'us' ? 'США' : 'Польша'} ${box.id.split('.')[1]}`}, отдел «Рассылка {box.region === 'us' ? 'США' : 'Польша'}»): он пишет только для этого ящика, со своим уровнем и потолком. Ящики страны работают одновременно: каждый автор сразу бронирует лида, которого взял, поэтому два автора никогда не пишут одному бизнесу; каждый ящик отправляет свои письма с паузой 3–4 минуты. Уходят только письма без замечаний по стилю, одному лиду одно письмо, с паузой 3–4 минуты между письмами одного ящика; 3 сбоя подряд выключают автоотправку этого ящика.
         </p>
         {box.lastError && <p className="dim" style={{ margin: '6px 0 0', color: 'var(--glitch)' }}>последняя ошибка: {box.lastError}</p>}
       </div>
     </Panel>
+  );
+}
+
+const PLACE_LABEL = { inbox: 'Входящие', promo: 'Промоакции', spam: 'Спам' } as const;
+
+/** Where a copy of this mailbox's real letter landed: asks until it is marked, then keeps the answer in sight. */
+function PlacementRow({ box }: { box: MailboxInfo }) {
+  const p = box.placement;
+  if (!p) return <p className="dim" style={{ margin: '6px 0 0' }}>Куда попадают письма, ещё не проверяли: впиши свой адрес и нажми «копия письма».</p>;
+  return (
+    <div className="tagrow" style={{ marginTop: 6 }}>
+      <span className="dim">Копия письма, {formatDay(p.at.slice(0, 10))}, {p.service}:</span>
+      {p.where ? (
+        <Badge tone={p.where === 'inbox' ? 'ok' : 'warn'}>{PLACE_LABEL[p.where]}</Badge>
+      ) : (
+        <>
+          <span className="dim">куда она попала?</span>
+          {(['inbox', 'promo', 'spam'] as const).map((w) => (
+            <Button key={w} small variant="ghost" onClick={() => void run(() => agents.placementMark({ id: box.id, at: p.at, where: w }), '> записала: агенты теперь это знают')}>{PLACE_LABEL[w]}</Button>
+          ))}
+        </>
+      )}
+    </div>
   );
 }
 

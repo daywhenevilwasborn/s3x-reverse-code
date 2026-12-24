@@ -1,4 +1,6 @@
 /** Shapes of the mail screen (pure types, shared with the renderer). */
+import type { Placement } from './placement';
+
 export type Region = 'us' | 'pl';
 /** A mailbox: the first of a region has the region's own id, extra ones are 'us.2'…'us.4', 'pl.2'…'pl.4'. */
 export const MAILBOX_IDS = ['us', 'us.2', 'us.3', 'us.4', 'pl', 'pl.2', 'pl.3', 'pl.4'] as const;
@@ -42,6 +44,10 @@ export interface MailboxInfo {
   hasPassword: boolean;
   /** the autosender's working hours, for the screen */
   window: string;
+  /** approved letters of this mailbox that stand because it does not send by itself */
+  standing: number;
+  /** the last check of where a copy of its letter landed; null = never checked */
+  placement: Placement | null;
 }
 
 export interface OutboxItem {

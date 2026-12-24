@@ -6632,5 +6632,16 @@
 "квест #{0} ждёт Лливель или Глаза в терминале": "quest #{0} waits for Llivel or the Eye in the terminal",
 "Правило уйдёт из брифа агента": "The rule leaves the agent's brief",
 "снять правило": "take the rule out",
-"Правило останется в брифе насовсем": "The rule stays in the brief for good"
+"Правило останется в брифе насовсем": "The rule stays in the brief for good",
+"> копия последнего письма ушла: посмотри, в какой она папке": "> a copy of the last letter is sent: see which folder it is in",
+"копия письма": "copy of a letter",
+"Промоакции": "Promotions",
+"Спам": "Spam",
+"Куда попадают письма, ещё не проверяли: впиши свой адрес и нажми «копия письма».": "Where the letters land has not been checked yet: type your own address and press “copy of a letter”.",
+"Копия письма,": "Copy of a letter,",
+"куда она попала?": "where did it land?",
+"> записала: агенты теперь это знают": "> noted: the agents know it now",
+"Готовых писем стоит:": "Letters ready and standing:",
+". Уйдут сами, когда включишь автоотправку.": ". They will go by themselves once you switch the autosender on.",
+"· стоят, автоотправка выключена: {0}": "· standing, the autosender is off: {0}"
 }

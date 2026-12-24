@@ -1,0 +1,38 @@
+/* The offers' table: the status buttons of a row stand in one line, and the open / delete buttons stay on the screen in a
+   small window too (at 1100 px the table was wider than its pane and they lay past the edge). */
+.bids td:nth-child(6) {
+  max-width: none;
+}
+
+.bids td:nth-child(6) > .row {
+  flex-wrap: nowrap;
+}
+
+/* a smaller window: «в руки» goes first (it is the price less the platform's cut), then the platform */
+@media (max-width: 1400px) {
+  .bids :is(th, td):nth-child(4) {
+    display: none;
+  }
+}
+
+@media (max-width: 1280px) {
+  .bids :is(th, td):nth-child(2) {
+    display: none;
+  }
+
+  .bids td:first-child {
+    max-width: 190px;
+  }
+
+  .bids td:nth-child(6) > .row {
+    flex-wrap: wrap;
+    max-width: 230px;
+    padding: 4px 0;
+  }
+}
+
+@media (max-width: 1080px) {
+  .bids td:first-child {
+    max-width: 130px;
+  }
+}

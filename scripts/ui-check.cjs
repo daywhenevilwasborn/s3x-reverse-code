@@ -71,7 +71,9 @@ function inspect() {
     if (el.closest('[aria-hidden="true"], .livectl')) continue;
     const r = visible(el);
     if (!r) continue;
-    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    // a link that runs over two lines: the middle of its whole box lies between the lines, on the text around it
+    const line = getComputedStyle(el).display === 'inline' ? el.getClientRects()[0] : r;
+    const x = line.left + line.width / 2, y = line.top + line.height / 2;
     if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue;
     // scrolled out of its box (a list, the menu): hidden, not covered
     let clipped = false;
@@ -91,6 +93,15 @@ function inspect() {
     const hit = document.elementFromPoint(x, y);
     if (!hit || el === hit || el.contains(hit) || hit.contains(el) && hit.tagName === 'LABEL') continue;
     if (el.labels && [...el.labels].some((l) => l.contains(hit))) continue;
+    // under the floating orb or at the very edge of a list: a click reaches it once the list is scrolled. Covered is
+    // only what stays covered with the thing brought to the middle of its box
+    const boxes = [];
+    for (let a = el.parentElement; a; a = a.parentElement) if (a.scrollHeight > a.clientHeight + 1) boxes.push([a, a.scrollTop]);
+    el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    const again = getComputedStyle(el).display === 'inline' ? el.getClientRects()[0] : el.getBoundingClientRect();
+    const seen = document.elementFromPoint(again.left + again.width / 2, again.top + again.height / 2);
+    for (const [a, top] of boxes) a.scrollTop = top;
+    if (seen && (el === seen || el.contains(seen))) continue;
     // something scrolled under a sticky header is fine only if the header is what covers it
     out.push(['covered', `${name(el)} под ${name(hit)}`]);
   }

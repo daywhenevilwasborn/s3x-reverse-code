@@ -1,5 +1,6 @@
 import type { Db } from '@main/db/connection';
 import { lettersOf } from '../cardinal/quality';
+import { placementLines, placementsOf } from '../mail/placement';
 
 /**
  * What the letters already sent can tell, and what they cannot (24.12). The Analyst had one recipe, «numbers of the
@@ -37,6 +38,7 @@ export function lettersCount(db: Db): string {
   const o = all.outcomes;
   const reached = all.sent - o.bounce;
   const human = o.reply + o.optout;
+  const seen = placementLines(placementsOf(db));
   const day = (iso: string | null | undefined): string => iso?.slice(0, 10) ?? '?';
   const groups = (title: string, of: (r: Sent) => string): string[] => {
     const by = new Map<string, { n: number; answered: number }>();
@@ -64,6 +66,8 @@ export function lettersCount(db: Db): string {
     groups('По адресу', (r) => (SHARED_BOX.test(r.to) ? 'общий ящик фирмы (info@, sales@…)' : /@(?:gmail|yahoo|hotmail|outlook|aol|icloud)\./i.test(r.to) ? 'личная почта (gmail и другие)' : 'именной ящик на своём домене')).join('\n'),
     groups('Ссылка в письме', (r) => (/https?:\/\//.test(r.body) ? 'со ссылкой' : 'без ссылки')).join('\n'),
     ['О чём письмо:', ...all.topics.map((t) => line(t.topic, t.sent, t.answered))].join('\n'),
-    'Чего данные не покажут: попало ли письмо во «Входящие». Проверить это можно одним способом: послать то же письмо на свои ящики в Gmail, Outlook и Yahoo и посмотреть, в какой оно папке. Это отправка наружу, на неё нужно «да» владельца.',
+    seen.length
+      ? ['Куда попадает письмо (копия настоящего на ящик владельца, уже проверено):', ...seen, '- другие почтовые службы не проверены. Проверку на этих ящиках заново не предлагай: ответ уже есть.'].join('\n')
+      : 'Чего данные не покажут: попало ли письмо во «Входящие». Проверить это можно одним способом: послать то же письмо на свои ящики в Gmail, Outlook и Yahoo и посмотреть, в какой оно папке. Это отправка наружу, на неё нужно «да» владельца.',
   ].join('\n\n');
 }

@@ -34,9 +34,14 @@ describe('what waits for the owner (23.12)', () => {
     expect(info.waiting).toBe(2);
     expect(info.waitingOwner).toBe(1);
 
-    // a mailbox that does not send by itself: its approved letters wait for his «send»
+    // a mailbox that does not send by itself: one switch for all its letters, not one «yes» per task
+    const yes = async () => (await api.galaxy()).totals.waitingYes;
+    const before = await yes();
     db.prepare("UPDATE agent_mailboxes SET auto = 0 WHERE id = 'us'").run();
-    expect((await api.overview()).find((a) => a.slug === 'letters')!.waitingOwner).toBe(2);
+    expect((await api.overview()).find((a) => a.slug === 'letters')!.waitingOwner).toBe(1);
+    expect(await yes()).toBe(before + 1);
+    expect((await api.mailboxes()).find((b) => b.id === 'us')!.standing).toBe(2);
+    expect(awaySections(db, '2026-12-21T00:00:00Z', []).find((s) => s.key === 'letters')!.title).toBe('письма: ушло 0 · стоят, автоотправка выключена: 2 · ждут «отпустить»: 1');
     db.prepare("UPDATE agent_mailboxes SET auto = 1 WHERE id = 'us'").run();
 
     const letters = awaySections(db, '2026-12-21T00:00:00Z', []).find((s) => s.key === 'letters')!;

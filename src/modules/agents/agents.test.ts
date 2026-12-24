@@ -424,6 +424,31 @@ describe('agents module', () => {
     expect(await api.proposals()).toHaveLength(0);
   });
 
+  it('«again» goes from the Altar once the failed work is done after all', async () => {
+    app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents'] });
+    const api = app.client(agentsContract);
+    const svc = agentsService(app.ctx);
+    for (const t of await api.tasks({ status: 'queued' })) await api.taskSet({ id: t.id, status: 'waiting', result: 'x' });
+    const hunter = (await api.overview()).find((a) => a.slug === 'hunter')!;
+    const task = async (title: string) => {
+      const { id } = await api.taskCreate({ agentId: hunter.id, title, brief: 'б' });
+      await api.taskSet({ id, status: 'failed' });
+      return id;
+    };
+    const fixed = await task('Сломанная');
+    const still = await task('Так и лежит');
+    svc.officeDay.scout();
+    expect((await api.proposals()).map((p) => p.title).sort()).toEqual(['Ещё раз: Сломанная', 'Ещё раз: Так и лежит']);
+    await api.taskSet({ id: fixed, status: 'done', result: 'сделано' });
+    svc.officeDay.scout();
+    expect((await api.proposals()).map((p) => p.title)).toEqual(['Ещё раз: Так и лежит']);
+    // the plan it belonged to reached the end another way
+    const plan = Number(app.ctx.db.prepare("INSERT INTO agent_runs (pipeline_id, input, status, created_at, updated_at) VALUES (1, 'x', 'done', '2026-10-15T10:00:00Z', '2026-10-15T10:00:00Z')").run().lastInsertRowid);
+    app.ctx.db.prepare('UPDATE agent_tasks SET run_id = ? WHERE id = ?').run(plan, still);
+    svc.officeDay.scout();
+    expect(await api.proposals()).toHaveLength(0);
+  });
+
   it('scout leaves out lessons on serial work and keeps an unanswered idea on the Altar however old it is', async () => {
     app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents'] });
     const api = app.client(agentsContract);

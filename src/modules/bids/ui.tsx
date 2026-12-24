@@ -12,6 +12,7 @@ import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
 import { BID_CURRENCIES, BID_PLATFORMS, BID_STATUSES, SILENT_AFTER_DAYS, bidsContract, type Bid, type BidCurrency, type BidPlatform, type BidStatus, type NoticesResult } from './contract';
 import { useArrival, useChanged } from '@renderer/lib/use-changed';
+import './bids.css';
 
 const bids = api(bidsContract);
 const shell = api(shellContract);
@@ -237,7 +238,7 @@ function BidsScreen({ params }: ScreenProps) {
             <Empty>{ru.bids.empty}</Empty>
           </div>
         ) : (
-          <table className="table">
+          <table className="table bids">
             <thead>
               <tr>
                 <th>{ru.bids.columns.title}</th>

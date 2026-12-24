@@ -22,6 +22,8 @@ import { forgetPassword, mailPassKey, NO_PASSWORD_HERE, passwordReadable } from 
 import { letterTopic } from '../cardinal/quality';
 import type { MailboxInfo, OutboxItem } from './outbox-types';
 import { mailerFor, type Mailer } from './mailer';
+import { standingLetters } from '../owner-waits';
+import { markedPlacement, PLACEMENTS, placementsOf, withPlacement, type Place } from './placement';
 import { plainLinkWords } from './letter-facts';
 import { warmupCap, windowNow, sendSlotOf, inWindow } from './send-window';
 import { withPortfolio, withTag, withoutLinks, portfolioLeft, tidySubject, usDashes, reviewFlags, notWorthWhy, factFlags, parseDraft, declinesOf, lengthIssue } from './letter-text';
@@ -424,6 +426,8 @@ export class OutboxService {
   }
 
   mailboxes(): MailboxInfo[] {
+    const checks = placementsOf(this.db);
+    const standing = standingLetters(this.db);
     return this.rows().map((r) => ({
       id: r.id,
       region: r.region,
@@ -445,6 +449,8 @@ export class OutboxService {
       // the list is asked on every refresh of the screen: a password this computer cannot read is not decrypted each time
       hasPassword: passwordReadable(this.ctx, r.id),
       window: windowNow(r.region, this.ctx.clock.now(), this.ctx.settings.get().reverse.mechanics.holidays),
+      placement: checks.find((p) => p.box === r.id) ?? null,
+      standing: standing.get(r.id) ?? 0,
     }));
   }
 
@@ -570,6 +576,25 @@ export class OutboxService {
     }
     await mailer.sendMail({ from: `${row.from_name} <${row.from_email}>`, to, subject: 'REVERSE: проверка ящика', text: `Это тестовое письмо из REVERSE. Ящик «${this.label(id)}» работает.\n\n${row.from_name}` });
     return { ok: true };
+  }
+
+  /** A copy of the mailbox's last real letter to the owner's own address, kept as a check he marks after a look into the folder. */
+  async placementTest(id: MailboxId, to: string): Promise<MailboxInfo[]> {
+    const letter = this.db
+      .prepare("SELECT id FROM agent_outbox WHERE COALESCE(mailbox, region) = ? AND status IN ('sent', 'ready') ORDER BY status = 'sent' DESC, sent_at DESC, id DESC LIMIT 1")
+      .get(id) as { id: number } | undefined;
+    if (!letter) throw new DeskError('NOT_FOUND', 'у этого ящика ещё нет ни одного письма: копировать нечего');
+    await this.testSend(id, to, letter.id);
+    this.svc.setMeta(PLACEMENTS, withPlacement(placementsOf(this.db), { at: this.now(), box: id, service: to.split('@')[1]!.trim().toLowerCase(), letter: letter.id, where: null }));
+    return this.mailboxes();
+  }
+
+  /** Where the owner found the copy. */
+  placementMark(id: MailboxId, at: string, where: Place): MailboxInfo[] {
+    const next = markedPlacement(placementsOf(this.db), id, at, where);
+    if (!next) throw new DeskError('NOT_FOUND', 'такой проверки нет');
+    this.svc.setMeta(PLACEMENTS, next);
+    return this.mailboxes();
   }
 
   items(status?: OutboxItem['status']): OutboxItem[] {

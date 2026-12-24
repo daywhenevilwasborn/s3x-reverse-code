@@ -36,7 +36,7 @@ function AgentsScreen({ params }: ScreenProps) {
   const recent = useQuery(() => agents.feed({ limit: 120 }), [], ['agents']);
   const paused = useQuery(() => agents.paused(), [], ['agents']);
   const feedNow = useMemo(() => recent.data ?? [], [recent.data]);
-  const waiting = list.reduce((n, a) => n + a.waiting, 0);
+  const waiting = list.reduce((n, a) => n + a.waitingOwner, 0);
   const busyIds = useMemo(() => new Set(doingNow(list, feedNow).keys()), [list, feedNow]);
   // who brought a result into the world this week (letters, companies, replies): the light the galaxy used to show
   const galaxy = useQuery(() => agents.galaxy(), [], ['agents']);

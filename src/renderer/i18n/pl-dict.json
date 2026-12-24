@@ -6632,5 +6632,16 @@
 "квест #{0} ждёт Лливель или Глаза в терминале": "zadanie #{0} czeka na Llivel albo Oko w terminalu",
 "Правило уйдёт из брифа агента": "Zasada zniknie z briefu agenta",
 "снять правило": "zdejmij zasadę",
-"Правило останется в брифе насовсем": "Zasada zostanie w briefie na stałe"
+"Правило останется в брифе насовсем": "Zasada zostanie w briefie na stałe",
+"> копия последнего письма ушла: посмотри, в какой она папке": "> kopia ostatniego listu wysłana: sprawdź, w którym jest folderze",
+"копия письма": "kopia listu",
+"Промоакции": "Oferty",
+"Спам": "Spam",
+"Куда попадают письма, ещё не проверяли: впиши свой адрес и нажми «копия письма».": "Nie sprawdzano jeszcze, dokąd trafiają listy: wpisz swój adres i naciśnij „kopia listu”.",
+"Копия письма,": "Kopia listu,",
+"куда она попала?": "dokąd trafiła?",
+"> записала: агенты теперь это знают": "> zapisane: agenci już to wiedzą",
+"Готовых писем стоит:": "Gotowych listów stoi:",
+". Уйдут сами, когда включишь автоотправку.": ". Wyjdą same, gdy włączysz automatyczną wysyłkę.",
+"· стоят, автоотправка выключена: {0}": "· stoją, automatyczna wysyłka wyłączona: {0}"
 }
