@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AppPaths, PhotoAsk, Platform } from '@main/core/context';
 
@@ -12,6 +12,8 @@ export interface SitePhoto {
   image: string;
   /** what is on it, in Russian for the owner */
   caption: string;
+  /** the problem it was taken for; '' on pictures from before 24.12 */
+  problem: string;
   at: string;
 }
 
@@ -59,21 +61,36 @@ export class SitePhotos {
     return join(this.deps.paths.dataDir, 'proofs');
   }
 
-  /** False when this fault has no picture or the app has no browser (tests). */
+  /**
+   * False when this fault has no picture, cannot be seen on the page or the app has no browser (tests). An older picture
+   * of a fault that is no longer there goes: it would vouch for a letter that is not true any more.
+   */
   async take(leadId: number, problem: string, seen: string, siteUrl: string): Promise<boolean> {
     const plan = photoPlan(problem, seen, siteUrl);
     if (!plan || !this.deps.platform?.photograph) return false;
-    const jpeg = await this.deps.platform.photograph(plan.url, plan.ask);
+    let jpeg = await this.deps.platform.photograph(plan.url, plan.ask);
+    // words and pictures may stand on the phone's page only
+    if (!jpeg && (plan.ask.text || plan.ask.image) && plan.ask.screen === 'computer') jpeg = await this.deps.platform.photograph(plan.url, { ...plan.ask, screen: 'phone' });
+    if (!jpeg) {
+      for (const ext of ['jpg', 'json']) rmSync(join(this.folder, `${leadId}.${ext}`), { force: true });
+      return false;
+    }
     mkdirSync(this.folder, { recursive: true });
     writeFileSync(join(this.folder, `${leadId}.jpg`), jpeg);
-    writeFileSync(join(this.folder, `${leadId}.json`), JSON.stringify({ caption: plan.caption, at: this.deps.now().toISOString() }), 'utf8');
+    writeFileSync(join(this.folder, `${leadId}.json`), JSON.stringify({ caption: plan.caption, problem, at: this.deps.now().toISOString() }), 'utf8');
     return true;
+  }
+
+  /** Where the picture lies, for the answer to somebody who asked to see it. */
+  fileOf(leadId: number): string | null {
+    const file = join(this.folder, `${leadId}.jpg`);
+    return existsSync(file) ? file : null;
   }
 
   of(leadId: number): SitePhoto | null {
     try {
-      const { caption, at } = JSON.parse(readFileSync(join(this.folder, `${leadId}.json`), 'utf8')) as { caption: string; at: string };
-      return { image: `data:image/jpeg;base64,${readFileSync(join(this.folder, `${leadId}.jpg`)).toString('base64')}`, caption, at };
+      const { caption, problem = '', at } = JSON.parse(readFileSync(join(this.folder, `${leadId}.json`), 'utf8')) as { caption: string; problem?: string; at: string };
+      return { image: `data:image/jpeg;base64,${readFileSync(join(this.folder, `${leadId}.jpg`)).toString('base64')}`, caption, problem, at };
     } catch {
       return null; // no picture was taken for this lead
     }

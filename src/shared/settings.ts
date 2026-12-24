@@ -181,6 +181,8 @@ export const MechanicsSchema = z.object({
   idleDuties: z.boolean().default(true),
   /** no letter goes on the region's quiet days: 24.12–01.01 and the days its small businesses close (agents/mail/send-window.ts) */
   holidays: z.boolean().default(true),
+  /** a first letter offers the screenshot of the fault instead of a price; off until the owner says yes (agents/mail/picture-ask.ts) */
+  pictureAsk: z.boolean().default(false),
   /** a part of the Cardinal's map that held its bar for a week gets the next step of it (agents/cardinal/rising-bar.ts) */
   risingBar: z.boolean().default(true),
   /** the Cardinal's map grows and thins out by itself: new branches out of knowledge, dry ones closed (agents/cardinal/tree-growth.ts) */

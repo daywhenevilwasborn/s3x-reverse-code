@@ -29,6 +29,7 @@ const MECHANIC_AREA: Partial<Record<MechanicId, string>> = {
   nightPrep: 'office',
   idleDuties: 'office',
   holidays: 'office',
+  pictureAsk: 'office',
   attention: 'terminals',
   questGoals: 'self',
   questAutostart: 'self',

@@ -65,7 +65,7 @@ export interface Platform {
   /** What a visitor gets at an address, on a computer and on a phone (absent in tests). */
   lookAtSite?(url: string, look?: SiteLook): Promise<SiteSight>;
   /** A picture of a page as a visitor sees it, with a frame around the fault (a JPEG; absent in tests). */
-  photograph?(url: string, ask: PhotoAsk): Promise<Buffer>;
+  photograph?(url: string, ask: PhotoAsk): Promise<Buffer | null>;
   /** Only whether an address opens in a real browser: its error (a bad certificate…) or null (absent in tests). */
   opensPage?(url: string): Promise<{ error: string | null; url: string }>;
   /** The running shared mode and the updater (absent in tests and in development). */
@@ -123,6 +123,8 @@ export interface PageSight {
   html: string;
   /** the width the page is laid out in: about 980 on a 390 px phone when there is no phone version */
   width: number;
+  /** how tall most of its letters look on that screen, px: 5–7 when a desktop page is shrunk to a phone, 14–17 on a phone page */
+  letters: number;
   /** links and buttons a visitor can reach: shown, or in a drop-down of a menu that is shown */
   links: { label: string; url: string }[];
   frames: string[];

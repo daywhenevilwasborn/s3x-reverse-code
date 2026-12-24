@@ -1,5 +1,6 @@
 import { backgroundJobs } from '@main/core/jobs';
 import { nightPrep, nightPrepActions } from './mail/night-prep';
+import { pictureAskActions, pictureAskPass } from './mail/picture-ask';
 import { letterDossier } from './mail/dossier';
 import { sendsOutside } from '@main/core/team';
 import { twitchStatus } from './twitch';
@@ -536,6 +537,7 @@ export default defineModule({
       ...treeActions(ctx),
       ...repairActions(ctx),
       ...nightPrepActions(ctx),
+      ...pictureAskActions(ctx),
       defineAction({
         kind: 'system.selfdev',
         module: 'agents',
@@ -909,6 +911,7 @@ export default defineModule({
         // the Repairer (cardinal/repair.ts): one repair at a time runs on in the background, the pass never waits for it
         void repairPass(ctx, silent, APP_STARTED_AT).catch((error: unknown) => ctx.log.warn('agents: repair pass failed', error));
         void nightPrep(ctx, now, silent).catch((error: unknown) => ctx.log.warn('agents: night prep failed', error));
+        void pictureAskPass(ctx, now, silent).catch((error: unknown) => ctx.log.warn('agents: letters with a picture failed', error));
       } catch (error) {
         ctx.log.warn('agents: stall check failed', error);
       }

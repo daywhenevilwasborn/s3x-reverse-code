@@ -1,7 +1,25 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { LeadsService } from './service';
-import { analyzeHtml, bookingEvidence, findingFor, hasBookingLink, nextUrl, secondLookPages, siteCountry, type SiteReport } from './site-check';
+import { analyzeHtml, bookingEvidence, closedText, findingFor, hasBookingLink, nextUrl, secondLookPages, siteCountry, type SiteReport } from './site-check';
+
+describe('a business that says it is closed', () => {
+  it('is heard in its own words, and an open one is not taken for it', () => {
+    // a dance school's front page: the letter about its phone layout was approved and waiting
+    expect(closedText('Denver, Colorado\nMaple Hall has closed\nWe are no longer teaching classes. Please reach out to our sister schools:')).toBe(true);
+    for (const t of ['We are no longer teaching classes.', 'After 30 years the shop has closed.', 'We have officially closed for good!', 'The studio is no longer in business', 'Rosa has closed her books. The store is permanently closed'])
+      expect(closedText(t), t).toBe(true);
+    for (const t of [
+      'Registration for the fall session has closed.',
+      'The contest has closed.',
+      'We are closed on Mondays.',
+      'The gym has closed its pool for repairs.',
+      'We are no longer offering classes on Sunday, see the new schedule.',
+      'Do not let a slow season drive you out of business',
+    ])
+      expect(closedText(t), t).toBe(false);
+  });
+});
 
 describe('analyzeHtml', () => {
   const page = (head: string, body: string) => `<html><head>${head}${'<!-- pad -->'.repeat(60)}</head><body>${body}</body></html>`;

@@ -380,8 +380,14 @@ export const parkedText = (text: string): boolean =>
   text.trim().length < 1500 &&
   /domain (?:name )?(?:is |may be )?(?:available |listed )?for sale|this domain (?:may be|is) (?:for sale|parked)|buy this domain|parked (?:free|domain)|(?:website|account|domain|hosting)[^\n]{0,30}(?:expired|suspended)|default web ?(?:site )?page|site not found|(?:coming|launching) soon|under construction|site is being built|website is on its way|future home of/i.test(text);
 
-export const closedText = (text: string): boolean =>
-  /temporarily closed|permanently closed|closed permanently|we are (?:now )?closed for good|has closed its doors|zamknięte na stałe|lokal zamknięty/i.test(text);
+const CLOSED = /temporarily closed|permanently closed|closed permanently|we are (?:now )?closed for good|(?:closed|closing) (?:its|our) doors|no longer in business|\b(?:is|are|went|gone) (?:now )?out of business|zamknięte na stałe|lokal zamknięty/i;
+/** «Maple Hall has closed», «We are no longer teaching classes.»: the end of the sentence, not «has closed its Sunday class» */
+const CLOSED_LINE = /([^.!?\n]*)\b(?:(?:has|have) (?:now |officially |sadly |permanently )?closed(?: for good)?|(?:are|is) no longer (?:teaching|offering|holding) (?:any )?(?:classes|lessons))[ \t]*(?=[.!\n]|$)/gi;
+/** what closes at a business that is open: «Registration for fall has closed.» */
+const NOT_THE_DOORS = /regist|enrol|applicat|entr(?:y|ies)|sale|vot(?:e|ing)|contest|form|poll|window|order|auction|submission|waitlist|session|semester/i;
+
+/** The page itself says the business is closed: one witness is enough not to write there. */
+export const closedText = (text: string): boolean => CLOSED.test(text) || [...text.matchAll(CLOSED_LINE)].some((m) => !NOT_THE_DOORS.test(m[1] ?? ''));
 
 const VIEWPORT = /<meta[^>]+name=["']?viewport/i;
 

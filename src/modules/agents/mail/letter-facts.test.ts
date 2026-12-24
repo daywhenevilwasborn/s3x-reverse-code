@@ -41,6 +41,8 @@ describe('the first sentence of a US letter, written by code', () => {
     // a picture link has no name on the screen: the topic of its page, as words, without quotes
     expect(one('/spindle-bike-bags').fact).toBe(`One of the links on ${D}, to the spindle bike bags page, opens an error page instead.`);
     expect(one('/p/8f3a91').fact).toBe(`One of the links on ${D} opens an error page.`);
+    // two buttons with the same words are one name to the reader, never «"LEARN MORE" and "LEARN MORE" both»
+    expect(one('«LEARN MORE» → /pricing, «Learn more» → /classes').fact).toBe(`The "LEARN MORE" link on ${D} opens an error page.`);
     const two = one('«Menu, drinks» → /menu, «Events» → /events-2');
     expect(two.fact).toBe(`The "Menu, drinks" and "Events" links on ${D} both open an error page.`);
     expect(two.what).toBeUndefined();

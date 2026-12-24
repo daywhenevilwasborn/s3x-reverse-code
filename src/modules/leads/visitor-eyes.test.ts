@@ -8,8 +8,8 @@ import { servesPhones, type SiteProblem, type SiteReport } from './site-check';
 import { type Eyes, lookFor, needsEyes, PROOF_VERSION, proveReport, throughEyes } from './visitor-eyes';
 
 const LONG = 'We have been making things by hand in this town for a long time and we love to show people around. '.repeat(5);
-const page = (over: Partial<PageSight> = {}): PageSight => ({ error: null, asked: 'https://x.example/', url: 'https://x.example/', status: 200, title: 'X', about: '', text: LONG, html: '<body></body>', width: 1366, links: [], frames: [], brokenImages: [], phoneOff: false, jquery: null, bootstrap: null, ...over });
-const sight = (computer: Partial<PageSight> = {}, phone: Partial<PageSight> = {}, inner: PageSight[] = []): SiteSight => ({ computer: page(computer), phone: page({ width: 390, ...phone }), inner });
+const page = (over: Partial<PageSight> = {}): PageSight => ({ error: null, asked: 'https://x.example/', url: 'https://x.example/', status: 200, title: 'X', about: '', text: LONG, html: '<body></body>', width: 1366, letters: 15, links: [], frames: [], brokenImages: [], phoneOff: false, jquery: null, bootstrap: null, ...over });
+const sight = (computer: Partial<PageSight> = {}, phone: Partial<PageSight> = {}, inner: PageSight[] = []): SiteSight => ({ computer: page(computer), phone: page({ width: 390, letters: (phone.width ?? 390) > 600 ? 6 : 15, ...phone }), inner });
 const report = (over: Partial<SiteReport>): SiteReport => ({ url: 'https://x.example', problems: [], builder: null, year: null, finding: 'x', ...over });
 const problemsOf = (r: SiteReport, s: SiteSight): SiteProblem[] => throughEyes(r, s, null, undefined, 2026).problems;
 
@@ -50,8 +50,10 @@ describe('a fault counts only when a visitor can see it (16.12)', () => {
     expect(problemsOf(r, sight())).toEqual([]);
   });
 
-  it('«no phone version» is the width the phone lays the page out in, not a missing tag', () => {
-    expect(problemsOf(report({ problems: ['no_mobile', 'legacy'] }), sight({}, { width: 980 }))).toEqual(['no_mobile', 'legacy']);
+  it('«no phone version» is a page laid out wide whose letters come out too small to read, not a missing tag', () => {
+    expect(problemsOf(report({ problems: ['no_mobile', 'legacy'] }), sight({}, { width: 980, letters: 6.4 }))).toEqual(['no_mobile', 'legacy']);
+    // laid out wide but in big type: a visitor reads it without zooming
+    expect(problemsOf(report({ problems: ['no_mobile', 'legacy'] }), sight({}, { width: 900, letters: 15.6 }))).toEqual([]);
     expect(problemsOf(report({ problems: ['no_mobile', 'legacy'] }), sight())).toEqual([]);
   });
 

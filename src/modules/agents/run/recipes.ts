@@ -9,6 +9,7 @@ import { demoForNiche, isOrderingNiche, lintDraft, splitDrafts } from '../mail/l
 import { leadsService } from '@modules/leads/api';
 import { countryOfCity } from '@modules/finder/api';
 import { notWorthWhy } from '../mail/letter-text';
+import { offersPicture } from '../mail/picture-ask';
 import { OutboxService, PRACTICE_MARK } from '../mail/outbox';
 import { mailboxOfWriter, regionOf, type MailboxId } from '../mail/outbox-types';
 import { vaultService } from '@modules/notes/api';
@@ -406,6 +407,8 @@ function replyDraft(c: Ctx, leadId: number): Recipe {
   const site = lead.notes.split('\n').filter((l) => /^(?:site-check|finding|pagespeed)\b/i.test(l));
   const s = c.ctx.settings.get().outreach;
   const prices = s.fixPrices[pl ? 'pl' : 'us'];
+  // the letter offered a screenshot (mail/picture-ask.ts): the answer sends it, and the price stands here for the first time
+  const picture = sent && offersPicture(sent.body) ? leads.site.photos.fileOf(leadId) : null;
   const evidence = [
     `## Лид #${lead.id}: ${lead.name}`,
     `город: ${lead.city || '—'}; ниша: ${lead.niche || '—'}; сайт: ${lead.url || '—'}; почта: ${lead.contact || '—'}`,
@@ -414,6 +417,7 @@ function replyDraft(c: Ctx, leadId: number): Recipe {
     site.length ? `ПРОВЕРКА САЙТА:\n${site.join('\n')}` : '',
     `ПРАЙС ПОЧИНОК (${pl ? 'zł' : '$'}): ${Object.entries(prices).map(([k, v]) => `${k} ${v}`).join(', ')}`,
     s.portfolioUrl ? `портфолио: ${s.portfolioUrl}` : '',
+    picture ? `СНИМОК, который мы обещали, лежит в файле ${picture}\nЧерновик начинается с того, что снимок приложен («Here it is, attached.»), одной фразой говорит, что на нём, затем починка с ценой из прайса и вопрос. Последней строкой, отдельно от письма и по-русски: «Приложи файл: ${picture}»` : '',
   ].filter(Boolean).join('\n\n');
   const ask = pl
     ? 'Лид Польши ответил на наше письмо (ниже наше письмо, их ответ, проверка сайта, прайс). Напиши ОДИН черновик ответа по-польски: «Dzień dobry,», ответь прямо на их слова; если интересно — предложи следующий шаг (что нужно от них: доступ к сайту или материалы, срок 1–2 dni, цена ровно из прайса для этой проблемы); если отказ — коротко поблагодари. Глаголы без рода, 3–6 предложений, подпись «Lulu». Ничего не выдумывай про их бизнес. Ничего не отправляй. Формат: «## Ответ лиду #id: имя», «**Тема:** Re: …», «**Текст:**».'

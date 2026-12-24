@@ -31,7 +31,7 @@ import {
  */
 
 /** Raised whenever a rule here or in page-sight.ts changes: leads proved under an older number are looked at again. */
-export const PROOF_VERSION = 4;
+export const PROOF_VERSION = 6;
 
 export interface Eyes {
   lookAtSite(url: string, look?: SiteLook): Promise<SiteSight>;
@@ -56,6 +56,8 @@ const YES: Proof = {};
 
 /** A page laid out wider than this on a 390 px phone was made for a computer (no phone version: 980). */
 const PHONE_WIDTH = 600;
+/** letters smaller than this on a phone have to be zoomed into; a wide page of big type is not «a shrunken desktop page» */
+const PHONE_LETTERS = 10;
 /** A page with less text than this has not shown itself (a splash, a wall): what it lacks proves nothing. */
 const ENOUGH_TEXT = 300;
 const NOT_FOUND = /\b404\b|not (?:be )?found|no longer (?:exists?|available)|(?:does|do)(?:n['’]t| not) exist|can(?:['’]t|not) (?:be )?(?:find|found|seem to find)|couldn['’]t find|isn['’]t available|nothing (?:was )?found|page is missing|nie znaleziono|nie istnieje/i;
@@ -65,7 +67,7 @@ const GUARDED = /just a moment|attention required|access denied|verify(?:ing)? (
 const FOR_NO_CUSTOMER = /privacy|terms|cookie|accessib|sitemap|disclaimer|legal|employee|staff.?login|wp-(?:admin|login)|webmail/i;
 const brokenLinks = (r: SiteReport): { label: string; url: string }[] => (r.broken?.links ?? []).filter((l) => !FOR_NO_CUSTOMER.test(`${l.label} ${l.url}`)).slice(0, 3);
 
-const phoneLayout = ({ sight }: Case): Proof => (sight.phone.width > PHONE_WIDTH ? YES : null);
+const phoneLayout = ({ sight }: Case): Proof => (sight.phone.width > PHONE_WIDTH && sight.phone.letters < PHONE_LETTERS ? YES : null);
 
 const PROOF: Record<SiteProblem, (c: Case) => Proof> = {
   // the door: whether the address opens at all is asked before the page is looked at (knock)

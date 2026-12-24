@@ -51,9 +51,14 @@ const TRAPS: Trap[] = [
   { name: 'a missing picture without a description', page: doc(`${BOOK}<img src="oak.png" width="300" height="200">`), code: ['broken_media'], eyes: ['broken_media'] },
   { name: 'a missing picture nobody sees', page: doc(`${BOOK}<div style="display:none"><img src="oak.png" width="300" height="200"></div>`), code: ['broken_media'], eyes: [] },
   { name: 'a missing picture a script replaces', page: doc(`${BOOK}<img id="i" src="oak.png" width="300" height="200">${script("document.getElementById('i').src = 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA='")}`), code: ['broken_media'], eyes: [] },
+  { name: 'the badge of the site builder in the footer', page: doc(`${BOOK}<footer><a href="https://builder.example/web-design"><img src="badge" alt="Builder Web Design"></a></footer>`), code: ['broken_media'], eyes: [] },
+  { name: 'a wide strip and a small icon nobody misses', page: doc(`${BOOK}<img src="scroll.png" width="1200" height="36"><p>Call us <img src="phone.png" width="32" height="32" alt=""></p>`), code: ['broken_media'], eyes: [] },
+  { name: 'an empty block in a gallery', page: doc(`${BOOK}<div style="display:flex"><div style="width:240px;height:240px"><img src="work.jpg" alt=""></div><div style="width:240px;height:240px">Rose</div></div>`), code: ['broken_media'], eyes: ['broken_media'], said: { broken_media: 'work.jpg' } },
+  { name: 'a school that closed and says so', page: doc(`${BOOK}<h2>Trap Bakery has closed</h2><p>We are no longer teaching classes. Please reach out to our sister schools.</p>`, ''), code: ['closed', 'no_mobile'], eyes: ['closed', 'no_mobile'] },
   { name: 'phones get a page of their own (Fernwood, The Dunmore Project)', page: (req) => (/iPhone/.test(req.headers['user-agent'] ?? '') ? doc(BOOK) : doc(BOOK, '')), code: ['no_mobile'], eyes: [] },
   { name: 'a script adds the phone layout', page: doc(`<script>const m = document.createElement('meta'); m.setAttribute('na' + 'me', 'viewport'); m.content = 'width=device-width'; document.head.append(m)</script>${BOOK}`, ''), code: ['no_mobile'], eyes: [] },
   { name: 'no phone layout at all', page: doc(`${BOOK}<table width="960" bgcolor="white"><tr><td>Bread</td></tr></table>`, ''), code: ['legacy', 'no_mobile'], eyes: ['legacy', 'no_mobile'] },
+  { name: 'a wide page of big type reads well on a phone', page: doc(`<style>body{font-size:36px;width:900px;margin:0}</style>${BOOK}<table width="900"><tr><td>Bread, cakes and coffee every day of the week from seven in the morning</td></tr></table>`, ''), code: ['legacy', 'no_mobile'], eyes: [] },
   { name: 'a number without a link: phones link it by themselves', page: doc(`${BOOK}<p>Call (212) 555-0142</p>`), code: ['no_tel'], eyes: [] },
   { name: 'a number the page forbids phones to link', page: doc(`${BOOK}<p>Call (212) 555-0142</p>`, `${VIEWPORT}<meta name="format-detection" content="telephone=no">`), code: ['no_tel'], eyes: ['no_tel'] },
   { name: 'a script writes this year after the ©', page: doc(`${BOOK}<footer id="y">© 2014</footer>${script("document.getElementById('y').textContent = String.fromCharCode(169) + ' 2026'")}`), code: ['dated'], eyes: [] },
@@ -104,7 +109,7 @@ function watchTheWaysOut(): void {
 }
 
 /** A long page that scrolls smoothly: a green band at the very top, template text far below. */
-const LONG_PAGE = '<!doctype html><meta name="viewport" content="width=device-width"><style>html{scroll-behavior:smooth}body{margin:0}</style><div style="height:120px;background:#00c000"></div><div style="height:2600px"></div><p>Lorem ipsum dolor</p><div style="height:2600px"></div>';
+const LONG_PAGE = '<!doctype html><meta name="viewport" content="width=device-width"><style>html{scroll-behavior:smooth}body{margin:0}</style><div style="height:120px;background:#00c000"></div><div style="height:2600px"></div><p>Lorem ipsum dolor</p><div style="height:2600px"></div><img src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=#/logo" width="90" height="90">';
 
 /** The pictures beside the letters: the top of the page is the top, the fault is in its frame, on both screens. */
 async function pictures(url: string): Promise<string[]> {
@@ -113,8 +118,8 @@ async function pictures(url: string): Promise<string[]> {
     for (const text of [undefined, 'lorem ipsum']) {
       const what = `${screen}, ${text ? 'the template text' : 'the top'}`;
       const picture = await photograph(url, { screen, ...(text ? { text } : {}) }).catch((e: unknown) => String(e));
-      if (typeof picture === 'string') {
-        wrong.push(`${what}: ${picture}`);
+      if (typeof picture === 'string' || !picture) {
+        wrong.push(`${what}: ${picture ?? 'nothing to photograph'}`);
         continue;
       }
       if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `${screen}${text ? '-text' : ''}.jpg`), picture);
@@ -131,6 +136,8 @@ async function pictures(url: string): Promise<string[]> {
       if (text ? red < 300 || green > 0 || framed < 20 : green < 5000) wrong.push(`${what}: ${green} green and ${red} red points, ${framed} of the words in the frame`);
     }
   }
+  // what is not on the screen makes no picture: words that are gone, a picture that did load
+  for (const ask of [{ text: 'your custom text here' }, { image: 'logo' }]) if (await photograph(url, { screen: 'computer', ...ask })) wrong.push(`a picture of ${JSON.stringify(ask)}, which is not broken on the page`);
   return wrong;
 }
 
@@ -150,8 +157,10 @@ async function main(): Promise<number> {
   const only = process.env.ONLY;
   let wrong = 0;
   let asked = 0;
+  // the whole exam runs as several programs side by side, each with its own share of the traps (run.mjs)
+  const [part = 0, parts = 1] = (process.env.PART ?? '').split('/').filter(Boolean).map(Number);
   for (const [i, trap] of TRAPS.entries()) {
-    if (only && !trap.name.includes(only)) continue;
+    if (only ? !trap.name.includes(only) : i % parts !== part) continue;
     asked += 1;
     const url = `${base}/${i}/`;
     const html = await (await fetch(url)).text();
@@ -166,7 +175,7 @@ async function main(): Promise<number> {
     if (!ok) wrong += 1;
     console.log(`${ok ? 'ok  ' : 'MISS'} ${trap.name}: the code says ${sorted(problems)}${ok ? '' : ` (expected ${sorted(trap.code)})`}, the eyes say ${sorted(out.problems)}${ok ? '' : ` (expected ${sorted(trap.eyes)}); ${JSON.stringify(out.seen)}; ${out.evidence}`}`);
   }
-  if (!only || 'pictures'.includes(only)) {
+  if (only ? 'pictures'.includes(only) : part === 0) {
     asked += 1;
     const bad = await pictures(`${base}/long`);
     if (bad.length) wrong += 1;

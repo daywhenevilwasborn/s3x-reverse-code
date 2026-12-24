@@ -41,8 +41,9 @@ async function look(url: string, niche: string, picturesTo: string | null, name?
   if (picturesTo && plan) {
     mkdirSync(picturesTo, { recursive: true });
     const file = join(picturesTo, `${domainOf(url)}.jpg`);
-    writeFileSync(file, await photograph(plan.url, plan.ask));
-    out.push(`  picture: ${file} (${plan.caption})`);
+    const picture = await photograph(plan.url, plan.ask);
+    if (picture) writeFileSync(file, picture);
+    out.push(picture ? `  picture: ${file} (${plan.caption})` : '  picture: the fault is not on the screen, nothing to photograph');
   }
   return out.join('\n');
 }

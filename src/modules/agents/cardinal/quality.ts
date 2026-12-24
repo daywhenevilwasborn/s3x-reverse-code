@@ -16,6 +16,7 @@ import { leadValueState, type LeadValueState } from './lead-value';
 import { qualityEvals, type QualityEvals } from './evals';
 import { isWorkKind, KIND_TITLE, outcomeOf, QUALITY_BAR, QUALITY_RUNS, WORK_KINDS, type WorkKind } from '../run/dispatch';
 import { examDecisions, memoryGain, memoryProof, type ExamDecisions, type MemoryProof } from './exam-score';
+import { offersPicture } from '../mail/picture-ask';
 import { sendSlotOf, US_LATE_FROM } from '../mail/send-window';
 import { areaStates } from './cardinal-map';
 
@@ -657,6 +658,7 @@ export function lettersOf(db: Db): QualityLetters {
     topics.set(t, x);
     if (r.region === 'us') {
       const answered = out === 'reply' || out === 'optout';
+      tally('вопрос', offersPicture(r.body) ? 'прислать снимок' : 'починить', answered);
       tally('цена', /\$\s?\d/.test(r.body) ? 'с ценой починки' : 'без цены, вопрос', answered);
       if (r.sentAt) tally('время', sendSlotOf(new Date(r.sentAt)) === 'early' ? `до ${US_LATE_FROM}:00 по Варшаве (утро в США)` : `после ${US_LATE_FROM}:00 по Варшаве (день в США)`, answered);
     }

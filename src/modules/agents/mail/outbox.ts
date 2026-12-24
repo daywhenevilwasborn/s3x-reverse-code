@@ -24,7 +24,8 @@ import type { MailboxInfo, OutboxItem } from './outbox-types';
 import { mailerFor, type Mailer } from './mailer';
 import { standingLetters } from '../owner-waits';
 import { markedPlacement, PLACEMENTS, placementsOf, withPlacement, type Place } from './placement';
-import { plainLinkWords } from './letter-facts';
+import { domainOf, plainLinkWords } from './letter-facts';
+import { picturesOffered, showsWhatItSays, withPicture } from './picture-ask';
 import { warmupCap, windowNow, sendSlotOf, inWindow } from './send-window';
 import { withPortfolio, withTag, withoutLinks, portfolioLeft, tidySubject, usDashes, reviewFlags, notWorthWhy, factFlags, parseDraft, declinesOf, lengthIssue } from './letter-text';
 
@@ -654,8 +655,12 @@ export class OutboxService {
       }
       // the models keep writing «… themselves — $129»; a long dash reads as machine-made in an English e-mail
       // no link in a US letter (it took the letter to Gmail's Spam); the Polish letters keep theirs for now
-      if (region === 'us') d.body = withUsFooter(withoutLinks(usDashes(d.body)));
-      else d.body = withPortfolio(d.body, 'pl');
+      if (region === 'us') {
+        d.body = withUsFooter(withoutLinks(usDashes(d.body)));
+        // a fault with a picture: the letter offers the picture instead of the price (picture-ask.ts)
+        const made = picturesOffered(this.ctx) ? withPicture(d, domainOf(lead.url), lead.id, this.recentBodies('us')) : null;
+        if (made && showsWhatItSays(leads.site.photos.of(lead.id), made)) Object.assign(d, { subject: made.subject, body: made.body });
+      } else d.body = withPortfolio(d.body, 'pl');
       d.subject = tidySubject(d.subject);
       // «blocked» = this address already bounced a letter for a reason other than «no such user»: writing again hurts the mailbox
       if (lead.channel !== 'email' || lead.doNotContact || lead.emailState === 'bad' || lead.emailState === 'blocked') continue;

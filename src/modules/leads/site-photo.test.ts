@@ -43,6 +43,27 @@ describe('a picture of the fault beside the letter', () => {
     expect(photos.of(7)).toBeNull();
   });
 
+  it('a fault that is not on the screen gets no picture, and the old one goes with it', async () => {
+    const asked: PhotoAsk[] = [];
+    let there: 'computer' | 'phone' | null = 'computer';
+    const photos = new SitePhotos({ paths: { dataDir: dir }, now: () => new Date(), platform: { photograph: async (_url, ask) => (asked.push(ask), ask.screen === there ? Buffer.from(ask.screen) : null) } });
+    expect(await photos.take(5, 'broken_media', 'logo.png', 'https://x.example')).toBe(true);
+    // the logo loads again: the letter about it must not keep a picture that vouches for it
+    there = null;
+    expect(await photos.take(5, 'broken_media', 'logo.png', 'https://x.example')).toBe(false);
+    expect(photos.of(5)).toBeNull();
+    // template text that only the phone's page shows is photographed there
+    there = 'phone';
+    asked.length = 0;
+    expect(await photos.take(6, 'placeholder', '"Lorem Ipsum"', 'https://x.example')).toBe(true);
+    expect(asked.map((a) => a.screen)).toEqual(['computer', 'phone']);
+    // a blank page has nothing to show on either screen: asked once
+    there = null;
+    asked.length = 0;
+    expect(await photos.take(7, 'broken_links', '«Show Grooming» → /show.html', 'https://x.example')).toBe(false);
+    expect(asked).toHaveLength(1);
+  });
+
   it('is simply absent where there is no browser', async () => {
     expect(await new SitePhotos({ paths: { dataDir: dir }, now: () => new Date() }).take(1, 'no_booking', '', 'https://x.example')).toBe(false);
   });

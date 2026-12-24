@@ -80,7 +80,8 @@ const CERT_WHY: Record<CertKind, string> = {
 // «an error page», never «"Page not found"»: every site words that page its own way, and the owner reads the quote against it
 function linkFact(seen: string, d: string): { facts: string[]; subjects: string[]; what?: string } {
   const links = deadLinks(seen);
-  const named = links.filter((l) => l.label);
+  // two buttons with the same words («LEARN MORE» twice) are one name to the reader
+  const named = links.filter((l, i) => l.label && links.findIndex((x) => x.label.toLowerCase() === l.label.toLowerCase()) === i);
   const name = (l: DeadLink): boolean => namelike(l.label);
   const [a, b] = named;
   if (a && b) {

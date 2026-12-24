@@ -4,6 +4,7 @@
  */
 export { AD_CLAIM, CLAIM_SAY, claimEvidence, claimsOf, claimsSiteDown, judge, quotedSpeed, quoteOf, quotesIn, supports, unreadFacts } from './presend';
 export type { Claim } from './presend';
+export type { SitePhoto } from './site-photo';
 export { signalsOf } from './signals';
 export { activityOf, FIELD_POOR, fieldSlowness, whyNotWrite } from './signals-shared';
 export type { FieldSpeed, SiteSignals } from './signals-shared';

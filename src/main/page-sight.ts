@@ -51,16 +51,38 @@ const SIGHT = `(async () => {
     return [...host.children].some((x) => x !== root && x.matches('[aria-haspopup], [aria-expanded]') && on(x) && sized(x, 1, 1));
   };
   const labelOf = (el) => (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || el.title || (el.querySelector('img') || {}).alt || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
-  // a picture that is missing leaves something to see: its own box, the torn icon with its words (Chromium shrinks a
-  // picture with a description to that), or a block that holds nothing else
+  const site = (host) => host.replace(/^www\\./i, '').toLowerCase();
+  // a picture that is missing leaves something to see: a box big enough to notice, the torn icon with its words
+  // (Chromium shrinks a picture with a description to that), or a block that holds nothing else. A badge that leads to
+  // another site is not the owner's picture, a small icon or a strip is missed by nobody
   const gap = (img) => {
-    if (sized(img, 24, 24) || (img.alt.trim() && sized(img, 16, 10))) return true;
+    const link = img.closest('a[href]');
+    if (link && /^https?:/.test(link.href) && site(new URL(link.href).hostname) !== site(location.hostname)) return false;
+    if (sized(img, 60, 60) || (img.alt.trim() && sized(img, 16, 10))) return true;
     let box = img.parentElement;
     for (let i = 0; box && i < 4; i++, box = box.parentElement) {
       if (box.innerText.trim() || [...box.querySelectorAll('img, video, svg, iframe')].some((x) => x !== img && sized(x, 8, 8))) return false;
-      if (sized(box, 40, 40)) return true;
+      if (sized(box, 60, 60)) return true;
     }
     return false;
+  };
+  // how tall most of the letters look on this very screen: a page laid out wide is shrunk to fit, but one made of big type
+  // still reads well (a grooming salon's page 640 wide with type to match was called «a shrunken desktop version»)
+  const letters = () => {
+    const by = new Map();
+    let all = 0;
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode() && all < 20000) {
+      const n = walk.currentNode.data.trim().length;
+      const el = walk.currentNode.parentElement;
+      if (!n || !el || !on(el)) continue;
+      const px = parseFloat(getComputedStyle(el).fontSize) || 0;
+      by.set(px, (by.get(px) || 0) + n);
+      all += n;
+    }
+    let seen = 0;
+    for (const [px, n] of [...by].sort((a, b) => a[0] - b[0])) if ((seen += n) * 2 >= all) return px * Math.min(1, screen.width / document.documentElement.clientWidth);
+    return 0;
   };
   const name = (src) => { try { return decodeURIComponent(new URL(src).pathname.split('/').filter(Boolean).pop() || ''); } catch (e) { return ''; } };
   const meta = (n) => { const m = document.querySelector('meta[name="' + n + '" i]'); return m ? m.getAttribute('content') || '' : ''; };
@@ -72,6 +94,7 @@ const SIGHT = `(async () => {
     text: document.body ? document.body.innerText.slice(0, 200000) : '',
     html: ('<!doctype html>' + document.documentElement.outerHTML).slice(0, 3000000),
     width: document.documentElement.clientWidth,
+    letters: document.body ? Math.round(letters() * 10) / 10 : 0,
     links: Array.from(document.querySelectorAll('a, button, [onclick], [role=button], input[type=submit], input[type=button]')).filter(reachable).slice(0, 400).map((el) => ({ label: labelOf(el), url: typeof el.href === 'string' ? el.href : '' })),
     frames: Array.from(document.querySelectorAll('iframe')).filter((f) => f.src && on(f)).map((f) => f.src).slice(0, 40),
     brokenImages: Array.from(document.images).filter((i) => i.complete && i.naturalWidth === 0 && i.src && on(i) && gap(i)).map((i) => name(i.currentSrc || i.src)).filter(Boolean),
@@ -81,7 +104,11 @@ const SIGHT = `(async () => {
   });
 })()`;
 
-/** Runs in the page: finds the words or the picture on the screen, brings them to the middle and draws a frame around them. */
+/**
+ * Runs in the page: finds the words or the missing picture on the screen, brings them to the middle and draws a frame
+ * around them. Answers whether the fault is really there to be seen: a picture that did load, words under something else
+ * or a blank page make no proof, and whoever decides on the letter would trust them.
+ */
 const frameOf = (ask: PhotoAsk): string => `(async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // a page with smooth scrolling is still on its way from the look through it: the frame landed below the words
@@ -97,21 +124,31 @@ const frameOf = (ask: PhotoAsk): string => `(async () => {
     while (!el && walk.nextNode()) if (flat(walk.currentNode.data).includes(words) && on(walk.currentNode.parentElement)) el = walk.currentNode.parentElement;
     // the words may stand in several elements: the smallest one that holds them all
     if (!el) for (const x of document.body.querySelectorAll('*')) if (on(x) && flat(x.innerText).includes(words)) el = x;
-  } else if (image) el = Array.from(document.images).find((i) => on(i) && decodeURIComponent((i.currentSrc || i.src).split(/[?#]/)[0].split('/').pop() || '').startsWith(image)) || null;
+  } else if (image) {
+    el = Array.from(document.images).find((i) => on(i) && i.complete && i.naturalWidth === 0 && decodeURIComponent((i.currentSrc || i.src).split(/[?#]/)[0].split('/').pop() || '').startsWith(image)) || null;
+    // a missing picture without a size of its own: what a visitor sees is the empty block around it
+    for (let i = 0; el && i < 4 && el.parentElement && el.getBoundingClientRect().height < 10; i++) el = el.parentElement;
+  }
   const go = () => (el ? el.scrollIntoView({ block: 'center', behavior: 'instant' }) : window.scrollTo({ top: 0, behavior: 'instant' }));
   go();
   await wait(700);
   go();
   await wait(100);
-  if (!el) return;
+  // the whole screen was asked for: anything but a blank page will do
+  if (!el) return !words && !image && (document.body.innerText.trim().length > 0 || Array.from(document.images).some((i) => i.naturalWidth > 0 && on(i)));
   const r = el.getBoundingClientRect();
+  const x = r.left + r.width / 2;
+  const y = r.top + Math.min(r.height, window.innerHeight) / 2;
+  const top = document.elementFromPoint(x, y);
+  if (!top || !(el.contains(top) || top.contains(el))) return false;
   const f = document.createElement('div');
   Object.assign(f.style, { position: 'fixed', left: r.left - 8 + 'px', top: r.top - 8 + 'px', width: Math.max(r.width, 24) + 16 + 'px', height: Math.max(r.height, 24) + 16 + 'px', border: '4px solid #e0455a', borderRadius: '6px', boxSizing: 'border-box', zIndex: '2147483647', pointerEvents: 'none' });
   document.documentElement.appendChild(f);
+  return true;
 })()`;
 
 type Seen = Omit<PageSight, 'error' | 'asked' | 'url' | 'status'>;
-const NOTHING: Seen = { title: '', about: '', text: '', html: '', width: 0, links: [], frames: [], brokenImages: [], phoneOff: false, jquery: null, bootstrap: null };
+const NOTHING: Seen = { title: '', about: '', text: '', html: '', width: 0, letters: 0, links: [], frames: [], brokenImages: [], phoneOff: false, jquery: null, bootstrap: null };
 
 /** The name of the browser's error; «(-3) loading …» is the one that comes without a name: the page moved on by itself. */
 const errorOf = (e: unknown): string => {
@@ -193,10 +230,10 @@ class HiddenPage {
     return { error: null, asked: url, url: this.win.webContents.getURL(), status: this.status, ...seen };
   }
 
-  /** The screen as it stands now, with a frame around what was asked for, small enough to keep by the hundred. */
-  async photo(ask: PhotoAsk): Promise<Buffer> {
+  /** The screen as it stands now, with a frame around what was asked for, small enough to keep by the hundred; null = it is not there to be seen. */
+  async photo(ask: PhotoAsk): Promise<Buffer | null> {
     const wc = this.win.webContents;
-    await wc.executeJavaScript(frameOf(ask));
+    if (!(await wc.executeJavaScript(frameOf(ask)))) return null;
     await sleep(500);
     const shot = (await Promise.race([wc.debugger.sendCommand('Page.captureScreenshot', { format: 'jpeg', quality: 85 }), sleep(LOAD_MS).then(() => Promise.reject(new Error('снимок страницы не получился')))])) as { data: string };
     const image = nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64'));
@@ -244,8 +281,11 @@ export function lookAtSite(url: string, look: SiteLook = {}): Promise<SiteSight>
   });
 }
 
-/** A picture of the page as a visitor sees it. Throws when the page does not open: a browser's error page proves nothing. */
-export function photograph(url: string, ask: PhotoAsk): Promise<Buffer> {
+/**
+ * A picture of the page as a visitor sees it; null when what was asked for is not on the screen. Throws when the page
+ * does not open: a browser's error page proves nothing.
+ */
+export function photograph(url: string, ask: PhotoAsk): Promise<Buffer | null> {
   return inTurn(async () => {
     const page = await HiddenPage.create(url, true);
     try {

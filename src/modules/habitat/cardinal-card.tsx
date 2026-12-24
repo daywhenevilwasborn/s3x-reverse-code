@@ -82,7 +82,7 @@ export function AreaCard({ a, scout, hurt, branches, works }: { a: CardinalMapAr
         </span>
       </div>
       <div className="hab-cmap__metric">{a.value}</div>
-      <div className="hab-cmap__target mono">ЦЕЛЬ: {a.target.toUpperCase()}</div>
+      <div className="hab-cmap__target mono">ЦЕЛЬ: <span>{a.target}</span></div>
       <Spark points={a.history} />
       {hurt && (
         <div className="hab-cmap__hurt">
