@@ -1,5 +1,5 @@
 import type { Db } from '@main/db/connection';
-import { lettersOf } from '../cardinal/quality';
+import { lettersOf } from '../cardinal/letters-fate';
 import { placementLines, placementsOf } from '../mail/placement';
 
 /**

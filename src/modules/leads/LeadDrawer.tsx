@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { extractEmail } from '@shared/email';
 import { NextLeadModal } from './NextLead';
+import { statusTone } from './status-tone';
 import { BounceModal } from './BounceModal';
 import { shellContract } from '@shared/contracts/core';
 import { canWriteFirst, LANGUAGES, LEAD_CHANNELS, LEAD_STATUSES, type Language, type LeadChannel, type LeadStatus } from '@shared/domain';
@@ -51,9 +52,6 @@ const toForm = (l: Lead): LeadForm => ({
   notes: l.notes,
   nextFollowUpOn: l.nextFollowUpOn,
 });
-
-export const statusTone = (status: LeadStatus): 'ok' | 'warn' | 'accent' | 'default' =>
-  status === 'won' ? 'ok' : status === 'replied' || status === 'call' ? 'accent' : status === 'queued' ? 'accent' : 'default';
 
 /** Create / edit one lead; shows the history of messages marked as sent. */
 export function LeadDrawer({ id, onClose }: { id: number | 'new' | null; onClose: () => void }) {

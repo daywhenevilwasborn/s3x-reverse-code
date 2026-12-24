@@ -31,7 +31,34 @@
         "allowTaggedTemplates": true
       }
     ],
-    "unicorn/no-new-array": "off"
+    "unicorn/no-new-array": "off",
+    "import/no-cycle": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/consistent-type-imports": [
+      "error",
+      {
+        "disallowTypeAnnotations": false
+      }
+    ],
+    "eslint/eqeqeq": [
+      "error",
+      "always",
+      {
+        "null": "ignore"
+      }
+    ],
+    "eslint/prefer-const": [
+      "error",
+      {
+        "destructuring": "all"
+      }
+    ],
+    "eslint/no-var": "error",
+    "eslint/no-eval": "error",
+    "eslint/no-implied-eval": "error",
+    "eslint/no-new-func": "error",
+    "eslint/preserve-caught-error": "error",
+    "oxc/no-accumulating-spread": "error"
   },
   "ignorePatterns": [
     "out/**",

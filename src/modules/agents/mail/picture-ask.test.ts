@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { judge, leadsService, type SiteReport, unreadFacts } from '@modules/leads/api';
-import { lettersOf } from '../cardinal/quality';
+import { lettersOf } from '../cardinal/letters-fate';
 import { agentsService } from '../main';
 import { OutboxService } from './outbox';
 import { likeness, LIKENESS_LIMIT, lintDraft, US_FOOTER } from './letter-style';

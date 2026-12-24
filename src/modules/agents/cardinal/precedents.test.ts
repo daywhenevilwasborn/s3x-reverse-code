@@ -91,7 +91,7 @@ describe('decided letters become cases for the next letter of the same kind (11.
     const writer = (await app.client(agentsContract).overview()).find((a) => a.slug === 'letters')!;
     const task = svc.createTask(writer.id, 'Письма следующим лидам США', '');
     const said: string[] = [];
-    const { pickRecipe } = await import('../run/recipes');
+    const { pickRecipe } = await import('../run/recipes/index');
     const recipe = await pickRecipe('letters', { ctx: app.ctx, svc, hasKey: () => false, taskTitle: task.title, taskBrief: '', box: {} as never, emit: (_k: string, t: string) => said.push(t) });
     const evidence = recipe?.parts?.find((x) => x.leadId === l.id)?.evidence ?? '';
     expect(evidence).toContain("ПОХОЖИЕ РЕШЕНИЯ");

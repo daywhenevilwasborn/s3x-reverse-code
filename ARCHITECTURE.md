@@ -12,6 +12,7 @@ src/
     core/      the AppContext and what it carries: clock, settings, secrets, action queue, events, health, jobs
     db/        connection (better-sqlite3 or libsql), migrations, small SQL helpers
     ipc/       the router: one invoke channel, zod-validated contracts, the typed client used by tests
+    web/       the way to strangers' pages: the public-address rule, guarded fetch, search, page text
     testing/   createTestApp(): the real core and modules over an in-memory database
   preload/     one bridge to the router; no Node APIs reach the renderer
   renderer/    React screens' shell: navigation, shared components, hooks, i18n (ru.ts), stores
@@ -86,9 +87,17 @@ time (`ctx.clock.now()`, and `ctx.clock.wait(ms)` for every pause: between reque
 network (`ctx.http`), the OS (`ctx.platform`), toasts (`ctx.notifier`), secrets (`ctx.secrets`). That is what lets the
 harness replace them, and why there is no `process.env.VITEST` in the product code.
 
-**Nothing goes out by itself.** An action that sends data outside the computer is an `ActionKind` with
-`outbound: true`. It is stored as a proposal and runs only from the confirm handler behind a click. Only internal,
-reversible steps may run on their own, each with an undo, within the autonomy level the owner set.
+**An outbound action waits for a click.** An action that sends data outside the computer is an `ActionKind` with
+`outbound: true`. It is stored as a proposal and runs only from the confirm handler. Only internal, reversible steps
+may run on their own, each with an undo, within the autonomy level the owner set. Letters have their own queue
+(`agents/mail/outbox.ts`): held for the owner until their writer has earned trust, and always when a check has a remark.
+
+**An address an agent chose is opened in one way.** `openPublic` (`src/main/web/`) for a page read by code,
+`strangerWindow` for a page that must be seen. The body of a stranger's page is read with `readCapped`, never with
+`res.text()`: it stops at a limit. The reasons are in [SECURITY.md](SECURITY.md).
+
+**Imports go one way.** What two modules need sits below both, in `src/shared` or `src/main`. **Enforced by**
+`boundaries.test.ts` (no loop through any chain of files) and oxlint's `import/no-cycle`.
 
 **Modules stay independent in the database.** No foreign keys between modules' tables: a reference to another
 module's row is a soft one (`tasks.project_id`), and the reader checks the other table exists (`hasTable`), so tasks
@@ -190,7 +199,7 @@ If another module needs bookmarks later, export the accessor from `bookmarks/api
 | Command | What it guards |
 |---|---|
 | `npm run typecheck` | Strict TypeScript for both processes, `noUncheckedIndexedAccess` included. |
-| `npm run lint` | oxlint, the React rules as errors. |
+| `npm run lint` | oxlint: the React rules, no `any`, no import cycles, no `eval`, all as errors. |
 | `npm test` and `DESK_DB_DRIVER=libsql npm test` | Every test on both database engines: module boundaries and shape, source hygiene (no control characters, no `\b` next to Cyrillic, the type checker switched off nowhere, no hand-made sleep on the main side), the modules through the router. |
 | `npm run build && npm run smoke:main` | The main bundle builds and evaluates in Electron (an import cycle in the wrong order fails here). |
 | `npm run ui:check` | Every screen at two sizes against a running `preview:web`: nothing covered, nothing clipped, no console errors. |

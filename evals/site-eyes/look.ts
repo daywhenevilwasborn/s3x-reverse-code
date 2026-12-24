@@ -12,7 +12,7 @@ import type { SiteSight } from '@main/core/context';
 import { lookAtSite, opensPage, photograph } from '@main/page-sight';
 import { hardenApp } from '@main/security';
 import { domainOf, letterFact } from '@modules/agents/mail/letter-facts';
-import { fixOffers, isOrderingNiche } from '@modules/agents/mail/letter-style';
+import { fixOffers, isOrderingNiche } from '@shared/fix-offers';
 import { checkSite } from '@modules/leads/site-check';
 import { photoPlan } from '@modules/leads/site-photo';
 import { needsEyes, proveReport } from '@modules/leads/visitor-eyes';

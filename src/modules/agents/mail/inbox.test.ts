@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { classify, imapOf, ownText } from './inbox';
+import { imapOf } from './imap-host';
+import { classify, ownText } from './inbox';
 
 const raw = (body: string) => `From: Owner <owner@cafe.com>\r\nSubject: Re: Booking on cafe.com\r\nContent-Type: text/plain\r\n\r\n${body}`;
 

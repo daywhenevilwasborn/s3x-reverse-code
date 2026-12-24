@@ -37,46 +37,59 @@
     "bridge:install": "node scripts/bridge-install.mjs"
   },
   "dependencies": {
-    "@fontsource/cormorant-garamond": "^5.3.0",
-    "@fontsource/homemade-apple": "^5.3.0",
-    "@fontsource/mrs-saint-delafield": "^5.3.0",
-    "@fontsource/reenie-beanie": "^5.3.0",
-    "@fontsource/special-elite": "^5.3.0",
+    "@fontsource/cormorant-garamond": "^5.3.1",
+    "@fontsource/homemade-apple": "^5.3.1",
+    "@fontsource/mrs-saint-delafield": "^5.3.1",
+    "@fontsource/reenie-beanie": "^5.3.1",
+    "@fontsource/special-elite": "^5.3.1",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
-    "better-sqlite3": "^13.0.3",
+    "better-sqlite3": "^13.2.0",
     "electron-updater": "6.8.11",
     "framer-motion": "^12.43.0",
     "imapflow": "2.4.2",
     "libsql": "0.5.29",
-    "nodemailer": "^10.3.1",
+    "nodemailer": "^10.6.10",
     "qrcode": "^1.5.4",
     "ssh2": "^1.17.0"
   },
   "devDependencies": {
-    "@fontsource/geist-mono": "^5.3.0",
-    "@fontsource/inter": "^5.3.0",
+    "@fontsource/geist-mono": "^5.3.1",
+    "@fontsource/inter": "^5.3.2",
     "@types/better-sqlite3": "^9.6.0",
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.5",
     "@types/nodemailer": "^8.0.2",
     "@types/qrcode": "^1.5.6",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/ssh2": "^1.15.6",
     "@types/three": "^0.186.0",
-    "@vitejs/plugin-react": "^6.1.2",
-    "electron": "^44.7.2",
-    "electron-builder": "^26.15.3",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^44.13.3",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
-    "fflate": "^0.8.3",
-    "oxlint": "^1.98.0",
+    "fflate": "^0.8.4",
+    "oxlint": "^1.99.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.186.1",
-    "typescript": "^7.0.2",
-    "vite": "^8.3.4",
-    "vitest": "^5.0.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
     "zod": "^4.6.7",
-    "zustand": "^5.0.15"
+    "zustand": "^5.1.0"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "^7.8.6"
+    },
+    "app-builder-lib": {
+      "minimatch": "^11.0.8",
+      "semver": "^7.8.6"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.8"
+    },
+    "tar": "^8.1.0"
   }
 }

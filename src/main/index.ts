@@ -36,6 +36,8 @@ import { createMainWindow, isAppUrl, RENDERER_DEV_URL } from './window';
 import { PresenceOverlay } from './overlay';
 import { BrowserPanel } from './browser';
 import { loadUiLanguage } from '@renderer/i18n/language';
+import { publicFetch } from './web/public-fetch';
+import type { HttpFetch } from './core/context';
 
 const safeStorageCipher: Cipher = {
   isAvailable: () => safeStorage.isEncryptionAvailable(),
@@ -45,13 +47,13 @@ const safeStorageCipher: Cipher = {
 
 let mainWindow: BrowserWindow | null = null;
 /**
- * Electron's net.fetch rejects a request with `redirect: 'manual'` as soon as the server redirects («Redirect was
- * cancelled», checked on Electron 44 on 23.12) instead of handing back the 3xx with its Location. The readers that follow
- * redirects by hand, checking every hop against the private-network rule (the agents' web_read, the front office, the
- * quality check), got nothing from any page that redirects: http→https, a moved document. Those go through Node's
- * fetch, which hands the 3xx back; everything else stays on net.fetch.
+ * Strangers' pages go through `publicFetch`: it cannot connect to this computer or its network, and it hands a redirect
+ * back so that `openPublic` checks where it leads. Electron's net.fetch can do neither (`redirect: 'manual'` ends in
+ * «Redirect was cancelled», checked on Electron 44); the other requests that need the bare 3xx go through Node's fetch,
+ * everything else stays on net.fetch, which knows the system proxy.
  */
-const appFetch = (url: string, init?: RequestInit): Promise<Response> => (init?.redirect === 'manual' ? fetch(url, init) : net.fetch(url, init));
+const appFetch: HttpFetch = (url, { publicOnly, ...init } = {}) =>
+  publicOnly ? publicFetch(url, init) : init.redirect === 'manual' ? fetch(url, init) : net.fetch(url, init);
 
 let booted: Booted | null = null;
 let tray: TrayHandle | null = null;

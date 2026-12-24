@@ -7,7 +7,7 @@ import { agentsService } from '../main';
 import { OutboxService } from './outbox';
 import { sendSlotOf } from './send-window';
 import { setMailerFactory } from './mailer';
-import { lettersOf } from '../cardinal/quality';
+import { lettersOf } from '../cardinal/letters-fate';
 
 let app: TestApp;
 afterEach(() => {

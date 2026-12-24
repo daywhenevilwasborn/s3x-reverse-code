@@ -1,6 +1,9 @@
 import http from 'node:http';
 import https from 'node:https';
+import { isIP } from 'node:net';
+import { privateAddress, publicLookup } from '@main/web/public-address';
 import { signalsOf, type SiteSignals } from './signals';
+import { visibleText } from './visible-text';
 
 /**
  * What is wrong with a lead's website, found by reading it the way a visitor's browser would, and a sentence for the
@@ -86,10 +89,13 @@ export function nextUrl(location: string, base: URL): string | null {
 function request(url: string, verify: boolean, hops = 0, ua = UA): Promise<{ html: string; finalUrl: string; status: number }> {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
+    // a site may send its visitor to this computer or the router: a literal address skips the socket's own check
+    const literal = target.hostname.replace(/^\[|\]$/g, '');
+    if (hops > 0 && isIP(literal) !== 0 && privateAddress(literal)) return reject(new Error('redirect into a private network'));
     const lib = target.protocol === 'https:' ? https : http;
     const req = lib.request(
       target,
-      { method: 'GET', headers: { 'User-Agent': ua, Accept: 'text/html,*/*' }, timeout: 12000, ...(target.protocol === 'https:' ? { rejectUnauthorized: verify } : {}) },
+      { method: 'GET', headers: { 'User-Agent': ua, Accept: 'text/html,*/*' }, timeout: 12000, lookup: publicLookup, ...(target.protocol === 'https:' ? { rejectUnauthorized: verify } : {}) },
       (res) => {
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400 && res.headers.location && hops < 4) {
@@ -102,12 +108,16 @@ function request(url: string, verify: boolean, hops = 0, ua = UA): Promise<{ htm
         }
         let size = 0;
         const chunks: Buffer[] = [];
+        const done = (): void => resolve({ html: Buffer.concat(chunks).toString('utf8'), finalUrl: target.toString(), status });
         res.on('data', (chunk: Buffer) => {
           size += chunk.length;
+          chunks.push(chunk);
           // builder pages (Wix) are 1–2 MB and put the «Order online» button far below the first 300 KB
-          if (size <= 2_000_000) chunks.push(chunk);
+          if (size < 2_000_000) return;
+          done();
+          req.destroy();
         });
-        res.on('end', () => resolve({ html: Buffer.concat(chunks).toString('utf8'), finalUrl: target.toString(), status }));
+        res.on('end', done);
         res.on('error', reject);
       },
     );
@@ -173,26 +183,6 @@ const PLACEHOLDER_PAGE =
   /website expired|account has expired|connectyourdomain|lander_system|["'/]lander["']|defaultwebpage\.cgi|default web site page|account suspended|domain has expired|site not found|this site can.t be reached|coming soon\W+(?:we are|this site)|under construction/i;
 const SPAM_WORDS = /\b(?:slot gacor|situs slot|slot online|judi (?:online|slot|bola)|togel|rtp slot|rtp live|bocoran|link alternatif|casino online|online casino|sportsbook|poker online|bandar|viagra|cialis|payday loans?|essay writing service|escort service)\b/gi;
 const LEGACY_EDITOR = /<meta[^>]+name=["']generator["'][^>]+content=["'][^"']*(homestead|frontpage|netscape|dreamweaver|iweb|nvu|sitebuilder)/i;
-
-/** What a visitor actually reads: no scripts, styles, comments or tags. */
-export function visibleText(html: string): string {
-  return html
-    .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<noscript\b[\s\S]*?<\/noscript>/gi, ' ')
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    // a comment left open hides the rest of the page from a visitor; it is also what a page cut at its size limit ends with
-    // (gallowaylane.com: the cut fell inside «<!-- For Pages -->» and the open half was taken for visible code)
-    .replace(/<!--[\s\S]*$/, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/<[a-z/][^>]*$/i, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
 
 /** booking / ordering services a link may lead to */
 const BOOKING_HOSTS =

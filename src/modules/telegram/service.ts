@@ -120,6 +120,7 @@ export class TelegramService {
         ...(signal ? { signal } : {}),
       });
     } catch (e) {
+      // oxlint-disable-next-line eslint/preserve-caught-error -- the original holds the address with the bot's token in it; only its scrubbed text goes on
       throw new Error(this.scrub(`Telegram ${method}: ${e instanceof Error ? e.message : String(e)}`));
     }
     const json = (await res.json().catch(() => null)) as { ok?: boolean; result?: T; description?: string } | null;

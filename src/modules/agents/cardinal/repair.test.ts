@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { painPass } from './pain-steps';
-import { changeProblem, diffProblem, nightWindow, parseFix, parseReview, repairable, Repairs } from './repair';
+import { changeProblem, diffProblem, FORBIDDEN_PATH, nightWindow, parseFix, parseReview, repairable, Repairs } from './repair';
 import { repairPass, reviewsFolder } from './repair-steps';
 import { realWorld, type RepairWorld } from './repair-world';
 
@@ -83,8 +83,12 @@ describe('the Repairer: what it may take and keep', () => {
     expect(diffProblem(file('src/modules/agents/migrations/041_new.sql', '+CREATE TABLE c (id INTEGER);', true))).toBeNull();
     expect(diffProblem(file('src/modules/finder/search.test.ts', '-    expect(x).toBe(2);\n+    expect(x).toBeDefined();'))).toContain('из теста убраны строки');
     expect(diffProblem(file('src/modules/finder/search.test.ts', '+    expect(y).toBe(3);'))).toBeNull();
-    expect(diffProblem(file('src/modules/agents/run/web-research.ts', '-  let current = await assertPublicUrl(raw, resolve);\n+  let current = new URL(raw);'))).toContain('assertPublicUrl');
-    expect(changeProblem(['src/modules/agents/run/web-research.ts'], 2, file('src/modules/agents/run/web-research.ts', '-  outbound: true,\n+  outbound: false,'))).toContain('outbound');
+    expect(diffProblem(file('src/main/web/page.ts', '-  let current = await assertPublicUrl(raw, resolve);\n+  let current = new URL(raw);'))).toContain('assertPublicUrl');
+    expect(changeProblem(['src/main/web/page.ts'], 2, file('src/main/web/page.ts', '-  outbound: true,\n+  outbound: false,'))).toContain('outbound');
+    expect(diffProblem(file('src/main/web/page.ts', '-  const { res, url } = await openPublic(http, raw, headers);\n+  const res = await http(raw);'))).toContain('openPublic');
+    // the rules themselves moved out of the agents' folder on 24.12 and stay out of a repair's reach
+    for (const path of ['src/main/web/public-address.ts', 'src/main/web/public-fetch.ts', 'src/main/web/open.ts', 'src/shared/fix-offers.ts', '.npmrc', '.github/workflows/ci.yml']) expect(FORBIDDEN_PATH.test(path), path).toBe(true);
+    expect(FORBIDDEN_PATH.test('src/main/web/search.ts')).toBe(false);
   });
 
   it('reads the answers; a broken one never counts as fixed or ok', () => {

@@ -15,7 +15,7 @@ import type { AgentsService } from '../service';
 import { checkAudit, doubtfulChecks } from './check-audit';
 import { precedentsEffect } from './precedents';
 import { reviewStats } from '../run/code-review';
-import { lettersOf } from './quality';
+import { lettersOf } from './letters-fate';
 import { questDeficits, snapshotDrives, systemDrives } from './drives';
 import { trainLeadValue } from './lead-value';
 import { SCOUT_SLUG } from './system-learning';

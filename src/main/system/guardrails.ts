@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import type { z } from 'zod';
 import { stripEmoji, truncate } from '@shared/text';
 import type { AssistantTool } from './tool-types';
 

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PageSight, SiteLook, SiteSight } from '@main/core/context';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { fixOffers } from '@modules/agents/api';
+import { fixOffers } from '@shared/fix-offers';
 import { claimsOf, judge, quotesIn, unreadFacts } from './presend';
 import { LeadsService } from './service';
 import { servesPhones, type SiteProblem, type SiteReport } from './site-check';

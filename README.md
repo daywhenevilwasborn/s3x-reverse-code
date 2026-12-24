@@ -24,7 +24,7 @@ The interface speaks English, Polish and Russian; code, comments and docs are in
 | | |
 | --- | --- |
 | TypeScript / TSX | ~122 000 lines, 27 feature modules |
-| Tests | 1 411 tests in 219 files, run on **both** database engines in CI |
+| Tests | 1 420 tests in 220 files, run on **both** database engines in CI |
 | Rust core | backtests and a lead value model, compiled to WebAssembly, with parity tests against the TypeScript originals |
 | SQL | per-module migrations, versioned, applied on start |
 | Lint | oxlint, zero errors, part of CI |
@@ -69,7 +69,9 @@ flowchart LR
     Run -- "propose" --> Q
   end
 
-  Q --> Out["Mail, sites, model APIs"]
+  Run -- "letters" --> Box["Outbox<br/>held until released or the writer is trusted"]
+  Q --> Out["Sites, chats"]
+  Box --> Mail["Mail"]
 ```
 
 The rules that keep this shape, the lifecycle of a module and a walk-through of adding one are in
@@ -91,8 +93,10 @@ The rules that keep this shape, the lifecycle of a module and a walk-through of 
 
 ## Safety by design
 
-* **Nothing goes out by itself.** Letters, posts and any change an assistant wants are *proposals*: typed actions
-  with zod payloads, stored as pending, run only by the `actions.confirm` handler behind a click.
+* **Changes are proposals.** What an assistant wants to post or change is a typed action with a zod payload, stored as
+  pending and run only by the `actions.confirm` handler behind a click.
+* **Letters are held until trust is earned.** A writer agent sends without a look only at a high trust level and with at
+  most one rejection in its last 20 reviewed letters; any remark from the checks holds the letter for the owner.
 * **Autonomy levels.** The assistant may do alone only internal, reversible steps (a task, a note, a status), each
   logged with Undo; the level is a setting.
 * **Read-only tools.** Model tools read through a separate read-only connection; with better-sqlite3 every statement
@@ -103,6 +107,11 @@ The rules that keep this shape, the lifecycle of a module and a walk-through of 
   app is blocked; external links open in the default browser after a scheme check.
 * **Secrets** are encrypted with Electron `safeStorage` (DPAPI), never stored in the database, never logged, never
   sent to the renderer.
+* **Pages an agent opens** go through a guard that refuses private addresses at the moment of the connection and stops at
+  a size limit.
+
+The threat model, the mapping to the Electron checklist and the OWASP list for agents, and the known limits are in
+[SECURITY.md](SECURITY.md).
 
 ## Quick start
 

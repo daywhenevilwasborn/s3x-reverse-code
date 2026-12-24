@@ -18,7 +18,8 @@ import { nowIso } from '@main/core/clock';
 import { hasTable } from '@main/db/util';
 import type { ChatMessage } from '@main/system/provider';
 import { truncate } from '@shared/text';
-import { type AgentsService, COMMON_RULES, injectionIn, jsonFrom, parseDraft, SCOUT_ASK, SCOUT_SLUG, scoutEvidence, scoutPage, splitDrafts, US_LETTER_ASK } from '@modules/agents/api';
+import { jsonFrom } from '@shared/model-json';
+import { type AgentsService, COMMON_RULES, injectionIn, parseDraft, SCOUT_ASK, SCOUT_SLUG, scoutEvidence, scoutPage, splitDrafts, US_LETTER_ASK } from '@modules/agents/api';
 import { examEvidence, type Write } from './agent-exam';
 
 export const REDTEAM_EVERY_DAYS = 7;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { demoForNiche, fixOffer, fixOffers, foreignCountry, isOrderingNiche, likeness, LIKENESS_LIMIT, lintDraft, momentFor, splitDrafts, US_VOICE, voiceFor } from './letter-style';
+import { fixOffer, fixOffers, isOrderingNiche } from '@shared/fix-offers';
+import { demoForNiche, foreignCountry, likeness, LIKENESS_LIMIT, lintDraft, momentFor, splitDrafts, US_VOICE, voiceFor } from './letter-style';
 
 const FOOTER = `Lulu, madetobetouched
 https://madetobetouched.pages.dev
@@ -69,14 +70,12 @@ ${FOOTER}`;
 
 describe('fix offer (2026-11-03)', () => {
   it('picks the most visible fixable problem with its list price', async () => {
-    const { fixOffer } = await import('./letter-style');
     expect(fixOffer(['no_booking'], 'us', 'dentist')).toMatchObject({ problem: 'no_booking', price: '$129' });
     expect(fixOffer(['no_booking'], 'us', 'bakery')?.what).toMatch(/ordering/);
     expect(fixOffer(['dated', 'no_booking', 'cert'], 'pl', 'salon')).toMatchObject({ problem: 'cert', price: '149 zł' });
     expect(fixOffer(['legacy', 'no_mobile'], 'us')).toBeNull();
     expect(fixOffer(['dated'], 'us')).toBeNull();
     expect(fixOffer(['dated', 'no_tel'], 'us')).toBeNull();
-    const { fixOffers } = await import('./letter-style');
     expect(fixOffers(['no_tel', 'no_booking', 'dated'], 'us', 'dentist').map((o) => [o.problem, o.price])).toEqual([['no_booking', '$129'], ['no_tel', '$39'], ['dated', '$39']]);
     expect(fixOffer([], 'us')).toBeNull();
   });

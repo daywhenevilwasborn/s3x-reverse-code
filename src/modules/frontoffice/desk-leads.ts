@@ -1,6 +1,6 @@
 import type { Db } from '@main/db/connection';
 import { FixPricesSchema, type FixPrices } from '@shared/settings';
-import { fixOffers } from '@modules/agents/api';
+import { fixOffers } from '@shared/fix-offers';
 
 /**
  * The general US leads on the caller's desk: not only the front-office trades, every US lead with a

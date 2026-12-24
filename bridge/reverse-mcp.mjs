@@ -34,7 +34,7 @@ async function call(path, body) {
       signal: AbortSignal.timeout(120_000),
     });
   } catch (e) {
-    throw new Error(`REVERSE не отвечает (${e?.cause?.code ?? e?.message ?? e}): открой программу`);
+    throw new Error(`REVERSE не отвечает (${e?.cause?.code ?? e?.message ?? e}): открой программу`, { cause: e });
   }
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);

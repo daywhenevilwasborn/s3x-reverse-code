@@ -5,7 +5,7 @@ import { usemePayout } from '@shared/payout';
 import { nowIso } from '@main/core/clock';
 import type { AppContext } from '@main/core/context';
 import { defined, hasTable } from '@main/db/util';
-import { offerKindOf } from '@modules/gigs/api';
+import { offerKindOf } from '@shared/offer-kind';
 import { SILENT_AFTER_DAYS, type ClosedCheck, type ClosedReason, type ClosedUndo, type NoticesResult, type BidOutcomeRow, type BidOutcomes, type Bid, type BidCreate, type BidPatch, type BidStatus, type BidSummary } from './contract';
 import { readClosedMail, type NamedOffer } from './useme-mail';
 import { readClosedNotices, titleKey, type ClosedNotice } from './useme-notices';

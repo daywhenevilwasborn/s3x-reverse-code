@@ -6,7 +6,8 @@ import { agentsContract } from '../contract';
 import { agentsService } from '../main';
 import { Archive, confirmed, fingerprintOf, normUrl } from './archive';
 import { NO_MODEL_LOG } from './lesson-cases';
-import { CARDINAL_SCOUT_TITLE, jsonFrom, QUEST_BRIEF, SCOUT_SLUG, SIEVE_SLUG, TERMINAL_QUEST } from './system-learning';
+import { jsonFrom } from '@shared/model-json';
+import { CARDINAL_SCOUT_TITLE, QUEST_BRIEF, SCOUT_SLUG, SIEVE_SLUG, TERMINAL_QUEST } from './system-learning';
 import { scoutRhythm } from '../main';
 
 let app: TestApp;

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { ChatMessage } from '@main/system/provider';
 import { pluralRu, truncate } from '@shared/text';
-import { jsonFrom } from '@modules/agents/api';
+import { jsonFrom } from '@shared/model-json';
 import { KEYS, KEY_TITLE, type ExamScore, type KeyId } from './contract';
 
 /**

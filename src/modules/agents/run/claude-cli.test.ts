@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { EFFORT, isCli, renderPrompt, unknownEffort, unknownSafeMode } from './claude-cli';
+import { cliModel, EFFORT, isCli, renderPrompt, unknownEffort, unknownSafeMode } from './claude-cli';
 
 describe('Claude subscription engine (claude -p)', () => {
   it('is recognised by its address', () => {
     expect(isCli('claude-cli://local')).toBe(true);
     expect(isCli('https://api.anthropic.com/v1')).toBe(false);
+  });
+  it('lets only a model name into the command line, never a second command', () => {
+    for (const name of ['sonnet', 'claude-opus-5-6', 'claude-sonnet-5-6[1m]', 'us.anthropic.claude-haiku-5-5-v1:0']) expect(cliModel(name)).toBe(name);
+    expect(cliModel('  ')).toBe('sonnet');
+    for (const name of ['sonnet & calc', 'sonnet|more', 'a" b', '--dangerously-skip-permissions', '%PATH%', 'x\ny', 'x>out']) expect(() => cliModel(name), name).toThrow(/not a model name/);
   });
   it('tells an older CLI from a real failure', () => {
     expect(unknownSafeMode("claude-cli (1): error: unknown option '--safe-mode'")).toBe(true);

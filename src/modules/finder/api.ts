@@ -3,4 +3,3 @@
  * `src/modules/finder/`; every other file of the module is its own business. Add a name here before using it elsewhere.
  */
 export { countryOfCity } from './catalog';
-export { searchSite } from './service';

@@ -421,7 +421,7 @@ describe('a reply gets a draft answer (2026-11-05)', () => {
     await inbox.handle('us', { from: 'Owner <owner@example.com>', subject: 'Re: Booking on cafe.example', raw: 'From: Owner <owner@example.com>\r\nSubject: Re: Booking on cafe.example\r\n\r\nHow long would it take?' });
     const task = svc.tasks().find((t) => t.title.startsWith(`Ответ лиду #${lead.id}`));
     expect(task).toBeDefined();
-    const { pickRecipe } = await import('../run/recipes');
+    const { pickRecipe } = await import('../run/recipes/index');
     const recipe = await pickRecipe('letters', { ctx: app.ctx, svc, hasKey: () => false, taskTitle: task!.title, taskBrief: task!.brief, box: {} as never, emit: () => {} });
     expect(recipe?.ask).toContain('ответил на наше письмо');
     expect(recipe?.evidence).toContain('How long would it take?');

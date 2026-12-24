@@ -3,7 +3,8 @@ import { createTestApp, type TestApp } from '@main/testing/harness';
 import { gigsContract } from './contract';
 import { bidsContract } from '@modules/bids/contract';
 import { gigsService } from './main';
-import { draftOffer, offerKindOf, priceFromBudget } from './offer';
+import { offerKindOf } from '@shared/offer-kind';
+import { draftOffer, priceFromBudget } from './offer';
 import { parseBaza, parseJobicy, parseRedditListing, parseRemoteOk, parseRemotive, parseUseme, parseWorkingNomads, parseWwr, plain, scoreGig } from './sources';
 
 const useme = (id: number, title: string, offers: number, budget = 'Do negocjacji') => `

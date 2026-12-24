@@ -15,6 +15,16 @@ import { textToolCalls } from './guards';
 
 export const isCli = (baseUrl: string): boolean => baseUrl.startsWith('claude-cli://');
 
+/**
+ * The model's name as it may stand in a command line. `claude` on Windows is a .cmd, which starts only through a shell,
+ * and there a name like «sonnet & del …» would be a second command. The field is free text in Settings, so it is checked here.
+ */
+export function cliModel(name: string): string {
+  const model = name.trim() || 'sonnet';
+  if (!/^[a-z0-9][\w.:@/-]*(?:\[1m\])?$/i.test(model)) throw new ProviderError(`claude-cli: «${model.slice(0, 40)}» is not a model name`);
+  return model;
+}
+
 export const CLI_MODELS = ['sonnet', 'opus', 'haiku'];
 
 /**
@@ -94,7 +104,7 @@ export class ClaudeCliProvider implements ChatProvider {
   private readonly timeoutMs: number;
 
   constructor(options: { baseUrl: string; model: string; timeoutMs?: number }) {
-    this.model = options.model || 'sonnet';
+    this.model = cliModel(options.model);
     this.timeoutMs = options.timeoutMs ?? 180_000;
     let config: string | null = null;
     try {

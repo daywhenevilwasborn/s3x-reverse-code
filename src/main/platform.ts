@@ -3,7 +3,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BRAND } from '@shared/brand';
 import type { WindowBounds } from '@shared/contracts/core';
-import { app, BrowserWindow, clipboard, dialog, powerMonitor, screen, shell, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
+import { app, clipboard, dialog, powerMonitor, screen, shell, type BrowserWindow, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import type { Platform, PhotoAsk, SiteLook } from './core/context';
 import type { Logger } from './core/logger';
 import { renderPage } from './page-render';

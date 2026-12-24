@@ -114,7 +114,7 @@ describe('a writer’s own «no» is kept (11.12)', () => {
         : { lead: leads.get(id), problems: ['outdated_cms'], builder: 'Squarespace', year: null, finding: 'old jQuery' }) as Analysis,
     );
     const task = svc.createTask(writer.id, 'Письма следующим лидам США', '');
-    const { pickRecipe } = await import('../run/recipes');
+    const { pickRecipe } = await import('../run/recipes/index');
     const recipe = await pickRecipe('letters', { ctx: app.ctx, svc, hasKey: () => false, taskTitle: task.title, taskBrief: '', box: {} as never, emit: () => {} });
     // nothing is left for the model: the recipe answers by itself
     expect(recipe?.ask).toBeNull();

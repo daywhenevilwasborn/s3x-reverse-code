@@ -8,7 +8,7 @@ import { errorText } from '@renderer/lib/errors';
 import { formatDay } from '@renderer/lib/format';
 import { notify } from '@renderer/store/ui';
 import { leadsContract, type ComposeResult, type Lead, type NextLeadResult } from './contract';
-import { statusTone } from './LeadDrawer';
+import { statusTone } from './status-tone';
 import { useChanged } from '@renderer/lib/use-changed';
 
 const leads = api(leadsContract);

@@ -4,7 +4,7 @@ import type { AppContext } from '@main/core/context';
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
 import { truncate } from '@shared/text';
-import type { Recipe } from './recipes';
+import type { Recipe } from './recipes/recipe';
 import type { AgentsService } from '../service';
 
 /**

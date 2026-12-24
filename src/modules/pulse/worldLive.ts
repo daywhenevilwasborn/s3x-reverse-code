@@ -1,5 +1,5 @@
 import type { AppContext } from '@main/core/context';
-import { CHOKEPOINTS } from './world';
+import { CHOKEPOINTS } from './chokepoints';
 
 /**
  * The live map of «Мир», with the ships. What the fund's screen showed, from what is open to anyone:

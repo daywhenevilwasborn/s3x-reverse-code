@@ -1,7 +1,8 @@
 import type { DayKey } from '@shared/dates';
 import { DeskError } from '@shared/ipc';
 import { nowIso } from '@main/core/clock';
-import { searchSite } from '@modules/finder/api';
+import { readCappedText } from '@main/web/body';
+import { searchSite } from '@main/web/own-site';
 import { checkSite, type SiteReport, findingFor, isSlow, readSignals, type SiteSpeed } from './site-check';
 import { activityLine, shopifyProducts, signalsLine, sitemapFreshness, type SiteSignals } from './signals';
 import type { FieldSpeed } from './signals-shared';
@@ -496,18 +497,7 @@ export class LeadSiteWork {
         signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) return null;
-      const reader = res.body?.getReader();
-      if (!reader) return (await res.text()).slice(0, cap);
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      while (size < cap) {
-        const { done, value } = await reader.read();
-        if (done || !value) break;
-        chunks.push(value);
-        size += value.length;
-      }
-      void reader.cancel().catch(() => undefined);
-      const text = Buffer.concat(chunks).toString('utf8');
+      const text = await readCappedText(res, cap);
       // a site that answers every address with its home page is not a sitemap
       return /<html[\s>]/i.test(text.slice(0, 600)) ? null : text;
     } catch {

@@ -9,7 +9,7 @@ import { type RosterEntry } from './roster';
 import type { AgentsService } from '../service';
 import { CLI_MODELS, ClaudeCliProvider, isCli } from './claude-cli';
 import { kindOf, OPUS_DAY_CAP, qualityBySlot, route, type Route } from './dispatch';
-import { KeyPool, resolveKey, splitKeys } from './keypool';
+import { KeyPool, resolveKey, splitKeys } from '@main/core/keypool';
 import { isContextOverflow, isTransient, retryDelayMs, roomAfterRefusal, SHRINK_STEPS, shrinkMessages } from './guards';
 import type { AgentRunner } from './runner';
 

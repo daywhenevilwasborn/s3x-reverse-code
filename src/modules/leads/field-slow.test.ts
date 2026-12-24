@@ -7,7 +7,7 @@ import { screenOf, withFieldSlow } from './screen';
 import { claimsOf, judge } from './presend';
 import type { SiteReport } from './site-check';
 import { letterFact } from '@modules/agents/mail/letter-facts';
-import { fixOffers } from '@modules/agents/mail/letter-style';
+import { fixOffers } from '@shared/fix-offers';
 
 let app: TestApp;
 afterEach(() => app?.close());

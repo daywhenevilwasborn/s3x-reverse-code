@@ -3,9 +3,10 @@ import { nowIso } from '@main/core/clock';
 import { likePattern, searchText } from '@main/db/util';
 import { extractEmail, parseBounce, SENDER_SIDE, type BounceReason, type EmailState } from '@shared/email';
 import { contactPages, mailsOnPage, mailTier, rankMails, spareLine, sparesOf, SPARE_PREFIX } from '@shared/site-mail';
-import { checkEmail } from './email-check';
+import type { checkEmail } from './email-check';
 import type { BounceResult, Lead, VerifyQueueResult } from './contract';
 import type { LeadsService, LeadsServiceDeps } from './service';
+import { readCappedText } from '@main/web/body';
 
 /** The line a bounce leaves in the lead's notes, by its reason. */
 const BOUNCE_NOTE: Record<BounceReason, string> = {
@@ -110,7 +111,7 @@ export class LeadAddresses {
           signal: AbortSignal.timeout(12_000),
         });
         if (!res.ok) return null;
-        return { html: (await res.text()).slice(0, 600_000), final: res.url || u };
+        return { html: await readCappedText(res, 600_000), final: res.url || u };
       } catch {
         return null;
       }
@@ -118,10 +119,10 @@ export class LeadAddresses {
     const start = /^https?:\/\//i.test(url) ? url : `https://${url}`;
     const home = (await read(start)) ?? (start.startsWith('https://') ? await read(start.replace(/^https:/, 'http:')) : null);
     if (!home) return [];
-    let found = mailsOnPage(home.html);
+    const found = mailsOnPage(home.html);
     for (const u of contactPages(home.html, home.final)) {
       const page = await read(u);
-      if (page) found = [...found, ...mailsOnPage(page.html)];
+      if (page) found.push(...mailsOnPage(page.html));
     }
     return rankMails(found, home.final);
   }

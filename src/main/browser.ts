@@ -1,4 +1,4 @@
-import { app, BrowserWindow, session, WebContentsView } from 'electron';
+import { app, session, WebContentsView, type BrowserWindow } from 'electron';
 import type { DeskEvent } from '@shared/events';
 import type { Logger } from './core/logger';
 import { markWebPage } from './security';

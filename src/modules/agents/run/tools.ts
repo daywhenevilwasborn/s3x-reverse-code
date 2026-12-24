@@ -17,9 +17,11 @@ import { leadsService } from '@modules/leads/api';
 import { qualityService } from '@modules/quality/api';
 import type { AgentInfo } from '../contract';
 import type { AgentsService } from '../service';
-import { fixOffers } from '../mail/letter-style';
+import { fixOffers } from '@shared/fix-offers';
 import { studySite } from './site-study';
-import { assertPublicUrl, pagePart, readableText, webRead, webSearch } from './web-research';
+import { pagePart, readableText, webRead } from '@main/web/page';
+import { assertPublicUrl } from '@main/web/public-address';
+import { webSearch } from '@main/web/search';
 import { injectionIn, injectionNote } from './injection';
 import { PER_TASK, Questions, queueQuestionScout } from '../cardinal/questions';
 import { REPO_DIR } from './code-review';
@@ -165,7 +167,7 @@ export function agentToolbox(ctx: AppContext, svc: AgentsService, agent: AgentIn
         } catch (e) {
           const m = e instanceof Error ? e.message : String(e);
           const real = /HTTP 40[13]|HTTP 429|not a text page/.test(m) ? await viaBrowser().catch(() => null) : null;
-          if (!real) throw new Error(/HTTP 40[13]|HTTP 429|not a text page/.test(m) && allowStudy ? `${m}; open it in the real browser with study_site` : m);
+          if (!real) throw new Error(/HTTP 40[13]|HTTP 429|not a text page/.test(m) && allowStudy ? `${m}; open it in the real browser with study_site` : m, { cause: e });
           page = real;
         }
         if (page.total < 200) page = (await viaBrowser().catch(() => null)) ?? page;

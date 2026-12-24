@@ -130,7 +130,7 @@ describe('the quality screen’s report (2026-12-10)', () => {
 
 describe('letters outcome (13.12)', () => {
   it('names the topic of a letter from its subject', async () => {
-    const { letterTopic } = await import('./quality');
+    const { letterTopic } = await import('./letters-fate');
     expect(letterTopic('gallowaylane2.com on a phone')).toBe('сайт на телефоне');
     expect(letterTopic('Certificate on blythelane.com')).toBe('предупреждение безопасности');
     expect(letterTopic('Placeholder text on kirkbyshop.com')).toBe('текст шаблона');
@@ -140,7 +140,7 @@ describe('letters outcome (13.12)', () => {
   });
 
   it('reads what became of each sent letter from its lead', async () => {
-    const { lettersOf } = await import('./quality');
+    const { lettersOf } = await import('./letters-fate');
     const local = createTestApp({ now: '2026-12-10T12:00:00', modules: ['leads', 'agents'] });
     try {
       const db = local.ctx.db;

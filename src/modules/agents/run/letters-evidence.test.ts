@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { writerNotes } from './recipes';
+import { writerNotes } from './recipes/letters';
 
 describe('what a writer reads about a lead', () => {
   it('the owner’s notes, without what was guessed about the site from its code', () => {

@@ -201,7 +201,12 @@ export interface Notifier {
   tap?(listener: (notification: ToastInput) => void): () => void;
 }
 
-export type HttpFetch = (url: string, init?: RequestInit) => Promise<Response>;
+export interface HttpInit extends RequestInit {
+  /** the page belongs to a stranger: the connection itself refuses private addresses and hands redirects back (web/public-fetch.ts) */
+  publicOnly?: boolean;
+}
+
+export type HttpFetch = (url: string, init?: HttpInit) => Promise<Response>;
 
 export interface AppPaths {
   /** Electron userData (holds `location.json` when the data folder was moved). */

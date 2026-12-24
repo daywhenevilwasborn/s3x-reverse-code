@@ -630,7 +630,7 @@ export class LeadsService {
       return [...map.values()].sort((a, b) => b.sent - a.sent || a.key.localeCompare(b.key));
     };
     const since = new Date(this.deps.clock.now().getTime() - 13 * 86_400_000);
-    const days = (this.db.prepare('SELECT day, COUNT(*) AS n FROM outreach_log WHERE day >= ? GROUP BY day').all(toDayKey(since)) as { day: string; n: number }[]).reduce<Record<string, number>>((acc, r) => ({ ...acc, [r.day]: r.n }), {});
+    const days: Record<string, number> = Object.fromEntries((this.db.prepare('SELECT day, COUNT(*) AS n FROM outreach_log WHERE day >= ? GROUP BY day').all(toDayKey(since)) as { day: string; n: number }[]).map((r) => [r.day, r.n]));
     const perDay = Array.from({ length: 14 }, (_, i) => {
       const day = toDayKey(new Date(since.getTime() + i * 86_400_000));
       return { day, sent: days[day] ?? 0 };

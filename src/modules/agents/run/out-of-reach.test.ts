@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
-import { outOfReach } from './recipes';
+import { outOfReach } from './recipes/letters';
 import { PRACTICE_MARK } from '../mail/outbox';
 
 let app: TestApp;

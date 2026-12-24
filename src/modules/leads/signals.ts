@@ -1,4 +1,4 @@
-import { visibleText } from './site-check';
+import { visibleText } from './visible-text';
 import { THIN_WORDS, type SiteSignals } from './signals-shared';
 import { partVersions } from '@shared/web-versions';
 

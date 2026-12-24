@@ -6,7 +6,8 @@
  */
 import type { FixPrices } from '@shared/settings';
 import { alsoFact, domainOf, letterFact, type FactInput, type LetterFact } from './letter-facts';
-import { type FixOffer, fixOffers, isOrderingNiche, momentFor, voiceFor } from './letter-style';
+import { type FixOffer, fixOffers, isOrderingNiche } from '@shared/fix-offers';
+import { momentFor, voiceFor } from './letter-style';
 
 export interface BriefInput {
   leadId: number;

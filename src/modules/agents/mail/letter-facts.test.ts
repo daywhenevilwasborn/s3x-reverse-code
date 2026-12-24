@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { judge, type SiteProblem, type SiteReport, unreadFacts } from '@modules/leads/api';
 import { alsoFact, deadLinks, domainOf, letterFact, pinFact } from './letter-facts';
-import { fixOffers, lintDraft, voiceFor } from './letter-style';
+import { fixOffers } from '@shared/fix-offers';
+import { lintDraft, voiceFor } from './letter-style';
 
 const D = 'rose-garden-massage.example';
 const speed = { score: 23, lcp: 11.4 };

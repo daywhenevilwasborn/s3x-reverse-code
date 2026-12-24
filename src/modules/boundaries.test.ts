@@ -90,6 +90,47 @@ describe('module boundaries', () => {
   });
 });
 
+describe('import loops', () => {
+  const ALIAS: Record<string, string> = { '@shared/': 'shared/', '@main/': 'main/', '@renderer/': 'renderer/', '@modules/': 'modules/' };
+  /** `import type` and `import { type A }` leave no trace in the running code, so they make no loop. */
+  const onlyTypes = (clause: string): boolean => /^\s*type\b/.test(clause) || (/^\s*\{[^}]*\}\s*$/.test(clause) && clause.replace(/[{}]/g, '').split(',').every((n) => !n.trim() || /^\s*type\s/.test(n)));
+
+  const files = [...codeFiles(SRC)].filter((path) => !TEST.test(path)).map(rel);
+  const known = new Set(files);
+  const imports = new Map<string, string[]>();
+  for (const file of files) {
+    const code = readFileSync(join(SRC, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    const to: string[] = [];
+    for (const m of code.matchAll(/^\s*(?:import|export)\b([^;'"`]*?)\bfrom\s*['"]([^'"]+)['"]/gm)) {
+      if (onlyTypes(m[1]!)) continue;
+      const spec = m[2]!;
+      const alias = Object.keys(ALIAS).find((a) => spec.startsWith(a));
+      const base = alias ? ALIAS[alias]! + spec.slice(alias.length) : spec.startsWith('.') ? posix.normalize(posix.join(posix.dirname(file), spec)) : null;
+      const hit = base && [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`].find((p) => known.has(p));
+      if (hit) to.push(hit);
+    }
+    imports.set(file, to);
+  }
+
+  it('reads the imports it checks (the scan itself works)', () => {
+    expect([...imports.values()].flat().length).toBeGreaterThan(1500);
+  });
+
+  it('has none: no file needs, through any chain, a file that needs it', () => {
+    const state = new Map<string, 'open' | 'done'>();
+    const loops: string[] = [];
+    const visit = (file: string, path: string[]): void => {
+      if (state.get(file) === 'done') return;
+      if (state.get(file) === 'open') return void loops.push([...path.slice(path.indexOf(file)), file].join(' -> '));
+      state.set(file, 'open');
+      for (const next of imports.get(file)!) visit(next, [...path, file]);
+      state.set(file, 'done');
+    };
+    for (const file of files) visit(file, []);
+    expect(loops).toEqual([]);
+  });
+});
+
 describe('module shape', () => {
   const folders = readdirSync(MODULES_DIR).filter((name) => statSync(join(MODULES_DIR, name)).isDirectory());
 

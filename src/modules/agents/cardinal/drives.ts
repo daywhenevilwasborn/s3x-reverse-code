@@ -14,7 +14,7 @@
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
 import { pluralRu } from '@shared/text';
-import { lettersOf } from './quality';
+import { lettersOf } from './letters-fate';
 
 export const DRIVE_IDS = ['competence', 'outcome', 'curiosity', 'coherence', 'calibration', 'energy'] as const;
 export type DriveId = (typeof DRIVE_IDS)[number];

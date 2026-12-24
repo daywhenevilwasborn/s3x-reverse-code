@@ -7,7 +7,7 @@ import { writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { app, BrowserWindow, dialog, nativeImage, shell } from 'electron';
+import { app, dialog, nativeImage, shell, type BrowserWindow } from 'electron';
 import type { Logger } from '@main/core/logger';
 import { lookAtSite, photograph } from '@main/page-sight';
 import { hardenApp } from '@main/security';

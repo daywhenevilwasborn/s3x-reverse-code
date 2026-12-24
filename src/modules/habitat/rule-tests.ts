@@ -226,7 +226,7 @@ export class RuleTests {
         // the sides take turns, so both meet the same engine at the same hour; a pair answered by two engines is no pair
         const now: Replays = { withRuns: 0, withBad: 0, bareRuns: 0, bareBad: 0 };
         let model = '';
-        let shown = { withText: '', bareText: '', withIssues: 0, bareIssues: 0, withNote: '', bareNote: '' };
+        const shown = { withText: '', bareText: '', withIssues: 0, bareIssues: 0, withNote: '', bareNote: '' };
         for (let i = 0; i < REPLAYS; i += 1) {
           const withAns = await this.write(this.messages(withCard, c));
           const bareAns = withAns?.text.trim() ? await this.write(this.messages(bareCard, c)) : null;
@@ -240,8 +240,8 @@ export class RuleTests {
           if (w.count) now.withBad += 1;
           if (b.count) now.bareBad += 1;
           // the answers kept for the screen: the first ones, or the ones that show the mistake
-          if (i === 0 || (w.count && !shown.withIssues)) shown = { ...shown, withText: withAns.text, withIssues: w.count, withNote: w.note };
-          if (i === 0 || (b.count && !shown.bareIssues)) shown = { ...shown, bareText: bareAns.text, bareIssues: b.count, bareNote: b.note };
+          if (i === 0 || (w.count && !shown.withIssues)) Object.assign(shown, { withText: withAns.text, withIssues: w.count, withNote: w.note });
+          if (i === 0 || (b.count && !shown.bareIssues)) Object.assign(shown, { bareText: bareAns.text, bareIssues: b.count, bareNote: b.note });
         }
         if (!now.withRuns) {
           sum.unanswered += 1;

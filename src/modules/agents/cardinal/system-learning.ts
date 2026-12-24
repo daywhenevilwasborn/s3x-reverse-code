@@ -4,7 +4,7 @@ import { hasTable } from '@main/db/util';
 import { truncate } from '@shared/text';
 import { Archive, domainOf, LAYER_TITLE, normUrl, SEEN_DAYS, type ArchiveItem, type Verdict } from './archive';
 import { KIND_TITLE, ledger } from '../run/dispatch';
-import type { Recipe } from '../run/recipes';
+import type { Recipe } from '../run/recipes/recipe';
 import type { AgentsService } from '../service';
 import { OWNER_BAD } from './owner-bad';
 import { drivesText, questDeficits, snapshotDrives, systemDrives } from './drives';
@@ -13,11 +13,13 @@ import { treeText } from './knowledge-tree';
 import { applyTree } from './tree-growth';
 import { ensureBranches, noteVisit, topicOf } from './tree-branches';
 import { areaCard, areaStates, CARDINAL_AREAS, pickArea, type ScoutPick } from './cardinal-map';
-import { webRead, webSearch, type SearchHit } from '../run/web-research';
+import { webRead } from '@main/web/page';
+import { webSearch, type SearchHit } from '@main/web/search';
 import { injectionIn, injectionNote } from '../run/injection';
 import { MAX_TRIES, QUESTION_TASK, Questions, queueQuestionScout, type SystemQuestion } from './questions';
 import { painSignals } from './pain-steps';
 import { modelFree } from './lesson-cases';
+import { jsonFrom } from '@shared/model-json';
 
 /**
  * S3X://SYSTEM learns by itself: a scout on Claude Sonnet looks into one topic a
@@ -112,29 +114,6 @@ const netOf = (ctx: AppContext): ScoutNet => ({
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 const ids = (v: unknown): number[] => (Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? Number(x.replace(/^#/, '')) : x)).filter((x): x is number => Number.isInteger(x) && x > 0) : []);
-
-/** The JSON a model was asked for: its ```json block, else the outermost brackets. */
-export function jsonFrom(answer: string): unknown {
-  const tries: string[] = [];
-  const block = /```json\s*([\s\S]*?)```/i.exec(answer)?.[1];
-  if (block) tries.push(block);
-  for (const [open, close] of [
-    ['[', ']'],
-    ['{', '}'],
-  ] as const) {
-    const a = answer.indexOf(open);
-    const b = answer.lastIndexOf(close);
-    if (a >= 0 && b > a) tries.push(answer.slice(a, b + 1));
-  }
-  for (const t of tries) {
-    try {
-      return JSON.parse(t.trim()) as unknown;
-    } catch {
-      // the next way of reading it
-    }
-  }
-  return null;
-}
 
 /** The scout: code searches the day's topic and reads the first new pages; the model picks the finds, once. */
 export async function systemScoutRecipe(ctx: AppContext, emit: (kind: string, text: string) => void, net: ScoutNet = netOf(ctx), title = ''): Promise<Recipe> {

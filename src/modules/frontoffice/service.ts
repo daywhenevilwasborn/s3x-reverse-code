@@ -2,7 +2,10 @@ import { DeskError } from '@shared/ipc';
 import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
 import type { Db } from '@main/db/connection';
-import { assertPublicUrl, resolveKey, webSearch } from '@modules/agents/api';
+import { resolveKey } from '@main/core/keypool';
+import { readCappedText } from '@main/web/body';
+import { openPublic } from '@main/web/open';
+import { webSearch } from '@main/web/search';
 import { FO_STATUSES, type FoActor, type FoAnswer, type FoBoard, type FoBriefState, type FoCoachTrust, type FoProspect, type FoRunResult, type FoStatus } from './contract';
 import { searchText } from '@main/db/util';
 import { deskLeads, setLeadMark, type DeskLead, type LeadMark } from './desk-leads';
@@ -345,22 +348,11 @@ export class FrontOfficeService {
     }
   }
 
-  /** A homepage's HTML, redirects followed by hand so every hop stays on the public internet. */
+  /** A homepage's HTML and how long it took. */
   private async homepage(raw: string): Promise<{ url: string; html: string; ms: number }> {
     const t0 = Date.now();
-    let current = await assertPublicUrl(raw, this.opts.resolve);
-    for (let hop = 0; hop < 5; hop += 1) {
-      const res = await this.ctx.http(current.toString(), { redirect: 'manual', headers: { 'user-agent': UA, accept: 'text/html,application/xhtml+xml' }, signal: AbortSignal.timeout(12_000) });
-      const loc = res.headers.get('location');
-      if (res.status >= 300 && res.status < 400 && loc) {
-        current = await assertPublicUrl(new URL(loc, current).toString(), this.opts.resolve);
-        continue;
-      }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const buf = await res.arrayBuffer();
-      return { url: current.toString(), ms: Date.now() - t0, html: new TextDecoder('utf-8', { fatal: false }).decode(buf.byteLength > MAX_HTML ? buf.slice(0, MAX_HTML) : buf) };
-    }
-    throw new Error('too many redirects');
+    const { res, url } = await openPublic(this.ctx.http, raw, { 'user-agent': UA, accept: 'text/html,application/xhtml+xml' }, this.opts.resolve);
+    return { url, ms: Date.now() - t0, html: await readCappedText(res, MAX_HTML) };
   }
 
   /** The whole round for one niche in one city: ask the assistant, search for the companies, read their sites, compare. */

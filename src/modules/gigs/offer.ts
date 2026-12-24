@@ -1,12 +1,10 @@
+import { offerKindOf, type OfferKind } from '@shared/offer-kind';
 import type { Gig } from './contract';
 
 /**
  * A first draft of an offer for a Useme order: a Polish text the owner reads, edits and sends himself.
  * Nothing here talks to the board; it only builds text from the order and from what we have shown before.
  */
-export const OFFER_KINDS = ['site', 'shop', 'logo', 'automation', 'other'] as const;
-export type OfferKind = (typeof OFFER_KINDS)[number];
-
 export interface OfferDraft {
   kind: OfferKind;
   text: string;
@@ -18,21 +16,6 @@ export interface OfferDraft {
 
 /** Useme refuses a term shorter than this many working days. */
 export const MIN_DAYS = 7;
-
-const SHOP = /(sklep|woocommerce|shoper|prestashop|e-?commerce|shopify|koszyk|płatno)/i;
-const LOGO = /(logo|logotyp|wektoryzacj|identyfikacj|branding|księg[ai] znaku)/i;
-const AUTOMATION = /(automatyzacj|skrypt|scrap|integracj|zapier|n8n|chatbot|\bbot\b|aplikacj|generator|panel|api\b)/i;
-const SITE = /(stron|witryn|landing|wordpress|elementor|www|portfolio|wizyt)/i;
-
-export function offerKindOf(gig: Pick<Gig, 'title' | 'summary' | 'category'>): OfferKind {
-  const title = gig.title;
-  const all = `${gig.title} ${gig.summary} ${gig.category}`;
-  // the title decides first; the longer description only breaks a tie
-  for (const [kind, re] of [['shop', SHOP], ['logo', LOGO], ['automation', AUTOMATION], ['site', SITE]] as const) if (re.test(title)) return kind;
-  // the description alone is trusted for the clear kinds only: "skrypt" or "panel" in a long text says little about the job
-  for (const [kind, re] of [['shop', SHOP], ['logo', LOGO], ['site', SITE]] as const) if (re.test(all)) return kind;
-  return 'other';
-}
 
 const BASE_PRICE: Record<OfferKind, number> = { site: 2000, shop: 3200, logo: 400, automation: 900, other: 0 };
 const BASE_DAYS: Record<OfferKind, number> = { site: 10, shop: 14, logo: 7, automation: 7, other: 10 };

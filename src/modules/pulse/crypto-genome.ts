@@ -63,8 +63,8 @@ const pickOf = <T>(xs: readonly T[], rnd: () => number): T => xs[Math.floor(rnd(
 
 export function randomCGenome(rnd: () => number): CGenome {
   const fam = pickOf(CP.fam, rnd);
-  let a = pickOf(CP.a[fam], rnd),
-    b = pickOf(CP.b[fam], rnd);
+  const a = pickOf(CP.a[fam], rnd);
+  let b = pickOf(CP.b[fam], rnd);
   if (fam === 'trend' && b <= a) b = CP.b.trend.find((x) => x > a) ?? 200;
   return {
     fam,

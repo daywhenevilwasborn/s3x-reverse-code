@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dmText, saveDmDrafts } from './dm-drafts';
-import { DM_TASK } from '../run/recipes';
+import { DM_TASK } from '../run/recipes/letters';
 
 describe('Instagram/Facebook drafts go into the lead card (2026-11-05)', () => {
   it('reads each block, keeps only the message text and saves it by lead id', () => {

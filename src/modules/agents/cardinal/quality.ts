@@ -16,8 +16,7 @@ import { leadValueState, type LeadValueState } from './lead-value';
 import { qualityEvals, type QualityEvals } from './evals';
 import { isWorkKind, KIND_TITLE, outcomeOf, QUALITY_BAR, QUALITY_RUNS, WORK_KINDS, type WorkKind } from '../run/dispatch';
 import { examDecisions, memoryGain, memoryProof, type ExamDecisions, type MemoryProof } from './exam-score';
-import { offersPicture } from '../mail/picture-ask';
-import { sendSlotOf, US_LATE_FROM } from '../mail/send-window';
+import { lettersOf, type QualityLetters } from './letters-fate';
 import { areaStates } from './cardinal-map';
 
 export const QUALITY_PERIODS = [7, 14, 30] as const;
@@ -289,19 +288,6 @@ export function agentExamsOf(db: Db): QualityAgentExam[] {
   return out;
 }
 
-export type LetterOutcome = 'reply' | 'optout' | 'autoreply' | 'bounce' | 'silent';
-export interface QualityLetters {
-  sent: number;
-  /** letters released and waiting for the mailbox's hours */
-  queued: number;
-  lastSentAt: string | null;
-  outcomes: Record<LetterOutcome, number>;
-  /** by what the letter was about (its subject): which kind of problem gets answers */
-  topics: { topic: string; sent: number; answered: number }[];
-  /** the two tests: the hour it went (the lead's id is the coin) and whether it named a price */
-  variants: { axis: string; label: string; sent: number; answered: number }[];
-}
-
 export interface QualityReport {
   days: QualityPeriod;
   /** the first local day of the period */
@@ -391,7 +377,7 @@ export function qualityReport(db: Db, now: Date, days: QualityPeriod, selfdev: b
   const totals = emptyTotals();
   const prev = emptyTotals();
   const daily = new Map<string, { useful: number; empty: number; failed: number }>();
-  for (let d = new Date(start); d.getTime() <= now.getTime(); d.setDate(d.getDate() + 1)) daily.set(toDayKey(d), { useful: 0, empty: 0, failed: 0 });
+  for (const d = new Date(start); d.getTime() <= now.getTime(); d.setDate(d.getDate() + 1)) daily.set(toDayKey(d), { useful: 0, empty: 0, failed: 0 });
   const engines = new Map<number, { models: Set<string>; runs: number; cells: Map<WorkKind, QualityCell> }>();
   const recent = new Map<string, { runs: number; useful: number; bad: number }>(); // slot|kind over the dispatcher's 14 days
   const byAgent = new Map<number, { runs: number; useful: number; empty: number; failed: number; good: number; bad: number }>();
@@ -600,77 +586,6 @@ export function qualityReport(db: Db, now: Date, days: QualityPeriod, selfdev: b
     bar: { runs: QUALITY_RUNS, score: QUALITY_BAR },
     trackedFrom: first ? toDayKey(new Date(first)) : null,
     beforeTracked: first !== null && first < before.toISOString(),
-  };
-}
-
-/** What a letter was about, from its subject (the writers name the problem there: «… on a phone», «Security warning on …»). */
-export function letterTopic(subject: string): string {
-  const s = subject.toLowerCase();
-  if (/on a phone|mobile/.test(s)) return 'сайт на телефоне';
-  if (/security|certificate|ssl/.test(s)) return 'предупреждение безопасности';
-  if (/placeholder|homepage text|template|lorem/.test(s)) return 'текст шаблона';
-  if (/booking|book|appointment|trial|class/.test(s)) return 'запись онлайн';
-  if (/photo|image|picture/.test(s)) return 'картинки не грузятся';
-  if (/page|link/.test(s)) return 'битая страница или ссылка';
-  return 'другое';
-}
-
-/**
- * The fate of every letter sent, from what the reply reader marked on its lead (inbox.ts): an answer, a «no», an
- * auto-reply, a bounce, or nothing yet. Read from the leads, so a lead written to twice counts once per letter.
- */
-export function lettersOf(db: Db): QualityLetters {
-  const outcomes: Record<LetterOutcome, number> = { reply: 0, optout: 0, autoreply: 0, bounce: 0, silent: 0 };
-  const none: QualityLetters = { sent: 0, queued: 0, lastSentAt: null, outcomes, topics: [], variants: [] };
-  if (!hasTable(db, 'agent_outbox') || !hasTable(db, 'leads')) return none;
-  const rows = db
-    .prepare(
-      `SELECT o.subject, o.body, o.region, o.sent_at AS sentAt, l.status, l.do_not_contact AS dnc, l.auto_reply_at AS auto, l.notes
-       FROM agent_outbox o LEFT JOIN leads l ON l.id = o.lead_id WHERE o.status = 'sent' ORDER BY o.sent_at`,
-    )
-    .all() as { subject: string; body: string; region: string; sentAt: string | null; status: string | null; dnc: number | null; auto: string | null; notes: string | null }[];
-  const topics = new Map<string, { sent: number; answered: number }>();
-  const variants = new Map<string, { axis: string; label: string; sent: number; answered: number }>();
-  const tally = (axis: string, label: string, answered: boolean): void => {
-    const k = `${axis}|${label}`;
-    const v = variants.get(k) ?? { axis, label, sent: 0, answered: 0 };
-    v.sent++;
-    if (answered) v.answered++;
-    variants.set(k, v);
-  };
-  for (const r of rows) {
-    const notes = r.notes ?? '';
-    const out: LetterOutcome =
-      r.status === 'replied' || r.status === 'call' || r.status === 'won'
-        ? 'reply'
-        : /ответил «no»/.test(notes)
-          ? 'optout'
-          : /письмо вернулось/.test(notes)
-            ? 'bounce'
-            : r.auto
-              ? 'autoreply'
-              : 'silent';
-    outcomes[out]++;
-    const t = letterTopic(r.subject);
-    const x = topics.get(t) ?? { sent: 0, answered: 0 };
-    x.sent++;
-    if (out === 'reply' || out === 'optout') x.answered++;
-    topics.set(t, x);
-    if (r.region === 'us') {
-      const answered = out === 'reply' || out === 'optout';
-      tally('вопрос', offersPicture(r.body) ? 'прислать снимок' : 'починить', answered);
-      tally('цена', /\$\s?\d/.test(r.body) ? 'с ценой починки' : 'без цены, вопрос', answered);
-      if (r.sentAt) tally('время', sendSlotOf(new Date(r.sentAt)) === 'early' ? `до ${US_LATE_FROM}:00 по Варшаве (утро в США)` : `после ${US_LATE_FROM}:00 по Варшаве (день в США)`, answered);
-    }
-  }
-  const queued = (db.prepare("SELECT COUNT(*) AS n FROM agent_outbox WHERE status = 'ready'").get() as { n: number }).n;
-  return {
-    sent: rows.length,
-    queued,
-    lastSentAt: rows.length ? rows[rows.length - 1]!.sentAt : null,
-    outcomes,
-    topics: [...topics.entries()].map(([topic, v]) => ({ topic, ...v })).sort((a, b) => b.sent - a.sent),
-    variants: [...variants.values()].sort((a, b) => a.axis.localeCompare(b.axis) || b.sent - a.sent),
   };
 }
 
