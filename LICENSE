@@ -1,16 +1,26 @@
 Copyright (c) 2026 Lelouch, S3X (github.com/daywhenevilwasborn). All rights reserved.
 
-The source code in this repository is published for viewing only, for example so
-that a reviewer or a prospective employer can read how it is built.
+The code. The source code, the shaders, the texts and the pictures in this repository
+are published for viewing only, for example so that a reviewer or a prospective
+employer can read how the program is built.
 
-No licence is granted to copy, modify, merge, publish, distribute, sublicense,
-sell, run as a service or otherwise use this code or any part of it, in source or
-compiled form, without prior written permission from the copyright holder.
+No licence is granted to copy, modify, merge, publish, distribute, sublicense, sell,
+run as a service or otherwise use them or any part of them, in source or compiled
+form, or to offer them for download anywhere else or under another name, without
+prior written permission from the copyright holder.
+
+No permission is given to use them to train or fine-tune machine learning models, or
+as part of a data set made for that.
 
 GitHub's Terms of Service let other GitHub users view and fork a public repository
 on GitHub; nothing beyond that is granted here.
 
-The software is shown "as is", without warranty of any kind.
+The name and the signs. The names S3X and S3X REVERSE, the icon, the signs and the
+logos of S3X belong to the copyright holder and may not be used for anything else, nor
+in a way that suggests that another work comes from S3X or is approved by it.
 
-Third-party packages, fonts, pictures and other components keep their own licences;
+The software is shown "as is", without warranty of any kind. As far as the law allows,
+the copyright holder is not liable for any damage that comes from using it.
+
+Components made by others (packages, fonts, pictures, maps) keep their own licences;
 see NOTICE.md and the licence files that come with them.

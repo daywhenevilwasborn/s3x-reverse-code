@@ -2,6 +2,9 @@
 
 [![ci](https://github.com/daywhenevilwasborn/s3x-reverse-code/actions/workflows/ci.yml/badge.svg)](https://github.com/daywhenevilwasborn/s3x-reverse-code/actions/workflows/ci.yml)
 
+> **For viewing only.** © 2026 Lelouch, S3X, [all rights reserved](LICENSE). You are welcome to read the code; please do not
+> copy it, reuse it or publish it elsewhere. The name, the signs and the logos of S3X are not free to use either.
+
 A Windows desktop workspace for a one-person web studio: leads and outreach, offers and orders, projects,
 tasks, notes, and an office of AI agents that research, draft and check work. People approve: the agents propose,
 and nothing leaves the computer without a click.
@@ -140,5 +143,7 @@ citations, proposals instead of actions), which run against any OpenAI-compatibl
 
 ## Licence
 
-All rights reserved. The code is published for viewing only; see [LICENSE](LICENSE). Pictures, maps and fonts made by
-others are credited in [NOTICE.md](NOTICE.md).
+© 2026 Lelouch, S3X. All rights reserved. The code, the shaders and the pictures are published for viewing only; the names
+S3X and S3X REVERSE, the icon, the signs and the logos belong to S3X. The full text is in [LICENSE](LICENSE). To use any
+part of it, ask first. Packages, pictures, maps and fonts made by others are credited in [NOTICE.md](NOTICE.md) and keep
+their own terms.
