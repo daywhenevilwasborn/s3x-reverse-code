@@ -4,6 +4,7 @@ import type { ChatMessage } from '@main/system/provider';
 import { toDayKey } from '@shared/dates';
 import { pluralRu, truncate } from '@shared/text';
 import { WRITER_SLUGS } from '@modules/agents/api';
+import { ExamForms } from './exam-forms';
 import { KEYS, type ExamRun, type ExamScore, type ExamSummary, type KeyId } from './contract';
 import { agreement, autonomy, brier, cutForKey, GATE, letterExamMessages, letterFacts, letterFp, letterSortMessages, LETTER_TAKEN_APART, parseP, taskExamMessages, sides, type LetterCase, type Scored } from './keys';
 import { EXAM_EVERY_DAYS, EXAM_SET, EXAM_LETTERS, EXAM_TASKS, LETTERS_PER_DAY, DAY } from './numbers';
@@ -15,11 +16,16 @@ import type { Ask, HabitatService, HabitatServiceDeps } from './service';
  * where both keys answer blind and its score; and the living exam, the pre-sort of held letters for their reviewer.
  */
 export class HabitatExam {
+  /** The same lessons in another form, asked after every finished exam. */
+  readonly forms: ExamForms;
+
   constructor(
     private readonly svc: HabitatService,
     private readonly deps: HabitatServiceDeps,
     private readonly ask: Ask,
-  ) {}
+  ) {
+    this.forms = new ExamForms(svc, deps, ask);
+  }
 
   private now(): string {
     return nowIso(this.deps.clock);
@@ -177,6 +183,9 @@ export class HabitatExam {
       if (status === 'done') {
         const a = autonomy(summary, this.svc.overrides14());
         this.svc.log('exam', `экзамен ключей: пара угадала ${pct(summary.pair.agree)} из ${summary.pair.n}, Брайер ${summary.pair.brier === null ? '—' : summary.pair.brier.toFixed(2)}; ${a.on ? 'ключам можно решать самим' : `решать самим пока нельзя: ${a.why}`}`);
+        this.changed();
+        // a side reading: whatever happens to it, the exam above stands
+        await this.forms.run(runId).catch((error: unknown) => this.deps.log.warn('habitat: the forms check failed', error));
       } else if (answered > 0)
         this.svc.log('exam', `экзамен ключей не досдан: оба ключа ответили на ${summary.pair.n} ${pluralRu(summary.pair.n, 'вопрос', 'вопроса', 'вопросов')} из ${items.length} (движок замолчал), повтор через полдня`);
       else this.svc.log('exam', 'экзамен ключей сорвался: ни один движок не ответил (повтор через полдня)');
@@ -228,7 +237,11 @@ export class HabitatExam {
       summary = null;
     }
     // a run finished before the two sides were counted: its answers are kept, the numbers are read from them again
-    if (summary && r.status === 'done' && !summary.pair.yes) summary = this.scoreRun(r.id);
+    // (a run without them, as in the demo data, keeps what it saved)
+    if (summary && r.status === 'done' && !summary.pair.yes) {
+      const again = this.scoreRun(r.id);
+      if (again.pair.n) summary = again;
+    }
     return { id: r.id, startedAt: r.started_at, finishedAt: r.finished_at, status: r.status, total: r.total, done: r.done, summary };
   }
 

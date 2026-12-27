@@ -118,6 +118,26 @@ export interface ExamRun {
   summary: ExamSummary | null;
 }
 
+/** What can change in the look of a lesson while it says the same (exam-forms.ts). */
+export const FORMS = ['order', 'longer', 'rough'] as const;
+export type FormId = (typeof FORMS)[number];
+
+export interface FormScore {
+  /** pairs of answers by one model */
+  n: number;
+  /** in how many the verdict changed */
+  flips: number;
+  /** which way the odds of «yes» moved, on average (-1..1) */
+  shift: number | null;
+}
+
+export interface FormCheck {
+  runs: number;
+  forms: Record<KeyId, Record<FormId, FormScore>>;
+  /** the plain question asked again by the next run: the key's own noise */
+  again: Record<KeyId, FormScore>;
+}
+
 export type Outcome = 'u' | 'e' | 'f';
 
 /** One agent as a unit of the habitat. */
@@ -202,6 +222,8 @@ export interface HabitatState {
     history: { at: string; n: number; pair: number | null; brier: number | null }[];
     items: { letter: number; task: number };
     gate: { items: number; pair: number; each: number; overrides: number };
+    /** the same lessons in another form; null before the first check */
+    forms: FormCheck | null;
   };
   loop: HabitatLoop;
   units: HabitatUnit[];

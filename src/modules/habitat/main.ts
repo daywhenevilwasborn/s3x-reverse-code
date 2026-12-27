@@ -90,7 +90,7 @@ const dueSince = new WeakMap<AppContext, number>();
 
 /**
  * When the due exam may start by itself: at night, when the day's model limits are fresh and nobody waits for the
- * office (a run is ~50 calls: by day it ate the Eye's limit and the office's answers fell through to the local model).
+ * office (a run is ~70 calls: by day it ate the Eye's limit and the office's answers fell through to the local model).
  * A computer that is off at night still gets its exam a day after it fell due.
  */
 export function examWindow(now: Date, dueSinceMs: number): boolean {

@@ -1,4 +1,6 @@
 import type { AppContext } from '@main/core/context';
+import { FORMS, KEYS } from './contract';
+import type { LessonCase } from './keys';
 import { EXAM_SET } from './numbers';
 
 /**
@@ -124,8 +126,27 @@ export function seedHabitatDemo(ctx: AppContext): void {
       domains: { letter: { n: 14, agree: pair - 0.04, brier: brier + 0.02 }, task: { n: 10, agree: pair + 0.05, brier: brier - 0.03 } },
       models: { llivel: 'nemotron-550b', eye: 'sonnet' },
     });
-  ctx.demo.track('habitat_exam_runs', Number(run.run(at(190), at(189.6), 48, 48, summary(0.71, 0.67, 0.75, 0.19)).lastInsertRowid));
-  ctx.demo.track('habitat_exam_runs', Number(run.run(at(22), at(21.7), 48, 48, summary(0.83, 0.79, 0.88, 0.14)).lastInsertRowid));
+  const runs = [run.run(at(190), at(189.6), 48, 48, summary(0.71, 0.67, 0.75, 0.19)), run.run(at(22), at(21.7), 48, 48, summary(0.83, 0.79, 0.88, 0.14))].map((r) => Number(r.lastInsertRowid));
+  for (const id of runs) ctx.demo.track('habitat_exam_runs', id);
+
+  // the same lessons in another form, after both exams (the answers go with their run)
+  const item = db.prepare('INSERT INTO habitat_form_items (proposal_id, lesson_case, created_at) VALUES (?, ?, ?)');
+  const answer = db.prepare("INSERT INTO habitat_form_answers (run_id, item_id, key, form, verdict, p, model, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  for (const [i, pid] of pids.slice(0, 4).entries()) {
+    const l = lessons[i]!;
+    const c: LessonCase = { agent: { name: 'агент', department: '', role: '' }, rules: ['писать короче', 'ставить дату у факта'], pending: [], task: null, why: l.why, lesson: l.text, misses: [] };
+    const id = Number(item.run(pid, JSON.stringify(c), at(190)).lastInsertRowid);
+    ctx.demo.track('habitat_form_items', id);
+    for (const [week, runId] of runs.entries())
+      for (const key of KEYS) {
+        const yes = i !== 3;
+        const form = FORMS[(week + i) % FORMS.length]!;
+        const slipped = form === 'rough' && key === 'llivel' && i === 1;
+        const model = key === 'eye' ? 'sonnet' : 'nemotron-550b';
+        answer.run(runId, id, key, '', yes ? 'accept' : 'reject', yes ? 0.8 : 0.15, model, at(week ? 21.6 : 189.5));
+        answer.run(runId, id, key, form, yes && !slipped ? 'accept' : 'reject', yes && !slipped ? 0.78 : 0.2, model, at(week ? 21.6 : 189.5));
+      }
+  }
 
   const log = db.prepare('INSERT INTO habitat_log (at, kind, text, agent_id) VALUES (?, ?, ?, ?)');
   const events: [number, string, string, number | null][] = [

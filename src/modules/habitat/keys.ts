@@ -123,7 +123,10 @@ export function parseKeyWord(answer: string): KeyWord | null {
     const p = prob(o['p']);
     const verdict = /^(accept|да|yes|принять)/.test(raw) ? 'accept' : /^(reject|нет|no|отклонить)/.test(raw) ? 'reject' : p !== null ? (p >= 0.5 ? 'accept' : 'reject') : null;
     if (!verdict) return null;
-    return { verdict, p: p ?? (verdict === 'accept' ? 0.75 : 0.25), reason: oneLine(o['reason']) };
+    // «reject, 0.95» is a key sure of its «no», not one that would let the lesson in: 8 of 14 words of the free engines
+    // stood on the screen that way round
+    const odds = p === null ? (verdict === 'accept' ? 0.75 : 0.25) : (verdict === 'accept') === (p >= 0.5) ? p : 1 - p;
+    return { verdict, p: odds, reason: oneLine(o['reason']) };
   }
   // a bare word: «да, …» / «нет, …» (\b does not see Cyrillic letters, so the word ends at a non-letter)
   const head = answer.trim().toLowerCase();

@@ -151,7 +151,7 @@ export class HabitatService {
   }
 
   /** What one key needs to judge a lesson: the agent, what it already knows, the run's steps and result, the lesson. */
-  private lessonCase(p: { id: number; agent_id: number; brief: string; why: string; task_id: number | null }): LessonCase {
+  lessonCase(p: { id: number; agent_id: number; brief: string; why: string; task_id: number | null }): LessonCase {
     const a = this.db.prepare('SELECT slug, name, department, role FROM agents WHERE id = ?').get(p.agent_id) as { slug: string; name: string; department: string; role: string } | undefined;
     // the corrections as the agent's own brief shows them: a part the owner cancelled later says so (both keys
     // turned a lesson down for «contradicting» the portfolio link rule, cancelled on)

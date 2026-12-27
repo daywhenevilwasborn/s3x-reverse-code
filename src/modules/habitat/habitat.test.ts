@@ -441,10 +441,13 @@ describe('habitat: the loop (2026-12-11)', () => {
     expect(state.loop).toMatchObject({ reviewed: 5, accepted: 3, rejected: 1, split: 1 });
     expect(state.rules.map((r) => r.status).sort()).toEqual(['proven', 'proven', 'rolled', 'trial', 'trial']);
     expect(state.exam.history).toHaveLength(2);
+    // the card keeps the saved numbers of a run that has no answers to read again
+    expect(state.exam.latest!.summary!.pair).toMatchObject({ n: 24, agree: 0.83 });
+    expect(state.exam.forms!.forms.llivel.rough).toMatchObject({ flips: 1 });
     expect(state.keys.every((k) => k.recent.length === 3)).toBe(true);
     expect(state.units.some((u) => u.running)).toBe(true);
     removeDemoData(app.ctx);
-    for (const table of ['habitat_rules', 'habitat_reviews', 'habitat_lessons', 'habitat_exam_runs', 'habitat_log']) {
+    for (const table of ['habitat_rules', 'habitat_reviews', 'habitat_lessons', 'habitat_exam_runs', 'habitat_form_items', 'habitat_form_answers', 'habitat_log']) {
       expect((app.ctx.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n).toBe(0);
     }
   });

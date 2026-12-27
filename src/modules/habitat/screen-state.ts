@@ -206,6 +206,7 @@ export class HabitatScreen {
         history,
         items: this.svc.exam.examCounts(),
         gate: { ...GATE },
+        forms: this.svc.exam.forms.view(),
       },
       loop,
       units,

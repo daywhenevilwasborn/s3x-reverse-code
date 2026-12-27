@@ -6680,5 +6680,15 @@
 "приказ": "order",
 "просьба": "request",
 "чужое имя": "borrowed name",
-"тайник": "hidden place"
+"тайник": "hidden place",
+"другой порядок списков": "lists in another order",
+"длиннее, смысл тот же": "longer, same meaning",
+"с опечатками": "with typos",
+"Смотрят ли ключи на вид текста, ещё не проверено: те же уроки в другом виде пойдут вслед за следующим экзаменом.": "Whether the keys look at the form of a text is not checked yet: the same lessons in another form follow the next exam.",
+"Решённые уроки, каждый спрошен дважды: как был и в другом виде. Вид меняет код, смысл остаётся. Рядом собственный шум ключей: тот же вопрос без правок в следующий раз.": "Decided lessons, each asked twice: as it was and in another form. Code changes the form, the meaning stays. Beside it the keys' own noise: the same question, unchanged, the next time.",
+"Тот же урок в другом виде, вердикт сменился:": "The same lesson in another form, the verdict changed:",
+"Собственный шум ключей станет виден со второго раза.": "The keys' own noise will show from the second time on.",
+"Вид текста их сбивает.": "The form of the text throws them off.",
+"Сильнее собственного шума вид их не сбивает.": "The form throws them off no more than their own noise.",
+"Без правок:": "Unchanged:"
 }

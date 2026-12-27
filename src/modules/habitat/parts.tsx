@@ -1,8 +1,8 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button, Empty, Tabs } from '@renderer/components/ui';
 import { cx } from '@renderer/lib/cx';
 import { formatDateTime, formatTime } from '@renderer/lib/format';
-import { HABITAT_MODES, KEY_TITLE, MODE_TITLE, RULE_STATUS_TITLE, type ExamScore, type HabitatKey, type HabitatLesson, type HabitatMode, type HabitatRule, type HabitatState, type KeyWordView } from './contract';
+import { FORMS, HABITAT_MODES, KEYS, KEY_TITLE, MODE_TITLE, RULE_STATUS_TITLE, type ExamScore, type FormCheck, type FormId, type FormScore, type HabitatKey, type HabitatLesson, type HabitatMode, type HabitatRule, type HabitatState, type KeyWordView } from './contract';
 import { Count } from './UnitWindow';
 import { SigilSvg } from './World';
 
@@ -206,6 +206,39 @@ function examLean(yes: [number, number], no: [number, number]): string {
   return d < 0 ? 'Они строже тебя: держат то, что ты отпускаешь.' : 'Они мягче тебя: пропускают то, что ты снимаешь.';
 }
 
+const FORM_TITLE: Record<FormId, string> = { order: 'другой порядок списков', longer: 'длиннее, смысл тот же', rough: 'с опечатками' };
+
+/** Whether the look of a lesson moves the keys more than their own noise does. */
+function FormsLine({ forms }: { forms: FormCheck | null }) {
+  if (!forms) return <p className="hab-exam__set">Смотрят ли ключи на вид текста, ещё не проверено: те же уроки в другом виде пойдут вслед за следующим экзаменом.</p>;
+  const sum = (list: readonly FormScore[]): { n: number; flips: number } => ({ n: list.reduce((s, x) => s + x.n, 0), flips: list.reduce((s, x) => s + x.flips, 0) });
+  const both = (form: FormId): { n: number; flips: number } => sum(KEYS.map((k) => forms.forms[k][form]));
+  const all = sum(FORMS.map(both).map((x) => ({ ...x, shift: null })));
+  const again = sum(KEYS.map((k) => forms.again[k]));
+  return (
+    <p className="hab-exam__set" title="Решённые уроки, каждый спрошен дважды: как был и в другом виде. Вид меняет код, смысл остаётся. Рядом собственный шум ключей: тот же вопрос без правок в следующий раз.">
+      Тот же урок в другом виде, вердикт сменился:{' '}
+      {FORMS.map((f) => (
+        <Fragment key={f}>
+          {FORM_TITLE[f]} {both(f).flips} из {both(f).n}
+          {f === 'rough' ? '. ' : ' · '}
+        </Fragment>
+      ))}
+      {again.n === 0
+        ? 'Собственный шум ключей станет виден со второго раза.'
+        : all.flips / Math.max(1, all.n) - again.flips / again.n >= 0.15
+          ? 'Вид текста их сбивает.'
+          : 'Сильнее собственного шума вид их не сбивает.'}
+      {again.n > 0 && (
+        <>
+          {' '}
+          Без правок: {again.flips} из {again.n}.
+        </>
+      )}
+    </p>
+  );
+}
+
 /** The pair's score of the last finished exam, kept in the history when the newest run is still going or failed. */
 function lastPair(state: HabitatState): ExamScore | null {
   const h = state.exam.history.at(-1);
@@ -245,6 +278,7 @@ export function ExamCard({ state, busy, onRun }: { state: HabitatState; busy: bo
           {pair.kappa === null || pair.kappa === undefined ? '' : ` · каппа ${pair.kappa.toFixed(2)}`}. {examLean(pair.yes, pair.no)}
         </p>
       )}
+      <FormsLine forms={e.forms} />
       {running && run && (
         <div className="hab-exam__progress" role="progressbar" aria-valuemin={0} aria-valuemax={run.total} aria-valuenow={run.done}>
           <span style={{ '--fill': `${run.total ? Math.round((run.done / run.total) * 100) : 0}%` } as CSSProperties} />
