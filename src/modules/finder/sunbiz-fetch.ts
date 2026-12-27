@@ -123,7 +123,9 @@ export async function fetchDailyFiles(ctx: AppContext, open: Opener = openSftp):
   const now = ctx.clock.now();
   // the moment of the last attempt that ENDED (a REVERSE closed mid-download asks again at once, not 6 hours later)
   const last = Number(ctx.state.get('finder.firms.fetchDoneAt') ?? 0);
-  if (now.getTime() - last < SUNBIZ.everyMs) return null;
+  // while the state keeps the folder shut (its own words), one look a day is enough
+  const every = ctx.health.outside().some((j) => j.job === 'sunbiz.fetch') ? 24 * 3_600_000 : SUNBIZ.everyMs;
+  if (now.getTime() - last < every) return null;
   const password = ctx.secrets.get('sunbiz.pass');
   if (!password) {
     ctx.health.fail('sunbiz.fetch', LABEL, {
@@ -166,8 +168,9 @@ export async function fetchDailyFiles(ctx: AppContext, open: Opener = openSftp):
     const login = !quoted && /auth|password|permission/i.test(msg);
     ctx.health.fail('sunbiz.fetch', LABEL, {
       error: login ? 'сервер штата не принял пароль' : `сервер штата (${step}): ${msg.slice(0, 300)}`,
-      hint: login ? 'штат сменил общий пароль — впиши новый: Настройки → Секреты' : quoted ? 'поломка на стороне штата: вход принят, файлы закрыты; повторит сам через 6 часов' : 'повторит сам через 6 часов',
+      hint: login ? 'штат сменил общий пароль — впиши новый: Настройки → Секреты' : quoted ? 'поломка на стороне штата: вход принят, файлы закрыты; проверяю раз в сутки' : 'повторит сам через 6 часов',
       after: login ? 1 : 2,
+      outside: quoted,
     });
     return 0;
   }

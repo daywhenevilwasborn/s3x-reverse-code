@@ -12,6 +12,7 @@ import { notWorthWhy } from '../../mail/letter-text';
 import { OutboxService, PRACTICE_MARK } from '../../mail/outbox';
 import { type MailboxId, regionOf } from '../../mail/outbox-types';
 import { offersPicture } from '../../mail/picture-ask';
+import { injectionIn, injectionNote } from '../injection';
 import type { Ctx, LetterPart, Recipe } from './recipe';
 
 /** The writers of letters: which leads a batch takes, what the model is told about each, and the draft of an answer. */
@@ -336,6 +337,7 @@ export async function lettersBatch(c: Ctx, box: MailboxId, practice = false, dm 
         `канал: ${l.channel}; город: ${l.city || '—'}; ниша: ${l.niche || '—'}; язык: ${l.language}; сайт/ссылка: ${address || '—'}; контакт: ${l.contact || '—'}`,
         notes ? `заметки: ${truncate(writerNotes(notes), 500)}` : 'заметок нет',
         site,
+        injectionNote(injectionIn(`${l.name}\n${notes}\n${site}`)),
         lang === 'pl' ? `демо для ниши: ${demoForNiche(`${l.niche} ${l.name}`)}` : '',
         // the US letter has its own style; the template's prices and demos only pulled the writer away from it
         ...(lang === 'en' && !dm ? [] : [

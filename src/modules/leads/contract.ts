@@ -206,8 +206,10 @@ export interface OutreachSnapshot {
   meters: OutreachMeter[];
   followUpsDue: number;
   queued: number;
-  /** contacts still possible today within the limits */
+  /** contacts still possible today within the limits; e-mail is not among them while it rests */
   contactable: number;
+  /** e-mail rests over the holidays: when it goes again, as ISO; null on an ordinary day */
+  mailRestsTill: string | null;
 }
 
 export interface NextLeadResult extends OutreachSnapshot {

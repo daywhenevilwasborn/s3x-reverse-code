@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { actionsContract } from '@shared/contracts/core';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { settingsContract } from '@modules/settings/contract';
-import { ownerCard, painStep, PAIN } from './pain';
+import { ownerCard, painQuestion, painSearch, painStep, PAIN } from './pain';
 import { painPass, painSignals } from './pain-steps';
 
 let app: TestApp;
@@ -14,7 +14,7 @@ const toasts = () => {
   return seen;
 };
 const questions = () => app.ctx.db.prepare('SELECT id, question, status FROM system_questions ORDER BY id').all() as { id: number; question: string; status: string }[];
-const breakJob = (job: string, label: string) => app.ctx.health.fail(job, label, { error: 'ключ не принят (403)', hint: 'включи API для ключа' });
+const breakJob = (job: string, label: string) => app.ctx.health.fail(job, label, { error: 'ключ не принят (403): Permission denied on the service', hint: 'включи API для ключа' });
 const hours = (n: number) => app.clock.advanceMinutes(n * 60);
 
 describe('pain ladder: a trouble nobody fixed climbs one level at a time', () => {
@@ -29,7 +29,7 @@ describe('pain ladder: a trouble nobody fixed climbs one level at a time', () =>
     hours(PAIN.askAfterH);
     breakJob('crux', 'трафик сайтов лидов');
     expect(painPass(app.ctx, false)).toBe(1);
-    expect(questions()).toMatchObject([{ question: 'Как починить: трафик сайтов лидов — ключ не принят (403)', status: 'open' }]);
+    expect(questions()).toMatchObject([{ question: 'Как починить: трафик сайтов лидов — ключ не принят (403): Permission denied on the service', status: 'open' }]);
     expect(painSignals(app.ctx)[0]!.level).toBe('system');
 
     hours(PAIN.ownerAfterH);
@@ -95,6 +95,25 @@ describe('pain ladder, pure parts', () => {
     expect(painStep({ ...base, since, asked_at: since }, at(24))).toBe('owner');
     expect(painStep({ ...base, since, asked_at: since, owner_at: at(24).toISOString() }, at(90))).toBeNull();
     expect(painStep({ ...base, since, asked_at: since, owner_at: at(24).toISOString() }, at(96))).toBe('owner');
+  });
+
+  it('an error the web cannot know skips the search and reaches the owner in its time', () => {
+    const since = '2026-12-15T10:00:00Z';
+    expect(painStep({ ...base, since }, at(3), false)).toBeNull();
+    expect(painStep({ ...base, since }, at(24), false)).toBe('owner');
+  });
+
+  it('searches by the names and the error, not by our label; our own words are not searched at all (27.12)', () => {
+    expect(painSearch(painQuestion('Мир · суда через проливы (IMF PortWatch)', 'PortWatch: 2026-11-24…2026-12-16: Unable to perform query. Too many requests.'))).toBe('IMF PortWatch Unable to perform query Too many requests');
+    expect(painSearch('Как починить: трафик сайтов лидов (Google CrUX) — Google не пускает ключ к Chrome UX Report (403): Permission denied on the service.')).toBe('Google CrUX Chrome UX Report 403 Permission denied on the service');
+    expect(painSearch('Как починить: новые фирмы Флориды: файлы штата — сервер штата: Received unexpected SFTP session termination')).toBe('Received unexpected SFTP session termination');
+    for (const ours of ['чтение входящих · США — Command failed', 'запас лидов для писем США — можно написать первым письмом только 5 (порог 20)', 'лента заказов useme — HTTP 403', 'застой: Ревизор: перепроверить рынки — 3 раза подряд без толку: «You exceeded your current quota for this model»'])
+      expect(painSearch(`Как починить: ${ours}`)).toBeNull();
+  });
+
+  it('the same trouble on other dates is the same question', () => {
+    const q = (days: string) => painQuestion('суда', `PortWatch: ${days}: Too many requests.`);
+    expect(q('2026-11-24…2026-12-16')).toBe(q('2026-12-01…2026-12-23'));
   });
 
   it('the card says what was found and where', () => {

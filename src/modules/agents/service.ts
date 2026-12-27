@@ -16,6 +16,7 @@ import { OwnerDesk } from './owner-desk';
 import { OfficeDay } from './office-day';
 import { OWNER_WAITS, standingLetters } from './owner-waits';
 import { noteSkillUses, pickSkills } from '@modules/habitat/api';
+import { GOAL_VERDICTS, goalVerdict, type GoalVerdict, VERDICT_TEXT } from './run/goal-verdict';
 import { closingLine, intentBlock, intentOf, type Intent } from './intent';
 
 interface AgentRow {
@@ -326,7 +327,7 @@ export class AgentsService {
     if (steps.length === 0) throw new DeskError('VALIDATION', 'в плане нет стадий');
     const slug = `goal-${taskId}`;
     const short = goal.length > 60 ? `${goal.slice(0, 59)}…` : goal;
-    const all = [...steps, { agent: 'llivel', title: `Итог конвейера «Цель: ${short}»`, brief: 'Сведи результаты стадий в ответ на цель: что получилось, что ждёт «да», что дальше.' }];
+    const all = [...steps, { agent: 'llivel', title: `Итог конвейера «Цель: ${short}»`, brief: 'Ответь на цель по результатам стадий и скажи, достигнута ли она.' }];
     const max = (this.db.prepare('SELECT COALESCE(MAX(sort), 0) AS m FROM agent_pipelines').get() as { m: number }).m;
     const row = this.db.prepare('SELECT id FROM agent_pipelines WHERE slug = ?').get(slug) as { id: number } | undefined;
     if (row) this.db.prepare('UPDATE agent_pipelines SET name = ?, about = ?, steps = ? WHERE id = ?').run(`Цель: ${short}`, goal, JSON.stringify(all), row.id);
@@ -359,7 +360,7 @@ export class AgentsService {
   advancePipeline(taskId: number): void {
     const t = this.db.prepare('SELECT run_id, stage, result, status FROM agent_tasks WHERE id = ?').get(taskId) as { run_id: number | null; stage: number; result: string; status: string } | undefined;
     if (!t || t.run_id === null) return;
-    const run = this.db.prepare('SELECT r.id, r.input, p.name, p.steps FROM agent_runs r JOIN agent_pipelines p ON p.id = r.pipeline_id WHERE r.id = ?').get(t.run_id) as { id: number; input: string; name: string; steps: string } | undefined;
+    const run = this.db.prepare('SELECT r.id, r.input, p.slug, p.name, p.steps FROM agent_runs r JOIN agent_pipelines p ON p.id = r.pipeline_id WHERE r.id = ?').get(t.run_id) as { id: number; input: string; slug: string; name: string; steps: string } | undefined;
     if (!run) return;
     const steps = JSON.parse(run.steps) as { agent: string; title: string; brief: string }[];
     const now = nowIso(this.deps.clock);
@@ -368,7 +369,10 @@ export class AgentsService {
       return;
     }
     if (t.stage + 1 >= steps.length) {
-      this.db.prepare("UPDATE agent_runs SET status = 'done', updated_at = ? WHERE id = ?").run(now, run.id);
+      // the stages ran; whether the goal is reached is the summary's to say (goal-verdict.ts)
+      const end = run.slug.startsWith('goal-') ? goalVerdict(t.result) : null;
+      this.db.prepare("UPDATE agent_runs SET status = 'done', verdict = ?, updated_at = ? WHERE id = ?").run(end?.verdict ?? '', now, run.id);
+      if (end) this.ownerDesk.decide('plan', 'fire', null, taskId, truncate(`${run.name}: ${VERDICT_TEXT[end.verdict]}${end.why ? ` — ${end.why}` : ''}`, 300));
       return;
     }
     const already = this.db.prepare('SELECT 1 FROM agent_tasks WHERE run_id = ? AND stage = ?').get(run.id, t.stage + 1);
@@ -382,14 +386,14 @@ export class AgentsService {
   }
 
   /** Every conveyor with the state of its latest run, taken from the real tasks (nothing animated for show). */
-  pipelines(): { slug: string; name: string; about: string; runId: number | null; runStatus: string | null; stages: PipelineStageState[] }[] {
+  pipelines(): { slug: string; name: string; about: string; runId: number | null; runStatus: string | null; verdict: GoalVerdict | null; stages: PipelineStageState[] }[] {
     const all = this.db.prepare('SELECT id, slug, name, about, steps FROM agent_pipelines ORDER BY sort, id').all() as { id: number; slug: string; name: string; about: string; steps: string }[];
     // the fixed conveyors, and only the three latest goals of the headquarters
     const goals = all.filter((p) => p.slug.startsWith('goal-')).slice(-3);
     const rows = [...all.filter((p) => !p.slug.startsWith('goal-')), ...goals];
     return rows.map((p) => {
       const steps = JSON.parse(p.steps) as { agent: string; title: string }[];
-      const run = this.db.prepare('SELECT id, status FROM agent_runs WHERE pipeline_id = ? ORDER BY id DESC LIMIT 1').get(p.id) as { id: number; status: string } | undefined;
+      const run = this.db.prepare('SELECT id, status, verdict FROM agent_runs WHERE pipeline_id = ? ORDER BY id DESC LIMIT 1').get(p.id) as { id: number; status: string; verdict: string } | undefined;
       const tasks = run ? (this.db.prepare('SELECT id, stage, status FROM agent_tasks WHERE run_id = ?').all(run.id) as { id: number; stage: number; status: AgentTaskStatus }[]) : [];
       const names = new Map((this.db.prepare('SELECT slug, name FROM agents').all() as { slug: string; name: string }[]).map((a) => [a.slug, a.name]));
       return {
@@ -398,6 +402,7 @@ export class AgentsService {
         about: p.about,
         runId: run?.id ?? null,
         runStatus: run?.status ?? null,
+        verdict: GOAL_VERDICTS.find((v) => v === run?.verdict) ?? null,
         stages: steps.map((st, i) => {
           const task = tasks.find((x) => x.stage === i);
           return { agent: st.agent, agentName: names.get(st.agent) ?? st.agent, title: st.title, taskId: task?.id ?? null, status: task?.status ?? 'pending' };

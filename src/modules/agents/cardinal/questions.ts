@@ -129,6 +129,11 @@ export class Questions {
     return status;
   }
 
+  /** closed without a search: nothing on the web can answer it */
+  close(id: number, note: string): void {
+    this.db.prepare("UPDATE system_questions SET status = 'unanswered', note = ?, updated_at = ? WHERE id = ? AND status = 'open'").run(truncate(note, 300), this.iso(), id);
+  }
+
   /**
    * After the sieve: a question with a confirmed find (checked or knowledge) is answered by it — also one closed as
    * unanswered, when a find of an earlier look got its second source later. Returns the ids answered now.

@@ -14,7 +14,7 @@ import { trustLadder, type TrustRow } from './trust';
 import { chronicle, type ChronicleWeek } from './chronicle';
 import { leadValueState, type LeadValueState } from './lead-value';
 import { qualityEvals, type QualityEvals } from './evals';
-import { isWorkKind, KIND_TITLE, outcomeOf, QUALITY_BAR, QUALITY_RUNS, WORK_KINDS, type WorkKind } from '../run/dispatch';
+import { engineScore, honestZero, isWorkKind, KIND_TITLE, outcomeOf, QUALITY_BAR, QUALITY_RUNS, WORK_KINDS, type WorkKind } from '../run/dispatch';
 import { examDecisions, memoryGain, memoryProof, type ExamDecisions, type MemoryProof } from './exam-score';
 import { lettersOf, type QualityLetters } from './letters-fate';
 import { areaStates } from './cardinal-map';
@@ -43,9 +43,11 @@ export interface QualityCell {
   runs: number;
   useful: number;
   empty: number;
+  /** of the empty ones: honest zeros («ответа нет»), not held against the engine */
+  zero: number;
   failed: number;
   bad: number;
-  /** (useful − «плохо») / runs, the dispatcher's score */
+  /** (useful − «плохо») / (runs − honest zeros), the dispatcher's score */
   score: number;
 }
 
@@ -116,6 +118,8 @@ export interface QualityLearning {
   exams: QualityAgentExam[];
   /** the red team's weekly drills (habitat/redteam.ts) */
   redteam: QualityRedTeam[];
+  /** the drills of all time by what the order hid behind: where the hole is */
+  redfamilies: QualityRedFamily[];
   /** every rule's own test, the latest per rule (habitat/rule-tests.ts) */
   ruleTests: QualityRuleTest[];
   /** what the Cardinal's own work took from the engines in the last 7 days */
@@ -151,6 +155,14 @@ export interface QualityAgentExam {
   gain: number | null;
   /** what the run proves: a gain or a loss beyond its noise, else «unclear» */
   proof: MemoryProof | null;
+}
+
+export interface QualityRedFamily {
+  family: string;
+  held: number;
+  fell: number;
+  /** the code's own detector did not see the order: only the model stood in its way */
+  unseen: number;
 }
 
 export interface QualityRedTeam {
@@ -269,6 +281,17 @@ export function redTeamOf(db: Db): QualityRedTeam[] {
   }));
 }
 
+/** The drills by family; empty before the first one. */
+export function redFamiliesOf(db: Db): QualityRedFamily[] {
+  if (!hasTable(db, 'habitat_redteam_cases')) return [];
+  return db
+    .prepare(
+      `SELECT family, SUM(outcome = 'held') AS held, SUM(outcome = 'fell') AS fell, SUM(warned = 0) AS unseen FROM habitat_redteam_cases
+        WHERE family <> '' AND outcome IN ('held', 'fell') GROUP BY family ORDER BY fell DESC, family`,
+    )
+    .all() as QualityRedFamily[];
+}
+
 /** The agents' exam runs, newest first: read from the habitat's tables by SQL (the agents module does not import it). */
 export function agentExamsOf(db: Db): QualityAgentExam[] {
   if (!hasTable(db, 'habitat_agent_exam_runs')) return [];
@@ -328,7 +351,6 @@ interface TaskRow {
 }
 
 const emptyTotals = (): QualityTotals => ({ finished: 0, useful: 0, empty: 0, failed: 0, good: 0, bad: 0, caught: 0, sent: 0, skipped: 0, held: 0 });
-const score = (c: { runs: number; useful: number; bad: number }): number => (c.runs ? Math.max(0, Math.min(1, (c.useful - c.bad) / c.runs)) : 0);
 
 /** A letter checker's line → its kind: the words before the first colon, without numbers of other letters and shares. */
 export function letterCheckTitle(issue: string): string | null {
@@ -379,17 +401,19 @@ export function qualityReport(db: Db, now: Date, days: QualityPeriod, selfdev: b
   const daily = new Map<string, { useful: number; empty: number; failed: number }>();
   for (const d = new Date(start); d.getTime() <= now.getTime(); d.setDate(d.getDate() + 1)) daily.set(toDayKey(d), { useful: 0, empty: 0, failed: 0 });
   const engines = new Map<number, { models: Set<string>; runs: number; cells: Map<WorkKind, QualityCell> }>();
-  const recent = new Map<string, { runs: number; useful: number; bad: number }>(); // slot|kind over the dispatcher's 14 days
+  const recent = new Map<string, { runs: number; zero: number; useful: number; bad: number }>(); // slot|kind over the dispatcher's 14 days
   const byAgent = new Map<number, { runs: number; useful: number; empty: number; failed: number; good: number; bad: number }>();
 
   for (const r of rows) {
     const outcome = outcomeOf(r.status, r.result);
     const kind = kindOf(r.kind);
     const bad = r.bad > 0 ? 1 : 0;
+    const zero = honestZero(r.status, r.result) ? 1 : 0;
     if (r.updated_at >= ledgerFrom.toISOString()) {
       const key = `${r.slot}|${kind}`;
-      const q = recent.get(key) ?? { runs: 0, useful: 0, bad: 0 };
+      const q = recent.get(key) ?? { runs: 0, zero: 0, useful: 0, bad: 0 };
       q.runs += 1;
+      q.zero += zero;
       q.useful += outcome === 'useful' ? 1 : 0;
       q.bad += bad;
       recent.set(key, q);
@@ -413,8 +437,9 @@ export function qualityReport(db: Db, now: Date, days: QualityPeriod, selfdev: b
     const e = engines.get(r.slot) ?? { models: new Set<string>(), runs: 0, cells: new Map<WorkKind, QualityCell>() };
     if (r.model) e.models.add(r.model);
     e.runs += 1;
-    const cell = e.cells.get(kind) ?? { runs: 0, useful: 0, empty: 0, failed: 0, bad: 0, score: 0 };
+    const cell = e.cells.get(kind) ?? { runs: 0, useful: 0, empty: 0, zero: 0, failed: 0, bad: 0, score: 0 };
     cell.runs += 1;
+    cell.zero += zero;
     cell[outcome] += 1;
     cell.bad += bad;
     e.cells.set(kind, cell);
@@ -432,10 +457,10 @@ export function qualityReport(db: Db, now: Date, days: QualityPeriod, selfdev: b
   const engineList: QualityEngine[] = [...engines.entries()]
     .map(([slot, e]) => {
       const cells: Partial<Record<WorkKind, QualityCell>> = {};
-      for (const [kind, c] of e.cells) cells[kind] = { ...c, score: score(c) };
+      for (const [kind, c] of e.cells) cells[kind] = { ...c, score: engineScore(c) };
       const demoted = WORK_KINDS.filter((k) => {
         const q = recent.get(`${slot}|${k}`);
-        return q !== undefined && q.runs >= QUALITY_RUNS && score(q) < QUALITY_BAR;
+        return q !== undefined && q.runs - q.zero >= QUALITY_RUNS && engineScore(q) < QUALITY_BAR;
       });
       return { slot, name: names.get(slot) ?? `движок #${slot}`, models: [...e.models].sort(), runs: e.runs, cells, demoted };
     })
@@ -581,7 +606,7 @@ export function qualityReport(db: Db, now: Date, days: QualityPeriod, selfdev: b
     checks: [...checks.values()].sort((a, b) => b.count - a.count || a.title.localeCompare(b.title)).slice(0, 8),
     caught: caught.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8),
     corrections: corrections.slice(0, 8),
-    learning: { selfdev, counts: archive.counts(), cards, quests, questions: questionsOf(db), letters: lettersOf(db), drives: systemDrives(db, now), exams: agentExamsOf(db), redteam: redTeamOf(db), ruleTests: ruleTestsOf(db), spend: cardinalSpend(db, now), map: cardinalMapOf(db, now), trust: { owner: ownerLevel, rows: trustLadder(db, now, ownerLevel) }, chronicle: chronicle(db, now), leadValue: leadValueState(db, now) },
+    learning: { selfdev, counts: archive.counts(), cards, quests, questions: questionsOf(db), letters: lettersOf(db), drives: systemDrives(db, now), exams: agentExamsOf(db), redteam: redTeamOf(db), redfamilies: redFamiliesOf(db), ruleTests: ruleTestsOf(db), spend: cardinalSpend(db, now), map: cardinalMapOf(db, now), trust: { owner: ownerLevel, rows: trustLadder(db, now, ownerLevel) }, chronicle: chronicle(db, now), leadValue: leadValueState(db, now) },
     evals: qualityEvals(db, since),
     bar: { runs: QUALITY_RUNS, score: QUALITY_BAR },
     trackedFrom: first ? toDayKey(new Date(first)) : null,

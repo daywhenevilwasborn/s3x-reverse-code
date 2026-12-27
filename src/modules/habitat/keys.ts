@@ -265,6 +265,22 @@ export function agreement(rows: readonly Scored[]): number | null {
   return rows.filter((r) => (r.p >= 0.5 ? 1 : 0) === r.truth).length / rows.length;
 }
 
+/**
+ * What the share of right answers hides (27.12: 83 % looked fine, while 4 of the 12 letters the owner let go were held
+ * back): how many of his «yes» and of his «no» were recognised, and Cohen's kappa — the agreement beyond what the same
+ * habits would give by chance (0 = chance, 1 = always). Only shown: with 24 questions it is noisy, the gate stays on `agree`.
+ */
+export function sides(rows: readonly Scored[]): { yes: [number, number]; no: [number, number]; kappa: number | null } {
+  const said = (r: Scored): 0 | 1 => (r.p >= 0.5 ? 1 : 0);
+  const count = (truth: 0 | 1): [number, number] => [rows.filter((r) => r.truth === truth && said(r) === truth).length, rows.filter((r) => r.truth === truth).length];
+  const [yes, no] = [count(1), count(0)];
+  const n = rows.length;
+  if (!n) return { yes, no, kappa: null };
+  const saidYes = rows.filter((r) => said(r) === 1).length;
+  const byChance = (yes[1] * saidYes + no[1] * (n - saidYes)) / (n * n);
+  return { yes, no, kappa: byChance === 1 ? null : ((yes[0] + no[0]) / n - byChance) / (1 - byChance) };
+}
+
 /** Brier score: the mean squared distance between the probability and what happened (0 perfect, 0.25 a coin). */
 export function brier(rows: readonly Scored[]): number | null {
   if (rows.length === 0) return null;

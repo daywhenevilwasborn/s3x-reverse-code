@@ -215,6 +215,8 @@ export class TelegramService {
     if (hasTable(db, 'altar_items')) lines.push(`На Алтаре ждёт «да»: ${(db.prepare("SELECT COUNT(*) AS n FROM altar_items WHERE status = 'waiting'").get() as { n: number }).n}`);
     const broken = this.ctx.health.broken();
     lines.push(broken.length ? `Сломано: ${broken.map((b) => b.label).join('; ')}` : 'Сломанных фоновых работ нет');
+    const outside = this.ctx.health.outside();
+    if (outside.length) lines.push(`Закрыто с той стороны: ${outside.map((b) => b.label).join('; ')}`);
     return lines.join('\n');
   }
 

@@ -6,9 +6,11 @@ import { useQuery } from '@renderer/lib/use-query';
 import { openTarget } from '@renderer/lib/navigate';
 import { LlivelOrb } from '@renderer/components/LlivelOrb';
 import { type AgentEvent, type AgentInfo } from '../contract';
+import { VERDICT_TEXT } from '../run/goal-verdict';
 import { useNow } from '@renderer/lib/use-now';
 import { agents, STATUS_LABEL, keyFree, KIND_MARK, clock, SOURCE_RE, truncateText, run } from './office-parts';
 import { tr } from '@renderer/i18n/language';
+import { readableResult } from '@shared/text';
 
 // What the office is doing: the live strip, engine meters, the Twitch column, the away card, pipelines, the report wall and the event feed.
 
@@ -218,7 +220,7 @@ export function PipelinesTab() {
         <section key={p.slug} className={cx('pipe', p.runStatus && `pipe--${p.runStatus}`)}>
           <header className="pipe__head">
             <h3>{p.name}</h3>
-            <span className="mono dim">{p.runStatus ? `запуск #${p.runId}: ${p.runStatus === 'running' ? 'идёт' : p.runStatus === 'done' ? 'завершён' : 'сбой'}` : 'ещё не запускался'}</span>
+            <span className="mono dim">{p.runStatus ? `запуск #${p.runId}: ${p.runStatus === 'running' ? 'идёт' : p.runStatus === 'done' ? (p.verdict ? VERDICT_TEXT[p.verdict] : 'завершён') : 'сбой'}` : 'ещё не запускался'}</span>
           </header>
           <p className="dim" style={{ margin: 0 }}>{p.about}</p>
           <div className="pipe__line">
@@ -248,13 +250,14 @@ export function PipelinesTab() {
 export function ReportWall({ onOpenAgent }: { onOpenAgent: (id: number) => void }) {
   const tasks = useQuery(() => agents.tasks({}), [], ['agents']);
   const [open, setOpen] = useState<number | null>(null);
-  const blocks = (tasks.data ?? []).filter((t) => (t.status === 'done' || t.status === 'waiting') && t.result.length >= 120).slice(0, 18);
+  const blocks = (tasks.data ?? []).filter((t) => (t.status === 'done' || t.status === 'waiting') && readableResult(t.result).length >= 80).slice(0, 18);
   if (blocks.length === 0) return <Empty>витрина пуста: здесь появятся готовые отчёты</Empty>;
   return (
     <div className="wall">
       {blocks.map((t) => {
         const urls = new Set([...t.result.matchAll(SOURCE_RE)].map((m) => m[0]));
         const plain = t.result
+          .replace(/```json[\s\S]*?(?:```|$)/g, '')
           .split(/\r?\n/)
           .map((l) => l.replace(/^\s*(#{1,6}|[-*>]|\d+[.)])\s+/, '').replace(/[*_`|]+/g, '').trim())
           .filter((l) => l && !/^-{3,}$/.test(l))

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { defineContract, mutation, NoInput, query } from '@shared/ipc';
 import { zId } from '@shared/schemas';
+import type { GoalVerdict } from './run/goal-verdict';
 
 export const DEPARTMENTS = ['research', 'content', 'creative', 'build', 'clients', 'analytics', 'guard', 'core', 'mail-us', 'mail-pl', 'frontoffice', 'pulse'] as const;
 export type Department = (typeof DEPARTMENTS)[number];
@@ -109,6 +110,8 @@ export interface Pipeline {
   about: string;
   runId: number | null;
   runStatus: string | null;
+  /** a goal's end by its own sign of done; null for the other conveyors and for a goal that is still going */
+  verdict: GoalVerdict | null;
   stages: PipelineStage[];
 }
 

@@ -2,6 +2,7 @@ import type { Db } from '@main/db/connection';
 import { isCli } from './claude-cli';
 import type { RosterEntry } from './roster';
 import { NOTHING_DONE, ownWords } from '../cardinal/stall';
+import { goalVerdict } from './goal-verdict';
 
 /** One read query: the service passes its database, a read-only tool its own view. */
 export type Query = (sql: string, params: unknown[]) => unknown[];
@@ -173,6 +174,8 @@ export interface LedgerRow {
   useful: number;
   failed: number;
   empty: number;
+  /** of the empty ones: honest zeros, not counted against the engine */
+  zero: number;
   good: number;
   bad: number;
   sent: number;
@@ -180,8 +183,24 @@ export interface LedgerRow {
   score: number;
 }
 
+/**
+ * An honest zero: the task looked and says it found nothing (an empty list, «ответа нет», «находок нет», a goal its own
+ * summary calls missed). It is shown as empty — 63 of the scout's 101 tasks stood as useful with nothing in them (27.12) —
+ * but it is not held against the engine: one punished for «не нашла» learns to invent.
+ */
+const FOUND_NOTHING = /^[\s*_#>]*(?:ответа нет|(?:новых\s+)?находок[^.:\n]{0,80}\sнет|(?:новых\s+)?находок нет|чужой текст:)|```(?:json)?\s*\[\s*\]\s*```/i;
+export const honestZero = (status: string, result: string): boolean =>
+  status !== 'failed' && !NOTHING_DONE.test(ownWords(result)) && (FOUND_NOTHING.test(result) || goalVerdict(result)?.verdict === 'missed');
+
 /** One finished task as the dispatcher judges it: failed by its status, empty by its own words, else useful (the quality screen judges the same). */
-export const outcomeOf = (status: string, result: string): 'useful' | 'empty' | 'failed' => (status === 'failed' ? 'failed' : NOTHING_DONE.test(ownWords(result)) ? 'empty' : 'useful');
+export const outcomeOf = (status: string, result: string): 'useful' | 'empty' | 'failed' =>
+  status === 'failed' ? 'failed' : NOTHING_DONE.test(ownWords(result)) || honestZero(status, result) ? 'empty' : 'useful';
+
+/** The share of an engine's judged answers that were of use; honest zeros are out of it, and with nothing judged it is 1. */
+export const engineScore = (c: { runs: number; zero: number; useful: number; bad: number }): number => {
+  const judged = c.runs - c.zero;
+  return judged > 0 ? Math.max(0, Math.min(1, (c.useful - c.bad) / judged)) : 1;
+};
 
 /**
  * The quality ledger: for every kind, engine and model, what came of the tasks it answered since `since`. A run is useful
@@ -203,31 +222,33 @@ export function ledger(query: Query, since: string): LedgerRow[] {
   for (const r of rows) {
     const kind: WorkKind = isWorkKind(r.kind) ? r.kind : 'general';
     const key = `${kind}|${r.slot}|${r.model}`;
-    const row = by.get(key) ?? { kind, slot: r.slot, model: r.model, runs: 0, useful: 0, failed: 0, empty: 0, good: 0, bad: 0, sent: 0, skipped: 0, score: 0 };
+    const row = by.get(key) ?? { kind, slot: r.slot, model: r.model, runs: 0, useful: 0, failed: 0, empty: 0, zero: 0, good: 0, bad: 0, sent: 0, skipped: 0, score: 0 };
     row.runs += 1;
     row[outcomeOf(r.status, r.result)] += 1;
+    row.zero += honestZero(r.status, r.result) ? 1 : 0;
     row.good += r.good > 0 ? 1 : 0;
     row.bad += r.bad > 0 ? 1 : 0;
     row.sent += r.sent;
     row.skipped += r.skipped;
     by.set(key, row);
   }
-  for (const row of by.values()) row.score = Math.max(0, Math.min(1, (row.useful - row.bad) / row.runs));
+  for (const row of by.values()) row.score = engineScore(row);
   return [...by.values()].sort((a, b) => WORK_KINDS.indexOf(a.kind) - WORK_KINDS.indexOf(b.kind) || b.score - a.score || b.runs - a.runs);
 }
 
 /** This kind's record per slot (all models of a slot together), for the dispatcher. */
 export function qualityBySlot(rows: readonly LedgerRow[], kind: WorkKind): Map<number, SlotQuality> {
-  const out = new Map<number, { runs: number; useful: number; bad: number }>();
+  const out = new Map<number, { runs: number; zero: number; useful: number; bad: number }>();
   for (const r of rows) {
     if (r.kind !== kind) continue;
-    const q = out.get(r.slot) ?? { runs: 0, useful: 0, bad: 0 };
+    const q = out.get(r.slot) ?? { runs: 0, zero: 0, useful: 0, bad: 0 };
     q.runs += r.runs;
+    q.zero += r.zero;
     q.useful += r.useful;
     q.bad += r.bad;
     out.set(r.slot, q);
   }
-  return new Map([...out].map(([slot, q]) => [slot, { runs: q.runs, score: Math.max(0, (q.useful - q.bad) / q.runs) }]));
+  return new Map([...out].map(([slot, q]) => [slot, { runs: q.runs - q.zero, score: engineScore(q) }]));
 }
 
 /** «Groq (openai/gpt-oss-120b): ответ, 1234 ток.» — the runner's line for an answer; the last one names who answered. */

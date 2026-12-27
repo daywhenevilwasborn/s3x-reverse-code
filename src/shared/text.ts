@@ -16,6 +16,19 @@ export function truncate(text: string, max: number, ellipsis = '…'): string {
   return text.slice(0, Math.max(0, max - ellipsis.length)) + ellipsis;
 }
 
+/**
+ * A task's result as a person reads it: without the machine's part (a ```json block, a bare list of objects) and the
+ * marks of markdown. The scout and the sieve answer for code, and the wall of finished work showed «json [ {"id": 66…» (27.12).
+ */
+export function readableResult(result: string): string {
+  return result
+    .replace(/```[\s\S]*?(?:```|$)/g, ' ')
+    .replace(/^\s*[[{][\s\S]*[\]}]\s*$/, ' ')
+    .replace(/[#*_`>|]+|(?<=^|\n)\s*-+\s/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** True for absolute http: / https: URLs. Everything else (file:, javascript:, data:, relative) is rejected. */
 export function isHttpUrl(value: unknown): boolean {
   if (typeof value !== 'string' || value.length > 2000) return false;

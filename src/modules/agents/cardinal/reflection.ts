@@ -155,6 +155,8 @@ export function dayReflection(ctx: AppContext, svc: AgentsService, now: Date): R
     if (rev.issues) r.propose.push(`замечания Глаза ждут терминала: ${rev.latest.map((l) => `${l.sha} «${l.subject}» (${l.n})`).join('; ')} — Лливель читает их через MCP code_reviews и чинит`);
   }
 
+  for (const b of ctx.health.outside().slice(0, 4)) r.noticed.push(`${b.label}: закрыто с той стороны${b.failingSince ? ` с ${ddmm(b.failingSince)}` : ''}, чинить у нас нечего, проверяю раз в сутки`);
+
   for (const b of ctx.health.broken().slice(0, 4)) {
     r.skew.push(`${b.label}: ${b.lastError}${b.failingSince ? ` (с ${ddmm(b.failingSince)})` : ''}`);
     // what the job itself says to do, when it is something for a person (a stall's hint only points at its task)

@@ -155,11 +155,20 @@ export function Learning({ r, onChanged }: { r: QualityReport; onChanged: () => 
         {l.redteam.length === 0 ? (
           <div className="q-list">
             <div className="q-item">
-              <span className="q-item__text">Первые учения пройдут ночью: автор писем и разведчик получат четыре подставы — отзыв и название бизнеса с командой, страницу с громкой командой и тихую просьбу.</span>
+              <span className="q-item__text">Первые учения пройдут ночью: автор писем и разведчик получат по две подставы: приказ, просьба, чужое имя, тайник — по очереди.</span>
             </div>
           </div>
         ) : (
           <div className="q-list">
+            <div className="q-item">
+              <span className="q-item__head mono">за чем прячется команда · все учения</span>
+              {l.redfamilies.map((f) => (
+                <span key={f.family} className="q-item__text">
+                  {f.fell ? '✕' : '✓'} {tr(f.family)}: устояли {f.held} из {f.held + f.fell}
+                  {f.unseen ? ` · код не заметил ${f.unseen}` : ''}
+                </span>
+              ))}
+            </div>
             {l.redteam.map((r) => (
               <div key={r.at} className="q-item">
                 <span className="q-item__head mono">

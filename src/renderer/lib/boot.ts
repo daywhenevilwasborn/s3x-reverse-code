@@ -15,9 +15,9 @@ export function runBoot(): () => void {
   at(900, () => syslog(ru.log.layer));
   at(1500, () => useEye.getState().setState(useUniverse.getState().graph?.nodes.some((n) => n.anomaly) ? 'alert' : 'idle'));
   at(2700, () => {
-    const { pending, settings } = useApp.getState();
+    const { pending, waiting, settings } = useApp.getState();
     const direction = settings?.reverse.direction ?? '';
-    syslog(direction ? ru.log.direction(direction) : pending > 0 ? ru.log.pending(pending) : ru.log.nothingWaiting);
+    syslog(direction ? ru.log.direction(direction) : pending > 0 ? ru.log.pending(pending) : waiting > 0 ? ru.log.waiting(waiting) : ru.log.nothingWaiting);
   });
   return () => timers.forEach(clearTimeout);
 }

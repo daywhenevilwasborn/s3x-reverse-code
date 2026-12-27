@@ -7,6 +7,7 @@
  * with Llivel and the Eye in the terminal. The scout takes its topic from the part with the biggest gap
  * (system-learning.ts), every few hours, and a find must say which part it moves and how.
  */
+import { BROKEN_SQL } from '@main/core/health';
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
 import { computeUse, core } from '@main/native/core';
@@ -292,7 +293,7 @@ export const CARDINAL_AREAS: readonly CardinalArea[] = [
     ],
     measure(db) {
       if (!hasTable(db, 'job_health')) return NO_DATA('сломанных работ 0');
-      const broken = (db.prepare("SELECT COUNT(*) AS n FROM job_health WHERE ok = 0").get() as { n: number }).n;
+      const broken = (db.prepare(`SELECT COUNT(*) AS n FROM job_health WHERE ${BROKEN_SQL}`).get() as { n: number }).n;
       return { value: `сломанных фоновых работ: ${broken}`, deficit: clamp(broken / 4), target: 'сломанных работ 0' };
     },
   },

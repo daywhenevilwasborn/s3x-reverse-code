@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { actionsContract, appContract } from '@shared/contracts/core';
 import type { Settings } from '@shared/settings';
 import type { AppInfo } from '@shared/types';
+import { altarContract } from '@modules/altar/contract';
 import { leadsContract } from '@modules/leads/contract';
 import { settingsContract } from '@modules/settings/contract';
 import { signalsContract } from '@modules/signals/contract';
@@ -12,6 +13,7 @@ import { loadUiLanguage } from '../i18n/language';
 const appApi = api(appContract);
 const actionsApi = api(actionsContract);
 const settingsApi = api(settingsContract);
+const altarApi = api(altarContract);
 const leadsApi = api(leadsContract);
 const signalsApi = api(signalsContract);
 const systemApi = api(systemContract);
@@ -25,6 +27,8 @@ interface AppState {
   settings: Settings | null;
   pending: number;
   unread: number;
+  /** everything on the Altar that waits for the owner's word */
+  waiting: number;
   contactable: number;
   /** today's outreach usage over all channels (the cycle bar) */
   cycle: { sent: number; limit: number };
@@ -51,6 +55,7 @@ export const useApp = create<AppState>((set, get) => ({
   settings: null,
   pending: 0,
   unread: 0,
+  waiting: 0,
   contactable: 0,
   cycle: { sent: 0, limit: 0 },
   provider: '',
@@ -77,13 +82,14 @@ export const useApp = create<AppState>((set, get) => ({
 
   refreshCounts: async () => {
     const { modules } = get();
-    const [pending, unread, outreach] = await Promise.all([
+    const [pending, unread, outreach, waiting] = await Promise.all([
       actionsApi.pendingCount().catch(() => 0),
       modules.includes('signals') ? signalsApi.list({ unreadOnly: true, limit: 1 }).then((r) => r.unread).catch(() => 0) : Promise.resolve(0),
       modules.includes('leads') ? leadsApi.outreach().catch(() => null) : Promise.resolve(null),
+      modules.includes('altar') ? altarApi.board().then((b) => b.counts.altar + b.counts.letter + b.counts.proposal + b.counts.action).catch(() => 0) : Promise.resolve(0),
     ]);
     const cycle = (outreach?.meters ?? []).reduce((acc, m) => ({ sent: acc.sent + m.sent, limit: acc.limit + m.limit }), { sent: 0, limit: 0 });
-    set({ pending, unread, contactable: outreach?.contactable ?? 0, cycle });
+    set({ pending, unread, waiting, contactable: outreach?.contactable ?? 0, cycle });
   },
 
   reloadProvider: async () => {

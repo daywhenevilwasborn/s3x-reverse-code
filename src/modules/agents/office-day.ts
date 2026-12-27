@@ -6,7 +6,7 @@ import { toDayKey, ownerHour } from '@shared/dates';
 import type { AgentTaskStatus } from './contract';
 import { asMailbox, isWriter, mailboxOfWriter } from './mail/outbox-types';
 import { seriesKey } from './cardinal/stall';
-import { idleDuties } from './cardinal/idle-duties';
+import { callStock, idleDuties } from './cardinal/idle-duties';
 import { passwordReadable } from './mail/mail-reach';
 import { type WorkKind } from './run/dispatch';
 import { QUEST_BRIEF } from './cardinal/system-learning';
@@ -178,7 +178,11 @@ export class OfficeDay {
     // the US letters conveyor writes for the first mailbox: while it is off, its run only reported «nothing to do» every day
     const daily = healthDay ? ['health'] : [];
     if (this.mailboxReady('us')) daily.push('letters');
-    if (this.deps.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fo_prospects'").get()) daily.push('frontoffice');
+    if (this.deps.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fo_prospects'").get()) {
+      const stock = this.deps.settings.get().reverse.mechanics.idleDuties ? callStock(this.deps.db, now) : null;
+      if (stock === null) daily.push('frontoffice');
+      else this.svc.ownerDesk.decide('routine', 'skip', null, null, `фронт-офис отдыхает: готовых шпаргалок ${stock}, а звонков не было больше недели; первый звонок вернёт его`);
+    }
     for (const slug of daily) {
       this.svc.startPipeline(slug, 'ежедневный запуск');
       made += 1;
@@ -247,8 +251,9 @@ export class OfficeDay {
       (this.deps.db.prepare('SELECT title FROM agent_tasks WHERE agent_id = ?').all(agentId) as { title: string }[]).filter((r) => stem(r.title) === stem(title)).length > 1;
     for (const l of liked) if (!/^\s*\[урок/i.test(l.note) && !serial(l.agentId, l.title) && stage(l.agentId, `Развить: ${l.title.replace(/^Развить: /, '')}`, `Ты отметил прошлый результат «${l.title}» как хороший: «${l.note}». Сделай следующий шаг в том же направлении, не повторяя сделанное.`, `ты отметил «${l.title}» как хорошее: «${l.note.slice(0, 120)}»`)) made += 1;
     // «again» is offered only while the work is undone: once the task went through, or its plan reached the end without
-    // it, the card asks for something that is already there (two such cards waited on the Altar on 24.12)
-    const undone = this.deps.db.prepare("SELECT 1 FROM agent_tasks t WHERE t.id = ? AND t.status = 'failed' AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.id = t.run_id AND r.status = 'done')");
+    // it, or its goal's quest is closed, the card asks for something that is already there (two such cards waited on the
+    // Altar on 24.12, a third till 27.12: the access to CrUX had worked for five days)
+    const undone = this.deps.db.prepare("SELECT 1 FROM agent_tasks t WHERE t.id = ? AND t.status = 'failed' AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.id = t.run_id AND r.status = 'done') AND NOT EXISTS (SELECT 1 FROM agent_runs r JOIN agent_pipelines p ON p.id = r.pipeline_id JOIN archive_quests q ON q.task_id = CAST(substr(p.slug, 6) AS INTEGER) WHERE r.id = t.run_id AND p.slug LIKE 'goal-%' AND q.done_at IS NOT NULL)");
     for (const p of this.deps.db.prepare("SELECT id, why FROM agent_proposals WHERE status = 'proposed' AND title LIKE 'Ещё раз: %'").all() as { id: number; why: string }[]) {
       const task = /^задача #(\d+) упала/.exec(p.why)?.[1];
       if (task && !undone.get(Number(task))) this.deps.db.prepare('DELETE FROM agent_proposals WHERE id = ?').run(p.id);

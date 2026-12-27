@@ -198,6 +198,14 @@ function Check({ ok, children }: { ok: boolean; children: ReactNode }) {
   );
 }
 
+/** Which way the keys err, in a word. */
+function examLean(yes: [number, number], no: [number, number]): string {
+  if (!yes[1] || !no[1]) return '';
+  const d = yes[0] / yes[1] - no[0] / no[1];
+  if (Math.abs(d) < 0.2) return 'Ошибаются в обе стороны поровну.';
+  return d < 0 ? 'Они строже тебя: держат то, что ты отпускаешь.' : 'Они мягче тебя: пропускают то, что ты снимаешь.';
+}
+
 /** The pair's score of the last finished exam, kept in the history when the newest run is still going or failed. */
 function lastPair(state: HabitatState): ExamScore | null {
   const h = state.exam.history.at(-1);
@@ -231,6 +239,12 @@ export function ExamCard({ state, busy, onRun }: { state: HabitatState; busy: bo
         </span>
         <Spark points={e.history} />
       </div>
+      {pair?.yes && pair.no && (
+        <p className="hab-exam__set" title="Каппа — согласие сверх случайного: 0 — как монетка, 1 — всегда. На двух десятках вопросов она шумная.">
+          Твоё «да» узнали {pair.yes[0]} из {pair.yes[1]}, твоё «нет» {pair.no[0]} из {pair.no[1]}
+          {pair.kappa === null || pair.kappa === undefined ? '' : ` · каппа ${pair.kappa.toFixed(2)}`}. {examLean(pair.yes, pair.no)}
+        </p>
+      )}
       {running && run && (
         <div className="hab-exam__progress" role="progressbar" aria-valuemin={0} aria-valuemax={run.total} aria-valuenow={run.done}>
           <span style={{ '--fill': `${run.total ? Math.round((run.done / run.total) * 100) : 0}%` } as CSSProperties} />

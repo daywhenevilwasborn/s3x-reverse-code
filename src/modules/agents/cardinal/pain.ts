@@ -10,7 +10,8 @@ import { Questions } from './questions';
  *
  *   the job      retries by itself; nothing more for the first hours (network blips heal);
  *   the system   after ASK_AFTER_H: a question to the system — how to fix exactly this error. The scout looks on the web,
- *                the sieve checks the find against a first-hand source (cardinal/questions.ts, its own daily cap);
+ *                the sieve checks the find against a first-hand source (cardinal/questions.ts, its own daily cap). An error
+ *                the web cannot know (`painSearch`) skips this level;
  *   headquarters sees the trouble with its age and the found fix in the signals of its quests (system-learning.ts);
  *   the owner    after OWNER_AFTER_H, or at once for a heavy trouble (backups, sending mail, reading replies): ONE card
  *                with how long it hangs, what the levels below found and what is needed from him; again only after
@@ -68,9 +69,9 @@ interface Row {
 const hoursBetween = (from: string, now: Date): number => Math.max(0, (now.getTime() - Date.parse(from)) / 3_600_000);
 
 /** The next step of an open episode, or null when it waits. Pure. */
-export function painStep(row: Pick<Row, 'heavy' | 'since' | 'asked_at' | 'ask_undone' | 'owner_at' | 'owner_undone'>, now: Date): 'ask' | 'owner' | null {
+export function painStep(row: Pick<Row, 'heavy' | 'since' | 'asked_at' | 'ask_undone' | 'owner_at' | 'owner_undone'>, now: Date, searchable = true): 'ask' | 'owner' | null {
   const hours = hoursBetween(row.since, now);
-  const askDue = !row.asked_at && !row.ask_undone && hours >= PAIN.askAfterH;
+  const askDue = searchable && !row.asked_at && !row.ask_undone && hours >= PAIN.askAfterH;
   const ownerDue =
     !row.owner_undone && hours >= (row.heavy ? 0 : PAIN.ownerAfterH) && (!row.owner_at || hoursBetween(row.owner_at, now) >= PAIN.ownerAgainH);
   // a heavy trouble reaches the owner first; any other is searched first, so his card already says what was found
@@ -85,8 +86,30 @@ export function painLevel(row: Pick<Row, 'owner_at' | 'owner_undone' | 'asked_at
   return 'job';
 }
 
+/** a span of dates in an error («2026-11-24…2026-12-16:») made the same trouble a new question every day */
+const DATES = /\d{4}-\d{2}-\d{2}(?:\s*…\s*\d{4}-\d{2}-\d{2})?:?\s*/g;
+
 /** The question the system is asked about a trouble: the error itself, so a web search finds people who fixed it. */
-export const painQuestion = (label: string, error: string): string => truncate(`Как починить: ${label} — ${error}`, 300);
+export const painQuestion = (label: string, error: string): string => truncate(`Как починить: ${label} — ${error.replace(DATES, '')}`, 300);
+
+/**
+ * What to type into a web search for a trouble: the names and the error in their own language, without our Russian label
+ * for the job. Null when the web cannot know: an error of our own words («Command failed», a stock of leads, a site that
+ * keeps programs out). Nine of the system's ten questions went out as they stood and brought an editor of Half-Life maps
+ * and a marketplace's rules, three paid searches each (27.12). Pure.
+ */
+export function painSearch(question: string): string | null {
+  const q = question.replace(/^как починить:\s*/i, '');
+  // a routine of the office that stalled quotes its own report, not a service's error
+  if (q.startsWith('застой')) return null;
+  const cut = q.lastIndexOf(' — ');
+  const label = cut < 0 ? '' : q.slice(0, cut);
+  const latin = (t: string): string[] => t.replace(/https?:\/\/\S+/g, ' ').match(/[A-Za-z][A-Za-z0-9.'/-]*[A-Za-z0-9]|\b[45]\d\d\b/g) ?? [];
+  const error = latin(cut < 0 ? q : q.slice(cut + 3));
+  if (error.filter((w) => /[a-z]{2}/i.test(w)).length < 4) return null;
+  const seen = new Set<string>();
+  return [...latin(label), ...error].filter((w) => !seen.has(w.toLowerCase()) && !!seen.add(w.toLowerCase())).join(' ').slice(0, 200);
+}
 
 export class PainLadder {
   private readonly questions: Questions;
@@ -109,8 +132,10 @@ export class PainLadder {
   sync(broken: readonly JobHealthRow[]): { id: number; step: 'ask' | 'owner' }[] {
     const now = this.now();
     const iso = now.toISOString();
-    const insert = this.db.prepare('INSERT OR IGNORE INTO pain_signals (job, label, heavy, since) VALUES (?, ?, ?, ?)');
+    // a job that went to «shut on the other side» and came back is the same trouble: its episode opens again
+    const insert = this.db.prepare('INSERT INTO pain_signals (job, label, heavy, since) VALUES (?, ?, ?, ?) ON CONFLICT (job, since) DO UPDATE SET resolved_at = NULL');
     for (const b of broken) insert.run(b.job, b.label, HEAVY_JOB.test(b.job) ? 1 : 0, b.failingSince ?? b.checkedAt);
+    const errors = new Map(broken.map((b) => [b.job, b.lastError]));
     const live = new Set(broken.map((b) => `${b.job}|${b.failingSince ?? b.checkedAt}`));
     const open = this.db.prepare('SELECT * FROM pain_signals WHERE resolved_at IS NULL').all() as Row[];
     const due: { id: number; step: 'ask' | 'owner' }[] = [];
@@ -119,7 +144,7 @@ export class PainLadder {
         this.db.prepare('UPDATE pain_signals SET resolved_at = ? WHERE id = ?').run(iso, r.id);
         continue;
       }
-      const step = painStep(r, now);
+      const step = painStep(r, now, painSearch(painQuestion(r.label, errors.get(r.job) ?? '')) !== null);
       if (step) due.push({ id: r.id, step });
     }
     this.db.prepare('DELETE FROM pain_signals WHERE resolved_at IS NOT NULL AND resolved_at < ?').run(new Date(now.getTime() - PAIN.keepDays * 86_400_000).toISOString());

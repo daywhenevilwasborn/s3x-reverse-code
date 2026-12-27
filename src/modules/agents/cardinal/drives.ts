@@ -11,6 +11,7 @@
  *   calibration — how often the review keys agree with the owner on the exam (target 80 %, the gate)
  *   energy      — Claude's requests of yesterday against the day's cap: a budget, not a goal
  */
+import { BROKEN_SQL } from '@main/core/health';
 import type { Db } from '@main/db/connection';
 import { hasTable } from '@main/db/util';
 import { pluralRu } from '@shared/text';
@@ -112,7 +113,7 @@ export function systemDrives(db: Db, now: Date): Drive[] {
   {
     const doubt = hasTable(db, 'habitat_rules') ? count(db, "SELECT COUNT(*) AS n FROM habitat_rules WHERE status = 'trial' AND decided_by = 'guard'") : 0;
     const repeats = hasTable(db, 'habitat_rules') ? count(db, "SELECT COUNT(*) AS n FROM habitat_rules WHERE status IN ('trial', 'proven') AND repeats > 0 AND repeat_at >= ?", iso(14)) : 0;
-    const broken = count(db, 'SELECT COUNT(*) AS n FROM job_health WHERE ok = 0');
+    const broken = count(db, `SELECT COUNT(*) AS n FROM job_health WHERE ${BROKEN_SQL}`);
     const n = doubt + repeats + broken;
     out.push({
       id: 'coherence',

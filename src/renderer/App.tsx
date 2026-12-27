@@ -117,7 +117,7 @@ function useGlobalEvents(): void {
       }
       case 'data:changed':
         if (['leads', 'projects', 'tasks', 'signals', 'dashboard', 'activity'].includes(event.namespace)) scheduleUniverseLoad();
-        if (['leads', 'signals', 'settings', 'actions'].includes(event.namespace)) void app.refreshCounts();
+        if (['leads', 'signals', 'settings', 'actions', 'altar'].includes(event.namespace)) void app.refreshCounts();
         if (event.namespace === 'settings') {
           void app.reloadSettings();
           void app.reloadProvider();

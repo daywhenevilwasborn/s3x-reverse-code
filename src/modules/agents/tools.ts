@@ -9,6 +9,7 @@ import { type Layer, LAYER_TITLE, LAYERS } from './cardinal/archive';
 import { REPAIR_WORD, type RepairStatus } from './cardinal/repair';
 import type { Department } from './contract';
 import { KIND_TITLE, ledger, WORK_KINDS } from './run/dispatch';
+import { OWNER_WAITS } from './owner-waits';
 import { NOT_PLANNED } from './run/recipes/plan';
 import { DEPARTMENT_INFO, ROSTER } from './run/roster';
 import { agentsService } from './services';
@@ -22,7 +23,7 @@ export const officeTools = (ctx: AppContext): AssistantTool[] => [
     run: (_args, t) => {
       const counts = t.db.all<{ status: string; n: number }>('SELECT status, COUNT(*) AS n FROM agent_tasks GROUP BY status');
       const live = t.db.all<{ id: number; agent: string; title: string; status: string }>(
-        "SELECT t.id, a.name AS agent, t.title, t.status FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE t.status IN ('running', 'waiting') ORDER BY t.status DESC, t.updated_at DESC LIMIT 12",
+        `SELECT t.id, a.name AS agent, t.title, t.status FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE t.status = 'running' OR (${OWNER_WAITS}) ORDER BY t.status DESC, t.updated_at DESC LIMIT 12`,
       );
       const engines = t.db.all<{ name: string; model: string; enabled: number; day_req: number; req_cap: number; day_tokens: number; token_cap: number; cooldown_until: string | null }>(
         'SELECT name, model, enabled, day_req, req_cap, day_tokens, token_cap, cooldown_until FROM agent_engines ORDER BY priority',
@@ -32,6 +33,8 @@ export const officeTools = (ctx: AppContext): AssistantTool[] => [
       return {
         paused,
         tasks: Object.fromEntries(counts.map((c) => [c.status, c.n])),
+        // of the waiting ones: what needs the owner's click; the rest are approved letters waiting for their mailbox
+        waiting_for_owner: t.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM agent_tasks t WHERE ${OWNER_WAITS}`)?.n ?? 0,
         running_or_waiting: live,
         engines: engines.map((e) => ({ name: e.name, model: e.model, enabled: e.enabled === 1, today: `${e.day_req}${e.req_cap ? `/${e.req_cap}` : ''} запросов, ${e.day_tokens}${e.token_cap ? `/${e.token_cap}` : ''} токенов`, resting_until: e.cooldown_until && Date.parse(e.cooldown_until) > t.now.getTime() ? e.cooldown_until : null })),
       };
@@ -215,7 +218,7 @@ export const officeTools = (ctx: AppContext): AssistantTool[] => [
         const planning = /^цель[:\s]/i.test(goal.title) && (goal.status === 'queued' || goal.status === 'running');
         return { id: goal.id, title: goal.title, agent: goal.agent, status: goal.status, ...(planning ? { note: 'штаб ещё составляет план' } : {}), kind: goal.kind, engine: engineOf(goal), origin: goal.origin || 'reverse', result: truncate(goal.result, 2500) };
       }
-      const run = t.db.get<{ id: number; status: string }>('SELECT id, status FROM agent_runs WHERE pipeline_id = ? ORDER BY id DESC LIMIT 1', [pipe.id]);
+      const run = t.db.get<{ id: number; status: string; verdict: string }>('SELECT id, status, verdict FROM agent_runs WHERE pipeline_id = ? ORDER BY id DESC LIMIT 1', [pipe.id]);
       const steps = JSON.parse(pipe.steps) as { agent: string; title: string }[];
       const tasks = run ? t.db.all<Row>(`SELECT ${cols} ${from} WHERE t.run_id = ? ORDER BY t.stage`, [run.id]) : [];
       const last = tasks.find((x) => x.stage === steps.length - 1);
@@ -224,7 +227,7 @@ export const officeTools = (ctx: AppContext): AssistantTool[] => [
         title: goal.title,
         origin: goal.origin || 'reverse',
         plan: truncate(goal.result, 1200),
-        conveyor: run ? { id: run.id, status: run.status } : null,
+        conveyor: run ? { id: run.id, status: run.status, verdict: run.verdict || null } : null,
         stages: steps.map((st, i) => {
           const x = tasks.find((y) => y.stage === i);
           return { stage: i + 1, agent: x?.agent ?? st.agent, title: st.title, status: x?.status ?? 'pending', task_id: x?.id ?? null, kind: x?.kind ?? '', engine: x ? engineOf(x) : null, excerpt: x?.result ? truncate(x.result, 300) : '' };
@@ -245,10 +248,10 @@ export const officeTools = (ctx: AppContext): AssistantTool[] => [
           [args.limit],
         )
         .map((g) => {
-          const run = t.db.get<{ id: number; status: string; steps: string }>('SELECT r.id, r.status, p.steps FROM agent_pipelines p JOIN agent_runs r ON r.pipeline_id = p.id WHERE p.slug = ? ORDER BY r.id DESC LIMIT 1', [`goal-${g.id}`]);
+          const run = t.db.get<{ id: number; status: string; verdict: string; steps: string }>('SELECT r.id, r.status, r.verdict, p.steps FROM agent_pipelines p JOIN agent_runs r ON r.pipeline_id = p.id WHERE p.slug = ? ORDER BY r.id DESC LIMIT 1', [`goal-${g.id}`]);
           const done = run ? (t.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM agent_tasks WHERE run_id = ? AND status IN ('done', 'waiting')", [run.id])?.n ?? 0) : 0;
           const total = run ? (JSON.parse(run.steps) as unknown[]).length : 0;
-          return { id: g.id, title: g.title, origin: g.origin || 'reverse', at: g.created_at, conveyor: run ? `${run.status}: ${done}/${total}` : g.status === 'done' ? 'без конвейера' : 'план составляется' };
+          return { id: g.id, title: g.title, origin: g.origin || 'reverse', at: g.created_at, conveyor: run ? `${run.status}: ${done}/${total}${run.verdict ? ` · ${run.verdict}` : ''}` : g.status === 'done' ? 'без конвейера' : 'план составляется' };
         }),
   }),
   defineTool({
@@ -282,6 +285,8 @@ export const officeTools = (ctx: AppContext): AssistantTool[] => [
     run: () => ({
       silence: isSilent(ctx),
       broken: ctx.health.broken().map((b) => ({ label: b.label, error: b.lastError, hint: b.hint, since: b.failingSince })),
+      // the other side refuses and said so itself: watched once a day, nothing to repair here
+      shut_outside: ctx.health.outside().map((b) => ({ label: b.label, error: b.lastError, since: b.failingSince })),
       // what the app does by itself: how often, whether it is running now, how long the last pass took (core/jobs.ts)
       jobs: backgroundJobs.list(),
     }),

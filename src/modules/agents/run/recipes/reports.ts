@@ -2,6 +2,7 @@ import { leadsService } from '@modules/leads/api';
 import { vaultService } from '@modules/notes/api';
 import { truncate } from '@shared/text';
 import { dayReflection, reflectionText } from '../../cardinal/reflection';
+import { OWNER_WAITS, SEND_QUEUE_SQL } from '../../owner-waits';
 import type { Ctx, Recipe } from './recipe';
 
 /** Reports counted by code from the tables; a model only puts them into words, or is not asked at all. */
@@ -26,10 +27,14 @@ export function enginesReport(c: Ctx): Recipe {
 export function morningSummary(c: Ctx): Recipe {
   const tasks = c.svc.tasks();
   const by = (st: string) => tasks.filter((t) => t.status === st).length;
+  const n = (sql: string): number => (c.ctx.db.prepare(sql).get() as { n: number }).n;
+  // approved letters wait for the mailbox, not for him: 40 such tasks were told as «ждут «да»» every morning (27.12)
+  const owner = n(`SELECT COUNT(*) AS n FROM agent_tasks t WHERE ${OWNER_WAITS}`);
+  const letters = n(SEND_QUEUE_SQL);
   const now = c.ctx.clock.now();
   const text = reflectionText(dayReflection(c.ctx, c.svc, now), now.toISOString());
   const ready = c.svc.engineBook.engines((slot) => c.hasKey(slot)).filter((e) => e.enabled && e.hasKey).map((e) => e.name);
-  const counts = `Офис: в очереди ${by('queued')}, в работе ${by('running')}, ждут «да» ${by('waiting')}, готово ${by('done')}, сбоев ${by('failed')}. Движки, готовые здесь: ${ready.join(', ') || 'нет'}.`;
+  const counts = `Офис: в очереди ${by('queued')}, в работе ${by('running')}, ждут «да» ${owner}${letters ? `, писем одобрено и ждут ящика ${letters}` : ''}, готово ${by('done')}, сбоев ${by('failed')}. Движки, готовые здесь: ${ready.join(', ') || 'нет'}.`;
   return { ask: null, evidence: text, final: `${text}\n\n${counts}` };
 }
 

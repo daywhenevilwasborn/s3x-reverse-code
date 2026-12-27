@@ -3,11 +3,13 @@ import { newsRecipe, reviewerRecipe, scoutRecipe, traderRecipe } from '@modules/
 import { QUEST_TASK, questRecipe, SCOUT_SLUG, SIEVE_SLUG, systemScoutRecipe, systemSieveRecipe } from '../../cardinal/system-learning';
 import { mailboxOfWriter } from '../../mail/outbox-types';
 import { gitOf, REVIEW_SLUG, REVIEW_TASK, reviewRecipe } from '../code-review';
+import { GOAL_SUMMARY } from '../goal-verdict';
 import { lettersCount } from '../letters-count';
 import { analystCount, dogfoodRun, draftBorderCheck, janitorReport, leakScan, pipelineSummary, pivotMemo, stageJudgement, truthAudit } from './audits';
 import { demoReview, qaChecks, securityScan } from './code-checks';
 import { foAudit, foHunt } from './front-office';
 import { freshGigs } from './gigs';
+import { goalSummary } from './goal-summary';
 import { DM_TASK, lettersBatch, PRACTICE, REPLY_TASK, replyDraft } from './letters';
 import { goalPlan, NOT_PLANNED } from './plan';
 import type { Ctx, Recipe } from './recipe';
@@ -21,7 +23,7 @@ export function isCodeOnly(slug: string, title: string, brief: string): boolean 
   const text = `${title} ${brief}`.toLowerCase();
   if (slug === 'fo-hunter' || slug === 'fo-auditor') return true;
   if (slug === 'curator' && /recent\.design|интерфейс/.test(title.toLowerCase())) return true;
-  return (slug === 'qa' && /typecheck|run_check|тест/.test(text)) || slug === 'dispatcher' || (slug === 'llivel' && /сводк/.test(text)) || slug === 'auditor' || slug === 'dogfood' || slug === 'janitor' || slug === 'ledger' || (slug === 'analyst' && analystCount(title) !== null) || (slug === 'hunter' && /свеж\S* заказ|новые заказы|заказы за сутки/i.test(title)) || (slug === 'memory' && /памят|дайджест/i.test(text)) || (slug === 'border' && /Результат предыдущей стадии/.test(brief)) || (slug === 'llivel' && /Итог конвейера/.test(title));
+  return (slug === 'qa' && /typecheck|run_check|тест/.test(text)) || slug === 'dispatcher' || (slug === 'llivel' && /сводк/.test(text)) || slug === 'auditor' || slug === 'dogfood' || slug === 'janitor' || slug === 'ledger' || (slug === 'analyst' && analystCount(title) !== null) || (slug === 'hunter' && /свеж\S* заказ|новые заказы|заказы за сутки/i.test(title)) || (slug === 'memory' && /памят|дайджест/i.test(text)) || (slug === 'border' && /Результат предыдущей стадии/.test(brief)) || (slug === 'llivel' && /Итог конвейера/.test(title) && !GOAL_SUMMARY.test(title));
 }
 
 /** The recipe for a task, or null when the agent should simply work with tools. */
@@ -64,6 +66,7 @@ export async function pickRecipe(slug: string, c: Ctx): Promise<Recipe | null> {
   if (slug === 'curator' && /recent\.design|интерфейс/.test(text)) return interfaceRefs(c);
   if (slug === 'curator' && /библиот|референс|стил/.test(text)) return referenceInventory(c);
   if (slug === 'border') return draftBorderCheck(c, c.taskBrief) ?? leakScan(c);
+  if (slug === 'llivel' && GOAL_SUMMARY.test(c.taskTitle)) return goalSummary(c, c.taskBrief);
   if (slug === 'llivel' && /Итог конвейера/.test(c.taskTitle)) return pipelineSummary(c, c.taskBrief);
   if (slug === 'llivel' && /^цель[:\s]/i.test(c.taskTitle.trim())) return goalPlan(c);
   const reply = REPLY_TASK.exec(c.taskTitle.trim());

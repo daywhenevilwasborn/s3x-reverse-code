@@ -12,6 +12,7 @@ import { useLlivel, type Persona } from '@renderer/store/llivel';
 import { useSessions } from '@renderer/store/sessions';
 import { agentsContract } from '../contract';
 import { tr } from '@renderer/i18n/language';
+import { readableResult } from '@shared/text';
 
 const agents = api(agentsContract);
 
@@ -74,7 +75,7 @@ export function LlivelScreen() {
     const mine = events.filter((e) => e.taskId === doing.id);
     return { steps: mine.filter((e) => e.kind === 'engine').length, tools: mine.filter((e) => e.kind === 'tool').length, last: mine.find((e) => e.kind !== 'handoff')?.text ?? 'начинает' };
   })();
-  const blocks = (tasks.data ?? []).filter((t) => (t.status === 'done' || t.status === 'waiting') && t.result.length >= 120).slice(0, 5);
+  const blocks = (tasks.data ?? []).filter((t) => (t.status === 'done' || t.status === 'waiting') && readableResult(t.result).length >= 80).slice(0, 5);
 
   return (
     <div className="llivel">
@@ -218,7 +219,7 @@ export function LlivelScreen() {
                 {t.agentName} · {t.status === 'waiting' ? 'ждёт «да»' : 'готово'}
               </div>
               <div className="mini__title">{trim(t.title, 70)}</div>
-              <div className="mini__text">{trim(t.result.replace(/[#*_`>|-]+/g, ' ').replace(/\s+/g, ' ').trim(), 150)}</div>
+              <div className="mini__text">{trim(readableResult(t.result), 150)}</div>
               <Button small variant="ghost" onClick={() => void ask(`Расскажи коротко про результат задачи #${t.id}`)}>
                 пересказать
               </Button>

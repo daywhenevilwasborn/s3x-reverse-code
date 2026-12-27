@@ -30,6 +30,30 @@ describe('the pulse of background jobs (2026-11-05: nothing breaks silently)', (
     expect(kinds).toContain('job.recovered');
   });
 
+  it('a confirmed refusal from the other side is watched, not «сломано»; after two weeks it is ours to decide (27.12)', () => {
+    app = createTestApp({ now: '2026-12-22T20:00:00' });
+    const h = app.ctx.health;
+    const shut = { error: 'сервер штата: «no available virtual roots»', hint: 'проверяю раз в сутки', outside: true };
+    h.fail('state', 'файлы штата', { error: 'сервер штата: timeout' });
+    expect(h.broken().map((j) => j.job)).toEqual(['state']);
+    h.fail('state', 'файлы штата', shut);
+    expect([h.broken().length, h.outside().map((j) => j.job)]).toEqual([0, ['state']]);
+    app.clock.set('2026-12-26T20:00:00');
+    h.fail('state', 'файлы штата', shut);
+    expect(app.notifier.shown).toHaveLength(1); // no reminder every 12 hours about what nobody here can repair
+    // our own fault behind it shows at once
+    h.fail('state', 'файлы штата', { error: 'нет пароля' });
+    expect(app.notifier.shown.at(-1)?.title).toBe('Не работает: файлы штата');
+    expect(h.broken()).toHaveLength(1);
+    h.fail('state', 'файлы штата', shut);
+    expect(h.broken()).toHaveLength(0);
+    app.clock.set('2027-01-06T20:00:00');
+    h.fail('state', 'файлы штата', shut);
+    expect([h.broken().length, h.outside().length, app.notifier.shown.length]).toEqual([1, 0, 3]);
+    h.ok('state', 'файлы штата');
+    expect(h.list()[0]).toMatchObject({ ok: true, outside: false });
+  });
+
   it('a blip below the threshold stays quiet; a new kind of error shouts again', () => {
     app = createTestApp({ now: '2026-11-05T10:00:00' });
     const h = app.ctx.health;

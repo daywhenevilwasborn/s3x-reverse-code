@@ -14,6 +14,7 @@ import { countryOfCity } from '@modules/finder/api';
 import { activityOf, leadsService, parseDetail, quoteOf, quotesIn, unreadFacts } from '@modules/leads/api';
 import { letterTopic } from '../cardinal/letters-fate';
 import { XP_EVENTS } from '../cardinal/levels';
+import { injectionIn } from '../run/injection';
 import type { AgentsService } from '../service';
 import { domainOf, plainLinkWords } from './letter-facts';
 import { foreignCountry, likeness, LIKENESS_LIMIT, lintDraft, splitDrafts, withUsFooter } from './letter-style';
@@ -316,6 +317,9 @@ export class OutboxService {
       if (practice) issues.unshift(PRACTICE_MARK);
       // the task that wrote it read text nobody vouched for (a page, a letter): never leaves unseen
       if (opts.tainted) issues.push(TAINTED_ISSUE);
+      // the lead's own words (a map review, the name) talk to an AI: the letter waits for a look, whatever the writer did
+      const talks = injectionIn(`${lead.name}\n${lead.notes}`);
+      if (talks.length) issues.push(`в данных лида есть обращение к ИИ «${talks[0]}»: посмотри перед отправкой`);
       const status = !issues.length && this.boxes.trusted(box) ? 'ready' : 'held';
       let rowId = existing?.id ?? 0;
       if (existing) {

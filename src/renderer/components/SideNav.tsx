@@ -87,6 +87,7 @@ export function SideNav() {
   const go = useNav((s) => s.go);
   const unread = useApp((s) => s.unread);
   const contactable = useApp((s) => s.contactable);
+  const waiting = useApp((s) => s.waiting);
   const restartRequired = useApp((s) => s.restartRequired);
   const hidden = useApp((s) => s.settings?.reverse.hiddenModules ?? []);
   const shown = uiModules.filter((m) => (!hidden.includes(m.id) && !ARCHIVED_SCREENS.includes(m.id)) || m.id === screen);
@@ -94,6 +95,7 @@ export function SideNav() {
 
   const badge = (id: string): string | null => {
     if (id === 'signals' && unread > 0) return String(unread);
+    if (id === 'altar' && waiting > 0) return String(waiting);
     if (id === 'leads' && contactable > 0) return String(contactable);
     if (id === 'settings' && restartRequired) return '!';
     return null;

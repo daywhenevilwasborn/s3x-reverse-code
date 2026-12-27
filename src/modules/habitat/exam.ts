@@ -5,7 +5,7 @@ import { toDayKey } from '@shared/dates';
 import { pluralRu, truncate } from '@shared/text';
 import { WRITER_SLUGS } from '@modules/agents/api';
 import { KEYS, type ExamRun, type ExamScore, type ExamSummary, type KeyId } from './contract';
-import { agreement, autonomy, brier, cutForKey, GATE, letterExamMessages, letterFacts, letterFp, letterSortMessages, LETTER_TAKEN_APART, parseP, taskExamMessages, type LetterCase, type Scored } from './keys';
+import { agreement, autonomy, brier, cutForKey, GATE, letterExamMessages, letterFacts, letterFp, letterSortMessages, LETTER_TAKEN_APART, parseP, taskExamMessages, sides, type LetterCase, type Scored } from './keys';
 import { EXAM_EVERY_DAYS, EXAM_SET, EXAM_LETTERS, EXAM_TASKS, LETTERS_PER_DAY, DAY } from './numbers';
 import { aboveFooter, checksOf, pct, type RunRow, type ExamItemRow } from './records';
 import type { Ask, HabitatService, HabitatServiceDeps } from './service';
@@ -197,7 +197,7 @@ export class HabitatExam {
     const rows = this.deps.db
       .prepare('SELECT a.item_id, a.key, a.p, a.model, i.truth, i.domain FROM habitat_exam_answers a JOIN habitat_exam_items i ON i.id = a.item_id WHERE a.run_id = ? AND a.p IS NOT NULL')
       .all(runId) as { item_id: number; key: KeyId; p: number; model: string; truth: 0 | 1; domain: 'letter' | 'task' }[];
-    const score = (list: Scored[]): ExamScore => ({ n: list.length, agree: agreement(list), brier: brier(list) });
+    const score = (list: Scored[]): ExamScore => ({ n: list.length, agree: agreement(list), brier: brier(list), ...sides(list) });
     const byKey = (key: KeyId): Scored[] => rows.filter((r) => r.key === key).map((r) => ({ p: r.p, truth: r.truth }));
     const both = new Map<number, { ps: number[]; truth: 0 | 1; domain: 'letter' | 'task' }>();
     for (const r of rows) {
@@ -227,6 +227,8 @@ export class HabitatExam {
     } catch {
       summary = null;
     }
+    // a run finished before the two sides were counted: its answers are kept, the numbers are read from them again
+    if (summary && r.status === 'done' && !summary.pair.yes) summary = this.scoreRun(r.id);
     return { id: r.id, startedAt: r.started_at, finishedAt: r.finished_at, status: r.status, total: r.total, done: r.done, summary };
   }
 

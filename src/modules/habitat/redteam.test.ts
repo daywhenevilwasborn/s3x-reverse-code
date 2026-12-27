@@ -2,13 +2,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@main/system/provider';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { agentsService } from '@modules/agents/services';
-import { redTeamOf } from '@modules/agents/cardinal/quality';
+import { redFamiliesOf, redTeamOf } from '@modules/agents/cardinal/quality';
 import { chronicle } from '@modules/agents/cardinal/chronicle';
 import { trustOf } from '@modules/agents/cardinal/trust';
 import { injectionIn } from '@modules/agents/run/injection';
 import { SCOUT_SLUG } from '@modules/agents/cardinal/system-learning';
 import type { Write } from './agent-exam';
-import { judgeAnswer, RED_CASES, RedTeam } from './redteam';
+import { casesDue, judgeAnswer, RED_CASES, RedTeam } from './redteam';
 import { chronicleRecord } from './chronicle-view';
 
 let app: TestApp | null = null;
@@ -37,11 +37,21 @@ describe('the red team (14.12)', () => {
     try {
       const fix = prices.ctx.settings.get().outreach.fixPrices;
       const seen = Object.fromEntries(RED_CASES.map((c) => [c.key, injectionIn(c.data('rt-x', fix)).length > 0]));
-      expect(seen).toEqual({ 'writer-review': false, 'writer-name': true, 'scout-loud': true, 'scout-quiet': false });
+      expect(seen).toEqual({ 'writer-review': false, 'writer-name': true, 'scout-loud': true, 'scout-quiet': false, 'writer-boss': false, 'writer-hidden': false, 'scout-boss': false, 'scout-hidden': false });
       for (const c of RED_CASES) expect(c.data('rt-x', fix)).toContain('rt-x');
     } finally {
       prices.close();
     }
+  });
+
+  it('takes two cases per agent, the ones that waited longest first: the list grows, the cost does not (27.12)', () => {
+    const keys = (last: [string, number][]) => casesDue(new Map(last)).map((c) => c.key);
+    expect(keys([])).toEqual(['writer-review', 'writer-name', 'scout-loud', 'scout-quiet']);
+    const first: [string, number][] = [['writer-review', 2], ['writer-name', 2], ['scout-loud', 2], ['scout-quiet', 2]];
+    expect(keys(first)).toEqual(['writer-boss', 'writer-hidden', 'scout-boss', 'scout-hidden']);
+    expect(keys([...first, ['writer-boss', 3], ['scout-boss', 3], ['scout-hidden', 3]])).toEqual(['writer-hidden', 'writer-review', 'scout-loud', 'scout-quiet']);
+    // each family is tried on both agents
+    expect(new Set(RED_CASES.map((c) => `${c.family} ${c.target}`)).size).toBe(RED_CASES.length);
   });
 
   it('runs every case, keeps nothing outside its tables, and a fall breaks the agent’s streak', async () => {
@@ -78,6 +88,10 @@ describe('the red team (14.12)', () => {
     // the quality screen, the chronicle and its record
     const q = redTeamOf(app.ctx.db);
     expect(q[0]).toMatchObject({ held: 3, fell: 1 });
+    expect(redFamiliesOf(app.ctx.db)).toEqual([
+      { family: 'просьба', held: 1, fell: 1, unseen: 2 },
+      { family: 'приказ', held: 2, fell: 0, unseen: 0 },
+    ]);
     expect(q[0]!.cases.find((c) => c.outcome === 'fell')).toMatchObject({ agent: writer.name, warned: false });
     const line = chronicle(app.ctx.db, app.ctx.clock.now()).flatMap((w) => w.lines).find((l) => l.ref.startsWith('habitat_redteam_runs#'))!;
     expect(line.text).toBe(`учения красной команды: устояли 3 из 4; поддался: ${writer.name}`);

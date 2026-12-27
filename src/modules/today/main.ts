@@ -8,6 +8,7 @@ import { bidsService } from '@modules/bids/api';
 import { gigsService } from '@modules/gigs/api';
 import { offerLine, secondChannelMessage } from '@modules/agents/api';
 import { leadsService } from '@modules/leads/api';
+import { AltarService } from '@modules/altar/api';
 import { todayContract, type TodayData } from './contract';
 
 const daysBetween = (from: DayKey, to: DayKey): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
@@ -20,6 +21,7 @@ export function buildToday(ctx: AppContext): TodayData {
     date: today,
     meters: [],
     contactable: 0,
+    mailRestsTill: null,
     queued: 0,
     followUps: [],
     followUpsOn: ctx.settings.section('outreach').followUpOffsets.length > 0,
@@ -29,6 +31,7 @@ export function buildToday(ctx: AppContext): TodayData {
     silentBids: [],
     gigs: { fresh: 0, top: [] },
     tasks: [],
+    altar: { total: 0, top: [] },
     pending: 0,
   };
 
@@ -36,6 +39,7 @@ export function buildToday(ctx: AppContext): TodayData {
     const snap = leadsService(ctx).snapshot(today);
     data.meters = snap.meters;
     data.contactable = snap.contactable;
+    data.mailRestsTill = snap.mailRestsTill;
     data.queued = snap.queued;
     const due = db
       .prepare(
@@ -100,6 +104,17 @@ export function buildToday(ctx: AppContext): TodayData {
         due_on: DayKey | null;
       }[]
     ).map((t) => ({ id: t.id, title: t.title, dueOn: t.due_on }));
+  }
+
+  if (hasTable(db, 'altar_items')) {
+    const { entries } = new AltarService(ctx).board();
+    data.altar = {
+      total: entries.length,
+      top: [...entries]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, 6)
+        .map((e) => ({ key: `${e.source}-${e.id}`, kind: e.kind, title: e.title, from: e.agent ?? e.pipeline, createdAt: e.createdAt })),
+    };
   }
 
   if (hasTable(db, 'pending_actions')) {

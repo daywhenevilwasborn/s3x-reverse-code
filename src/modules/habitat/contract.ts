@@ -95,6 +95,10 @@ export interface ExamScore {
   n: number;
   agree: number | null;
   brier: number | null;
+  /** the owner's «yes» and «no» recognised, of how many (keys.ts sides); absent in a run's saved numbers before 27.12 */
+  yes?: [number, number];
+  no?: [number, number];
+  kappa?: number | null;
 }
 
 export interface ExamSummary {

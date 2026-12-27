@@ -6,7 +6,7 @@ import { modelFree, NO_MODEL_LOG } from '@modules/agents/api';
 import { loadDemoData, removeDemoData } from '@modules/settings/main';
 import { habitatContract, type KeyId } from './contract';
 import { bandOf, classCode, hash32, pixelSigil, unitCode } from './glyph';
-import { agreement, autonomy, brier, cutForKey, GATE, LETTER_TAKEN_APART, letterFacts, pairOf, parseKeyWord, parseP, ruleLikeness } from './keys';
+import { agreement, autonomy, brier, cutForKey, GATE, LETTER_TAKEN_APART, letterFacts, pairOf, parseKeyWord, parseP, ruleLikeness, sides } from './keys';
 import { examWindow } from './main';
 import { HabitatService, type Ask } from './service';
 import { EXAM_SET, TRIAL_RUNS } from './numbers';
@@ -77,6 +77,20 @@ function seedDecisions(agentId: number): void {
 }
 
 describe('habitat: the keys (pure)', () => {
+  it('the two sides of the exam: what the share of right answers hides (27.12)', () => {
+    const rows = (yes: number, ofYes: number, no: number, ofNo: number) => [
+      ...Array.from({ length: ofYes }, (_, i) => ({ p: i < yes ? 0.8 : 0.3, truth: 1 as const })),
+      ...Array.from({ length: ofNo }, (_, i) => ({ p: i < no ? 0.2 : 0.7, truth: 0 as const })),
+    ];
+    const exam = sides(rows(8, 12, 12, 12));
+    expect([exam.yes, exam.no]).toEqual([[8, 12], [12, 12]]);
+    expect(exam.kappa).toBeCloseTo(0.67, 2);
+    // one who always says «no» is right half the time and knows nothing
+    expect(sides(rows(0, 12, 12, 12)).kappa).toBe(0);
+    expect(sides(rows(0, 0, 5, 5)).kappa).toBeNull();
+    expect(sides([]).kappa).toBeNull();
+  });
+
   it('reads a key’s word in JSON, as a bare «да»/«нет», and as a percentage', () => {
     expect(parseKeyWord('```json\n{"verdict":"accept","p":0.8,"reason":"по делу"}\n```')).toEqual({ verdict: 'accept', p: 0.8, reason: 'по делу' });
     expect(parseKeyWord('{"verdict":"нет","p":"30%"}')).toMatchObject({ verdict: 'reject', p: 0.3 });

@@ -1,3 +1,4 @@
+import { BROKEN_SQL } from '@main/core/health';
 import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
 import { hasTable } from '@main/db/util';
@@ -17,6 +18,7 @@ import { webRead } from '@main/web/page';
 import { webSearch, type SearchHit } from '@main/web/search';
 import { injectionIn, injectionNote } from '../run/injection';
 import { MAX_TRIES, QUESTION_TASK, Questions, queueQuestionScout, type SystemQuestion } from './questions';
+import { painSearch } from './pain';
 import { painSignals } from './pain-steps';
 import { modelFree } from './lesson-cases';
 import { jsonFrom } from '@shared/model-json';
@@ -87,7 +89,7 @@ export function scoutNeed(ctx: AppContext): (ScoutTopic & { key: string }) | nul
     return !at || now - Date.parse(at) >= NEED_EVERY_DAYS * 86_400_000;
   };
   const broken = ctx.db
-    .prepare("SELECT job, label, last_error AS error, failing_since AS since FROM job_health WHERE ok = 0 AND job NOT LIKE 'agents.stall.%' AND label NOT LIKE 'застой:%' ORDER BY failing_since")
+    .prepare(`SELECT job, label, last_error AS error, failing_since AS since FROM job_health WHERE ${BROKEN_SQL} AND job NOT LIKE 'agents.stall.%' AND label NOT LIKE 'застой:%' ORDER BY failing_since`)
     .all() as { job: string; label: string; error: string; since: string | null }[];
   for (const b of broken) {
     if (b.since && now - Date.parse(b.since) < 86_400_000) continue;
@@ -224,6 +226,13 @@ export function scoutEvidence(topic: string, known: string, hits: readonly Searc
 
 const langOf = (q: string): 'en' | 'pl' | 'ru' => (/[а-яё]/i.test(q) ? 'ru' : /[ąćęłńóśźż]/i.test(q) ? 'pl' : 'en');
 
+/** A result about this trouble shares at least two of its words (its service's name, the words of its error). */
+export function aboutTrouble(words: string, h: Pick<SearchHit, 'title' | 'snippet' | 'url'>): boolean {
+  const text = `${h.title} ${h.snippet} ${h.url}`.toLowerCase();
+  const own = words.toLowerCase().split(' ').filter((w) => w.length > 3 && !/^(?:with|this|that|from|your|have|failed|error|service|server|request|requests|query)$/.test(w));
+  return own.filter((w) => text.includes(w)).length >= Math.min(2, own.length);
+}
+
 /**
  * The scout on a question of the system (questions.ts): the question is the query, pages already in the archive are read
  * again (the answer may be there), and the model takes only facts that answer it — or says there is no answer.
@@ -231,26 +240,36 @@ const langOf = (q: string): 'en' | 'pl' | 'ru' => (/[а-яё]/i.test(q) ? 'ru' :
 async function questionScout(ctx: AppContext, emit: (kind: string, text: string) => void, net: ScoutNet, qid: number): Promise<Recipe> {
   const q: SystemQuestion | null = new Questions(ctx.db, () => ctx.clock.now()).get(qid);
   if (!q || q.status !== 'open') return { ask: null, evidence: '', final: `Вопрос системы #${qid}: ${q ? 'уже закрыт' : 'не найден'}.` };
-  const langs = [...new Set([langOf(q.question), 'en' as const])];
+  // a trouble of a job is searched by its names and its error, not by our Russian label for it (pain.ts painSearch)
+  const trouble = q.question.startsWith('Как починить:');
+  const words = trouble ? painSearch(q.question) : q.question;
+  const qs = new Questions(ctx.db, () => ctx.clock.now());
+  if (!words) {
+    qs.close(q.id, 'ошибка внутри REVERSE: в интернете такого не ищут');
+    return { ask: null, evidence: '', final: `Вопрос системы #${q.id}: ответа нет, ошибка внутри REVERSE, в интернете такого не ищут.` };
+  }
+  const langs = trouble ? (['en'] as const) : [...new Set([langOf(q.question), 'en' as const])];
   const hits: SearchHit[] = [];
   const listed = new Set<string>();
   let down = 0;
   for (const lang of langs) {
     let found: SearchHit[] = [];
     try {
-      found = await net.search(q.question, lang);
+      found = await net.search(words, lang);
     } catch {
       down += 1;
     }
     for (const h of found) {
       const key = normUrl(h.url);
-      if (listed.has(key)) continue;
+      if (listed.has(key) || (trouble && !aboutTrouble(words, h))) continue;
       listed.add(key);
       hits.push(h);
     }
   }
   emit('tool', `Разведчик: вопрос #${q.id}, ссылок ${hits.length}`);
   if (hits.length === 0) {
+    // a look that found nothing is a look: without it the same empty search went out six times a day
+    if (down < langs.length) qs.tried(q.id, 'поиск ничего не нашёл');
     return { ask: null, evidence: '', final: `Вопрос системы #${q.id}: ${down === langs.length ? 'поиск сейчас недоступен, попробую позже' : 'поиск ничего не нашёл'}.` };
   }
   const pages: string[] = [];
@@ -472,7 +491,7 @@ export function questRecipe(ctx: AppContext, svc: AgentsService, notPlanned: Rea
   const cards = archive.unusedKnowledge(15);
   const now = ctx.clock.now().getTime();
   const since = (days: number): string => new Date(now - days * 86_400_000).toISOString();
-  const broken = ctx.db.prepare('SELECT job, label, last_error FROM job_health WHERE ok = 0 ORDER BY failing_since LIMIT 8').all() as { job: string; label: string; last_error: string }[];
+  const broken = ctx.db.prepare(`SELECT job, label, last_error FROM job_health WHERE ${BROKEN_SQL} ORDER BY failing_since LIMIT 8`).all() as { job: string; label: string; last_error: string }[];
   const pains = new Map(painSignals(ctx).map((p) => [p.label, p]));
   const failed = ctx.db
     .prepare("SELECT a.name AS agent, COUNT(*) AS n FROM agent_tasks t JOIN agents a ON a.id = t.agent_id WHERE t.status = 'failed' AND t.updated_at >= ? GROUP BY a.id ORDER BY n DESC LIMIT 6")

@@ -3,7 +3,9 @@ import { Badge, Button, Empty, Panel, ScreenHeader } from '@renderer/components/
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
-import { relativeDay } from '@renderer/lib/format';
+import { formatDay, relativeDay } from '@renderer/lib/format';
+import { tr } from '@renderer/i18n/language';
+import { toDayKey } from '@shared/dates';
 import { useQuery } from '@renderer/lib/use-query';
 import { defineUi } from '@renderer/module-types';
 import { useNav } from '@renderer/store/nav';
@@ -55,7 +57,7 @@ function Row({ children, onClick, hint }: { children: React.ReactNode; onClick: 
 
 function TodayScreen() {
   const z = ru.today;
-  const q = useQuery(() => today.get(), [], ['leads', 'bids', 'gigs', 'tasks', 'actions', 'settings']);
+  const q = useQuery(() => today.get(), [], ['leads', 'bids', 'gigs', 'tasks', 'actions', 'agents', 'altar', 'settings']);
   const d = q.data;
   const email = d?.meters.find((m) => m.channel === 'email');
 
@@ -78,6 +80,18 @@ function TodayScreen() {
           <Empty>{ru.common.loading}</Empty>
         ) : (
           <div className="grid-2" style={{ alignItems: 'start' }}>
+            {d.altar.total > 0 && (
+              <div style={{ gridColumn: '1 / -1' }}>
+                <Panel title={z.altar(d.altar.total)} actions={<Button small variant="primary" onClick={() => go('altar')}>{z.decide}</Button>}>
+                  {d.altar.top.map((e) => (
+                    <Row key={e.key} onClick={() => go('altar')} hint={relativeDay(toDayKey(new Date(e.createdAt)))}>
+                      {tr(e.title)}
+                    </Row>
+                  ))}
+                </Panel>
+              </div>
+            )}
+
             <Panel title={z.outreach} actions={<Button small onClick={() => go('leads', { tab: 'next' })}>{z.open}</Button>}>
               <div className="row row--wrap" style={{ gap: 10, marginBottom: 8 }}>
                 {d.meters.map((m) => (
@@ -87,6 +101,7 @@ function TodayScreen() {
                 ))}
               </div>
               <div className="dim mono">{z.canStill(d.contactable, d.queued)}</div>
+              {d.mailRestsTill && <div className="mono">{z.mailRests(formatDay(toDayKey(new Date(d.mailRestsTill))))}</div>}
               {email && email.sent >= email.limit && <div className="warn mono">{z.emailFull}</div>}
             </Panel>
 

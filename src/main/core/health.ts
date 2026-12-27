@@ -9,6 +9,11 @@ import type { EventBus } from './events';
  * with nobody knowing). Every background job reports «worked» or «broke»; a break becomes a toast with what broke
  * and how to fix it, once, then a reminder every 12 hours while it stays broken, and «снова работает» when it heals.
  * Short blips do not shout: a job may ask for several fails in a row before it counts as broken.
+ *
+ * A refusal from the other side (27.12: the state's file server lost its public folder, and for five days the system
+ * looked for a repair on our side) is kept apart: `outside`, said by the job only when the cause is confirmed, not
+ * guessed. It is watched and named in every report, but it is not «сломано» and nobody repairs it. After OUTSIDE_DAYS
+ * it counts as broken again: a source that stays shut so long is the owner's decision.
  */
 export interface JobFailure {
   /** what went wrong, in words a person understands (shown in the toast) */
@@ -17,6 +22,8 @@ export interface JobFailure {
   hint?: string;
   /** fails in a row before it counts as broken (network blips); default 1 */
   after?: number;
+  /** the other side refuses and said so itself: nothing to repair here */
+  outside?: boolean;
 }
 
 export interface JobHealthRow {
@@ -29,6 +36,8 @@ export interface JobHealthRow {
   lastOkAt: string | null;
   failingSince: string | null;
   checkedAt: string;
+  /** shut on the other side (see JobHealth) */
+  outside: boolean;
 }
 
 interface Row {
@@ -42,9 +51,13 @@ interface Row {
   failing_since: string | null;
   notified_at: string | null;
   checked_at: string;
+  outside: number;
 }
 
 const REMIND_MS = 12 * 3_600_000;
+export const OUTSIDE_DAYS = 14;
+/** the condition of a job broken on our side, for SQL over job_health */
+export const BROKEN_SQL = 'ok = 0 AND outside = 0';
 
 export class JobHealth {
   constructor(
@@ -68,7 +81,7 @@ export class JobHealth {
         `INSERT INTO job_health (job, label, ok, fails, last_error, hint, last_ok_at, failing_since, notified_at, checked_at)
          VALUES (?, ?, 1, 0, '', '', ?, NULL, NULL, ?)
          ON CONFLICT(job) DO UPDATE SET label = excluded.label, ok = 1, fails = 0, last_error = '', hint = '',
-           last_ok_at = excluded.last_ok_at, failing_since = NULL, notified_at = NULL, checked_at = excluded.checked_at`,
+           last_ok_at = excluded.last_ok_at, failing_since = NULL, notified_at = NULL, outside = 0, checked_at = excluded.checked_at`,
       )
       .run(job, label, now, now);
     if (prev && prev.ok === 0) {
@@ -100,28 +113,30 @@ export class JobHealth {
     const broken = fails >= Math.max(1, failure.after ?? 1);
     const wasBroken = prev?.ok === 0;
     const since = prev?.failing_since ?? now;
-    const remind = wasBroken && (!prev?.notified_at || this.clock.now().getTime() - Date.parse(prev.notified_at) >= REMIND_MS);
-    const changedError = wasBroken && prev?.last_error !== failure.error;
-    const shout = broken && (!wasBroken || remind || changedError);
+    const outside = broken && failure.outside === true && this.clock.now().getTime() - Date.parse(since) < OUTSIDE_DAYS * 86_400_000;
+    const turnedOurs = wasBroken && prev?.outside === 1 && !outside;
+    const remind = wasBroken && !outside && (!prev?.notified_at || this.clock.now().getTime() - Date.parse(prev.notified_at) >= REMIND_MS);
+    const changedError = wasBroken && !outside && prev?.last_error !== failure.error;
+    const shout = broken && (!wasBroken || remind || changedError || turnedOurs);
     this.db
       .prepare(
-        `INSERT INTO job_health (job, label, ok, fails, last_error, hint, last_ok_at, failing_since, notified_at, checked_at)
-         VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+        `INSERT INTO job_health (job, label, ok, fails, last_error, hint, last_ok_at, failing_since, notified_at, outside, checked_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)
          ON CONFLICT(job) DO UPDATE SET label = excluded.label, ok = excluded.ok, fails = excluded.fails,
            last_error = excluded.last_error, hint = excluded.hint, failing_since = excluded.failing_since,
-           notified_at = COALESCE(excluded.notified_at, job_health.notified_at), checked_at = excluded.checked_at`,
+           notified_at = COALESCE(excluded.notified_at, job_health.notified_at), outside = excluded.outside, checked_at = excluded.checked_at`,
       )
-      .run(job, label, broken ? 0 : 1, fails, failure.error.slice(0, 300), (failure.hint ?? '').slice(0, 300), since, shout ? now : null, now);
+      .run(job, label, broken ? 0 : 1, fails, failure.error.slice(0, 300), (failure.hint ?? '').slice(0, 300), since, shout ? now : null, outside ? 1 : 0, now);
     if (shout) {
       this.activity.add('core', 'job.failed', { job, label, error: failure.error.slice(0, 160) });
       this.notifier.show({
-        title: `Не работает: ${label}`,
+        title: `${outside ? 'Закрыто с той стороны' : 'Не работает'}: ${label}`,
         body: [failure.error, failure.hint].filter(Boolean).join(' · ').slice(0, 240),
         kind: 'system',
         tone: 'new',
       });
     }
-    if (broken !== wasBroken || shout) this.events.emit({ type: 'data:changed', namespace: 'health' });
+    if (broken !== wasBroken || shout || (prev?.outside === 1) !== outside) this.events.emit({ type: 'data:changed', namespace: 'health' });
     return shout && !wasBroken;
   }
 
@@ -136,10 +151,16 @@ export class JobHealth {
       lastOkAt: r.last_ok_at,
       failingSince: r.failing_since,
       checkedAt: r.checked_at,
+      outside: r.outside === 1,
     }));
   }
 
   broken(): JobHealthRow[] {
-    return this.list().filter((r) => !r.ok);
+    return this.list().filter((r) => !r.ok && !r.outside);
+  }
+
+  /** shut on the other side: watched, not repaired */
+  outside(): JobHealthRow[] {
+    return this.list().filter((r) => !r.ok && r.outside);
   }
 }

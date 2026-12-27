@@ -4,6 +4,7 @@ import { vaultService } from '@modules/notes/api';
 import { truncate } from '@shared/text';
 import { lintDraft, splitDrafts } from '../../mail/letter-style';
 import { lettersCount } from '../letters-count';
+import { OWNER_WAITS } from '../../owner-waits';
 import { CODE_ROOTS } from '../tools';
 import type { Ctx, Recipe } from './recipe';
 
@@ -67,7 +68,7 @@ export function truthAudit(c: Ctx): Recipe {
     findings.push(`зависшие задачи «в работе» дольше 20 минут: ${stuck.map((t) => `#${t.id} ${t.title}`).join('; ')}`);
     ideas.push('Сбросить зависшие задачи в очередь автоматически, если нет событий дольше 20 минут.');
   }
-  const stale = rows<{ id: number; title: string }>("SELECT id, title FROM agent_tasks WHERE status = 'waiting' AND updated_at < ?", ago(24 * 60));
+  const stale = rows<{ id: number; title: string }>(`SELECT t.id, t.title FROM agent_tasks t WHERE ${OWNER_WAITS} AND t.updated_at < ?`, ago(24 * 60));
   if (stale.length) findings.push(`ждут «да» больше суток: ${stale.map((t) => `#${t.id} ${t.title}`).join('; ')}`);
   const empty = rows<{ id: number; title: string }>("SELECT id, title FROM agent_tasks WHERE status = 'done' AND length(result) < 20");
   if (empty.length) {
@@ -173,10 +174,10 @@ export function dogfoodRun(c: Ctx): Recipe {
   c.emit('step', `запросов: ${checks.length}, падают: ${bad}, медленные: ${slow}`);
   // the background jobs (speed checks, lead screening, mail): what broke silently is red here too
   const jobs = c.ctx.health.list();
-  const broken = jobs.filter((j) => !j.ok);
+  const broken = jobs.filter((j) => !j.ok && !j.outside);
   const when = (iso: string | null): string => iso?.slice(0, 16).replace('T', ' ') ?? '—';
   const pulse = jobs.length
-    ? jobs.map((j) => `- ${j.label}: ${j.ok ? `ок (последний раз ${when(j.lastOkAt)})` : `НЕ РАБОТАЕТ с ${when(j.failingSince)}: ${j.lastError}${j.hint ? ` → ${j.hint}` : ''}`}`)
+    ? jobs.map((j) => `- ${j.label}: ${j.ok ? `ок (последний раз ${when(j.lastOkAt)})` : `${j.outside ? 'ЗАКРЫТО С ТОЙ СТОРОНЫ' : 'НЕ РАБОТАЕТ'} с ${when(j.failingSince)}: ${j.lastError}${j.hint ? ` → ${j.hint}` : ''}`}`)
     : ['- фоновые работы ещё ни разу не отчитались (после запуска нужно пару минут)'];
   const body = `${lines.join('\n')}\n\n**Фоновые работы**\n${pulse.join('\n')}`;
   return {

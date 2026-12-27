@@ -2,12 +2,15 @@ import type { DayKey } from '@shared/dates';
 import type { LeadChannel, LeadStatus } from '@shared/domain';
 import { defineContract, NoInput, query } from '@shared/ipc';
 import type { OutreachMeter } from '@shared/types';
+import type { AltarEntry } from '@modules/altar/contract';
 
 export interface TodayData {
   date: DayKey;
   /** what may still go out today within the limits, per channel */
   meters: OutreachMeter[];
   contactable: number;
+  /** e-mail rests over the holidays: when it goes again (ISO) */
+  mailRestsTill: string | null;
   queued: number;
   followUps: { id: number; name: string; channel: LeadChannel; dueOn: DayKey; overdueDays: number }[];
   /** follow-ups exist at all (no reminders when the policy has no offsets) */
@@ -22,6 +25,8 @@ export interface TodayData {
   silentBids: { id: number; title: string; platform: string; price: number; currency: string; waitingDays: number }[];
   gigs: { fresh: number; top: { id: number; title: string; source: string; budget: string; score: number; url: string }[] };
   tasks: { id: number; title: string; dueOn: DayKey | null }[];
+  /** what waits for the owner's decision on the Altar, newest first: letters, ideas, finished work, the Eye's actions */
+  altar: { total: number; top: { key: string; kind: AltarEntry['kind']; title: string; from: string; createdAt: string }[] };
   /** actions of the Eye waiting for a yes */
   pending: number;
 }

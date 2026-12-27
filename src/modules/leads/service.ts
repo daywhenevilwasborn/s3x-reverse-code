@@ -16,6 +16,7 @@ import { LeadSiteWork } from './site-work';
 import { LeadAddresses } from './addresses';
 import { LeadImport } from './lead-import';
 import { afterSend, afterStatusChange, evaluate, isFollowUpDue, nextFollowUpNumber, stateOf, type FollowUpPolicy, type OutreachState } from './followup';
+import { mailRestsTill } from '@main/core/quiet-days';
 import { canSend, contactableToday, outreachMeters, pickNextLead, type ChannelCounts, type ChannelLimits, type LeadCandidate } from './limits';
 
 export interface LeadRow {
@@ -119,12 +120,14 @@ export function readSentOn(db: ReadOnlyDb, day: DayKey): ChannelCounts {
   return Object.fromEntries(rows.map((r) => [r.channel, r.n]));
 }
 
-export function snapshotOf(candidates: LeadCandidate[], sent: ChannelCounts, today: DayKey, limits: ChannelLimits, policy: FollowUpPolicy): OutreachSnapshot {
+export function snapshotOf(candidates: LeadCandidate[], sent: ChannelCounts, today: DayKey, limits: ChannelLimits, policy: FollowUpPolicy, mailRests: Date | null = null): OutreachSnapshot {
   return {
     meters: outreachMeters(limits, sent),
     followUpsDue: candidates.filter((c) => isFollowUpDue(c, today, policy)).length,
     queued: candidates.filter((c) => c.status === 'queued').length,
-    contactable: contactableToday(candidates, { today, limits, sentToday: sent, policy }),
+    // «40 лидов ждут контакта» stood in the title bar through the holidays while no letter could go (27.12)
+    contactable: contactableToday(candidates, { today, limits: mailRests ? { ...limits, email: 0 } : limits, sentToday: sent, policy }),
+    mailRestsTill: mailRests?.toISOString() ?? null,
   };
 }
 
@@ -412,7 +415,11 @@ export class LeadsService {
 
   snapshot(today: DayKey = this.today()): OutreachSnapshot {
     this.maintain(today);
-    return snapshotOf(readCandidates(this.reader), this.sentOn(today), today, this.limits(), this.policy());
+    return snapshotOf(readCandidates(this.reader), this.sentOn(today), today, this.limits(), this.policy(), this.mailRests());
+  }
+
+  private mailRests(): Date | null {
+    return mailRestsTill(this.deps.clock.now(), this.deps.settings.get().reverse.mechanics.holidays);
   }
 
   next(skip: readonly number[]): NextLeadResult {
@@ -421,7 +428,7 @@ export class LeadsService {
     const candidates = readCandidates(this.reader);
     const sent = this.sentOn(today);
     const policy = this.policy();
-    const snap = snapshotOf(candidates, sent, today, this.limits(), policy);
+    const snap = snapshotOf(candidates, sent, today, this.limits(), policy, this.mailRests());
     const pick = pickNextLead(candidates, { today, limits: this.limits(), sentToday: sent, policy, skip });
     if (!pick.ok) return { ...snap, status: pick.reason, lead: null, compose: null, blockedChannels: pick.blockedChannels };
     return { ...snap, status: 'ok', lead: this.get(pick.leadId), compose: this.compose(pick.leadId, pick.kind), blockedChannels: [] };

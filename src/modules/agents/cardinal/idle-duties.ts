@@ -24,6 +24,23 @@ export interface IdleDuty {
   answered: number;
 }
 
+/**
+ * The calling desk's stock (27.12): every day the hunter asked assistants for new companies and the prompter wrote sheets,
+ * while 41 written sheets lay ready and nobody had called for eleven days. With at least CALL_STOCK sheets ready and no
+ * mark of a caller in CALL_QUIET_DAYS days the desk's daily run waits; the first call brings it back the next morning.
+ */
+export const CALL_STOCK = 20;
+export const CALL_QUIET_DAYS = 7;
+
+/** Sheets ready for a caller while nobody calls; null when the desk should go on working. */
+export function callStock(db: Db, now: Date): number | null {
+  if (!hasTable(db, 'fo_prospects')) return null;
+  const { n } = db.prepare("SELECT COUNT(*) AS n FROM fo_prospects WHERE status = 'new' AND brief_state IN ('draft', 'ok')").get() as { n: number };
+  const since = new Date(now.getTime() - CALL_QUIET_DAYS * 86_400_000).toISOString();
+  const called = db.prepare("SELECT 1 FROM fo_prospects WHERE status_by = 'caller' AND updated_at >= ?").get(since);
+  return n >= CALL_STOCK && !called ? n : null;
+}
+
 /** The daily duties (slug, title) that went to nobody, from the records. */
 export function idleDuties(db: Db, now: Date, duties: readonly { slug: string; title: string }[]): IdleDuty[] {
   if (!hasTable(db, 'agent_tasks')) return [];

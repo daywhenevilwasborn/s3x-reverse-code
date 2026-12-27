@@ -25,6 +25,7 @@ import { seedLeadsDemo } from './demo';
 import { decodeTextFile } from './encoding';
 import { isFollowUpDue } from './followup';
 import { snapshotBefore } from '@main/core/backup';
+import { mailRestsTill } from '@main/core/quiet-days';
 import { LeadsService, policyFrom, readCandidates, readSentOn, snapshotOf } from './service';
 import { parseDetail } from './screen';
 import { activityOf, signalsLine, whyNotWrite } from './signals';
@@ -382,7 +383,7 @@ export default defineModule({
       run: (_args, t) => {
         const policy = { offsets: t.settings.outreach.followUpOffsets, replyWindowDays: t.settings.outreach.replyWindowDays, cooldownDays: t.settings.outreach.cooldownDays };
         const candidates = readCandidates(t.db);
-        const snap = snapshotOf(candidates, readSentOn(t.db, t.today), t.today, t.settings.outreach.limits, policy);
+        const snap = snapshotOf(candidates, readSentOn(t.db, t.today), t.today, t.settings.outreach.limits, policy, mailRestsTill(t.now, t.settings.reverse.mechanics.holidays));
         const due = candidates.filter((c) => isFollowUpDue(c, t.today, policy)).map((c) => c.id);
         return { date: t.today, ...snap, follow_up_lead_ids: due.slice(0, 20) };
       },
