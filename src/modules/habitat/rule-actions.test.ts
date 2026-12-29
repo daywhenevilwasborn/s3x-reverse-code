@@ -49,4 +49,21 @@ describe('the owner’s word on a rule from a terminal (23.12)', () => {
     expect(feedback()).toEqual(had);
     expect(brief()).toContain(TEXT);
   });
+
+  it('says a rule in clearer words everywhere it stands, once, and can go back (29.12)', () => {
+    const t = (app = createTestApp({ now: '2026-12-29T10:00:00Z', modules: ['agents', 'habitat'] }));
+    const { agent, rule } = ownRule(t);
+    const brief = (): string => agentsService(t.ctx).brief(agent);
+    const text = 'Проверяй пути и номера строк, а посчитанное самим помечай словом «посчитано»';
+    const say = (id: number, to: string) => t.ctx.actions.propose({ kind: 'habitat.rule_text', payload: { rule: id, text: to, why: 'спорило с заданием' }, source: 'assistant' });
+    expect(say(rule, text)).toMatchObject({ status: 'done' });
+    expect(brief().split(text)).toHaveLength(2);
+    expect(brief()).not.toContain(TEXT);
+    expect(say(rule, text).status).toBe('pending');
+    expect(say(999, text).status).toBe('pending');
+    const entry = t.ctx.db.prepare("SELECT id FROM decision_journal WHERE kind = 'habitat.rule_text' ORDER BY id DESC LIMIT 1").get() as { id: number };
+    t.ctx.actions.undo(entry.id);
+    expect(brief()).toContain(TEXT);
+    expect(brief()).not.toContain(text);
+  });
 });

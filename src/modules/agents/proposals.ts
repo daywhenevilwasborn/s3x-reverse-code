@@ -17,6 +17,7 @@ import { treeActions } from './cardinal/tree-growth';
 import { nightPrepActions } from './mail/night-prep';
 import { pictureAskActions } from './mail/picture-ask';
 import { WORK_KINDS, type WorkKind } from './run/dispatch';
+import { engineActions } from './run/engine-actions';
 import { parsePlan } from './run/recipes/plan';
 import { agentsService } from './services';
 
@@ -302,6 +303,7 @@ export function actionKinds(ctx: AppContext): ActionKind[] {
     ...repairActions(ctx),
     ...nightPrepActions(ctx),
     ...pictureAskActions(ctx),
+    ...engineActions(ctx),
     defineAction({
       kind: 'system.selfdev',
       module: 'agents',

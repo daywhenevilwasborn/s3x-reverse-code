@@ -38,7 +38,46 @@ export function ruleActions(ctx: AppContext, habitat: () => HabitatService): Act
     db.prepare('UPDATE habitat_rules SET note = ? WHERE id = ?').run(truncate(`снято тобой: ${why}`, 300), id);
     return { message: `правило #${id} снято: ${truncate(rule.text, 80)}`, undo: { rule, corrections, lesson } };
   };
+  const rephrase = (id: number, text: string): { message: string; undo: { id: number; was: string; now: string } } => {
+    const rule = db.prepare("SELECT text FROM habitat_rules WHERE id = ? AND status IN ('trial', 'proven')").get(id) as { text: string } | undefined;
+    if (!rule) throw new Error(`действующего правила #${id} нет`);
+    if (rule.text === text) throw new Error(`правило #${id} уже в этих словах`);
+    reword(id, rule.text, text);
+    return { message: `правило #${id} уточнено: ${truncate(text, 80)}`, undo: { id, was: rule.text, now: text } };
+  };
+  /** the same rule in clearer words: the text stands in the rule, in his correction and in the lesson, and all three change together */
+  const reword = (id: number, from: string, to: string): void => {
+    const at = ctx.clock.now().toISOString();
+    const rule = db.prepare('SELECT agent_id, proposal_id FROM habitat_rules WHERE id = ?').get(id) as { agent_id: number; proposal_id: number | null };
+    db.prepare('UPDATE habitat_rules SET text = ?, updated_at = ? WHERE id = ?').run(to, at, id);
+    db.prepare("UPDATE agent_feedback SET note = ? WHERE agent_id = ? AND verdict = 'bad' AND note = ?").run(to, rule.agent_id, from);
+    db.prepare('UPDATE agent_proposals SET brief = ? WHERE id = ? AND brief = ?').run(to, rule.proposal_id, from);
+    ctx.events.emit({ type: 'data:changed', namespace: 'habitat' });
+    ctx.events.emit({ type: 'data:changed', namespace: 'agents' });
+  };
   return [
+    defineAction({
+      kind: 'habitat.rule_text',
+      module: 'habitat',
+      outbound: false,
+      assistant: true,
+      schema: z.object({
+        rule: z.number().int().positive().describe('the rule id (habitat_rules)'),
+        text: z.string().trim().min(20).max(500).describe('the whole rule in its new words'),
+        why: z.string().trim().min(1).max(260).describe("the owner's reason, in one line"),
+      }),
+      describe: (p) => ({ title: `Уточнить правило #${p.rule}`, preview: p.text }),
+      execute: (p) => rephrase(p.rule, p.text).message,
+      autonomy: {
+        level: 2,
+        run: (p) => rephrase(p.rule, p.text),
+        undo: (data) => {
+          const { id, was, now } = data as { id: number; was: string; now: string };
+          reword(id, now, was);
+          return `правило #${id} снова в прежних словах`;
+        },
+      },
+    }),
     defineAction({
       kind: 'habitat.rule_drop',
       module: 'habitat',

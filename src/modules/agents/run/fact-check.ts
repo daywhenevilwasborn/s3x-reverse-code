@@ -99,6 +99,20 @@ function claimNumbers(sentence: string): { raw: string; keys: string[]; at: numb
   return out;
 }
 
+const amount = (raw: string): number => value(raw) ?? Number(digits(raw));
+
+/**
+ * «150 zł (посчитано: 100 и 199)»: a figure the agent worked out itself and said from what. No page holds it, so it is
+ * not looked for there; it only has to lie between the figures it names, and those are checked like any other. A mark
+ * without two figures behind it frees nothing (27.12: an honest median was reported as an invented price).
+ */
+function workedOut(raw: string, after: string): boolean {
+  const from = /^[^\d()|\n]{0,24}\((?:посчитано|obliczono|calculated)([^)\n]{3,120})\)/i.exec(after)?.[1];
+  const base = [...(from ?? '').matchAll(NUMBER)].map((m) => amount(m[0].trim()));
+  const v = amount(raw);
+  return base.length >= 2 && v >= Math.min(...base) && v <= Math.max(...base);
+}
+
 /** The report, cut into the sentences that cite something. The heading lines and the list of sources are not claims. */
 function citedSentences(report: string): { text: string; cites: number[] }[] {
   const out: { text: string; cites: number[] }[] = [];
@@ -149,6 +163,7 @@ export function checkFacts(report: string, pages: SourcePage[], given = ''): Fac
       }
       if (hits.length === 0) {
         if (ours && num.keys.some((k) => ours.has(k))) continue;
+        if (workedOut(num.raw, text.slice(num.at + num.raw.length))) continue;
         push({ n: known[0]!, kind: 'missing', number: num.raw, claim: short(text), detail: `числа ${num.raw} нет на ${known.map((n) => `[${n}]`).join(', ')}` });
         continue;
       }

@@ -27,6 +27,17 @@ describe('fact check of a research report', () => {
     expect(checkFacts('| cert | от 3 000 zł | $49 / 149 zł | [1] |', pages, brief).map((i) => i.number)).toEqual(['3 000']);
   });
 
+  it('lets a worked-out figure through only when it names the figures it comes from (27.12)', () => {
+    const seen = (s: string) => checkFacts(s, pages).map((i) => i.number);
+    expect(seen('| CMS | 99 – 240 zł, медиана 170 zł (посчитано: 99 и 240) | [1] |')).toEqual([]);
+    expect(seen('| CMS | медиана 170 zł netto (посчитано из 99 zł и 240 zł) | [1] |')).toEqual([]);
+    // no mark, a mark with nothing behind it, a figure outside its own base, an invented base: all still flagged
+    expect(seen('| CMS | медиана 170 zł | [1] |')).toEqual(['170']);
+    expect(seen('| CMS | медиана 170 zł (посчитано по рынку) | [1] |')).toEqual(['170']);
+    expect(seen('| CMS | медиана 900 zł (посчитано: 99 и 240) | [1] |')).toEqual(['900']);
+    expect(seen('| CMS | медиана 170 zł (посчитано: 99 и 310) | [1] |')).toEqual(['310']);
+  });
+
   it('flags «в месяц» when the page says «rocznie»', () => {
     const issues = checkFacts('Хостинг обходится в 240 zł в месяц [1].', pages);
     expect(issues).toHaveLength(1);

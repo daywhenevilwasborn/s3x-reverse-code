@@ -12,6 +12,7 @@ import { kindOf, OPUS_DAY_CAP, qualityBySlot, route, type Route } from './dispat
 import { KeyPool, resolveKey, splitKeys } from '@main/core/keypool';
 import { isContextOverflow, isTransient, retryDelayMs, roomAfterRefusal, SHRINK_STEPS, shrinkMessages } from './guards';
 import type { AgentRunner } from './runner';
+import { TRIAL_META, tryModel, type TrialModel, type TrialReport } from './engine-trial';
 
 const keyOf = (slot: number): SecretKey => `agents.key.${slot}` as SecretKey;
 
@@ -227,6 +228,37 @@ export class RunnerEngines {
     } catch (err) {
       return fail((err as Error).message);
     }
+  }
+
+  private trying = false;
+
+  /** Runs the trial (engine-trial.ts) in the background: the slot's own model first, then the candidates, on its stored key. */
+  trial(slot: number, candidates: readonly string[]): void {
+    if (this.trying) throw new DeskError('CONFLICT', 'испытание уже идёт');
+    const e = this.svc.engineBook.engineRows().find((x) => x.slot === slot);
+    if (!e) throw new DeskError('NOT_FOUND', 'движок не найден');
+    if (isCli(e.base_url) || isLocal(e.base_url)) throw new DeskError('VALIDATION', 'испытание — для облачных движков с ключом');
+    const key = this.keysOf(slot)[0] ?? null;
+    if (!key) throw new DeskError('VALIDATION', 'у движка нет ключа');
+    this.trying = true;
+    const models: TrialModel[] = [];
+    const save = (status: TrialReport['status']): void => {
+      const report: TrialReport = { at: this.ctx.clock.now().toISOString(), slot, status, models };
+      this.svc.setMeta(TRIAL_META, JSON.stringify(report));
+      this.ctx.events.emit({ type: 'data:changed', namespace: 'agents' });
+    };
+    save('running');
+    void (async () => {
+      for (const model of new Set([e.model, ...candidates])) {
+        models.push(await tryModel(this.ctx, { baseUrl: e.base_url, key }, model));
+        save('running');
+      }
+    })()
+      .catch((error: unknown) => this.ctx.log.warn('agents: испытание движка сорвалось', error))
+      .finally(() => {
+        this.trying = false;
+        save('done');
+      });
   }
 
   /** Engines that can take a request right now, best first. */

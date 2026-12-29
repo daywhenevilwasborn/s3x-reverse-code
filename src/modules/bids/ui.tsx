@@ -10,7 +10,7 @@ import { relativeDay, todayKey } from '@renderer/lib/format';
 import { useQuery } from '@renderer/lib/use-query';
 import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
-import { BID_CURRENCIES, BID_PLATFORMS, BID_STATUSES, SILENT_AFTER_DAYS, bidsContract, type Bid, type BidCurrency, type BidPlatform, type BidStatus, type NoticesResult } from './contract';
+import { BID_ANSWERS, BID_CURRENCIES, BID_PLATFORMS, BID_STATUSES, SILENT_AFTER_DAYS, bidsContract, type Bid, type BidAnswer, type BidCurrency, type BidPlatform, type BidStatus, type NoticesResult } from './contract';
 import { useArrival, useChanged } from '@renderer/lib/use-changed';
 import './bids.css';
 
@@ -27,9 +27,11 @@ interface Form {
   days: number | null;
   sentOn: string;
   notes: string;
+  answer: BidAnswer;
+  answerWhy: string;
 }
 
-const blank = (): Form => ({ title: '', platform: 'useme', client: '', url: '', price: 0, currency: 'PLN', days: null, sentOn: todayKey(), notes: '' });
+const blank = (): Form => ({ title: '', platform: 'useme', client: '', url: '', price: 0, currency: 'PLN', days: null, sentOn: todayKey(), notes: '', answer: '', answerWhy: '' });
 
 const money = (n: number, cur: string) => `${Math.round(n).toLocaleString(uiLocale())} ${cur}`;
 
@@ -39,7 +41,7 @@ function BidModal({ open, bid, onClose }: { open: boolean; bid: Bid | null; onCl
   const [f, setF] = useState<Form>(blank());
   // opening the modal (or switching to another bid) fills the form from that bid, or blank for a new one
   if (useChanged(open ? (bid ?? 'new') : null, true) && open) {
-    setF(bid ? { title: bid.title, platform: bid.platform, client: bid.client, url: bid.url, price: bid.price, currency: bid.currency, days: bid.days, sentOn: bid.sentOn, notes: bid.notes } : blank());
+    setF(bid ? { title: bid.title, platform: bid.platform, client: bid.client, url: bid.url, price: bid.price, currency: bid.currency, days: bid.days, sentOn: bid.sentOn, notes: bid.notes, answer: bid.answer, answerWhy: bid.answerWhy } : blank());
   }
   if (!open) return null;
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((p) => ({ ...p, [k]: v }));
@@ -92,6 +94,14 @@ function BidModal({ open, bid, onClose }: { open: boolean; bid: Bid | null; onCl
         <Field label={ru.bids.fields.sentOn}>
           <DateInput value={f.sentOn} onChange={(v) => set('sentOn', v)} />
         </Field>
+        <div className="grid-2">
+          <Field label={ru.bids.fields.answer}>
+            <Select value={f.answer} options={BID_ANSWERS.map((a) => ({ value: a, label: ru.bids.answers[a] ?? a }))} onChange={(v) => set('answer', v)} />
+          </Field>
+          <Field label={ru.bids.fields.answerWhy}>
+            <Input value={f.answerWhy} onChange={(e) => set('answerWhy', e.target.value)} />
+          </Field>
+        </div>
         <Field label={ru.bids.fields.notes}>
           <Textarea rows={3} value={f.notes} onChange={(e) => set('notes', e.target.value)} />
         </Field>
@@ -258,6 +268,7 @@ function BidsScreen({ params }: ScreenProps) {
                     <td>
                       <b>{b.title}</b>
                       {b.client && <span className="dim"> · {b.client}</span>}
+                      {b.answer && <div className="muted">{ru.bids.answers[b.answer]}{b.answerWhy ? `: ${b.answerWhy}` : ''}</div>}
                     </td>
                     <td className="muted">{ru.bids.platforms[b.platform]}</td>
                     <td className="mono">{money(b.price, b.currency)}</td>

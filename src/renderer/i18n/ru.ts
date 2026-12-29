@@ -851,6 +851,9 @@ export const ru = {
     empty: '> нет оферт. Отправили заявку на площадке: запишите её здесь.',
     silent: 'молчит',
     replied: 'ответил',
+    answers: { '': 'ответа нет', question: 'задал вопрос', sample: 'попросил пробу', refused: 'отказал' } as Record<string, string>,
+    answerTitle: (id: number, what: string) => `Оферта #${id}: ${what}`,
+    answerBack: 'отметка об ответе возвращена, как была',
     repliedHint: 'клиент написал в ответ на оферту (вопрос, разговор): по этим отметкам видно, какие оферты работают',
     checkClosed: 'Проверить закрытые',
     closedResult: (r: { checked: number; closed: readonly unknown[]; failed: number; pending: number; stopped: boolean; suspicious: boolean }) =>
@@ -876,7 +879,7 @@ export const ru = {
     payout: (commission: string, tax: string, net: string) => `Useme: комиссия ${commission} · налог ${tax} · на руки ≈ ${net}`,
     statuses: { sent: 'ждём ответа', chosen: 'выбрали нас', won: 'выполнено', lost: 'отказ', withdrawn: 'снята' } as Record<string, string>,
     platforms: { useme: 'Useme', fiverr: 'Fiverr', upwork: 'Upwork', freelancer: 'Freelancer', pph: 'PeoplePerHour', other: 'Другое' } as Record<string, string>,
-    fields: { title: 'Название заказа', platform: 'Площадка', client: 'Заказчик', url: 'Ссылка', price: 'Цена', currency: 'Валюта', days: 'Срок, дней', sentOn: 'Отправлено', notes: 'Заметки' },
+    fields: { title: 'Название заказа', platform: 'Площадка', client: 'Заказчик', url: 'Ссылка', price: 'Цена', currency: 'Валюта', days: 'Срок, дней', sentOn: 'Отправлено', answer: 'Что ответил заказчик', answerWhy: 'Что сказал или почему отказал', notes: 'Заметки' },
     columns: { title: 'Заказ', platform: 'Площадка', price: 'Цена', net: 'На руки', sent: 'Отправлено', status: 'Статус' },
   },
 
@@ -1545,6 +1548,10 @@ export const ru = {
     add: 'Работа',
     empty: '> список пуст. Добавь сайт, который показываешь клиентам.',
     meta: (all: number, live: number, useme: number) => `работ: ${all} · открываются: ${live} · на Useme: ${useme}`,
+    pages: (n: number, max: number) => `на pages.dev занято ${n} из ${max}`,
+    kinds: { site: 'сайты', tool: 'инструменты', sample: 'пробы под заказ', service: 'служебные', old: 'не показываем' } as Record<string, string>,
+    saveTitle: (name: string) => `Список работ: ${name}`,
+    saveBack: 'в списке работ всё как было',
     checkAll: 'Проверить, что открываются',
     syncUseme: 'Сверить с Useme',
     pack: 'Пакет для площадок',
@@ -1558,7 +1565,7 @@ export const ru = {
     cols: { work: 'Работа', live: 'Открывается', quality: 'Оценка сайта', gate: 'Перед деплоем', places: 'Где есть' },
     cover: { none: 'нет обложки', missing: 'файл не найден', ok: 'обложка 16:9', ratio: 'не 16:9' } as Record<string, string>,
     hub: 'Хаб',
-    fields: { name: 'Название', slug: 'Короткое имя (латиницей)', url: 'Адрес сайта', folder: 'Папка проекта на компьютере', cover: 'Файл обложки 16:9', niche: 'Ниша', usemeTitle: 'Заголовок для Useme', descPl: 'Описание (польский)', descEn: 'Описание (английский)', notes: 'Заметки' },
+    fields: { kind: 'Что это', shows: 'Что показывает клиенту', name: 'Название', slug: 'Короткое имя (латиницей)', url: 'Адрес сайта', folder: 'Папка проекта на компьютере', cover: 'Файл обложки 16:9', niche: 'Ниша', usemeTitle: 'Заголовок для Useme', descPl: 'Описание (польский)', descEn: 'Описание (английский)', notes: 'Заметки' },
     note: (min: number) => `«Перед деплоем» проверяет папку проекта: без серьёзных замечаний и оценка не ниже ${min}. «Оценить» проверяет живой адрес. «Сверить с Useme» читает публичный профиль и смотрит, чьи адреса на нём есть. «Пакет для площадок» складывает обложки и тексты на Desktop (portfolio_pack).`,
   },
 

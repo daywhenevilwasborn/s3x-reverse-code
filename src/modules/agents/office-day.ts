@@ -36,7 +36,9 @@ export class OfficeDay {
     const line = (r: 'us' | 'pl', cur: string) => Object.entries(prices[r]).map(([k, v]) => `${k} ${r === 'us' ? '$' : ''}${v}${cur}`).join(', ');
     return [
       `Наш прайс починок. США: ${line('us', '')}. Польша: ${line('pl', ' zł')}.`,
-      'Сверь с открытым рынком: Fiverr (поиск гигов «fix SSL», «add booking to website», «online ordering setup», «mobile responsive fix»), Upwork, Useme/Oferia (Польша), прайсы агентств и фрилансеров. На каждую позицию: 3–5 реальных цен со ссылками [n], медиана, где мы относительно рынка.',
+      // 29.12: the marketplaces answer a program with 403 (27.12: four pages of Fiverr, four refusals), so they are not asked for
+      'Сверь с открытым рынком США и Польши: прайсы веб-студий, фрилансеров и служб поддержки сайтов, где цена стоит прямо в тексте страницы (запросы вроде «website repair pricing», «fix SSL certificate price», «naprawa strony cennik», «aktualizacja WordPress cennik»). Fiverr, Upwork и Useme не открывай: программу они не пускают. На каждую позицию до 3–5 реальных цен со ссылками [n], где мы относительно рынка.',
+      'Медиану считай только из двух и более найденных цен и помечай, из чего она: «150 zł (посчитано: 100 и 199)». Одна цена: так и пиши, «1 цена», без медианы и без совета менять нашу.',
       'Итог: таблица «позиция → рынок (мин/медиана/макс) → наша цена → совет (оставить / поднять / снизить, на сколько и почему)». Только то, что прочитано; чего не нашёл — «не проверено». Цены сам не меняй: решает Lelouch.',
     ].join('\n');
   }

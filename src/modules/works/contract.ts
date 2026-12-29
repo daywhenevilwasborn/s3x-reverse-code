@@ -2,6 +2,12 @@ import { z } from 'zod';
 import { defineContract, mutation, NoInput, query } from '@shared/ipc';
 import { zId, zTitle, zUrlOrEmpty } from '@shared/schemas';
 
+/** site = a portfolio demo, tool = something that works, sample = made for one order, service = our own pages, old = not shown any more */
+export const WORK_TYPES = ['site', 'tool', 'sample', 'service', 'old'] as const;
+export type WorkType = (typeof WORK_TYPES)[number];
+/** Cloudflare's limit of Pages projects on one account (developers.cloudflare.com/pages/platform/limits) */
+export const PAGES_LIMIT = 100;
+
 export type CoverState = 'none' | 'missing' | 'ok' | 'ratio';
 
 export interface Work {
@@ -10,6 +16,9 @@ export interface Work {
   name: string;
   url: string;
   niche: string;
+  kind: WorkType;
+  /** what the page proves to a client */
+  shows: string;
   /** the project folder on this computer (what the gate checks before a deploy) */
   folder: string;
   /** the 16:9 picture shown on the platforms */
@@ -41,6 +50,8 @@ const fields = z.object({
   name: zTitle,
   url: zUrlOrEmpty,
   niche: z.string().trim().max(120),
+  kind: z.enum(WORK_TYPES),
+  shows: z.string().trim().max(400),
   folder: z.string().trim().max(400),
   cover: z.string().trim().max(400),
   usemeTitle: z.string().trim().max(120),

@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
-import { Badge, Button, Empty, Field, Input, Modal, ScreenHeader, Textarea } from '@renderer/components/ui';
+import { Badge, Button, Chip, Empty, Field, Input, Modal, ScreenHeader, Select, Textarea } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { errorText } from '@renderer/lib/errors';
 import { useQuery } from '@renderer/lib/use-query';
 import { defineUi } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
-import { GATE_MIN_SCORE, USEME_DESC_MAX, USEME_TITLE_MAX, worksContract, type Work } from './contract';
+import { GATE_MIN_SCORE, USEME_DESC_MAX, USEME_TITLE_MAX, PAGES_LIMIT, WORK_TYPES, worksContract, type Work, type WorkType } from './contract';
 import { useChanged } from '@renderer/lib/use-changed';
 
 const works = api(worksContract);
@@ -19,6 +19,8 @@ interface Form {
   name: string;
   url: string;
   niche: string;
+  kind: WorkType;
+  shows: string;
   folder: string;
   cover: string;
   usemeTitle: string;
@@ -27,8 +29,8 @@ interface Form {
   notes: string;
 }
 
-const blank: Form = { slug: '', name: '', url: '', niche: '', folder: '', cover: '', usemeTitle: '', descPl: '', descEn: '', notes: '' };
-const toForm = (w: Work): Form => ({ slug: w.slug, name: w.name, url: w.url, niche: w.niche, folder: w.folder, cover: w.cover, usemeTitle: w.usemeTitle, descPl: w.descPl, descEn: w.descEn, notes: w.notes });
+const blank: Form = { slug: '', name: '', url: '', niche: '', kind: 'site', shows: '', folder: '', cover: '', usemeTitle: '', descPl: '', descEn: '', notes: '' };
+const toForm = (w: Work): Form => ({ slug: w.slug, name: w.name, url: w.url, niche: w.niche, kind: w.kind, shows: w.shows, folder: w.folder, cover: w.cover, usemeTitle: w.usemeTitle, descPl: w.descPl, descEn: w.descEn, notes: w.notes });
 const scoreTone = (n: number) => (n >= 80 ? 'ok' : n >= 55 ? 'accent' : 'warn');
 
 function WorkModal({ open, work, onClose }: { open: boolean; work: Work | null; onClose: () => void }) {
@@ -67,8 +69,16 @@ function WorkModal({ open, work, onClose }: { open: boolean; work: Work | null; 
             <Input mono value={f.cover} onChange={(e) => set('cover', e.target.value)} />
           </Field>
         </div>
-        <Field label={z.fields.niche}>
-          <Input value={f.niche} onChange={(e) => set('niche', e.target.value)} />
+        <div className="grid-2">
+          <Field label={z.fields.niche}>
+            <Input value={f.niche} onChange={(e) => set('niche', e.target.value)} />
+          </Field>
+          <Field label={z.fields.kind}>
+            <Select value={f.kind} options={WORK_TYPES.map((k) => ({ value: k, label: z.kinds[k] ?? k }))} onChange={(v) => set('kind', v)} />
+          </Field>
+        </div>
+        <Field label={z.fields.shows}>
+          <Textarea rows={2} value={f.shows} onChange={(e) => set('shows', e.target.value)} />
         </Field>
         <Field label={z.fields.usemeTitle}>
           <Input value={f.usemeTitle} onChange={(e) => set('usemeTitle', e.target.value)} />
@@ -95,7 +105,10 @@ function WorksScreen() {
   const [editing, setEditing] = useState<Work | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const items = list.data ?? [];
+  const [kind, setKind] = useState<WorkType | null>(null);
+  const all = list.data ?? [];
+  const items = kind ? all.filter((w) => w.kind === kind) : all;
+  const pages = new Set(all.filter((w) => /\.pages\.dev/.test(w.url)).map((w) => w.url)).size;
 
   const run = (key: string, job: () => Promise<string | void>) => {
     setBusy(key);
@@ -110,7 +123,7 @@ function WorksScreen() {
     <div className="screen">
       <ScreenHeader
         title={z.title}
-        meta={z.meta(items.length, items.filter((w) => w.live?.ok).length, items.filter((w) => w.onUseme === true).length)}
+        meta={z.meta(all.length, all.filter((w) => w.live?.ok).length, all.filter((w) => w.onUseme === true).length)}
         actions={
           <div className="row row--wrap" style={{ gap: 8 }}>
             <Button busy={busy === 'live'} onClick={() => run('live', () => works.checkLive({}).then(() => z.liveDone))}>
@@ -128,6 +141,16 @@ function WorksScreen() {
           </div>
         }
       />
+      <div className="screen__toolbar">
+        <div className="chips">
+          {WORK_TYPES.map((k) => (
+            <Chip key={k} active={kind === k} onClick={() => setKind((v) => (v === k ? null : k))}>
+              {`${z.kinds[k] ?? k} ${all.filter((w) => w.kind === k).length}`}
+            </Chip>
+          ))}
+        </div>
+        <span className="mono dim">{z.pages(pages, PAGES_LIMIT)}</span>
+      </div>
       <div className="screen__body screen__body--flush">
         {list.data && items.length === 0 ? (
           <div style={{ padding: 'var(--space-4) var(--space-5)' }}>
@@ -153,6 +176,7 @@ function WorksScreen() {
                     <div className="dim mono" style={{ fontSize: 11 }}>
                       {w.niche}
                     </div>
+                    {w.shows && <div className="muted" style={{ whiteSpace: 'normal' }}>{w.shows}</div>}
                     {w.limits.length > 0 && <div className="warn mono" style={{ fontSize: 11 }}>⚠ {w.limits.join(' · ')}</div>}
                   </td>
                   <td>{w.live ? <Badge tone={w.live.ok ? 'ok' : 'warn'}>{w.live.ok ? `${w.live.ms} мс` : `нет (${w.live.status || 'без ответа'})`}</Badge> : <span className="dim">—</span>}</td>

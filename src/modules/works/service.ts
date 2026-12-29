@@ -19,6 +19,8 @@ interface Row {
   name: string;
   url: string;
   niche: string;
+  kind: Work['kind'];
+  shows: string;
   folder: string;
   cover: string;
   useme_title: string;
@@ -122,6 +124,8 @@ export class WorksService {
       name: r.name,
       url: r.url,
       niche: r.niche,
+      kind: r.kind,
+      shows: r.shows,
       folder: r.folder,
       cover: r.cover,
       usemeTitle: r.useme_title,
@@ -156,23 +160,40 @@ export class WorksService {
   }
 
   async create(input: WorkCreate): Promise<Work> {
+    return this.get(this.insert(input));
+  }
+
+  private insert(input: WorkCreate): number {
     if (this.db.prepare('SELECT 1 FROM works WHERE slug = ?').get(input.slug)) throw new DeskError('CONFLICT', `Работа «${input.slug}» уже есть`);
     const now = nowIso(this.ctx.clock);
     const position = (this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM works').get() as { p: number }).p;
     const info = this.db
-      .prepare('INSERT INTO works (slug, name, url, niche, folder, cover, useme_title, desc_pl, desc_en, notes, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(input.slug, input.name, input.url ?? '', input.niche ?? '', input.folder ?? '', input.cover ?? '', input.usemeTitle ?? '', input.descPl ?? '', input.descEn ?? '', input.notes ?? '', position, now, now);
-    return this.get(Number(info.lastInsertRowid));
+      .prepare('INSERT INTO works (slug, name, url, niche, kind, shows, folder, cover, useme_title, desc_pl, desc_en, notes, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(input.slug, input.name, input.url ?? '', input.niche ?? '', input.kind ?? 'site', input.shows ?? '', input.folder ?? '', input.cover ?? '', input.usemeTitle ?? '', input.descPl ?? '', input.descEn ?? '', input.notes ?? '', position, now, now);
+    return Number(info.lastInsertRowid);
   }
 
   async update(id: number, rawPatch: WorkPatch): Promise<Work> {
+    this.write(id, rawPatch);
+    return this.get(id);
+  }
+
+  write(id: number, rawPatch: WorkPatch): void {
     const current = this.row(id);
     const p = defined(rawPatch);
     if (p.slug && p.slug !== current.slug && this.db.prepare('SELECT 1 FROM works WHERE slug = ? AND id <> ?').get(p.slug, id)) throw new DeskError('CONFLICT', `Работа «${p.slug}» уже есть`);
     this.db
-      .prepare('UPDATE works SET slug = ?, name = ?, url = ?, niche = ?, folder = ?, cover = ?, useme_title = ?, desc_pl = ?, desc_en = ?, notes = ?, updated_at = ? WHERE id = ?')
-      .run(p.slug ?? current.slug, p.name ?? current.name, p.url ?? current.url, p.niche ?? current.niche, p.folder ?? current.folder, p.cover ?? current.cover, p.usemeTitle ?? current.useme_title, p.descPl ?? current.desc_pl, p.descEn ?? current.desc_en, p.notes ?? current.notes, nowIso(this.ctx.clock), id);
-    return this.get(id);
+      .prepare('UPDATE works SET slug = ?, name = ?, url = ?, niche = ?, kind = ?, shows = ?, folder = ?, cover = ?, useme_title = ?, desc_pl = ?, desc_en = ?, notes = ?, updated_at = ? WHERE id = ?')
+      .run(p.slug ?? current.slug, p.name ?? current.name, p.url ?? current.url, p.niche ?? current.niche, p.kind ?? current.kind, p.shows ?? current.shows, p.folder ?? current.folder, p.cover ?? current.cover, p.usemeTitle ?? current.useme_title, p.descPl ?? current.desc_pl, p.descEn ?? current.desc_en, p.notes ?? current.notes, nowIso(this.ctx.clock), id);
+  }
+
+  /** From a terminal: a site by its short name, added or changed. */
+  save(input: WorkCreate): { id: number; before: WorkPatch | null } {
+    const r = this.db.prepare('SELECT * FROM works WHERE slug = ?').get(input.slug) as Row | undefined;
+    if (!r) return { id: this.insert(input), before: null };
+    this.write(r.id, input);
+    const before = { slug: r.slug, name: r.name, url: r.url, niche: r.niche, kind: r.kind, shows: r.shows, folder: r.folder, cover: r.cover, usemeTitle: r.useme_title, descPl: r.desc_pl, descEn: r.desc_en, notes: r.notes };
+    return { id: r.id, before };
   }
 
   remove(id: number): void {
@@ -232,7 +253,7 @@ export class WorksService {
     }
     const onProfile = new Set<string>();
     for (const m of html.matchAll(/https?:\/\/[a-z0-9.-]+\.pages\.dev/gi)) onProfile.add(hostOf(m[0]));
-    const rows = this.db.prepare('SELECT id, slug, url FROM works ORDER BY position, id').all() as { id: number; slug: string; url: string }[];
+    const rows = this.db.prepare('SELECT id, slug, url, kind FROM works ORDER BY position, id').all() as { id: number; slug: string; url: string; kind: string }[];
     const at = nowIso(this.ctx.clock);
     const listed: string[] = [];
     const missing: string[] = [];
@@ -241,7 +262,8 @@ export class WorksService {
       const host = hostOf(row.url);
       known.add(host);
       const yes = !!host && onProfile.has(host);
-      (yes ? listed : missing).push(row.slug);
+      if (yes) listed.push(row.slug);
+      else if (row.kind === 'site') missing.push(row.slug);
       this.db.prepare('UPDATE works SET on_useme = ?, useme_at = ? WHERE id = ?').run(yes ? 1 : 0, at, row.id);
     }
     return { at, listed, missing, extra: [...onProfile].filter((h) => !known.has(h)).sort() };
@@ -249,7 +271,8 @@ export class WorksService {
 
   /** Covers and texts for a platform form, in one folder on the Desktop. */
   async exportPack(): Promise<{ dir: string; count: number }> {
-    const works = await this.list();
+    // what a client may be shown: not the samples of other clients' orders and not our own service pages
+    const works = (await this.list()).filter((w) => w.kind === 'site' || w.kind === 'tool');
     const dir = path.join(homedir(), 'Desktop', 'portfolio_pack');
     await fs.mkdir(dir, { recursive: true });
     const lines = ['# Портфолио: тексты и обложки для площадок', '', `Пределы Useme: название ${USEME_TITLE_MAX}, описание ${USEME_DESC_MAX} знаков. Обложки 16:9.`, ''];

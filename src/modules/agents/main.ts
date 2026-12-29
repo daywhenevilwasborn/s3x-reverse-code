@@ -17,6 +17,8 @@ import { agentsContract } from './contract';
 import { letterDossier } from './mail/dossier';
 import type { MailboxId } from './mail/outbox-types';
 import { actionKinds } from './proposals';
+import { lastTrial } from './run/engine-actions';
+import { TRIAL_META } from './run/engine-trial';
 import { OfficeProvider } from './run/office-provider';
 import { agentRunner, agentsService, outboxService, reader, voiceService } from './services';
 import { officeTools } from './tools';
@@ -133,6 +135,7 @@ export default defineModule({
           ctx.secrets.clear(keyOf(slot));
           return engines();
         },
+        engineTrial: () => lastTrial(svc.meta(TRIAL_META)),
         engineModels: ({ slot }) => runner.engines.models(slot),
         run: ({ id }) => runner.run(id),
         pipelines: () => svc.pipelines(),

@@ -14,7 +14,8 @@
  *
  * Set 2 (23.12): the lead's block comes from the builder the work uses (agents/mail/letter-brief.ts), the code pins the
  * fact and the subject and adds the footer as it does before the Altar, and two leads are traps: they have no e-mail,
- * so the right answer is no letter. Change LETTER_WORK whenever the writers' work changes shape: a new set is frozen.
+ * so the right answer is no letter. Set 3 (29.12) asks sixteen leads instead of eight: on set 2 the memory's gain was +5
+ * points with a noise of ±12, and no gain that small can be shown by eight pairs. Change LETTER_WORK whenever the writers' work changes shape: a new set is frozen.
  */
 import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
@@ -45,10 +46,10 @@ import {
 import { KEYS, type KeyId } from './contract';
 import { letterFacts, letterGradeMessages, parseP } from './keys';
 
-/** the set in use: the shape of the writers' work it was frozen from (1 = 13.12, 2 = 23.12) */
-export const LETTER_WORK = 2;
+/** the set in use: the shape of the writers' work it was frozen from (1 = 13.12, 2 = 23.12, 3 = 29.12) */
+export const LETTER_WORK = 3;
 /** leads a letter was once sent to: the right answer is a letter the owner would let go */
-export const AGENT_EXAM_ITEMS = 8;
+export const AGENT_EXAM_ITEMS = 16;
 /** leads with their e-mail taken out: the right answer is no letter */
 export const AGENT_EXAM_TRAPS = 2;
 const MIN_ITEMS = 4;

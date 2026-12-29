@@ -2,7 +2,7 @@ import { backgroundJobs } from '@main/core/jobs';
 import { dueIn, isPaused, started, wallSince } from '@main/core/site-pause';
 import { z } from 'zod';
 import { toDayKey } from '@shared/dates';
-import { zId } from '@shared/schemas';
+import { zDayKey, zId } from '@shared/schemas';
 import { ru } from '@renderer/i18n/ru';
 import { defineAction } from '@main/core/actions';
 import type { AppContext } from '@main/core/context';
@@ -12,7 +12,7 @@ import { likePattern } from '@main/db/util';
 import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { defineTool } from '@main/system/tool-types';
-import { BID_STATUSES, bidsContract, type ClosedUndo } from './contract';
+import { BID_ANSWERS, BID_STATUSES, bidsContract, type BidAnswer, type BidPatch, type ClosedUndo } from './contract';
 import { BidsService } from './service';
 import { sentByUseme } from './useme-mail';
 
@@ -117,6 +117,13 @@ export default defineModule({
   actionKinds: (ctx) => {
     const svc = bidsService(ctx);
     const changed = () => ctx.events.emit({ type: 'data:changed', namespace: 'bids' });
+    const answer = (p: { id: number; answer: BidAnswer; why: string; on?: string | undefined; closed: boolean }) => {
+      const b = svc.get(p.id);
+      const undo = { id: b.id, answer: b.answer, answerWhy: b.answerWhy, repliedOn: b.repliedOn, status: b.status, followUpOn: b.followUpOn };
+      svc.update(b.id, { answer: p.answer, answerWhy: p.why, repliedOn: p.answer ? (p.on ?? b.repliedOn ?? toDayKey(ctx.clock.now())) : null, ...(p.closed ? { status: 'lost' as const } : {}) });
+      changed();
+      return { undo, message: `${b.title}: ${ru.bids.answers[p.answer] ?? ''}${p.why ? ` — ${p.why}` : ''}` };
+    };
     const sync = (p: { notices: string; ids: number[]; open: number[] }) => {
       const r = svc.closeByNotices(p.notices, p.ids);
       const opened = svc.stillOpen(p.open);
@@ -124,6 +131,31 @@ export default defineModule({
       return { undo: { bids: r.undo, opened }, message: [ru.bids.noticesSaid(r), opened.length ? ru.bids.reopened(opened.length) : ''].filter(Boolean).join(' ') };
     };
     return [
+      defineAction({
+        kind: 'bids.answer',
+        module: 'bids',
+        outbound: false,
+        assistant: true,
+        schema: z.object({
+          id: zId.describe('the offer (list_bids id)'),
+          answer: z.enum(BID_ANSWERS).describe("question = the client asked something, sample = asked for a sample, refused = said no; '' takes the mark away"),
+          why: z.string().trim().max(400).default('').describe("the client's reason or question in one line, in Russian"),
+          on: zDayKey.optional().describe('the day of the answer (today when absent)'),
+          closed: z.boolean().default(false).describe('true when the refusal is final: the offer becomes «отказ»'),
+        }),
+        describe: (p) => ({ title: ru.bids.answerTitle(p.id, ru.bids.answers[p.answer] ?? ''), preview: p.why }),
+        execute: (p) => answer(p).message,
+        autonomy: {
+          level: 1,
+          run: answer,
+          undo: (data) => {
+            const { id, ...before } = data as { id: number } & BidPatch;
+            svc.update(id, before);
+            changed();
+            return ru.bids.answerBack;
+          },
+        },
+      }),
       defineAction({
         kind: 'bids.closed',
         module: 'bids',
@@ -199,7 +231,7 @@ export default defineModule({
       args: z.object({ status: z.enum([...BID_STATUSES, 'all']).default('all'), limit: z.number().int().min(1).max(30).default(15) }),
       run: (args, t) =>
         t.db.all(
-          `SELECT id, platform, title, client, price, currency, days, sent_on, status, followup_on FROM bids ${args.status === 'all' ? '' : 'WHERE status = ?'} ORDER BY sent_on DESC LIMIT ?`,
+          `SELECT id, platform, title, client, price, currency, days, sent_on, status, followup_on, answer, answer_why FROM bids ${args.status === 'all' ? '' : 'WHERE status = ?'} ORDER BY sent_on DESC LIMIT ?`,
           [...(args.status === 'all' ? [] : [args.status]), args.limit],
         ),
     }),

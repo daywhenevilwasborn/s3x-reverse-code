@@ -104,3 +104,21 @@ describe('works: checks', () => {
     expect(list.find((w) => w.slug === 'bad-site')!.gate?.ok).toBe(false);
   });
 });
+
+describe('works: the catalogue from a terminal (29.12)', () => {
+  it('adds a page by its short name, changes only what is given, and the undo brings the old one back', async () => {
+    const works = boot();
+    const put = (payload: object) => app.ctx.actions.propose({ kind: 'works.save', payload, source: 'assistant' });
+    const added = put({ slug: 'konfigurator', name: 'KONFIGURATOR', url: 'https://konfigurator.pages.dev', kind: 'tool', shows: '3D i cena' });
+    expect(added.status).toBe('done');
+    const changed = put({ slug: 'okwiat', name: 'OKWIAT', kind: 'old' });
+    const after = await works.list();
+    expect(after.find((w) => w.slug === 'konfigurator')).toMatchObject({ kind: 'tool', shows: '3D i cena' });
+    expect(after.find((w) => w.slug === 'okwiat')).toMatchObject({ kind: 'old', url: 'https://okwiat.pages.dev' });
+    app.ctx.actions.undo(changed.id);
+    app.ctx.actions.undo(added.id);
+    const back = await works.list();
+    expect(back.find((w) => w.slug === 'okwiat')!.kind).toBe('site');
+    expect(back.some((w) => w.slug === 'konfigurator')).toBe(false);
+  });
+});

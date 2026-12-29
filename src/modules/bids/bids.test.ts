@@ -208,3 +208,24 @@ describe('bids module', () => {
     expect(o.byCompetition.every((r) => r.key === 'неизвестно')).toBe(true);
   });
 });
+
+describe('what the client answered (29.12)', () => {
+  it('a terminal writes the answer down, the outcomes count it, and the undo takes it back', async () => {
+    const bids = boot();
+    const bid = await bids.create({ title: 'Biurka', price: 1990 });
+    const done = app.ctx.actions.propose({ kind: 'bids.answer', payload: { id: bid.id, answer: 'refused', why: 'интерьер неживой', on: '2026-10-19', closed: false }, source: 'assistant' });
+    expect(done.status).toBe('done');
+    expect((await bids.list({}))[0]).toMatchObject({ answer: 'refused', answerWhy: 'интерьер неживой', repliedOn: '2026-10-19', status: 'sent' });
+    const seen = await bids.outcomes();
+    expect(seen.totals.replied).toBe(1);
+    expect(seen.insights.join(' ')).toContain('интерьер неживой');
+    app.ctx.actions.undo(done.id);
+    expect((await bids.list({}))[0]).toMatchObject({ answer: '', answerWhy: '', repliedOn: null });
+  });
+
+  it('an answer chosen by hand marks the offer as answered', async () => {
+    const bids = boot();
+    const bid = await bids.create({ title: 'X', price: 100 });
+    expect(await bids.update({ id: bid.id, patch: { answer: 'sample' } })).toMatchObject({ answer: 'sample', repliedOn: '2026-10-20' });
+  });
+});

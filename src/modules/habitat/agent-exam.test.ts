@@ -98,10 +98,12 @@ describe('the agents’ exam: the same leads with the system’s memory and with
     expect(summary!.memory.n + summary!.bare.n).toBe(6);
   });
 
-  it('asks what the work asks: the ready fact and subject, the footer, and two leads with no e-mail as traps (set 2)', async () => {
+  it('asks what the work asks: the ready fact and subject, the footer, and two leads with no e-mail as traps (set 3)', async () => {
     app = createTestApp({ now: '2026-12-23T02:30:00Z', modules: ['agents', 'leads', 'habitat'] });
     seed(app);
-    seed(app); // twelve letters: eight questions and two traps
+    seed(app);
+    seed(app);
+    seed(app); // enough letters for sixteen questions and two traps
     const db = app.ctx.db;
     // the items of the old set stay in their table and are not asked again
     const writer = agentsService(app.ctx).overview().find((x) => x.slug === 'letters')!;
@@ -118,14 +120,14 @@ describe('the agents’ exam: the same leads with the system’s memory and with
       return { text: '{"p":0.7,"reason":"x"}', model: 'k' };
     };
     const summary = await new AgentExam(app.ctx, agentsService(app.ctx), write, grade).run();
-    expect(summary).toMatchObject({ items: 10, set: 2, memory: { n: 8, declined: 2 }, bare: { n: 8, declined: 2 } });
+    expect(summary).toMatchObject({ items: 18, set: 3, memory: { n: 16, declined: 2 }, bare: { n: 16, declined: 2 } });
     expect(asked.every((a) => a.includes('ФАКТ (первое предложение письма, дословно):') && a.includes('ТЕМА (дословно):'))).toBe(true);
     expect(asked.some((a) => a.includes('old'))).toBe(false);
     // the keys see the letter as the owner would: with the code's own subject and footer, and no remark about a missing one
-    expect(graded).toHaveLength(8 * 2 * 2);
+    expect(graded).toHaveLength(16 * 2 * 2);
     expect(graded.every((g) => g.includes('Przykładowa 1') && !g.includes('нет подвала'))).toBe(true);
     const run = agentExamsOf(db)[0]!;
-    expect(run.decisions).toMatchObject({ paired: 10, margin: 0, memory: { rightDeclines: 2, wrongDeclines: 0 } });
+    expect(run.decisions).toMatchObject({ paired: 18, margin: 0, memory: { rightDeclines: 2, wrongDeclines: 0 } });
     expect(run.proof).toBe('unclear');
   });
 });

@@ -77,6 +77,13 @@ export interface AgentTask {
   updatedAt: string;
 }
 
+export interface EngineTrial {
+  at: string;
+  slot: number;
+  status: 'running' | 'done';
+  models: { model: string; passed: number; asked: number; silent: number; medianMs: number; faults: string[] }[];
+}
+
 export interface AgentEngine {
   slot: number;
   name: string;
@@ -321,6 +328,8 @@ export const agentsContract = defineContract('agents', {
     }),
   ).returns<AgentEngine[]>(),
   engineRemove: mutation(z.object({ slot: z.number().int().min(1).max(24) })).returns<AgentEngine[]>(),
+  /** The last trial of models on a slot's key (run/engine-trial.ts); null when there was none. */
+  engineTrial: query(NoInput).returns<EngineTrial | null>(),
   /** Models the engine's service offers (asked with the stored key; the key never leaves the main process). */
   engineModels: query(z.object({ slot: z.number().int().min(1).max(24) })).returns<string[]>(),
   /** Runs the task through the engines in priority order; on a limit or an error the next engine takes over. */

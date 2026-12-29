@@ -7,6 +7,9 @@ export const BID_PLATFORMS = ['useme', 'fiverr', 'upwork', 'freelancer', 'pph', 
 export type BidPlatform = (typeof BID_PLATFORMS)[number];
 export const BID_STATUSES = ['sent', 'chosen', 'won', 'lost', 'withdrawn'] as const;
 export type BidStatus = (typeof BID_STATUSES)[number];
+/** what came back from the client; '' = nothing yet */
+export const BID_ANSWERS = ['', 'question', 'sample', 'refused'] as const;
+export type BidAnswer = (typeof BID_ANSWERS)[number];
 export const BID_CURRENCIES = ['PLN', 'USD', 'EUR'] as const;
 export type BidCurrency = (typeof BID_CURRENCIES)[number];
 
@@ -30,6 +33,9 @@ export interface Bid {
   gigId: number | null;
   /** the day the client wrote back (a question, a talk), whether or not they chose us */
   repliedOn: DayKey | null;
+  answer: BidAnswer;
+  /** the client's words or reason, in short */
+  answerWhy: string;
   /** what is left in the hand (Useme in PLN only: its commission and tax); null when it cannot be told */
   netEstimate: number | null;
   /** days since the offer was sent, only while it waits for an answer */
@@ -52,6 +58,8 @@ const bidFields = z.object({
   notes: z.string().max(3000),
   gigId: zId.nullable(),
   repliedOn: zDayKey.nullable(),
+  answer: z.enum(BID_ANSWERS),
+  answerWhy: z.string().trim().max(400),
 });
 export const BidCreateSchema = bidFields.partial().required({ title: true });
 export const BidPatchSchema = bidFields.partial();

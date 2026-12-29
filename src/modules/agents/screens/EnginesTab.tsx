@@ -151,6 +151,34 @@ function EngineRow({ e }: { e: AgentEngine }) {
   );
 }
 
+function TrialPanel() {
+  const trial = useQuery(() => agents.engineTrial(), [], ['agents']);
+  const t = trial.data;
+  if (!t) return null;
+  return (
+    <div className="engines__wide">
+      <Panel title="Испытание моделей">
+        <p className="dim" style={{ margin: '0 0 8px' }}>
+          {`движок №${t.slot} · ${formatDateTime(t.at)}`}
+          {t.status === 'running' ? ' · ' : ''}
+          {t.status === 'running' && 'идёт'}
+        </p>
+        {t.models.map((m) => (
+          <div key={m.model} style={{ marginBottom: 8 }}>
+            <div className="tagrow">
+              <span className="mono">{m.model}</span>
+              <Badge tone={m.passed === m.asked ? 'ok' : m.passed * 2 >= m.asked ? 'accent' : 'warn'}>{`верно ${m.passed} из ${m.asked}`}</Badge>
+              {m.silent > 0 && <Badge tone="warn">{`не ответила: ${m.silent}`}</Badge>}
+              {m.medianMs > 0 && <Badge>{`обычно ${(m.medianMs / 1000).toFixed(1)} с`}</Badge>}
+            </div>
+            {m.faults.length > 0 && <div className="dim">{[...new Set(m.faults)].join(' · ')}</div>}
+          </div>
+        ))}
+      </Panel>
+    </div>
+  );
+}
+
 export function Engines() {
   const engines = useQuery(() => agents.engines(), [], ['agents']);
   const autorun = useQuery(() => agents.autorun(), [], ['agents']);
@@ -176,6 +204,7 @@ export function Engines() {
         </div>
       </Panel></div>
       <div className="engines__wide"><LeashPanel /></div>
+      <TrialPanel />
       {list.map((e) => (
         <EngineRow key={e.slot} e={e} />
       ))}
