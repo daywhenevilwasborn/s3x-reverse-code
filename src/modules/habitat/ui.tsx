@@ -12,7 +12,8 @@ import { Codex, ExamCard, KeyCard, LoopStrip, ModeSwitch, Stream } from './parts
 import { UnitWindow } from './UnitWindow';
 import { Chronicle } from './Chronicle';
 import { CardinalMap } from './CardinalMap';
-import { World, type Picked } from './World';
+import { World, type Moment, type Picked } from './World';
+import { Rewind, Sleep } from './Rewind';
 import './habitat.css';
 
 /**
@@ -28,6 +29,7 @@ export function HabitatScreen() {
   const [picked, setPicked] = useState<Picked>('core');
   const [busy, setBusy] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
+  const [moment, setMoment] = useState<Moment | null>(null);
 
   // in one column (a narrow window) the unit's window lies under the world: picking a unit brings it into view
   const pick = (p: Picked): void => {
@@ -84,9 +86,13 @@ export function HabitatScreen() {
       />
       <div className="hab">
         <div className="hab__stage" ref={stageRef}>
-          <World state={s} selected={unit ? unit.id : 'core'} onPick={pick} />
+          <div className="hab__world">
+            <World state={s} selected={unit ? unit.id : 'core'} onPick={pick} moment={moment} />
+            <Rewind units={s.units} onMoment={setMoment} />
+          </div>
           <UnitWindow unit={unit} state={s} />
         </div>
+        <Sleep sleep={s.sleep} busy={busy} onSleep={() => void act(() => habitat.sleepNow(), '> сон: сводка в потоке')} />
         <LoopStrip state={s} />
         <CardinalMap />
         <div className="hab__keys">
@@ -108,7 +114,7 @@ export function HabitatScreen() {
               )
             }
           />
-          <Stream state={s} busy={busy} onSleep={() => void act(() => habitat.sleepNow(), '> сон: сводка в потоке')} />
+          <Stream state={s} />
         </div>
         <Chronicle />
       </div>

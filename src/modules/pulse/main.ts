@@ -11,6 +11,7 @@ import { agentsService } from '@modules/agents/api';
 import { PULSE_AGENTS } from './office';
 import { labAdmitted } from './lab';
 import { edgeReport } from './analysis';
+import { depthLive, depthMap, depthTiles, tradeReplay } from './depth';
 import { aisSelfCheck, worldLive, worldTile } from './worldLive';
 import { walletAdd, walletsBoard } from './wallets';
 import type { PulseOffice } from './contract';
@@ -156,6 +157,10 @@ export default defineModule({
         world: () => svc.world(),
         crypto: () => svc.crypto(),
         cryptoDemo: () => svc.cryptoDemo(),
+        cryptoTrade: ({ id }) => tradeReplay(ctx.db, id),
+        depthTiles: () => depthTiles(ctx.db),
+        depthMap: ({ pair, hours }) => depthMap(ctx, pair, hours),
+        depthLive: ({ pair }) => depthLive(ctx, pair),
         wallets: () => walletsBoard(ctx),
         walletAdd: ({ address, label }) => walletAdd(ctx, address, label),
         walletSet: ({ address, status }) => {

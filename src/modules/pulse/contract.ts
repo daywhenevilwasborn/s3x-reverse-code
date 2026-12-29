@@ -10,6 +10,7 @@ import type { WorldBoard } from './world';
 import type { WorldLive } from './worldLive';
 import type { CryptoBoard } from './crypto';
 import type { CryptoDemoBoard } from './crypto-demo';
+import type { DepthLive, DepthMap, DepthTile, TradeReplay } from './depth';
 import type { WalletsBoard } from './wallets';
 import type { RiskRules } from './risk';
 import type { Stage } from './sources';
@@ -177,6 +178,12 @@ export const pulseContract = defineContract('pulse', {
   crypto: query(NoInput).returns<CryptoBoard>(),
   // the crypto demo account: the admitted strategies on perpetuals at live prices, long and short (paper only)
   cryptoDemo: query(NoInput).returns<CryptoDemoBoard>(),
+  // one demo trade on its candles
+  cryptoTrade: query(z.object({ id: zId })).returns<TradeReplay>(),
+  // the depth map: the market as tiles, a pair's order book over the hours, the same book now with its trades
+  depthTiles: query(NoInput).returns<DepthTile[]>(),
+  depthMap: query(z.object({ pair: z.string().max(20), hours: z.number().min(1).max(48) })).returns<DepthMap>(),
+  depthLive: query(z.object({ pair: z.string().max(20) })).returns<DepthLive>(),
   // wallets watched on Solana and their learning copies (demo only)
   wallets: query(NoInput).returns<WalletsBoard>(),
   walletAdd: mutation(z.object({ address: z.string().trim().min(32).max(4000), label: z.string().trim().max(60).default('') })).returns<WalletsBoard>(),

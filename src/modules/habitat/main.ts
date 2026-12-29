@@ -6,6 +6,7 @@ import { implement } from '@main/ipc/router';
 import { defineModule } from '@main/module-types';
 import { DeskError } from '@shared/ipc';
 import { agentRunner, agentsService, answerBud, painArea, painSignals } from '@modules/agents/api';
+import { habitatReplay } from './replay';
 import { habitatContract, type KeyId } from './contract';
 import { seedHabitatDemo } from './demo';
 import { HabitatService, type Ask } from './service';
@@ -107,6 +108,7 @@ export default defineModule({
     return [
       implement(habitatContract, {
         state: () => svc.screen.state(restingOf(ctx)),
+        replay: () => habitatReplay(ctx.db, ctx.clock.now()),
         chronicle: () => chronicleView(ctx.db, ctx.clock.now()),
         chronicleRecord: ({ ref }) => chronicleRecord(ctx.db, ref),
         cardinalMap: () => ({

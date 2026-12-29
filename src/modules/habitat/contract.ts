@@ -337,7 +337,17 @@ export interface CardinalMapView {
   };
 }
 
+/** The week to rewind: what every unit did and when, and what the system decided about itself. */
+export interface HabitatReplay {
+  from: string;
+  to: string;
+  /** oldest first; a task has its unit and its outcome, the system's own lines have neither */
+  events: { at: string; unit: number | null; outcome: 'useful' | 'empty' | 'failed' | null; text: string }[];
+}
+
 export const habitatContract = defineContract('habitat', {
+  /** the last seven days, event by event (read only) */
+  replay: query(NoInput).returns<HabitatReplay>(),
   /** the chronicle by week, newest first (read only) */
   chronicle: query(NoInput).returns<ChronicleView>(),
   /** one record a chronicle line stands on, read whole (read only) */

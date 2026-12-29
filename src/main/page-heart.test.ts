@@ -1,0 +1,62 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PageHeart } from './page-heart';
+
+const never = () => new Promise<boolean>(() => undefined);
+
+function heart(look: () => Promise<boolean>) {
+  const done: string[] = [];
+  const it = new PageHeart({ look, load: () => done.push('load'), replace: () => done.push('replace'), log: { warn: () => undefined, error: () => undefined } });
+  return { it, done };
+}
+
+describe('the window always has something in it', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it('leaves a page that is there alone', async () => {
+    const { it: h, done } = heart(async () => true);
+    h.start();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(done).toEqual([]);
+  });
+
+  it('loads a page that never answers again, then makes the window anew, and stops there', async () => {
+    const { it: h, done } = heart(never);
+    h.start();
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(done).toEqual(['load']);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(done).toEqual(['load', 'replace']);
+  });
+
+  it('is content once the second load has helped', async () => {
+    let there = false;
+    const { it: h, done } = heart(async () => there);
+    h.start();
+    await vi.advanceTimersByTimeAsync(25_000);
+    there = true;
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(done).toEqual(['load']);
+  });
+
+  it('looks at once when the owner opens the window, and clicking on does not put it off', async () => {
+    const { it: h, done } = heart(() => Promise.reject(new Error('gone')));
+    h.asked();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(done).toEqual(['load']);
+    for (let i = 0; i < 12; i++) {
+      h.asked();
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(done).toEqual(['load', 'replace']);
+  });
+
+  it('says nothing about a window that is gone', async () => {
+    const { it: h, done } = heart(never);
+    h.start();
+    await vi.advanceTimersByTimeAsync(21_000);
+    h.stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(done).toEqual([]);
+  });
+});

@@ -491,19 +491,12 @@ const KIND_GLYPH: Record<string, string> = {
   mode: '⟡',
 };
 
-export function Stream({ state, busy, onSleep }: { state: HabitatState; busy: boolean; onSleep: () => void }) {
+export function Stream({ state }: { state: HabitatState }) {
   return (
     <section className="hab-stream" aria-label="Поток среды">
       <header className="hab-sec__head">
         <span className="hab-sec__title">ПОТОК</span>
-        <Button small variant="ghost" busy={busy} onClick={onSleep} title="ночная сводка сейчас: страж, склейка повторов, отложенные пробы">
-          сон сейчас
-        </Button>
       </header>
-      <div className="hab-sleep">
-        <span className="hab-sleep__k">☾ СОН</span>
-        <span className="hab-sleep__v">{state.sleep.lastAt ? `${formatDateTime(state.sleep.lastAt)} — ${state.sleep.lines.join('; ')}` : 'ещё не было: каждый день после 3:00'}</span>
-      </div>
       {state.events.length === 0 ? (
         <Empty>поток пуст: первые записи появятся, когда ключи посмотрят урок или пройдёт экзамен</Empty>
       ) : (
@@ -517,7 +510,9 @@ export function Stream({ state, busy, onSleep }: { state: HabitatState; busy: bo
               <span className="hab-ev__glyph" aria-hidden="true">
                 {KIND_GLYPH[e.kind] ?? '·'}
               </span>
-              <span className="hab-ev__text">{e.text}</span>
+              <span className="hab-ev__text" title={e.text.length > 160 ? e.text : undefined}>
+                {e.text}
+              </span>
             </li>
           ))}
         </ol>

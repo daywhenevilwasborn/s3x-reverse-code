@@ -4,6 +4,7 @@ import { collectAttention, collectBets, collectShips, collectSky, worldBoard, ty
 import { cryptoBoard, cryptoForward, cryptoLabStep, type CryptoBoard } from './crypto';
 import { cryptoDemoBoard, cryptoDemoStep, type CryptoDemoBoard } from './crypto-demo';
 import { collectCandles, collectFunding, warmSeries } from './crypto-data';
+import { collectDepth } from './depth';
 import { walletsFind, walletsStep } from './wallets';
 import { DeskError } from '@shared/ipc';
 import type { AppContext } from '@main/core/context';
@@ -87,6 +88,7 @@ export const SOURCES: SourceDef[] = [
   { id: 'crypto-lab', label: 'Крипта · поиск стратегий на двух годах истории', everyMin: 2 },
   { id: 'crypto-shadow', label: 'Крипта · учебные сделки кандидатов вперёд', everyMin: 5 },
   { id: 'crypto-demo', label: 'Крипта · демо-счёт: допущенные стратегии торгуют фьючерсами по живым ценам (лонг и шорт)', everyMin: 2 },
+  { id: 'crypto-depth', label: 'Карта · стакан BTC, ETH, SOL и монет демо-сделок (Binance, открытые данные)', everyMin: 1 },
 ];
 
 /** tokens shown per column */
@@ -379,6 +381,8 @@ export class PulseService {
         return collectShips(this.ctx);
       case 'crypto-candles':
         return collectCandles(this.ctx);
+      case 'crypto-depth':
+        return collectDepth(this.ctx);
       case 'crypto-funding':
         return collectFunding(this.ctx);
       case 'wallets':

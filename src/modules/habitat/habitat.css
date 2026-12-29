@@ -40,6 +40,8 @@
 
 /* ---------- a cut-corner glass panel (the sections below the world) ---------- */
 .hab-loop,
+.hab-night,
+.hab-rewind,
 .hab-key,
 .hab-exam,
 .hab-codex,
@@ -55,6 +57,8 @@
   animation: hab-rise 0.6s var(--ease-out) both;
 }
 .hab-loop::before,
+.hab-night::before,
+.hab-rewind::before,
 .hab-key::before,
 .hab-exam::before,
 .hab-codex::before,
@@ -72,6 +76,8 @@
 }
 /* the cut corners keep their hairline: a diagonal in each */
 .hab-loop::after,
+.hab-night::after,
+.hab-rewind::after,
 .hab-key::after,
 .hab-exam::after,
 .hab-codex::after,
@@ -1293,24 +1299,6 @@
   box-shadow: 0 0 6px var(--holo-a);
 }
 
-.hab-sleep {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 8px;
-  padding: 8px 10px;
-  background: color-mix(in srgb, var(--holo-b) 8%, transparent);
-  border: 1px solid var(--hair);
-}
-.hab-sleep__k {
-  flex: none;
-  font: 500 10.5px var(--font-mono);
-  letter-spacing: 0.18em;
-  color: var(--glitch-text);
-}
-.hab-sleep__v {
-  font: 400 12px/1.4 var(--font-ui);
-  color: var(--muted);
-}
 .hab-stream__list {
   list-style: none;
   margin: 0;
@@ -2447,3 +2435,52 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+
+/* the week under the world: pulled or played, the world shows that moment */
+.hab__world { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.hab__world .hab-world { align-self: stretch; }
+.hab-rewind { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px var(--space-3); }
+.hab-rewind__play { width: 34px; height: 34px; border: 1px solid var(--hair2); border-radius: 50%; background: #000; color: var(--text); font-size: 11px; cursor: pointer; transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease); }
+.hab-rewind__play:hover:not(:disabled) { border-color: var(--text); box-shadow: 0 0 14px rgba(232, 236, 241, 0.18); }
+.hab-rewind__play:disabled { opacity: 0.4; cursor: default; }
+.hab-rewind__track { position: relative; height: 46px; }
+.hab-rewind__track::after { content: ''; position: absolute; left: var(--at); top: -3px; bottom: -3px; width: 1px; background: #fff; box-shadow: 0 0 8px #fff; pointer-events: none; }
+.hab-rewind__bins { position: absolute; inset: 0; display: flex; align-items: flex-end; gap: 2px; border-bottom: 1px solid var(--hair); }
+.hab-rewind__bins span { position: relative; flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; transition: opacity 0.2s; }
+.hab-rewind__bins span.is-ahead { opacity: 0.3; }
+.hab-rewind__bins i { display: block; }
+.hab-rewind__bins .is-useful { background: var(--hab-high); }
+.hab-rewind__bins .is-empty { background: #59616b; }
+.hab-rewind__bins .is-failed { background: var(--hab-low); }
+.hab-rewind__bins u { position: absolute; left: 50%; bottom: -6px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--holo-b); }
+.hab-rewind__track input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+.hab-rewind__track:focus-within { outline: 1px solid var(--text); outline-offset: 4px; }
+.hab-rewind__now { border: 0; background: none; padding: 6px; font-size: 10.5px; letter-spacing: 0.16em; color: var(--muted); cursor: pointer; }
+.hab-rewind__now.is-on, .hab-rewind__now:hover { color: var(--text); }
+.hab-rewind__text { grid-column: 1 / -1; display: flex; align-items: baseline; gap: var(--space-3); min-height: 20px; margin: 0; font: 400 12.5px/1.5 var(--font-ui); color: var(--muted); }
+.hab-rewind__text > * { flex: none; }
+.hab-rewind__text > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hab-rewind__text b { font-weight: 500; color: var(--text); }
+.hab-rewind__text time { font-size: 11px; }
+
+/* a rewound moment on the world: the units that had just finished shine, the rest step back */
+.hab-unit.is-past { opacity: 0.4; transition: opacity 0.25s; }
+.hab-unit.is-past.is-lit { opacity: 1; }
+.hab-unit__glow { fill: var(--hab-lit); opacity: 0.32; filter: blur(4px); animation: hab-lit 0.45s var(--ease-out) both; }
+.hab-unit.is-lit .hab-unit__track { stroke: var(--hab-lit); stroke-width: 1.6; }
+.is-lit--useful { --hab-lit: var(--hab-high); }
+.is-lit--empty { --hab-lit: #a4adb8; }
+.is-lit--failed { --hab-lit: var(--hab-low); }
+@keyframes hab-lit { from { opacity: 0.9; } to { opacity: 0.32; } }
+.hab-trace--useful { stroke: var(--hab-high); stroke-dasharray: none; }
+.hab-trace--empty { stroke: #a4adb8; }
+.hab-trace--failed { stroke: var(--hab-low); }
+.hab-world__clock.is-past .hab-world__date { color: var(--text); }
+
+/* the night's summary as rows */
+.hab-night__rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 0 var(--space-5, 28px); margin: 0; }
+.hab-night__rows > div { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: var(--space-2); padding: 7px 0; border-top: 1px solid var(--hair-faint); font: 400 12.5px/1.45 var(--font-ui); }
+.hab-night__rows > .is-plain { grid-template-columns: minmax(0, 1fr); }
+.hab-night__rows dt { color: var(--muted); }
+.hab-night__rows dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.hab-ev__text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }

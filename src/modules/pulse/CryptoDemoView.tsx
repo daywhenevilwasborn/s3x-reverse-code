@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Badge, Empty } from '@renderer/components/ui';
 import { uiLocale } from '@renderer/i18n/language';
 import { ru } from '@renderer/i18n/ru';
@@ -8,6 +8,7 @@ import { useQuery } from '@renderer/lib/use-query';
 import { pulseContract } from './contract';
 import type { CryptoDemoPosition } from './crypto-demo';
 import { priceText as price } from './price';
+import { TradeDrawer } from './TradeReplay';
 
 const pulse = api(pulseContract);
 const t = ru.pulse.cdemo;
@@ -21,6 +22,7 @@ const coin = (pair: string) => pair.replace(/USDT$/, '');
 /** The crypto demo account: the admitted crypto strategies on perpetuals at live prices, long and short (crypto-demo.ts). */
 export function CryptoDemoView() {
   const q = useQuery(() => pulse.cryptoDemo(), [], ['pulse']);
+  const [trade, setTrade] = useState<number | null>(null);
   const { reload } = q;
   useEffect(() => {
     const timer = window.setInterval(reload, 20_000);
@@ -85,7 +87,9 @@ export function CryptoDemoView() {
               {b.open.map((p) => (
                 <tr key={p.id}>
                   <td>
-                    <b>{coin(p.pair)}</b>
+                    <button type="button" className="pulse-trade__open" title={t.openTrade} onClick={() => setTrade(p.id)}>
+                      {coin(p.pair)} <i aria-hidden="true">▸</i>
+                    </button>
                     <div className="pulse__dim">{formatDateTime(new Date(p.openedAt).toISOString())}</div>
                   </td>
                   <td>
@@ -129,7 +133,9 @@ export function CryptoDemoView() {
               {b.closed.map((p) => (
                 <tr key={p.id}>
                   <td>
-                    <b>{coin(p.pair)}</b>
+                    <button type="button" className="pulse-trade__open" title={t.openTrade} onClick={() => setTrade(p.id)}>
+                      {coin(p.pair)} <i aria-hidden="true">▸</i>
+                    </button>
                     <div className="pulse__dim">{p.closedAt ? formatDateTime(new Date(p.closedAt).toISOString()) : ''}</div>
                   </td>
                   <td>
@@ -172,6 +178,7 @@ export function CryptoDemoView() {
           </div>
         </>
       )}
+      <TradeDrawer id={trade} onClose={() => setTrade(null)} />
     </div>
   );
 }

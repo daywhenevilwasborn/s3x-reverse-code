@@ -32,7 +32,8 @@ import { Scheduler } from './scheduler';
 import { hardenApp } from './security';
 import { lookAtScreen, saveFrame } from './look';
 import { createTray, type TrayHandle } from './tray';
-import { createMainWindow, isAppUrl, RENDERER_DEV_URL } from './window';
+import { createMainWindow, hasInterface, isAppUrl, loadPage, RENDERER_DEV_URL } from './window';
+import { PageHeart } from './page-heart';
 import { PresenceOverlay } from './overlay';
 import { BrowserPanel } from './browser';
 import { loadUiLanguage } from '@renderer/i18n/language';
@@ -46,6 +47,7 @@ const safeStorageCipher: Cipher = {
 };
 
 let mainWindow: BrowserWindow | null = null;
+let heart: PageHeart | null = null;
 /**
  * Strangers' pages go through `publicFetch`: it cannot connect to this computer or its network, and it hands a redirect
  * back so that `openPublic` checks where it leads. Electron's net.fetch can do neither (`redirect: 'manual'` ends in
@@ -80,6 +82,7 @@ function showWindow(target?: NavTarget): void {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  heart?.asked();
   if (target) {
     const deliver = () => send({ type: 'nav:goto', target });
     if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', deliver);
@@ -108,7 +111,28 @@ function openWindow(show: boolean): BrowserWindow {
   win.on('hide', refreshTray);
   win.on('maximize', sendState);
   win.on('unmaximize', sendState);
+  const beat = new PageHeart({
+    look: () => hasInterface(win),
+    load: () => loadPage(win),
+    replace: () => {
+      if (quitting || win.isDestroyed()) return;
+      const now = Date.now();
+      replacings.splice(0, replacings.length, ...replacings.filter((t) => now - t < 600_000));
+      if (replacings.length >= 2) return log.error('window not made anew: twice in ten minutes already');
+      replacings.push(now);
+      // the new one first: with no window left the app would quit
+      mainWindow = openWindow(win.isVisible());
+      win.destroy();
+    },
+    log,
+  });
+  heart = beat;
+  beat.start();
+  win.webContents.on('did-fail-load', (_e, code, what, _url, isMain) => {
+    if (isMain) log.warn(`window page failed to load: ${what} (${code})`);
+  });
   win.on('closed', () => {
+    beat.stop();
     if (mainWindow === win) mainWindow = null;
   });
   // a frozen or crashed page heals itself: the window reloads instead of staying blank (at most 3 times in 10 minutes)
@@ -142,6 +166,7 @@ function openWindow(show: boolean): BrowserWindow {
   return win;
 }
 const recoveries: number[] = [];
+const replacings: number[] = [];
 
 function refreshTray(): void {
   if (!booted || !tray) return;

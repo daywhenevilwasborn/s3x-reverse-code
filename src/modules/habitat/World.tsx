@@ -12,6 +12,11 @@ import { tr, uiLocale } from '@renderer/i18n/language';
  * real rows (state from the main process); nothing is decoration without a meaning, except the slow turning rings.
  */
 export type Picked = number | 'core';
+/** a moment of the rewound week: who worked around it, and how it ended */
+export interface Moment {
+  at: number;
+  lit: ReadonlyMap<number, 'useful' | 'empty' | 'failed'>;
+}
 
 const W = 1000;
 const H = 640;
@@ -133,7 +138,7 @@ export function SigilSvg({ seed, n = 5, cell, x = 0, y = 0, className }: { seed:
 
 const C14 = 2 * Math.PI * 14;
 
-const Unit = memo(function Unit({ p, selected, waiting, onPick }: { p: Placed; selected: boolean; waiting: boolean; onPick: (id: number) => void }) {
+const Unit = memo(function Unit({ p, selected, waiting, past, lit, onPick }: { p: Placed; selected: boolean; waiting: boolean; past: boolean; lit?: 'useful' | 'empty' | 'failed';  onPick: (id: number) => void }) {
   const { u } = p;
   const band = bandOf(u.stability);
   const key = (e: KeyboardEvent): void => {
@@ -147,7 +152,7 @@ const Unit = memo(function Unit({ p, selected, waiting, onPick }: { p: Placed; s
   return (
     <g transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}>
       <g
-        className={cx('hab-unit', `hab-unit--${band}`, u.running && 'is-running', selected && 'is-selected', u.runs14 === 0 && 'is-dormant')}
+        className={cx('hab-unit', `hab-unit--${band}`, u.running && !past && 'is-running', past && 'is-past', lit && `is-lit is-lit--${lit}`, selected && 'is-selected', u.runs14 === 0 && 'is-dormant')}
         style={{ '--d': `${p.delay}ms` } as CSSProperties}
         role="button"
         tabIndex={0}
@@ -157,7 +162,8 @@ const Unit = memo(function Unit({ p, selected, waiting, onPick }: { p: Placed; s
         onKeyDown={key}
       >
         <title>{`${u.name} — ${steady}`}</title>
-        {u.running && <circle className="hab-unit__pulse" r={12} />}
+        {u.running && !past && <circle className="hab-unit__pulse" r={12} />}
+        {lit && <circle className="hab-unit__glow" r={18} />}
         <circle className="hab-unit__hit" r={20} />
         <circle className="hab-unit__track" r={14} />
         {u.stability !== null && <circle className="hab-unit__arc" r={14} strokeDasharray={`${(C14 * Math.max(0.04, u.stability)).toFixed(1)} ${C14.toFixed(1)}`} transform="rotate(-90)" />}
@@ -200,19 +206,20 @@ function useReducedMotion(): boolean {
 }
 
 /** The world's own clock and phase (an HTML corner over the SVG, so its ticking never redraws the units). */
-function WorldClock({ phase }: { phase: 'day' | 'night' }) {
+function WorldClock({ phase, at }: { phase: 'day' | 'night'; at: number | null }) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
-  const hms = now.toLocaleTimeString(uiLocale(), { hour12: false });
-  const day = now.toLocaleDateString(uiLocale(), { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const shown = at === null ? now : new Date(at);
+  const hms = shown.toLocaleTimeString(uiLocale(), { hour12: false });
+  const day = shown.toLocaleDateString(uiLocale(), { day: '2-digit', month: '2-digit', year: 'numeric' });
   return (
-    <div className="hab-world__clock" aria-hidden="true">
+    <div className={cx('hab-world__clock', at !== null && 'is-past')} aria-hidden="true">
       <span className="hab-world__time">{hms}</span>
       <span className="hab-world__date">
-        {day} · {phase === 'night' ? 'НОЧЬ' : 'ДЕНЬ'}
+        {day} · {at !== null ? 'ПЕРЕМОТКА' : phase === 'night' ? 'НОЧЬ' : 'ДЕНЬ'}
       </span>
     </div>
   );
@@ -220,7 +227,7 @@ function WorldClock({ phase }: { phase: 'day' | 'night' }) {
 
 const pct = (v: number | null): string => (v === null ? '—' : `${Math.round(v * 100)}\u202f%`);
 
-export function World({ state, selected, onPick }: { state: HabitatState; selected: Picked; onPick: (p: Picked) => void }) {
+export function World({ state, selected, onPick, moment = null }: { state: HabitatState; selected: Picked; onPick: (p: Picked) => void; moment?: Moment | null }) {
   const reduced = useReducedMotion();
   const { placed, sectors } = useMemo(() => layout(state.units, state.departments), [state.units, state.departments]);
   const waiting = useMemo(() => new Set(state.lessons.filter((l) => l.status === 'waiting').map((l) => l.agentId)), [state.lessons]);
@@ -249,7 +256,7 @@ export function World({ state, selected, onPick }: { state: HabitatState; select
   ];
   return (
     <div className={cx('hab-world', reduced && 'is-still')}>
-      <WorldClock phase={state.phase} />
+      <WorldClock phase={state.phase} at={moment?.at ?? null} />
       <svg className="hab-world__svg" viewBox={`0 0 ${W} ${H}`} role="group" aria-label="Среда S3X://SYSTEM: отделы и агенты">
         <defs>
           <linearGradient id="hab-chrome" x1="0" y1="0" x2="0" y2="1">
@@ -302,7 +309,14 @@ export function World({ state, selected, onPick }: { state: HabitatState; select
         </g>
 
         {sel && <line className="hab-trace hab-trace--selected" x1={sel.x} y1={sel.y} x2={coreEdge(sel.x, sel.y)[0]} y2={coreEdge(sel.x, sel.y)[1]} />}
-        {working.map((p) => {
+        {moment &&
+          placed
+            .filter((p) => moment.lit.has(p.u.id))
+            .map((p) => {
+              const [ex, ey] = coreEdge(p.x, p.y);
+              return <line key={`m${p.u.id}`} className={`hab-trace hab-trace--${moment.lit.get(p.u.id)}`} x1={p.x} y1={p.y} x2={ex} y2={ey} />;
+            })}
+        {(moment ? [] : working).map((p) => {
           const [ex, ey] = coreEdge(p.x, p.y);
           return (
             <g key={`w${p.u.id}`} className="hab-flow">
@@ -352,7 +366,7 @@ export function World({ state, selected, onPick }: { state: HabitatState; select
 
         <g className="hab-units">
           {placed.map((p) => (
-            <Unit key={p.u.id} p={p} selected={selected === p.u.id} waiting={waiting.has(p.u.id)} onPick={onPick} />
+            <Unit key={p.u.id} p={p} selected={selected === p.u.id} waiting={waiting.has(p.u.id)} past={moment !== null} lit={moment?.lit.get(p.u.id)} onPick={onPick} />
           ))}
         </g>
 

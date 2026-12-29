@@ -13,6 +13,7 @@ import { CryptoDemoView } from './CryptoDemoView';
 import { PaperBuy, PaperView } from './PaperView';
 import { OfficeView } from './OfficeView';
 import { HistoryView } from './HistoryView';
+import { DepthView } from './DepthView';
 import { CryptoView } from './CryptoView';
 import { WalletsView } from './WalletsView';
 import { WorldView } from './WorldView';
@@ -187,7 +188,7 @@ function PulseScreen() {
   const [open, setOpen] = useState<number | null>(null);
   const [collecting, setCollecting] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const [tab, setTab] = useState<'market' | 'world' | 'lab' | 'crypto' | 'wallets' | 'paper' | 'history' | 'office'>('market');
+  const [tab, setTab] = useState<'market' | 'depth' | 'world' | 'lab' | 'crypto' | 'wallets' | 'paper' | 'history' | 'office'>('market');
   const [showBrain, setShowBrain] = useState(() => {
     try {
       return localStorage.getItem('reverse.pulse.brain') !== '0';
@@ -259,7 +260,7 @@ function PulseScreen() {
       />
       <div className="screen__body pulse__body">
         <Tabs
-          tabs={[{ id: 'market', label: t.tabs['market']! }, { id: 'world', label: t.tabs['world']! }, { id: 'lab', label: t.tabs['lab']! }, { id: 'crypto', label: t.tabs['crypto']! }, { id: 'wallets', label: t.tabs['wallets']! }, { id: 'paper', label: t.tabs['paper']! }, { id: 'history', label: t.tabs['history']! }, { id: 'office', label: t.tabs['office']! }] as const}
+          tabs={[{ id: 'market', label: t.tabs['market']! }, { id: 'depth', label: t.tabs['depth']! }, { id: 'world', label: t.tabs['world']! }, { id: 'lab', label: t.tabs['lab']! }, { id: 'crypto', label: t.tabs['crypto']! }, { id: 'wallets', label: t.tabs['wallets']! }, { id: 'paper', label: t.tabs['paper']! }, { id: 'history', label: t.tabs['history']! }, { id: 'office', label: t.tabs['office']! }] as const}
           value={tab}
           onChange={setTab}
         />
@@ -272,6 +273,7 @@ function PulseScreen() {
           </>
         )}
         {tab === 'world' && <WorldView onOpenToken={setOpen} />}
+        {tab === 'depth' && <DepthView />}
         {tab === 'crypto' && <CryptoView />}
         {tab === 'wallets' && <WalletsView />}
         {tab === 'lab' && <LabView onOpenToken={setOpen} />}

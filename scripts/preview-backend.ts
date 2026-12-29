@@ -53,8 +53,12 @@ export function startPreviewBackend(options: { demo?: boolean } = {}): PreviewBa
     notifier: {
       show: (n: { title: string; body: string; target?: NavTarget }) => emit({ type: 'app:notice', tone: 'default', text: `${n.title} · ${n.body}` }),
     },
-    // no network unless asked for (PREVIEW_NET=1, e.g. to see the live map with real tiles and ships)
-    http: process.env['PREVIEW_NET'] === '1' ? (url, init) => fetch(url, init) : async () => new Response('preview: no network', { status: 503 }),
+    // no network unless asked for (PREVIEW_NET=1, e.g. to see the live map with real tiles and ships); PREVIEW_NET=market
+    // lets out only the exchange's open data: the one kind that is safe on a copy of a real database (no letter leaves)
+    http: async (url, init) =>
+      process.env['PREVIEW_NET'] === '1' || (process.env['PREVIEW_NET'] === 'market' && new URL(String(url)).hostname === 'data-api.binance.vision')
+        ? fetch(url, init)
+        : new Response('preview: no network', { status: 503 }),
     platform: new StubPlatform(),
     modules: loadMainModules(),
   });

@@ -46,7 +46,18 @@ export function createMainWindow(options: { show: boolean; transparent?: boolean
   win.once('ready-to-show', () => {
     if (options.show) win.show();
   });
-  if (RENDERER_DEV_URL) void win.loadURL(RENDERER_DEV_URL);
-  else void win.loadFile(RENDERER_FILE);
+  loadPage(win);
   return win;
+}
+
+/** From the start. `reload` would not do: a page that got stuck on its way has nothing to be loaded again. */
+export function loadPage(win: BrowserWindow): void {
+  // whoever watches the window is told by «did-fail-load», so the promise has nothing to add
+  const loading = RENDERER_DEV_URL ? win.loadURL(RENDERER_DEV_URL) : win.loadFile(RENDERER_FILE);
+  loading.catch(() => undefined);
+}
+
+/** Whether the interface is on the page. Does not answer while the page is still on its way. */
+export async function hasInterface(win: BrowserWindow): Promise<boolean> {
+  return (await win.webContents.executeJavaScript("(document.getElementById('root')?.childElementCount ?? 0) > 0")) === true;
 }

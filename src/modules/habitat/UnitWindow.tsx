@@ -307,10 +307,6 @@ function CoreBody({ state }: { state: HabitatState }) {
         </div>
         <div className="unitwin__foot">
           <p>
-            <span className="unitwin__k">СОН</span>
-            {state.sleep.lastAt ? `${formatDateTime(state.sleep.lastAt)} — ${state.sleep.lines.join('; ')}` : 'ещё не спала: первый сон после 3:00'}
-          </p>
-          <p>
             <span className="unitwin__k">АРХИВ</span>
             {`сырьё ${state.archive.raw} · проверено ${state.archive.checked} · знания ${state.archive.knowledge} · правила ${state.archive.rule}`}
           </p>
