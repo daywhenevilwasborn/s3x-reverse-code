@@ -119,7 +119,7 @@ export function backgroundPass(ctx: AppContext, now: Date): void {
   // two computers doing it would write every letter twice
   if (sendsOutside(ctx.team)) {
     // «Тишина»: no new routine tasks and no letter leaves; replies are still read
-    if (!silent) svc.officeDay.dailyRoutines();
+    if (!silent) svc.officeDay.dailyRoutines((mailbox) => outboxService(ctx).draftRoom(mailbox));
     if (!silent) {
       try {
         scoutRhythm(ctx, svc, now);

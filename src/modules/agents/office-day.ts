@@ -4,7 +4,7 @@ import { nowIso } from '@main/core/clock';
 import { hasTable } from '@main/db/util';
 import { toDayKey, ownerHour } from '@shared/dates';
 import type { AgentTaskStatus } from './contract';
-import { asMailbox, isWriter, mailboxOfWriter } from './mail/outbox-types';
+import { asMailbox, isWriter, mailboxOfWriter, type MailboxId } from './mail/outbox-types';
 import { seriesKey } from './cardinal/stall';
 import { callStock, idleDuties } from './cardinal/idle-duties';
 import { passwordReadable } from './mail/mail-reach';
@@ -100,11 +100,22 @@ export class OfficeDay {
   /**
    * The factory's own day: once a day (from 08:00, only while autorun is on) the routine jobs are queued by themselves —
    * morning summary, engine report, the project checks and letters for the next leads.
+   * `letterRoom`: how many drafts a mailbox can take today. A full one gets no letters tasks: with 72 letters waiting
+   * through the holidays, six tasks a day only said «писем не готовлю» (27.12). Letters sent during the day do not open
+   * room (they count as sent), so the morning's answer holds all day.
    */
-  dailyRoutines(): number {
+  dailyRoutines(letterRoom: (mailbox: MailboxId) => { room: number; reason: string } = () => ({ room: 1, reason: '' })): number {
     const now = this.deps.clock.now();
     const day = toDayKey(now);
     if (this.svc.meta('autorun') !== '1' || ownerHour(now) < 8 || this.svc.meta('routine_day') === day) return 0;
+    const full = new Map<MailboxId, string>();
+    const canWrite = (id: MailboxId): boolean => {
+      if (!this.mailboxReady(id)) return false;
+      const { room, reason } = letterRoom(id);
+      if (room > 0) return true;
+      full.set(id, reason);
+      return false;
+    };
     const unseen = this.settleUnseen(now);
     if (unseen) this.svc.ownerDesk.decide('routine', 'skip', null, null, `закрыла неувиденные результаты: ${unseen} (от каждой работы ждёт одна, самая свежая; разовые старше двух недель — за давностью)`);
     const jobs: [string, string, string, WorkKind?][] = [
@@ -116,7 +127,7 @@ export class OfficeDay {
       ['market', 'Рынок: куда входить и что наблюдать дальше (ежедневно)', 'market_board: прочитай замеры. Итог: 3–5 ниш «входить» с цифрами, что изменилось (trend), и добавь market_add 10–15 новых узких фраз рядом с сильными нишами. Ничего не публиковать.'],
     ];
     // a writer whose mailbox is off writes nothing: its daily task only said so every morning
-    if (this.mailboxReady('pl')) jobs.push(['letters-pl', 'Письма трём следующим лидам Польши (ежедневно)', 'queue_leads language=pl, только приглашающие предложения. Ничего не отправлять.']);
+    if (canWrite('pl')) jobs.push(['letters-pl', 'Письма трём следующим лидам Польши (ежедневно)', 'queue_leads language=pl, только приглашающие предложения. Ничего не отправлять.']);
     // the front office's auditor asks the assistants again once a week (Monday): who came into their answers, who fell out
     if (now.getDay() === 1) jobs.push(['fo-auditor', 'Ревизор ИИ: перепроверить рынки старше недели (еженедельно)', 'fo_ask по рынкам, где ответы старше 7 дней: кто появился, кто пропал.']);
     // demos change rarely: their review is weekly (Sunday), the tokens of the week go to letters and offers
@@ -164,7 +175,7 @@ export class OfficeDay {
       if (healthAgents.has(r.slug)) continue; // the health conveyor already runs these two
       // a letter writer whose mailbox cannot send writes nothing: its own routine would only say so twice a day
       const box = mailboxOfWriter(r.slug);
-      if (box && !this.mailboxReady(box)) continue;
+      if (box && !canWrite(box)) continue;
       const waiting = this.waitingOfSeries(r.agentId, r.slug, `${r.title} (ежедневно)`);
       if (waiting !== null) {
         held.push(`«${r.title}» (#${waiting})`);
@@ -179,7 +190,8 @@ export class OfficeDay {
     // the front office every day: new companies for the caller in Orlando and around, then the call briefs
     // the US letters conveyor writes for the first mailbox: while it is off, its run only reported «nothing to do» every day
     const daily = healthDay ? ['health'] : [];
-    if (this.mailboxReady('us')) daily.push('letters');
+    if (canWrite('us')) daily.push('letters');
+    for (const [id, reason] of full) this.svc.ownerDesk.decide('routine', 'skip', null, null, `писем для ящика ${id} не заказываю: ${reason}`);
     if (this.deps.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fo_prospects'").get()) {
       const stock = this.deps.settings.get().reverse.mechanics.idleDuties ? callStock(this.deps.db, now) : null;
       if (stock === null) daily.push('frontoffice');

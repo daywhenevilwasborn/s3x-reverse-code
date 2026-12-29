@@ -29,6 +29,7 @@ export function buildToday(ctx: AppContext): TodayData {
     replies: [],
     secondChannel: [],
     silentBids: [],
+    orders: { total: 0, top: [] },
     gigs: { fresh: 0, top: [] },
     tasks: [],
     altar: { total: 0, top: [] },
@@ -91,8 +92,10 @@ export function buildToday(ctx: AppContext): TodayData {
   if (hasTable(db, 'gigs')) {
     const gigs = gigsService(ctx);
     data.gigs.fresh = gigs.freshCount();
+    const waiting = gigs.list({ status: 'all', judged: true, everything: false, maxAgeDays: 45, sort: 'fresh', limit: 200 }).filter((g) => g.verdict?.fit && !g.verdict.answer && !g.bid && g.status !== 'applied');
+    data.orders = { total: waiting.length, top: waiting.slice(0, 6).map((g) => ({ id: g.id, title: g.title, price: g.verdict?.price ?? null, judgedAt: g.verdict?.judgedAt ?? g.fetchedAt })) };
     data.gigs.top = gigs
-      .list({ status: 'new', everything: false, maxAgeDays: 3, sort: 'match', limit: 5 })
+      .list({ status: 'new', judged: false, everything: false, maxAgeDays: 3, sort: 'match', limit: 5 })
       .map((g) => ({ id: g.id, title: g.title, source: g.source, budget: g.budget, score: g.score, url: g.url }));
   }
 

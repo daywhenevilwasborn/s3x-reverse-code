@@ -85,7 +85,8 @@ export function gigsToAltar(c: Pick<Ctx, 'ctx'>): number {
 /** Fresh orders worth a look, scored by the gigs module. */
 export function freshGigs(c: Ctx): Recipe {
   const since = new Date(c.ctx.clock.now().getTime() - 36 * 3_600_000).toISOString();
-  const rows = c.ctx.db.prepare("SELECT title, company, budget, url, score, source FROM gigs WHERE status = 'new' AND fetched_at > ? ORDER BY score DESC LIMIT 8").all(since) as { title: string; company: string; budget: string; url: string; score: number; source: string }[];
+  // positions (employment) are not orders: for months this list was «Support Engineer», «Frontend at a corporation»
+  const rows = c.ctx.db.prepare("SELECT title, company, budget, url, score, source FROM gigs WHERE status = 'new' AND kind <> 'job' AND score >= 3 AND fetched_at > ? ORDER BY score DESC LIMIT 8").all(since) as { title: string; company: string; budget: string; url: string; score: number; source: string }[];
   const body = rows.length ? rows.map((g) => `- [${g.score}] ${g.title}${g.company ? ` · ${g.company}` : ''}${g.budget ? ` · ${g.budget}` : ''} (${g.source}) ${g.url}`).join('\n') : '- свежих заказов за последние сутки нет (или ленты не отвечали)';
   const put = gigsToAltar(c);
   const altar = put ? `\n\nНа Алтарь на «да» положено: ${put} (подходящие заказы Useme). «Да» = Глаз пишет оферту по прайсу и показывает её перед отправкой.` : '';

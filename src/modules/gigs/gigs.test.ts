@@ -271,6 +271,65 @@ describe('gigs service', () => {
   });
 });
 
+describe('orders read in full by a terminal (29.12)', () => {
+  const order = { url: 'https://useme.com/pl/jobs/strona-dla-piekarni,149200/', title: 'Strona dla piekarni', company: 'Anna', budget: '2 000 PLN', offers: 7, postedAt: '2026-12-29T09:00:00Z', fit: true, why: 'лендинг, наш профиль', price: 1400, days: 10 };
+  const act = (kind: string, payload: unknown) => app.ctx.actions.propose({ kind, payload, source: 'assistant', note: 'x' });
+
+  it('keeps the verdict, puts what suits us first, learns the owner’s answer, and takes everything back', async () => {
+    app = createTestApp({ now: '2026-12-29T12:00:00Z', modules: ['gigs', 'bids'] });
+    const client = app.client(gigsContract);
+    const done = act('gigs.judge', { orders: [order, { url: 'https://www.oferia.pl/zlecenie/tlumacz-9', title: 'Tłumacz przysięgły', fit: false, why: 'не наша тема' }] });
+    expect(done.status).toBe('done');
+    expect((await client.list({}))[0]).toMatchObject({ title: 'Strona dla piekarni', source: 'useme', offers: 7, verdict: { fit: true, price: 1400, answer: '' } });
+    expect((await client.list({ judged: true })).map((g) => [g.source, g.status])).toEqual([['useme', 'new'], ['oferia.pl', 'skip']]);
+    expect(await client.verdicts()).toEqual({ judged: 2, fit: 1, yes: 0, no: 0, waiting: 1, sent: 0, replied: 0 });
+
+    const no = act('gigs.answer', { url: 'https://useme.com/pl/jobs/inny-tytul,149200/', answer: 'no', why: 'мало денег' });
+    expect(no.status).toBe('done');
+    expect((await client.list({ judged: true })).find((g) => g.source === 'useme')).toMatchObject({ status: 'skip', verdict: { answer: 'no', answerWhy: 'мало денег' } });
+    // reading the order again keeps his answer
+    act('gigs.judge', { orders: [{ ...order, offers: 12 }] });
+    expect((await client.list({ judged: true })).find((g) => g.source === 'useme')).toMatchObject({ offers: 12, verdict: { answer: 'no' } });
+    app.ctx.actions.undo(no.id);
+    expect((await client.verdicts()).no).toBe(0);
+    app.ctx.actions.undo(done.id);
+    expect((await client.verdicts()).judged).toBe(0);
+    expect(app.ctx.db.prepare('SELECT COUNT(*) AS n FROM gigs').get()).toEqual({ n: 0 });
+  });
+
+  it('records an offer that went out once, with its order, so speed and competition are known; an unread order is refused', async () => {
+    app = createTestApp({ now: '2026-12-29T12:00:00Z', modules: ['gigs', 'bids'] });
+    const bids = app.client(bidsContract);
+    const old = await bids.create({ title: 'Saved before', platform: 'useme', url: 'https://useme.com/pl/jobs/149300/' });
+    act('gigs.judge', { orders: [order, { ...order, url: 'https://useme.com/pl/jobs/149300/', title: 'Saved before' }] });
+    expect((await bids.list({})).find((b) => b.id === old.id)?.gigId).not.toBeNull();
+    expect((await app.client(gigsContract).verdicts()).waiting).toBe(1); // the one saved before has its offer already
+    const sent = act('gigs.sent', { url: order.url, price: 1400, days: 10 });
+    expect(sent.status).toBe('done');
+    const bid = (await bids.list({})).find((b) => b.title === 'Strona dla piekarni')!;
+    expect(bid).toMatchObject({ platform: 'useme', price: 1400, days: 10, client: 'Anna' });
+    expect((await bids.outcomes()).bySpeed.find((r) => r.key === 'до 6 часов')?.sent).toBe(2);
+    expect(act('gigs.sent', { url: order.url, price: 1, days: 1 }).status).not.toBe('done');
+    expect(act('gigs.sent', { url: 'https://useme.com/pl/jobs/x,140000/', price: 1, days: 1 }).status).not.toBe('done');
+    app.ctx.actions.undo(sent.id);
+    expect((await bids.list({})).some((b) => b.title === 'Strona dla piekarni')).toBe(false);
+    expect((await app.client(gigsContract).list({ judged: true })).find((g) => g.title === 'Strona dla piekarni')?.status).toBe('new');
+  });
+
+  it('a judged order outlives the cleaning, and positions stay out of the list of orders', async () => {
+    app = createTestApp({ now: '2026-10-01T12:00:00Z', modules: ['gigs'] });
+    app.http.handler = () => new Response('down', { status: 503 });
+    const client = app.client(gigsContract);
+    act('gigs.judge', { orders: [{ ...order, postedAt: '2026-10-01T09:00:00Z', fit: false }] });
+    app.ctx.db.prepare("INSERT INTO gigs (source, ext_id, title, url, kind, score, fetched_at) VALUES ('jobicy', '1', 'React Developer', 'https://jobicy.com/1', 'job', 4, '2026-12-01T10:00:00Z')").run();
+    app.clock.set('2026-12-01T12:00:00Z');
+    await client.refresh();
+    expect((await client.verdicts()).judged).toBe(1);
+    expect(await client.list({})).toEqual([]);
+    expect((await client.list({ everything: true })).map((g) => g.title)).toEqual(['React Developer']);
+  });
+});
+
 describe('intent leads', () => {
   it('puts a strong fresh Reddit request on the Altar once, with its budget, and leaves stale or weak posts alone', async () => {
     app = createTestApp({ modules: ['gigs', 'altar'] });

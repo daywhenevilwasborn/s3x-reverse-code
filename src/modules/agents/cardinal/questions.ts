@@ -69,6 +69,9 @@ const toQuestion = (r: Row): SystemQuestion => ({
   updatedAt: r.updated_at,
 });
 
+/** how long a question rests after a look that found nothing */
+export const RETRY_HOURS = 20;
+
 /** the same question in other case and spacing is the same question */
 export const questionKey = (q: string): string =>
   createHash('sha256')
@@ -109,9 +112,13 @@ export class Questions {
     return r ? toQuestion(r) : null;
   }
 
-  /** the open question the scout should take next: the least tried, then the oldest */
+  /**
+   * the open question the scout should take next: the least tried, then the oldest. One already looked for waits RETRY_HOURS:
+   * the web does not change in a minute (24.12: two questions were searched three times each within three minutes)
+   */
   next(): SystemQuestion | null {
-    const r = this.db.prepare("SELECT * FROM system_questions WHERE status = 'open' ORDER BY tries, id LIMIT 1").get() as Row | undefined;
+    const rested = new Date(this.now().getTime() - RETRY_HOURS * 3_600_000).toISOString();
+    const r = this.db.prepare("SELECT * FROM system_questions WHERE status = 'open' AND (tries = 0 OR updated_at <= ?) ORDER BY tries, id LIMIT 1").get(rested) as Row | undefined;
     return r ? toQuestion(r) : null;
   }
 

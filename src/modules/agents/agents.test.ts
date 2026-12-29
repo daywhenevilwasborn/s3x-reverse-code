@@ -548,6 +548,24 @@ describe('agents module', () => {
     expect(app.ctx.db.prepare("SELECT COUNT(*) AS n FROM agent_runs r JOIN agent_pipelines p ON p.id = r.pipeline_id WHERE p.slug = 'letters'").get()).toEqual({ n: 0 });
   });
 
+  it('orders no letters for a mailbox that is full: six tasks a day only said so (29.12)', async () => {
+    app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents'] });
+    const api = app.client(agentsContract);
+    const svc = agentsService(app.ctx);
+    app.ctx.db.prepare("INSERT INTO agent_mailboxes (id, region, preset, host, port, secure, per_day, enabled, verified_at) VALUES ('us', 'us', 'proton', '127.0.0.1', 1025, 0, 5, 1, '2026-10-15T09:00:00Z')").run();
+    app.ctx.secrets.set('mail.pass.us', 'p');
+    const writer = (await api.overview()).find((a) => a.slug === 'letters')!;
+    app.ctx.db.prepare('INSERT INTO agent_routines (agent_id, title, brief, on_, created_at) VALUES (?, ?, ?, 1, ?)').run(writer.id, 'Письма следующим лидам США · утро', '', '2026-10-15T09:00:00Z');
+    await api.autorunSet({ on: true });
+    svc.officeDay.dailyRoutines(() => ({ room: 0, reason: 'ящик на сегодня занят: ждут 72' }));
+    expect((await api.tasks({})).some((t) => t.title.startsWith('Письма следующим лидам США'))).toBe(false);
+    expect(app.ctx.db.prepare("SELECT COUNT(*) AS n FROM agent_runs r JOIN agent_pipelines p ON p.id = r.pipeline_id WHERE p.slug = 'letters'").get()).toEqual({ n: 0 });
+    // room again the next day: the same routine is ordered
+    app.clock.set('2026-10-16T10:00:00');
+    svc.officeDay.dailyRoutines(() => ({ room: 3, reason: '' }));
+    expect((await api.tasks({})).some((t) => t.title.startsWith('Письма следующим лидам США'))).toBe(true);
+  });
+
   it('queues the daily routine once, only while autorun is on, and finishes code-only jobs even when no engine is ready', async () => {
     app = createTestApp({ now: '2026-10-15T10:00:00', modules: ['agents'] });
     const api = app.client(agentsContract);

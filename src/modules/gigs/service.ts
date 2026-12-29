@@ -5,6 +5,7 @@ import type { AppContext } from '@main/core/context';
 import { hasTable, likePattern } from '@main/db/util';
 import type { Gig, GigKind, GigQuery, GigSourceInfo, GigStatus } from './contract';
 import { GIG_SOURCES, scoreGig, type RawGig } from './sources';
+import { GigVerdicts } from './verdicts';
 
 interface GigRow {
   id: number;
@@ -40,6 +41,7 @@ const toGig = (r: GigRow): Gig => ({
   offers: r.offers,
   category: r.category,
   bid: null,
+  verdict: null,
 });
 
 const FETCH_TIMEOUT_MS = 20_000;
@@ -55,8 +57,15 @@ export const WALL_NOTE = 'сайт пускает только браузер (�
 /** Reddit wants a unique, descriptive agent; no user name in it (it stays on this machine's requests only). */
 const REDDIT_UA = 'windows:s3x-reverse:v0.1 (personal desk, reads public posts)';
 
+/** A position is not an order: what a list of orders shows unless everything is asked for. */
+const OURS = "score > 0 AND kind <> 'job'";
+
 export class GigsService {
-  constructor(private readonly deps: Deps) {}
+  readonly verdicts: GigVerdicts;
+
+  constructor(private readonly deps: Deps) {
+    this.verdicts = new GigVerdicts(deps.db, deps.clock);
+  }
 
   private redditToken: { value: string; until: number } | null = null;
 
@@ -86,7 +95,8 @@ export class GigsService {
   list(query: GigQuery): Gig[] {
     const where: string[] = [];
     const params: unknown[] = [];
-    if (query.status !== 'all') {
+    if (query.judged) where.push('id IN (SELECT gig_id FROM gig_verdicts)');
+    else if (query.status !== 'all') {
       where.push('status = ?');
       params.push(query.status);
     }
@@ -94,7 +104,7 @@ export class GigsService {
       where.push('source = ?');
       params.push(query.source);
     }
-    if (!query.everything) where.push('score > 0');
+    if (!query.everything && !query.judged) where.push(OURS);
     where.push('COALESCE(posted_at, fetched_at) >= ?');
     params.push(new Date(this.deps.clock.now().getTime() - query.maxAgeDays * 86_400_000).toISOString());
     if (query.q) {
@@ -103,13 +113,16 @@ export class GigsService {
       params.push(p, p, p);
     }
     const rows = this.db
-      .prepare(`SELECT * FROM gigs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${query.sort === 'fresh' ? '' : 'score DESC, '}COALESCE(posted_at, fetched_at) DESC LIMIT ?`)
+      // an order that suits us and waits for the owner's word stands first
+      .prepare(`SELECT * FROM gigs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY (status <> 'applied' AND id IN (SELECT gig_id FROM gig_verdicts WHERE fit = 1 AND answer = '')) DESC, ${query.sort === 'fresh' ? '' : 'score DESC, '}COALESCE(posted_at, fetched_at) DESC LIMIT ?`)
       .all(...params, query.limit) as GigRow[];
-    return this.withBids(rows.map(toGig));
+    return this.dressed(rows.map(toGig));
   }
 
-  /** Puts our offer (if any) next to each order. */
-  private withBids(list: Gig[]): Gig[] {
+  /** Puts our offer and our verdict (if any) next to each order. */
+  private dressed(plain: Gig[]): Gig[] {
+    const verdicts = this.verdicts.of(plain.map((g) => g.id));
+    const list = plain.map((g) => ({ ...g, verdict: verdicts.get(g.id) ?? null }));
     if (list.length === 0 || !hasTable(this.db, 'bids')) return list;
     const rows = this.db
       .prepare(`SELECT gig_id AS gigId, id, status FROM bids WHERE gig_id IN (${list.map(() => '?').join(',')}) ORDER BY id`)
@@ -121,7 +134,7 @@ export class GigsService {
   get(id: number): Gig {
     const row = this.db.prepare('SELECT * FROM gigs WHERE id = ?').get(id) as GigRow | undefined;
     if (!row) throw new DeskError('NOT_FOUND', `gig ${id} not found`);
-    return this.withBids([toGig(row)])[0]!;
+    return this.dressed([toGig(row)])[0]!;
   }
 
   setStatus(id: number, status: GigStatus): Gig {
@@ -133,7 +146,7 @@ export class GigsService {
   /** How many fresh listings on our topics arrived in the last day (dashboard counter). */
   freshCount(): number {
     const since = new Date(this.deps.clock.now().getTime() - 86_400_000).toISOString();
-    return (this.db.prepare("SELECT COUNT(*) AS n FROM gigs WHERE status = 'new' AND score > 0 AND fetched_at >= ?").get(since) as { n: number }).n;
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM gigs WHERE status = 'new' AND ${OURS} AND fetched_at >= ?`).get(since) as { n: number }).n;
   }
 
   /** New Useme orders of the last poll (every 20 minutes): how many, and the best match among them (one toast per batch, not one per order). */
@@ -256,7 +269,7 @@ export class GigsService {
     }
     this.rescore();
     const cutoff = new Date(this.deps.clock.now().getTime() - KEEP_DAYS * 86_400_000).toISOString();
-    this.db.prepare("DELETE FROM gigs WHERE status IN ('new', 'skip') AND fetched_at < ?").run(cutoff);
+    this.db.prepare("DELETE FROM gigs WHERE status IN ('new', 'skip') AND fetched_at < ? AND id NOT IN (SELECT gig_id FROM gig_verdicts)").run(cutoff);
     return { added, errors };
   }
 }

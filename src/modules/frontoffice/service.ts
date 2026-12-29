@@ -100,6 +100,18 @@ const TRUST_WINDOW = 10;
 const LOOKED: WeakMap<Db, Map<number, { key: string; at: number }>> = new WeakMap();
 const LOOK_AGAIN_MS = 6 * 3_600_000;
 
+type LeadBook = { id: number; url: string; contact: string; alt: string }[];
+/** the parts stand in the text one after another, whatever is between them: (407) 555-0101 holds 407, 555, 0101 */
+const inOrder = (text: string, parts: readonly string[]): boolean => {
+  let from = 0;
+  for (const p of parts) {
+    const at = text.indexOf(p, from);
+    if (at < 0) return false;
+    from = at + p.length;
+  }
+  return true;
+};
+
 /** A front-office status in the general leads list (null: leave the lead as it is). */
 const LEAD_STATUS: Partial<Record<FoStatus, 'won' | 'lost' | 'call'>> = { won: 'won', no: 'lost', interested: 'call', demo: 'call', callback: 'call' };
 
@@ -556,9 +568,13 @@ export class FrontOfficeService {
 
   // ---------------------------------------------------------------- the general leads list
 
+  /** The addresses of every general lead, lower case, oldest first: read once for a round of findLead. */
+  private leadBook(): LeadBook {
+    return this.db.prepare("SELECT id, lower(COALESCE(url, '')) AS url, lower(COALESCE(contact, '')) AS contact, lower(COALESCE(alt_contact, '')) AS alt FROM leads ORDER BY id").all() as LeadBook;
+  }
+
   /** The same company in the general leads list: by its site's domain, else by the phone's digits. */
-  private findLead(website: string, phone: string): number | null {
-    if (!this.hasLeads()) return null;
+  private findLead(website: string, phone: string, leads: LeadBook): number | null {
     let host = '';
     try {
       host = new URL(website).hostname.replace(/^www\./, '');
@@ -566,13 +582,13 @@ export class FrontOfficeService {
       host = '';
     }
     if (host.length >= 5) {
-      const r = this.db.prepare('SELECT id FROM leads WHERE url LIKE ? OR contact LIKE ? ORDER BY id LIMIT 1').get(`%${host}%`, `%@${host}%`) as { id: number } | undefined;
+      const r = leads.find((l) => l.url.includes(host) || l.contact.includes(`@${host}`));
       if (r) return r.id;
     }
     const d = phone.replace(/\D/g, '').slice(-10);
     if (d.length === 10) {
-      const like = `%${d.slice(0, 3)}%${d.slice(3, 6)}%${d.slice(6)}%`;
-      const r = this.db.prepare('SELECT id FROM leads WHERE contact LIKE ? OR alt_contact LIKE ? ORDER BY id LIMIT 1').get(like, like) as { id: number } | undefined;
+      const parts = [d.slice(0, 3), d.slice(3, 6), d.slice(6)];
+      const r = leads.find((l) => inOrder(l.contact, parts) || inOrder(l.alt, parts));
       if (r) return r.id;
     }
     return null;
@@ -593,11 +609,16 @@ export class FrontOfficeService {
     const looked = LOOKED.get(this.db) ?? new Map<number, { key: string; at: number }>();
     LOOKED.set(this.db, looked);
     const now = Date.now();
+    let leads: LeadBook | null = null;
     for (const p of unlinked) {
       const key = `${p.website}|${p.phone}|${p.flag ?? ''}`;
       const was = looked.get(p.id);
       if (was && was.key === key && now - was.at < LOOK_AGAIN_MS) continue;
-      const lead = this.findLead(p.website, p.phone) ?? (p.flag ? null : this.addLead(p));
+      leads ??= this.leadBook();
+      const found = this.findLead(p.website, p.phone, leads);
+      const lead = found ?? (p.flag ? null : this.addLead(p));
+      // the next company may be the one just added
+      if (lead && !found) leads.push({ id: lead, url: p.website.toLowerCase(), contact: `${p.phone}  ${p.email}`.toLowerCase(), alt: '' });
       if (lead) {
         link.run(lead, p.id);
         looked.delete(p.id);
@@ -668,7 +689,7 @@ export class FrontOfficeService {
   /** The caller's or the owner's mark reaches the general leads list: a refusal closes the lead and stops the letters. */
   private pushToLead(p: ProspectRow, status: FoStatus, by: FoActor): void {
     if (!this.hasLeads()) return;
-    const leadId = p.lead_id ?? this.findLead(p.website, p.phone);
+    const leadId = p.lead_id ?? (this.hasLeads() ? this.findLead(p.website, p.phone, this.leadBook()) : null);
     if (!leadId) return;
     if (!p.lead_id) this.db.prepare('UPDATE fo_prospects SET lead_id = ? WHERE id = ?').run(leadId, p.id);
     const to = LEAD_STATUS[status];

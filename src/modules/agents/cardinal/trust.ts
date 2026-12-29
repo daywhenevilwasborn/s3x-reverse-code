@@ -80,7 +80,7 @@ export function trustOf(db: Db, agentId: number): Trust {
  * streak gives an office agent these: it could approve its own quest or take out the very rule that binds it (seen
  * 23.12, before any agent did). From an agent they always wait for his click.
  */
-const OWNER_WORDS: ReadonlySet<string> = new Set(['habitat.rule_drop', 'habitat.rule_text', 'agents.engine_model', 'agents.engine_trial', 'archive.quest_decide', 'archive.quest_done', 'archive.settle', 'system.selfdev']);
+const OWNER_WORDS: ReadonlySet<string> = new Set(['gigs.answer', 'gigs.sent', 'habitat.rule_drop', 'habitat.rule_text', 'agents.engine_model', 'agents.engine_trial', 'archive.quest_decide', 'archive.quest_done', 'archive.settle', 'system.selfdev']);
 
 /** The level an agent has for one kind of action: the ladder's, or 0 after a recent break on that very kind. */
 export function trustLevel(db: Db, agentId: number, kind: string, now: Date): number {

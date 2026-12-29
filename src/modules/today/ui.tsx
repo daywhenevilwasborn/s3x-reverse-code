@@ -92,6 +92,18 @@ function TodayScreen() {
               </div>
             )}
 
+            {d.orders.total > 0 && (
+              <div style={{ gridColumn: '1 / -1' }}>
+                <Panel title={z.orders(d.orders.total)} actions={<Button small variant="primary" onClick={() => go('gigs', { tab: 'judged' })}>{z.decide}</Button>}>
+                  {d.orders.top.map((o) => (
+                    <Row key={o.id} onClick={() => go('gigs', { tab: 'judged' })} hint={o.price === null ? relativeDay(toDayKey(new Date(o.judgedAt))) : `${o.price} zł`}>
+                      {o.title}
+                    </Row>
+                  ))}
+                </Panel>
+              </div>
+            )}
+
             <Panel title={z.outreach} actions={<Button small onClick={() => go('leads', { tab: 'next' })}>{z.open}</Button>}>
               <div className="row row--wrap" style={{ gap: 10, marginBottom: 8 }}>
                 {d.meters.map((m) => (

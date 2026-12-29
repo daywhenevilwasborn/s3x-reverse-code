@@ -23,6 +23,8 @@ export interface TodayData {
   secondChannel: { id: number; name: string; channel: 'facebook' | 'instagram' | 'email'; contact: string; text: string }[];
   /** offers on freelance platforms that have been waiting too long */
   silentBids: { id: number; title: string; platform: string; price: number; currency: string; waitingDays: number }[];
+  /** orders a terminal read in full that suit us and wait for the owner's yes or no */
+  orders: { total: number; top: { id: number; title: string; price: number | null; judgedAt: string }[] };
   gigs: { fresh: number; top: { id: number; title: string; source: string; budget: string; score: number; url: string }[] };
   tasks: { id: number; title: string; dueOn: DayKey | null }[];
   /** what waits for the owner's decision on the Altar, newest first: letters, ideas, finished work, the Eye's actions */

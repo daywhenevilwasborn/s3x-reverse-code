@@ -6,7 +6,7 @@ import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
 import { errorText } from '@renderer/lib/errors';
 import { useQuery } from '@renderer/lib/use-query';
-import { defineUi } from '@renderer/module-types';
+import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
 import { gigsContract, GIG_STATUSES, NO_REDDIT_KEY, type Gig, type GigStatus } from './contract';
 
@@ -86,8 +86,46 @@ function OfferModal({ gig, onClose }: { gig: Gig; onClose: () => void }) {
   );
 }
 
-function GigRow({ gig, label, onStatus, onOffer }: { gig: Gig; label: string; onStatus: (status: GigStatus) => void; onOffer: () => void }) {
+/** «Не берём»: the reason is what the next orders are judged by, so it is asked for, not demanded. */
+function RefuseModal({ gig, onClose }: { gig: Gig; onClose: () => void }) {
+  const z = ru.gigs.verdict;
+  const [why, setWhy] = useState('');
+  const save = () => attempt(() => gigs.answer({ id: gig.id, answer: 'no', why: why.trim() }).then(onClose));
+  return (
+    <Modal open title={z.whyTitle} onClose={onClose} footer={<Button onClick={save}>{z.no}</Button>}>
+      <div className="stack">
+        <b>{gig.title}</b>
+        <Input autoFocus value={why} maxLength={400} placeholder={z.whyPlaceholder} onChange={(e) => setWhy(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
+        <div className="dim">{z.whyHint}</div>
+      </div>
+    </Modal>
+  );
+}
+
+/** What was thought of an order read in full, and the owner's answer. */
+function VerdictLine({ gig }: { gig: Gig }) {
+  const v = gig.verdict;
+  if (!v) return null;
+  const z = ru.gigs.verdict;
+  return (
+    <div className="row row--wrap" style={{ gap: 8, maxWidth: 820 }}>
+      <Badge tone={v.fit ? 'ok' : 'default'}>{v.fit ? z.fits : z.misses}</Badge>
+      <span style={{ flex: '1 1 260px' }}>{v.why}</span>
+      {v.price !== null && v.days !== null && <span className="mono">{z.ask(v.price, v.days)}</span>}
+      {v.answer && (
+        <Badge tone={v.answer === 'yes' ? 'ok' : 'warn'}>
+          {z.said[v.answer]}
+          {v.answerWhy ? `: ${v.answerWhy}` : ''}
+        </Badge>
+      )}
+    </div>
+  );
+}
+
+function GigRow({ gig, label, onStatus, onOffer, onRefuse }: { gig: Gig; label: string; onStatus: (status: GigStatus) => void; onOffer: () => void; onRefuse: () => void }) {
   const z = ru.gigs;
+  // an order that suits us and waits for his word shows only that choice, not the general buttons
+  const asks = gig.verdict?.fit === true && !gig.verdict.answer && !gig.bid && gig.status !== 'applied';
   return (
     <div className={cx('gig', gig.status === 'skip' && 'dim')} style={{ padding: '10px 0', borderBottom: '1px solid var(--hair-color, #222)' }}>
       <div className="row row--wrap" style={{ justifyContent: 'space-between', gap: 12 }}>
@@ -113,6 +151,7 @@ function GigRow({ gig, label, onStatus, onOffer }: { gig: Gig; label: string; on
               </span>
             )}
           </div>
+          <VerdictLine gig={gig} />
           {gig.summary && (
             <div className="dim" style={{ fontSize: 12, maxWidth: 820 }}>
               {gig.summary.slice(0, 220)}
@@ -124,22 +163,32 @@ function GigRow({ gig, label, onStatus, onOffer }: { gig: Gig; label: string; on
           <Button small onClick={() => attempt(() => shell.openExternal({ url: gig.url }))}>
             {z.open}
           </Button>
-          {gig.source === 'useme' && gig.status !== 'applied' && (
+          {asks && (
+            <>
+              <Button small onClick={() => attempt(() => gigs.answer({ id: gig.id, answer: 'yes', why: '' }))}>
+                {z.verdict.yes}
+              </Button>
+              <Button small variant="ghost" onClick={onRefuse}>
+                {z.verdict.no}
+              </Button>
+            </>
+          )}
+          {!asks && gig.source === 'useme' && gig.status !== 'applied' && (
             <Button small onClick={onOffer}>
               {z.offer.button}
             </Button>
           )}
-          {gig.status !== 'saved' && (
+          {!asks && gig.status !== 'saved' && (
             <Button small variant="ghost" onClick={() => onStatus('saved')}>
               {z.save}
             </Button>
           )}
-          {gig.status !== 'applied' && (
+          {!asks && gig.status !== 'applied' && (
             <Button small variant="ghost" onClick={() => onStatus('applied')}>
               {z.applied}
             </Button>
           )}
-          {gig.status !== 'skip' ? (
+          {asks ? null : gig.status !== 'skip' ? (
             <Button small variant="ghost" onClick={() => onStatus('skip')}>
               {z.skip}
             </Button>
@@ -154,7 +203,7 @@ function GigRow({ gig, label, onStatus, onOffer }: { gig: Gig; label: string; on
   );
 }
 
-function GigsScreen() {
+function GigsScreen({ params }: ScreenProps) {
   const z = ru.gigs;
   const [status, setStatus] = useState<GigStatus>('new');
   const [source, setSource] = useState('');
@@ -164,11 +213,14 @@ function GigsScreen() {
   const [sort, setSort] = useState<'match' | 'fresh'>('match');
   const [busy, setBusy] = useState(false);
   const [offerFor, setOfferFor] = useState<Gig | null>(null);
+  const [refusing, setRefusing] = useState<Gig | null>(null);
+  const [judged, setJudged] = useState(params.tab === 'judged');
+  const verdicts = useQuery(() => gigs.verdicts(), [], ['gigs', 'bids']);
   const sources = useQuery(() => gigs.sources(), [], ['gigs']);
   const list = useQuery(
-    () => gigs.list({ status, ...(source ? { source } : {}), ...(q.trim() ? { q: q.trim() } : {}), everything, maxAgeDays: Number(days), sort, limit: 200 }),
-    [status, source, q, everything, days, sort],
-    ['gigs'],
+    () => gigs.list({ status, judged, ...(source ? { source } : {}), ...(q.trim() ? { q: q.trim() } : {}), everything, maxAgeDays: Number(days), sort, limit: 200 }),
+    [status, judged, source, q, everything, days, sort],
+    ['gigs', 'bids'],
   );
   const labels = new Map((sources.data ?? []).map((s) => [s.id, s.label]));
   // a Reddit board without the app key is waiting for the owner, not broken: it gets its own line with where the key goes
@@ -200,10 +252,14 @@ function GigsScreen() {
       />
       <div className="screen__toolbar" style={{ flexWrap: 'wrap', gap: 8 }}>
         {GIG_STATUSES.map((s) => (
-          <Chip key={s} active={status === s} onClick={() => setStatus(s)}>
+          <Chip key={s} active={!judged && status === s} onClick={() => (setJudged(false), setStatus(s))}>
             {z.statuses[s]}
           </Chip>
         ))}
+        <Chip active={judged} onClick={() => setJudged(true)}>
+          {z.verdict.chip}
+          {verdicts.data?.waiting ? ` ${verdicts.data.waiting}` : ''}
+        </Chip>
         <Select value={source} options={[{ value: '', label: z.allSources }, ...(sources.data ?? []).map((s) => ({ value: s.id, label: `${s.label} · ${s.count}` }))]} onChange={setSource} style={{ width: 260 }} />
         <Select value={days} options={['3', '7', '14', '30', '90'].map((d) => ({ value: d, label: z.age(Number(d)) }))} onChange={setDays} style={{ width: 150 }} />
         <Select value={sort} options={[{ value: 'match' as const, label: z.sortMatch }, { value: 'fresh' as const, label: z.sortFresh }]} onChange={setSort} style={{ width: 170 }} />
@@ -212,7 +268,7 @@ function GigsScreen() {
       </div>
       <div className="screen__body">
         <div className="dim mono" style={{ marginBottom: 8 }}>
-          &gt; {z.intro}
+          &gt; {judged && verdicts.data ? z.verdict.stats(verdicts.data) : z.intro}
         </div>
         {needKey.length > 0 && (
           <div className="mono" style={{ marginBottom: 8 }}>
@@ -225,11 +281,12 @@ function GigsScreen() {
           </div>
         )}
         {list.data && list.data.length === 0 ? (
-          <Empty>{z.empty}</Empty>
+          <Empty>{judged ? z.verdict.empty : z.empty}</Empty>
         ) : (
-          (list.data ?? []).map((g) => <GigRow key={g.id} gig={g} label={labels.get(g.source) ?? g.source} onStatus={(next) => attempt(() => gigs.setStatus({ id: g.id, status: next }))} onOffer={() => setOfferFor(g)} />)
+          (list.data ?? []).map((g) => <GigRow key={g.id} gig={g} label={labels.get(g.source) ?? g.source} onStatus={(next) => attempt(() => gigs.setStatus({ id: g.id, status: next }))} onOffer={() => setOfferFor(g)} onRefuse={() => setRefusing(g)} />)
         )}
       </div>
+      {refusing && <RefuseModal gig={refusing} onClose={() => setRefusing(null)} />}
       {offerFor && <OfferModal gig={offerFor} onClose={() => setOfferFor(null)} />}
     </div>
   );

@@ -54,6 +54,36 @@ describe('the pulse of background jobs (2026-11-05: nothing breaks silently)', (
     expect(h.list()[0]).toMatchObject({ ok: true, outside: false });
   });
 
+  it('no internet is one alarm, not one per job; the first job that works again ends it (29.12)', () => {
+    app = createTestApp({ now: '2026-12-29T10:00:00' });
+    const h = app.ctx.health;
+    h.ok('b', 'цены');
+    expect(h.fail('a', 'пулы', { error: 'net::ERR_NAME_NOT_RESOLVED' })).toBe(false); // alone: maybe a blip
+    expect(app.notifier.shown).toHaveLength(0);
+    for (let i = 0; i < 6; i++) {
+      h.fail('b', 'цены', { error: 'getaddrinfo ENOTFOUND api.test' });
+      h.fail('a', 'пулы', { error: 'net::ERR_NAME_NOT_RESOLVED' });
+      app.clock.advanceMinutes(5);
+    }
+    expect(app.notifier.shown.map((n) => n.title)).toEqual(['Нет интернета']);
+    expect([h.broken().length, h.outside().map((j) => j.job)]).toEqual([0, ['net']]); // nobody goes to repair the jobs
+    h.ok('backup', 'копия базы'); // needs no network: says nothing about the connection
+    expect(h.outside()).toHaveLength(1);
+    h.ok('b', 'цены');
+    expect(app.notifier.shown.at(-1)?.title).toBe('Снова работает: интернет на этом компьютере');
+    h.ok('a', 'пулы');
+    expect([app.notifier.shown.length, h.outside().length]).toEqual([2, 0]);
+  });
+
+  it('one address that is gone while the rest works is still that job’s trouble', () => {
+    app = createTestApp({ now: '2026-12-29T10:00:00' });
+    const h = app.ctx.health;
+    for (let i = 0; i < 2; i++) h.fail('a', 'пулы', { error: 'net::ERR_NAME_NOT_RESOLVED' });
+    expect(app.notifier.shown).toHaveLength(0);
+    expect(h.fail('a', 'пулы', { error: 'net::ERR_NAME_NOT_RESOLVED' })).toBe(true);
+    expect(app.notifier.shown.at(-1)?.title).toBe('Не работает: пулы');
+  });
+
   it('a blip below the threshold stays quiet; a new kind of error shouts again', () => {
     app = createTestApp({ now: '2026-11-05T10:00:00' });
     const h = app.ctx.health;
