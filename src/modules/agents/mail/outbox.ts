@@ -11,7 +11,7 @@ import { copyrightYears, doubtfulMail, ownMail } from '@shared/site-mail';
 import { truncate } from '@shared/text';
 import type { AppContext } from '@main/core/context';
 import { countryOfCity } from '@modules/finder/api';
-import { activityOf, leadsService, parseDetail, quoteOf, quotesIn, unreadFacts } from '@modules/leads/api';
+import { activityOf, leadsService, outlived, parseDetail, quoteOf, quotesIn, unreadFacts } from '@modules/leads/api';
 import { letterTopic } from '../cardinal/letters-fate';
 import { XP_EVENTS } from '../cardinal/levels';
 import { injectionIn } from '../run/injection';
@@ -123,21 +123,24 @@ export class OutboxService {
 
   /**
    * Takes off the queue the letters that can never go: their lead asked not to be written to, the address bounced or does
-   * not exist, or the lead is already past «new». Before, such a letter was dropped only at the moment of sending and
+   * not exist, the lead is already past «new», or the last look at the site speaks against the letter (unless the owner let
+   * it go himself). Before, such a letter was dropped only at the moment of sending and
    * until then it counted as waiting, so the writer saw a full mailbox and wrote nothing (the day ended with 4 of 6).
    */
   private sweepDead(mailbox: string): void {
     const dead = this.db
       .prepare(
-        `SELECT o.id, o.region, l.do_not_contact AS dnc, l.email_state AS es, l.status AS st, l.last_contact_on AS lc, l.notes FROM agent_outbox o JOIN leads l ON l.id = o.lead_id
+        `SELECT o.id, o.region, o.subject, o.body, o.created_at AS createdAt, o.approved_by AS by, l.do_not_contact AS dnc, l.email_state AS es, l.status AS st, l.last_contact_on AS lc, l.notes,
+           l.screen_detail AS screen, l.screen_checked_at AS checkedAt FROM agent_outbox o JOIN leads l ON l.id = o.lead_id
          WHERE o.mailbox = ? AND o.status IN ('ready', 'held')`,
       )
-      .all(mailbox) as { id: number; region: string; dnc: number; es: string | null; st: string; lc: string | null; notes: string }[];
+      .all(mailbox) as { id: number; region: string; subject: string; body: string; createdAt: string; by: string; screen: string | null; checkedAt: string | null; dnc: number; es: string | null; st: string; lc: string | null; notes: string }[];
     for (const d of dead) {
       const abroad = foreignCountry(d.region, d.notes ?? '');
       const gone = d.dnc === 1 || d.es === 'bad' || d.es === 'blocked' || !canWriteFirst({ status: d.st, lastContactOn: d.lc });
-      if (!abroad && !gone) continue;
-      const why = abroad ? `бизнес не в стране ящика (страна сайта ${abroad})` : d.dnc ? 'лид просил не писать' : d.es === 'bad' ? 'адрес не существует' : d.es === 'blocked' ? 'адрес уже отбивал письмо' : d.lc ? `лиду уже писали ${d.lc}` : `лид уже ${d.st}`;
+      const untrue = abroad || gone || d.by === 'owner' ? null : outlived(d, parseDetail(d.screen ?? ''), d.checkedAt);
+      if (!abroad && !gone && !untrue) continue;
+      const why = untrue ?? (abroad ? `бизнес не в стране ящика (страна сайта ${abroad})` : d.dnc ? 'лид просил не писать' : d.es === 'bad' ? 'адрес не существует' : d.es === 'blocked' ? 'адрес уже отбивал письмо' : d.lc ? `лиду уже писали ${d.lc}` : `лид уже ${d.st}`);
       this.db.prepare("UPDATE agent_outbox SET status = 'skipped', error = ? WHERE id = ?").run(why, d.id);
       this.closeTask(d.id);
     }

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { LeadsService } from './service';
 import { analyzeHtml, bookingEvidence, certKindOf, findingFor, nameTokens, namesBusiness, type SiteReport } from './site-check';
-import { claimsOf, judge, quotedSpeed } from './presend';
+import { claimsOf, judge, outlived, quotedSpeed } from './presend';
 
 const page = (head: string, body: string) => `<html><head>${head}${'<!-- pad -->'.repeat(60)}</head><body>${body}</body></html>`;
 const vp = '<meta name="viewport" content="width=device-width">';
@@ -148,5 +148,24 @@ describe('recheckBeforeSend writes what it saw to the lead', () => {
     });
     const lead = svc.create({ name: 'Cafe', channel: 'email', url: 'https://cafe.example', contact: 'c@cafe.example' });
     expect(await svc.site.recheckBeforeSend(lead.id, BOOK)).toMatchObject({ ok: false, reason: expect.stringMatching(/не удалось перепроверить/) });
+  });
+});
+
+describe('a waiting letter against the last look at its site', () => {
+  const PHONE = { subject: 'a.example on a phone', body: 'Hi,\n\nOn a phone, a.example shows a shrunken desktop version of the page.\n\nLulu, madetobetouched', createdAt: '2026-12-20T14:53:00Z' };
+  const seen = (problems: SiteReport['problems'], proof: number | undefined = 6) => ({ problems, builder: null, year: null, reachable: true, checkAlive: false, ...(proof ? { proof } : {}) });
+  const LATER = '2026-12-24T19:22:00Z';
+  it('is not true any more when a browser looked later and did not see the fault, or the business is closed', () => {
+    expect(outlived(PHONE, seen(['no_https', 'no_booking']), LATER)).toMatch(/не подстроен под телефон.*не подтвердила/);
+    expect(outlived(PHONE, seen(['no_mobile', 'closed']), LATER)).toMatch(/закрыт/);
+    expect(outlived(PHONE, seen(['no_mobile', 'hijacked']), LATER)).toMatch(/чужой/);
+  });
+  it('stays when the fault is still there, the look is older or read only the code, the site did not answer, or only the speed is named', () => {
+    expect(outlived(PHONE, seen(['no_mobile']), LATER)).toBeNull();
+    expect(outlived(PHONE, seen([]), '2026-12-19T00:00:00Z')).toBeNull();
+    expect(outlived(PHONE, seen([], 0), LATER)).toBeNull();
+    expect(outlived(PHONE, null, null)).toBeNull();
+    for (const p of ['blocked', 'unreachable', 'parked'] as const) expect(outlived(PHONE, seen([p]), LATER)).toBeNull();
+    expect(outlived({ ...PHONE, subject: 'Speed', body: "Hi,\n\nGoogle's phone test (PageSpeed) gives a.example 23 out of 100.\n\nLulu, madetobetouched" }, seen([]), LATER)).toBeNull();
   });
 });

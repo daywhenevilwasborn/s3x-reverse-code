@@ -1,5 +1,6 @@
 import { placeholderQuotes, type SiteProblem, type SiteReport, type SiteSpeed } from './site-check';
 import { fieldSlowness, type FieldSpeed } from './signals-shared';
+import type { ScreenDetail } from './screen';
 
 /**
  * The last look before a letter goes. A letter waits in the queue for days, and in that time a site can change:
@@ -143,6 +144,22 @@ const HOLDS: Record<Exclude<Claim, 'slow' | 'field_slow'>, (p: readonly SiteProb
   flash: (p) => p.includes('flash'),
   outdated_cms: (p) => p.includes('outdated_cms'),
 };
+
+/**
+ * Why a letter still in the queue is not true any more, by the last look a real browser had at the site after the letter
+ * was written; null when nothing speaks against it. On 24.12 the browser cleared four sites of the very fault their
+ * letters name, and the letters went on waiting (two of them were even given a picture that shows no fault). A site that
+ * did not answer proves nothing: it may be back by the time of the send, where it is read once more.
+ */
+export function outlived(letter: { subject: string; body: string; createdAt: string }, detail: ScreenDetail | null, checkedAt: string | null): string | null {
+  if (!detail?.proof || !checkedAt || checkedAt <= letter.createdAt) return null;
+  const p = detail.problems;
+  if (p.includes('closed')) return 'сайт пишет, что бизнес закрыт';
+  if (p.includes('hijacked')) return 'по адресу сайта теперь чужой сайт';
+  if (p.includes('blocked') || p.includes('unreachable') || p.includes('parked')) return null;
+  const gone = [...new Set([...claimsOf(letter.body), ...claimsOf(letter.subject)])].find((c) => c !== 'slow' && c !== 'field_slow' && !HOLDS[c](p));
+  return gone ? `в письме «${CLAIM_SAY[gone]}», а проверка сайта этого не подтвердила` : null;
+}
 
 /** The seconds a real-visitors letter quotes («takes 4.6 seconds or more»). */
 export function quotedField(body: string): number | null {

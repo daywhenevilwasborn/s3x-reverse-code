@@ -260,6 +260,24 @@ describe('a letter that can never go gives its place back (2026-11-05)', () => {
   });
 });
 
+describe('a letter the site no longer bears out (2026-12-29)', () => {
+  it('leaves the queue by itself, unless the owner let it go himself', async () => {
+    const { api, svc, lead, task } = await setup();
+    await api.mailboxVerify({ region: 'us' });
+    agentsService(app.ctx).setTaskState(task.id, 'waiting', 'drafts');
+    expect(svc.ingest(task.id, 'us', draft(lead.id, 'A website for Cafe One', GOOD), () => false)).toBe(1);
+    const { id } = svc.items()[0]!;
+    svc.release(id);
+    const set = (by: string): void => void app.ctx.db.prepare("UPDATE agent_outbox SET body = 'Hi,' || char(10, 10) || 'On a phone, cafe.example shows a shrunken desktop version of the page.', created_at = '2026-01-01T00:00:00Z', approved_by = ? WHERE id = ?").run(by, id);
+    app.ctx.db.prepare('UPDATE leads SET screen_detail = ?, screen_checked_at = ? WHERE id = ?').run(JSON.stringify({ problems: ['no_https'], proof: 6 }), '2026-01-02T00:00:00Z', lead.id);
+    set('owner');
+    expect(svc.draftRoom('us').room).toBe(4);
+    set('');
+    expect(svc.draftRoom('us').room).toBe(5);
+    expect(svc.items()[0]).toMatchObject({ status: 'skipped', error: expect.stringContaining('не подтвердила') });
+  });
+});
+
 describe('country and copies (2026-11-05 evening)', () => {
   it('takes off a waiting letter when the lead site shows another country, and flags a near copy of a recent letter', async () => {
     const { api, leads, svc, lead, task } = await setup();
