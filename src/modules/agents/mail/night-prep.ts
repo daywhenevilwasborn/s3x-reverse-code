@@ -11,6 +11,8 @@ import { PRESEND_MARK } from './outbox';
  * NIGHT.to (the owner's hours), the next letters to go get that look ahead of time: a letter whose fact no longer holds
  * is held now with the reason, so the morning starts with it on the review instead of finding it at the send. The look
  * at the send stays as it is. A hold here is a system change with an undo (the letter goes back to «ready»).
+ * A letter the owner let go after such a hold is left alone, as at the send: he has read the reason and decided. The night
+ * used to hold it again, every night, so his «yes» never got it out.
  */
 export const NIGHT = { from: 2, to: 6, letters: 25, stale: 10 } as const;
 
@@ -82,7 +84,7 @@ export async function nightPrep(ctx: AppContext, now: Date, silent: boolean): Pr
   const day = toDayKey(now);
   if (h < NIGHT.from || h >= NIGHT.to || ctx.state.get('mail.nightprep.day') === day) return 0;
   ctx.state.set('mail.nightprep.day', day);
-  const rows = ctx.db.prepare("SELECT id, lead_id AS leadId, subject, body FROM agent_outbox WHERE status = 'ready' ORDER BY id LIMIT ?").all(NIGHT.letters) as { id: number; leadId: number; subject: string; body: string }[];
+  const rows = ctx.db.prepare("SELECT id, lead_id AS leadId, subject, body FROM agent_outbox WHERE status = 'ready' AND COALESCE(error, '') NOT LIKE ? ORDER BY id LIMIT ?").all(`${PRESEND_MARK}%`, NIGHT.letters) as { id: number; leadId: number; subject: string; body: string }[];
   const leads = leadsService(ctx);
   let held = 0;
   let refreshed = 0;

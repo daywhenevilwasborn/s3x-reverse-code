@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestApp, type TestApp } from '@main/testing/harness';
 import { leadsService } from '@modules/leads/api';
+import { outboxService } from '../services';
 import { nightPrep } from './night-prep';
 
 let app: TestApp | null = null;
@@ -37,6 +38,16 @@ describe('the night prepares the day', () => {
     expect(await nightPrep(app.ctx, app.clock.now(), false)).toBe(0);
     expect(app.ctx.actions.undoMechanic('mech.night.')).toEqual({ undone: 1, failed: 0 });
     expect(app.ctx.db.prepare('SELECT status FROM agent_outbox WHERE id = ?').get(id)).toEqual({ status: 'ready' });
+  });
+
+  it('leaves alone a letter the owner let go after the hold: his «yes» stands (30.12)', async () => {
+    app = createTestApp({ now: '2026-12-15T02:30:00Z', modules: ['agents', 'leads'] });
+    app.http.handler = () => new Response(PAGE, { status: 200, headers: { 'content-type': 'text/html' } });
+    const id = seed(app, 'Hi,\n\nThe "Services" link on madeupbarber.example opens a "Page not found" error.\n\nWant it fixed?');
+    expect(await nightPrep(app.ctx, app.clock.now(), false)).toBe(1);
+    expect(outboxService(app.ctx).release(id).find((x) => x.id === id)).toMatchObject({ status: 'ready' });
+    expect(await nightPrep(app.ctx, new Date('2026-12-16T02:30:00Z'), false)).toBe(0);
+    expect(app.ctx.db.prepare('SELECT status, approved_by FROM agent_outbox WHERE id = ?').get(id)).toEqual({ status: 'ready', approved_by: 'owner' });
   });
 
   it('gives a still-slow letter today’s figures, and brings back one held only for its figures (23.12)', async () => {
