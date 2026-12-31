@@ -36,6 +36,8 @@ const GROUPS: { title: string; ids: string[] }[] = [
   { title: 'Работа', ids: ['dashboard', 'today', 'altar', 'market', 'tasks', 'projects'] },
   // the memecoin market, its own section (agents of its own come with it)
   { title: 'Пульс', ids: ['pulse'] },
+  // the open world: a map of its own and the dossiers on firms
+  { title: 'Мир', ids: ['osint'] },
   { title: 'Клиенты', ids: ['leads', 'finder', 'frontoffice', 'templates', 'bids', 'gigs'] },
   { title: 'Знания и показ', ids: ['notes', 'signals', 'content', 'works', 'site', 'portfolio'] },
   { title: 'Проверка', ids: ['quality', 'journal'] },

@@ -552,7 +552,7 @@
   padding-bottom: calc(var(--space-6) + 64px);
 }
 
-.screen__body--flush > :last-child:not(.chat, .settings, .split, .galaxy, .mgx) {
+.screen__body--flush > :last-child:not(.chat, .settings, .split, .galaxy, .mgx, .osint) {
   margin-bottom: 152px;
 }
 

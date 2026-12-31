@@ -16,6 +16,7 @@ export const MODULES = [
   'altar',
   'market',
   'pulse',
+  'osint',
   'leads',
   'finder',
   'frontoffice',

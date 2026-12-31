@@ -15,6 +15,8 @@ import type { WalletsBoard } from './wallets';
 import type { RiskRules } from './risk';
 import type { Stage } from './sources';
 
+export type { WorldLive };
+
 /** One token on the board, the way a card shows it. */
 export interface PulseToken {
   id: number;

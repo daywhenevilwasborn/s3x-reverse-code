@@ -214,3 +214,9 @@ export const NICHES: FinderNiche[] = [
   { id: 'hotel', ru: 'Небольшие отели', rus: 'отель', lead: 'boutique hotel', pl: 'hotel', osm: ['["tourism"="hotel"]["stars"!~"^[45]"]'], booking: true },
   { id: 'fitness', ru: 'Фитнес-студии', rus: 'фитнес-студия', lead: 'fitness studio', pl: 'studio fitness', osm: ['["leisure"="fitness_centre"]'], booking: true },
 ];
+
+/** Where a lead's city («Austin, TX») is; null when the catalogue does not have it. */
+export function cityPoint(key: string): { lat: number; lon: number } | null {
+  const found = findCity(key.trim());
+  return found ? { lat: found.city.lat, lon: found.city.lon } : null;
+}

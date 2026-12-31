@@ -88,7 +88,8 @@ describe('new firms: the state files fetched by REVERSE', () => {
   it('a server that takes the login and closes the file channel is quoted in its own words', async () => {
     app = createTestApp({ now: '2026-12-17T10:00:00' });
     app.ctx.secrets.set('sunbiz.pass', 'made-up-pass');
-    const door = new Server({ hostKeys: [utils.generateKeyPairSync('ed25519').private] }, (client) => {
+    // not ed25519: ssh2 writes about one such key in 230 broken, and the test then fails by chance
+    const door = new Server({ hostKeys: [utils.generateKeyPairSync('ecdsa', { bits: 256 }).private] }, (client) => {
       client.on('error', () => undefined);
       client.on('authentication', (a) => a.accept());
       client.on('ready', () =>

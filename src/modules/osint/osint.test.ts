@@ -1,0 +1,344 @@
+import { deflateRawSync } from 'node:zlib';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createTestApp, type TestApp } from '@main/testing/harness';
+import { osintContract } from './contract';
+import { judge } from './dossier/judge';
+import { tellingPages, wordsOf } from './dossier/page';
+import { recognise, registrable, subjectOf, validNip } from './dossier/recognise';
+import { calm, parseDomain, parseKrs } from './dossier/registers';
+import { parseGdacs, parseSmog } from './feeds/earth';
+import { eventFiles, headline, parseEvents, unzipFirst } from './feeds/news';
+import { degrees, megawatts, osmQuery, parseOsm } from './feeds/overpass';
+import { pictureAllowed } from './feeds/roads';
+import { airCircle, parseCraft, splitAtDateLine } from './feeds/sky';
+import { parseOutages } from './feeds/net';
+import { askBox, CELLS_MAX, LAYER_IDS, LAYERS, snapBox } from './layers';
+import { LayerService } from './service';
+
+const NIP = '1234563218'; // a made-up number whose control digit is right
+let app: TestApp | null = null;
+afterEach(() => {
+  app?.close();
+  app = null;
+});
+const json = (v: unknown, init?: ResponseInit) => new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' }, ...init });
+type Answer = (url: string, init?: RequestInit) => Response | null;
+const boot = (answer: Answer) => {
+  app = createTestApp({ now: '2026-12-31T12:00:00.000Z' });
+  app.http.handler = (async (url: string, init?: RequestInit) => answer(url, init) ?? new Response('', { status: 404 })) as never;
+  return app.client(osintContract);
+};
+
+describe('osint: what was asked', () => {
+  it('tells a site, a register number and a name apart', () => {
+    expect(recognise('https://www.birchallco.pl/kontakt?x=1')).toEqual({ kind: 'site', host: 'birchallco.pl' });
+    expect(recognise('sklep.firma.com.pl')).toEqual({ kind: 'site', host: 'sklep.firma.com.pl' });
+    expect(recognise('0000012345')).toEqual({ kind: 'company', krs: '0000012345' });
+    expect(recognise('KRS: 0000012345')).toEqual({ kind: 'company', krs: '0000012345' });
+    expect(recognise('NIP 123-456-32-18')).toEqual({ kind: 'company', vat: { country: 'PL', number: NIP } });
+    expect(recognise('DE 123456789')).toEqual({ kind: 'company', vat: { country: 'DE', number: '123456789' } });
+    expect(recognise('Stolarnia Dębina sp. z o.o.')).toEqual({ kind: 'name', name: 'Stolarnia Dębina sp. z o.o.' });
+    expect(recognise('lee@birchallco.pl').kind).toBe('name');
+  });
+
+  it('a tax number with a wrong control digit is not taken for one', () => {
+    expect(validNip(NIP)).toBe(true);
+    expect(validNip('1234563219')).toBe(false);
+    expect(recognise('1234563219').kind).toBe('name');
+  });
+
+  it('the same firm asked in two ways is one subject', () => {
+    expect(subjectOf(recognise('NIP 123-456-32-18'))).toEqual(subjectOf(recognise(`PL${NIP}`)));
+    expect(subjectOf(recognise('http://birchallco.pl'))).toEqual(subjectOf(recognise('www.birchallco.pl/')));
+  });
+
+  it('knows which part of a name is bought, and which is lent by a platform', () => {
+    expect(registrable('sklep.birchallco.pl')).toEqual({ root: 'birchallco.pl', platform: '' });
+    expect(registrable('sklep.firma.com.pl')).toEqual({ root: 'firma.com.pl', platform: '' });
+    expect(registrable('firma.co.uk')).toEqual({ root: 'firma.co.uk', platform: '' });
+    expect(registrable('firma.pages.dev')).toEqual({ root: 'firma.pages.dev', platform: 'pages.dev' });
+  });
+});
+
+describe('osint: what a site says of its owner', () => {
+  const html = `<title>Meble &amp; drewno</title><script>var NIP = "NIP 5555555555"</script><body>Stolarnia sp. z o.o., NIP: 123-456-32-18, NIP 111-111-11-12, KRS: 0000012345
+    <a href="mailto:Biuro@firma.com.pl">pisz</a> designer@agencja.pl logo@2x.png <a href="https://www.facebook.com/firma/">fb</a> <a href="https://www.facebook.com/sharer/x">share</a>
+    <link href="/wp-content/x.css"><a href="/kontakt">Kontakt</a><a href="/regulamin.pdf">pdf</a><a href="/o-nas#team">o</a><a href="https://inna.pl/kontakt">inna</a></body>`;
+
+  it('reads its numbers, its own mail and what it runs on', () => {
+    const w = wordsOf(html, 'sklep.firma.com.pl');
+    expect(w).toEqual({ title: 'Meble & drewno', nip: [NIP], krs: ['0000012345'], vat: [], mails: ['biuro@firma.com.pl'], social: ['https://www.facebook.com/firma'], tech: ['WordPress'] });
+  });
+
+  it('goes on to its contact page first and never to another site or a file', () => {
+    expect(tellingPages(html, 'https://firma.com.pl/')).toEqual(['https://firma.com.pl/kontakt', 'https://firma.com.pl/o-nas']);
+  });
+});
+
+const EXTRACT = {
+  odpis: {
+    naglowekA: { dataRejestracjiWKRS: '02.09.2016', dataOstatniegoWpisu: '05.11.2026' },
+    dane: {
+      dzial1: { danePodmiotu: { nazwa: 'STOLARNIA DĘBINA SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ', identyfikatory: { nip: NIP } }, siedzibaIAdres: { adres: { nrDomu: '25A', kodPocztowy: '63-640', miejscowosc: 'GOLA', poczta: 'BRALIN' } }, kapital: { wysokoscKapitaluZakladowego: { wartosc: '50000,00', waluta: 'PLN' } } },
+      dzial3: { wzmiankiOZlozonychDokumentach: { wzmiankaOZlozeniuRocznegoSprawozdaniaFinansowego: [{ dataZlozenia: '14.04.2024' }, { dataZlozenia: '21.06.2018' }] } },
+      dzial4: {},
+      dzial6: {},
+    },
+  },
+};
+
+describe('osint: the registers', () => {
+  it('reads an extract of the court register: a village address, the newest report, no trouble', () => {
+    const { facts, address, nip } = parseKrs(EXTRACT, '0000012345');
+    const value = (key: string) => facts.find((f) => f.key === key)?.value;
+    expect(address).toBe('Gola 25A, 63-640 Bralin');
+    expect(nip).toBe(NIP);
+    expect(value('company.name')).toBe('Stolarnia Dębina sp. z o.o.');
+    expect(value('company.since')).toBe('2016-09-02');
+    expect(value('company.capital')).toBe('50 000 PLN');
+    expect(value('company.report')).toBe('2024-04-14');
+    expect(value('company.trouble')).toBeUndefined();
+    const sold = structuredClone(EXTRACT) as { odpis: { dane: Record<string, unknown> } };
+    sold.odpis.dane['dzial6'] = { likwidacja: {} };
+    expect(parseKrs(sold, '1').facts.find((f) => f.key === 'company.trouble')?.value).toBe('likwidacja');
+  });
+
+  it('shows the owner of a domain only when it is a company', () => {
+    const rdap = (org: string) => ({ events: [{ eventAction: 'registration', eventDate: '2010-11-15T10:00:00Z' }], entities: [{ roles: ['registrant'], vcardArray: ['vcard', [['fn', {}, 'text', org]]] }] });
+    expect(parseDomain(rdap('Firma sp. z o.o.'), 'birchallco.pl').map((f) => f.key)).toContain('domain.owner');
+    expect(parseDomain(rdap('Jan Przykładowy'), 'birchallco.pl').map((f) => f.key)).not.toContain('domain.owner');
+    expect(parseDomain(rdap('REDACTED FOR PRIVACY LLC'), 'birchallco.pl').map((f) => f.key)).not.toContain('domain.owner');
+  });
+
+  it('calms the capitals of the registers', () => {
+    expect(calm('UL. WIERZBOWA 1B')).toBe('ul. Wierzbowa 1B');
+    expect(calm('FIRMA SP. Z O.O.')).toBe('Firma sp. z o.o.');
+  });
+});
+
+describe('osint: what the facts mean', () => {
+  const now = new Date('2026-12-31T12:00:00Z');
+  const f = (key: string, value: string) => ({ key, value, source: '', url: '' });
+  const keys = (facts: ReturnType<typeof f>[], silent: string[] = []) => judge(facts, silent, now).map((x) => x.key);
+
+  it('a register that did not answer gives no alarm', () => {
+    expect(keys([], ['krs', 'vies', 'rdap'])).toEqual([]);
+  });
+
+  it('a young domain, no mail and nobody named are said; the worst stands first', () => {
+    expect(keys([f('domain.created', '2026-12-08'), f('mail.none', '—'), f('site.url', 'https://a.example/')])).toEqual(['domainYoung', 'noMail', 'unnamed']);
+    expect(judge([f('vat.active', 'PL1'), f('company.trouble', 'likwidacja')], [], now).map((x) => x.tone)).toEqual(['bad', 'good']);
+  });
+
+  it('a site that refuses programs is not a dead one, and a name that does not exist is worse than dead', () => {
+    expect(keys([f('site.guarded', 'a.example')])).toEqual(['siteGuarded']);
+    expect(keys([], ['site'])).toEqual(['siteDead']);
+    expect(keys([f('dns.absent', 'a.example')], ['site', 'rdap'])).toEqual(['domainAbsent']);
+  });
+
+  it('an old firm without a report for years is noticed, a new one is not blamed for it', () => {
+    expect(keys([f('company.since', '2016-01-01'), f('company.report', '2022-05-01')])).toEqual(['noReport', 'firmOld']);
+    expect(keys([f('company.since', '2026-06-01')])).toEqual(['firmYoung']);
+  });
+});
+
+describe('osint: the parts of the map', () => {
+  it('neighbouring views ask for one box, and a very wide one only for its middle', () => {
+    expect(snapBox([16.96, 51.02, 17.08, 51.13], 0.1)).toEqual([16.9, 51, 17.1, 51.2]);
+    expect(askBox([16.96, 51.02, 17.08, 51.13], 0.1)).toEqual({ box: [16.9, 51, 17.1, 51.2], whole: true });
+    const wide = askBox([-10, 40, 60, 60], 1);
+    expect(wide.whole).toBe(false);
+    expect(wide.box[2] - wide.box[0]).toBeLessThanOrEqual(CELLS_MAX);
+    expect(airCircle([-10, 40, 60, 60]).miles).toBe(250);
+  });
+
+  it('every layer is described once', () => {
+    expect(LAYERS.map((l) => l.id)).toEqual([...LAYER_IDS]);
+  });
+
+  it('a path over the 180th meridian is cut there', () => {
+    expect(splitAtDateLine([[170, 0], [179, 1], [-178, 2], [-170, 3]]).map((p) => p.length)).toEqual([2, 2]);
+  });
+});
+
+describe('osint: the sources', () => {
+  it('aircraft: military and distress are told apart, a place on the ground does not move', () => {
+    const now = Date.parse('2026-12-31T12:00:00Z');
+    const craft = parseCraft({ ac: [{ hex: 'aa', flight: 'ONE ', lat: 1, lon: 2, gs: 100, track: 90, alt_baro: 10_000, dbFlags: 1, seen_pos: 5 }, { hex: 'bb', lat: 1, lon: 2, alt_baro: 'ground', gs: 9 }, { hex: 'cc', lat: 1, lon: 2, emergency: 'general' }, { hex: 'dd' }] }, now, false);
+    expect(craft.map((c) => c.kind)).toEqual(['military', 'ground', 'emergency']);
+    expect(craft[0]).toMatchObject({ title: 'ONE', at: '2026-12-31T11:59:55.000Z', course: 90 });
+    expect(craft[1]!.speed).toBe(0);
+  });
+
+  it('OpenStreetMap: a camera looks where its tag says; a private owner is not named', () => {
+    expect([degrees('NE'), degrees('30;210'), degrees('400'), degrees('')]).toEqual([45, 30, 40, null]);
+    expect([megawatts('12 MW'), megawatts('1,5 GW'), megawatts('2.67')]).toEqual([12, 1500, null]);
+    const [one, two] = parseOsm('cams', { elements: [{ type: 'node', id: 1, lat: 1, lon: 2, tags: { 'camera:direction': '45', operator: 'Miasto' } }, { type: 'node', id: 2, lat: 1, lon: 2, tags: { operator: 'Jan', 'operator:type': 'private' } }] });
+    expect(one).toMatchObject({ course: 45, facts: [['operator', 'Miasto']] });
+    expect(two!.facts).toEqual([]);
+    expect(osmQuery('plates', [16, 51, 17, 52])).toContain('(51,16,52,17)');
+  });
+
+  it('disasters that ended long ago are left out; one country is one outage', () => {
+    const event = (id: number, todate: string) => ({ geometry: { type: 'Point', coordinates: [1, 2] }, properties: { eventtype: 'FL', eventid: id, name: 'Flood', alertlevel: 'Red', fromdate: '2026-12-01T00:00:00', todate } });
+    expect(parseGdacs({ features: [event(1, '2026-12-30T00:00:00'), event(2, '2026-11-01T00:00:00'), event(1, '2026-12-30T00:00:00')] }, Date.parse('2026-12-31T12:00:00Z'))).toHaveLength(1);
+    const outage = parseOutages({ data: [{ location: 'country/GE', location_name: 'Georgia', start: 1_798_000_000, duration: 7200, datasource: 'bgp', score: 50 }, { location: 'country/GE', location_name: 'Georgia', start: 1_798_000_000, duration: 60, datasource: 'ping-slash24', score: 5 }] });
+    expect(outage).toHaveLength(1);
+    expect(outage[0]!.facts).toEqual([['signal', 'BGP, ping'], ['lasted', '2 h']]);
+  });
+
+  it('air sensors: a broken or an indoor one is not shown', () => {
+    const reading = (id: number, value: string, indoor = 0) => ({ timestamp: '2026-12-31 11:58:00', location: { id, latitude: '51.1', longitude: '17.0', indoor }, sensordatavalues: [{ value_type: 'P2', value }] });
+    expect(parseSmog([reading(1, '8'), reading(1, '10'), reading(2, '999.9'), reading(3, '5', 1)]).map((p) => p.facts[0]![1])).toEqual(['9 µg/m³']);
+  });
+
+  it('news: the file is unpacked, a headline is read off the address, one article is one mark', () => {
+    const row = (id: string, code: string, mentions: string, url: string, place = '4', base = `${code}5`) => {
+      const c = Array.from({ length: 61 }, () => '');
+      Object.assign(c, { 0: id, 25: '1', 27: base, 28: code, 31: mentions, 51: place, 52: 'Lyon, France', 56: '45.7', 57: '4.8', 59: '20261231113000', 60: url });
+      return c.join('\t');
+    };
+    const url = 'https://news.example/2026/farmers-block-the-main-bridge-88123.html';
+    const table = [row('1', '14', '9', url), row('2', '14', '4', url), row('3', '19', '9', 'https://news.example/x', '1'), row('4', '05', '9', url), row('5', '18', '1', url), row('6', '18', '9', 'https://news.example/b', '4', '182')].join('\n');
+    const name = Buffer.from('a.csv');
+    const packed = deflateRawSync(Buffer.from(table));
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(name.length, 26);
+    const dir = Buffer.alloc(46);
+    dir.writeUInt32LE(0x02014b50, 0);
+    dir.writeUInt16LE(8, 10);
+    dir.writeUInt32LE(packed.length, 20);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt32LE(local.length + name.length + packed.length, 16);
+    const found = parseEvents(unzipFirst(Buffer.concat([local, name, packed, dir, end])).toString('utf8'));
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ kind: 'protest', title: 'Farmers block the main bridge', at: '2026-12-31T11:30:00.000Z' });
+    expect(headline('https://news.example/349661')).toBe('');
+    expect(() => unzipFirst(Buffer.from('not a zip'))).toThrow();
+    expect(eventFiles('1 a http://data.gdeltproject.org/gdeltv2/20261231000000.export.CSV.zip', 2)[1]).toContain('/20261230234500.export');
+  });
+
+  it('a camera picture is asked only from the road agencies', async () => {
+    expect(pictureAllowed('https://weathercam.digitraffic.fi/C0150200.jpg')).toBe(true);
+    expect(pictureAllowed('https://cwwp2.dot.ca.gov/data/d7/cctv/image/a/a.jpg')).toBe(true);
+    for (const bad of ['http://weathercam.digitraffic.fi/C1.jpg', 'https://weathercam.digitraffic.fi.evil.example/C1.jpg', 'https://127.0.0.1/a.jpg', 'https://u:p@cwwp2.dot.ca.gov/data/d7/cctv/image/a.jpg', 'https://s3-eu-west-1.amazonaws.com/other/a.jpg']) expect(pictureAllowed(bad)).toBe(false);
+    let asked = 0;
+    const osint = boot(() => {
+      asked += 1;
+      return new Response('x', { headers: { 'content-type': 'image/jpeg', 'last-modified': 'Thu, 31 Dec 2026 11:50:00 GMT' } });
+    });
+    expect(await osint.picture({ url: 'https://evil.example/a.jpg' })).toBeNull();
+    expect(asked).toBe(0);
+    expect(await osint.picture({ url: 'https://weathercam.digitraffic.fi/C0150200.jpg' })).toMatchObject({ type: 'image/jpeg', at: '2026-12-31T11:50:00.000Z' });
+  });
+});
+
+describe('osint: the layers', () => {
+  const quake = { features: [{ id: 'q1', properties: { mag: 6, place: 'far away', time: Date.parse('2026-12-31T11:00:00Z') }, geometry: { coordinates: [10, 20, 5] } }] };
+
+  it('answers from memory while fresh, and with the last points when the source goes silent', async () => {
+    let asked = 0;
+    let up = true;
+    const osint = boot((url) => (url.includes('usgs') ? ((asked += 1), up ? json(quake) : new Response('', { status: 500 })) : null));
+    const first = await osint.layer({ id: 'quakes' });
+    expect(first.points.map((p) => p.id)).toEqual(['eq-q1']);
+    await osint.layer({ id: 'quakes' });
+    expect(asked).toBe(2); // two lists of the source, once
+    up = false;
+    app!.clock.advanceMinutes(10);
+    expect((await osint.layer({ id: 'quakes' })).at).toBe(first.at);
+    expect((await osint.states()).find((s) => s.id === 'quakes')).toMatchObject({ count: 1, error: 'earthquake.usgs.gov: HTTP 500' });
+  });
+
+  it('a source that said «too many» is left alone for half an hour', async () => {
+    let asked = 0;
+    const osint = boot((url) => (url.includes('peeringdb') ? ((asked += 1), new Response('', { status: 429 })) : null));
+    await expect(osint.layer({ id: 'datacenters' })).rejects.toThrow();
+    app!.clock.advanceMinutes(5);
+    await expect(osint.layer({ id: 'datacenters' })).rejects.toThrow();
+    expect(asked).toBe(1);
+    app!.clock.advanceMinutes(30);
+    await expect(osint.layer({ id: 'datacenters' })).rejects.toThrow();
+    expect(asked).toBe(2);
+  });
+
+  it('a weekly list outlives a restart, and an old one is still shown when its source refuses', async () => {
+    let asked = 0;
+    let up = true;
+    const osint = boot((url) => (url.includes('peeringdb') ? ((asked += 1), up ? json({ data: [{ id: 7, name: 'DC One', city: 'Town', country: 'PL', latitude: 52, longitude: 21, net_count: 9, org_name: 'Org' }] }) : new Response('', { status: 429 })) : null));
+    await osint.layer({ id: 'datacenters' });
+    const next = () => new LayerService(app!.ctx, () => []).layer('datacenters');
+    expect((await next()).points.map((p) => p.title)).toEqual(['DC One']);
+    expect(asked).toBe(1);
+    up = false;
+    app!.clock.advanceMinutes(8 * 24 * 60);
+    expect((await next()).points).toHaveLength(1);
+    expect(asked).toBe(2);
+  });
+
+  it('a layer of the view asks nothing without a view', async () => {
+    const osint = boot(() => {
+      throw new Error('asked');
+    });
+    expect(await osint.layer({ id: 'cams' })).toMatchObject({ points: [], partial: true });
+  });
+
+  it('«Сейчас» stands on the sources that answered', async () => {
+    const osint = boot((url) => (url.includes('usgs') ? json(quake) : null));
+    expect((await osint.now()).map((n) => [n.layer, n.point.id])).toEqual([['quakes', 'eq-q1']]);
+  });
+
+  it('our leads stand on the map by town', async () => {
+    const osint = boot(() => null);
+    const add = app!.ctx.db.prepare("INSERT INTO leads (name, channel, contact, city, language, status, search_text, created_at, updated_at) VALUES (?, 'email', '', ?, 'en', ?, '', '2026-12-01', '2026-12-01')");
+    add.run('One', 'Austin, TX', 'new');
+    add.run('Two', 'Austin, TX', 'replied');
+    add.run('Three', 'Nowhere, ZZ', 'new');
+    const { points } = await osint.layer({ id: 'firms' });
+    expect(points).toHaveLength(1);
+    expect(points[0]).toMatchObject({ title: 'Austin, TX', facts: [['total', '2'], ['waiting', '1'], ['written', '0'], ['replied', '1']] });
+  });
+});
+
+describe('osint: the dossiers', () => {
+  const answer: Answer = (url) => {
+    if (url.includes('api-krs')) return json(EXTRACT);
+    if (url.includes('vies')) return json({ isValid: true, name: 'STOLARNIA DĘBINA', address: 'GOLA 25A' });
+    // the map does not know the house and offers a village of the same name with another postcode
+    if (url.includes('nominatim')) {
+      if (!url.includes('countrycodes=pl')) return json([{ display_name: 'Gola, Hrvatska', lon: '17.0', lat: '46.2' }]);
+      return url.includes('25A') ? json([{ display_name: 'Gola, 46-317, Polska', lon: '18.4', lat: '51.1' }]) : json([{ display_name: 'Bralin, 63-640, Polska', lon: '18.0', lat: '51.2' }]);
+    }
+    return null;
+  };
+
+  it('a firm by its number: the facts, the verdict and its place, under its own postcode', async () => {
+    const osint = boot(answer);
+    expect((await osint.layer({ id: 'cases' })).points).toEqual([]);
+    const c = await osint.investigate({ query: 'KRS 0000012345' });
+    expect(c).toMatchObject({ kind: 'company', query: 'KRS 0000012345', title: 'Stolarnia Dębina sp. z o.o.', lon: 18, lat: 51.2 });
+    expect(c.flags.map((x) => x.key)).toEqual(['noReport', 'firmOld', 'vatOn']);
+    expect((await osint.layer({ id: 'cases' })).points[0]).toMatchObject({ id: `case-${c.id}`, title: c.title });
+  });
+
+  it('looking again keeps the note and makes no second case', async () => {
+    const osint = boot(answer);
+    const first = await osint.investigate({ query: '0000012345' });
+    await osint.note({ id: first.id, note: 'call them in May' });
+    const again = await osint.recheck({ id: first.id });
+    expect(again).toMatchObject({ id: first.id, note: 'call them in May' });
+    expect(await osint.cases()).toHaveLength(1);
+    await osint.remove({ id: first.id });
+    expect(await osint.cases()).toEqual([]);
+    await expect(osint.openCase({ id: first.id })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('when nothing answers the case says who was silent instead of accusing the firm', async () => {
+    const osint = boot(() => new Response('', { status: 500 }));
+    const c = await osint.investigate({ query: 'KRS 0000012345' });
+    expect(c.silent).toContain('krs');
+    expect(c.flags).toEqual([]);
+  });
+});

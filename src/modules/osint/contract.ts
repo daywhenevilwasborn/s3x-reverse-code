@@ -1,0 +1,179 @@
+import { z } from 'zod';
+import { defineContract, mutation, NoInput, query } from '@shared/ipc';
+import { zHttpUrl, zId } from '@shared/schemas';
+import { LAYER_IDS, type LayerId } from './layers';
+
+/** What a line on a card is called; the words are in `ru.osint.labels`. */
+export type CardLabel =
+  | 'kind'
+  | 'operator'
+  | 'speed'
+  | 'altitude'
+  | 'course'
+  | 'registration'
+  | 'aircraft'
+  | 'magnitude'
+  | 'depth'
+  | 'level'
+  | 'since'
+  | 'lasted'
+  | 'signal'
+  | 'networks'
+  | 'city'
+  | 'country'
+  | 'direction'
+  | 'mount'
+  | 'maker'
+  | 'zone'
+  | 'height'
+  | 'output'
+  | 'energy'
+  | 'pm25'
+  | 'pm10'
+  | 'mentions'
+  | 'site'
+  | 'asked'
+  | 'total'
+  | 'waiting'
+  | 'written'
+  | 'replied'
+  | 'orbit'
+  | 'status'
+  | 'flags';
+
+/** One mark on the map. `kind` picks its picture and its words (`ru.osint.kinds`), `weight` 0..1 its size. */
+export interface OsintPoint {
+  id: string;
+  lon: number;
+  lat: number;
+  title: string;
+  kind: string;
+  weight: number;
+  /** when it happened or was heard, ISO */
+  at: string | null;
+  /** degrees from north: the way a craft goes, or a camera looks */
+  course: number | null;
+  /** metres a second, for what moves */
+  speed: number | null;
+  /** the page it can be checked on */
+  url: string;
+  /** a live picture (a road camera), fetched through `picture` */
+  image: string;
+  facts: [CardLabel, string][];
+}
+
+export interface OsintLine {
+  id: string;
+  title: string;
+  color: string;
+  parts: [number, number][][];
+}
+
+export interface LayerData {
+  id: LayerId;
+  /** when the source was asked, ISO */
+  at: string;
+  points: OsintPoint[];
+  lines: OsintLine[];
+  /** the view was wider than the source allows: only its middle was asked, or the answer was cut */
+  partial: boolean;
+}
+
+/** How a layer stands without asking its source again. */
+export interface LayerState {
+  id: LayerId;
+  count: number | null;
+  at: string | null;
+  error: string | null;
+}
+
+export const TILE_KINDS = ['street', 'day', 'night', 'relief', 'radar'] as const;
+export type TileKind = (typeof TILE_KINDS)[number];
+
+export interface Tile {
+  /** base64 */
+  data: string;
+  type: string;
+  /** when a camera took it, ISO */
+  at?: string;
+}
+
+export interface Place {
+  title: string;
+  lon: number;
+  lat: number;
+  /** west, south, east, north */
+  box: [number, number, number, number] | null;
+}
+
+/** One line of «Сейчас»: something big that is happening, from the layers that watch the whole planet. */
+export interface NowItem {
+  layer: LayerId;
+  point: OsintPoint;
+  /** 0..1 how much it matters among the others */
+  rank: number;
+}
+
+export const CASE_KINDS = ['site', 'company', 'name'] as const;
+export type CaseKind = (typeof CASE_KINDS)[number];
+export type Tone = 'good' | 'info' | 'warn' | 'bad';
+
+/** What was found out; the words for `key` are in `ru.osint.facts`. */
+export interface CaseFact {
+  key: string;
+  value: string;
+  source: string;
+  /** where the owner can check it himself */
+  url: string;
+  /** what a dossier can be made on from here: a register number or a site */
+  look?: string;
+}
+
+/** What the facts mean, decided by code; the words are in `ru.osint.flags`. */
+export interface CaseFlag {
+  key: string;
+  tone: Tone;
+  arg: string;
+}
+
+export interface CaseRow {
+  id: number;
+  query: string;
+  kind: CaseKind;
+  title: string;
+  lon: number | null;
+  lat: number | null;
+  note: string;
+  flags: CaseFlag[];
+  createdAt: string;
+  checkedAt: string;
+}
+
+export interface CaseFull extends CaseRow {
+  facts: CaseFact[];
+  /** sources that did not answer: not known is not the same as nothing there */
+  silent: string[];
+}
+
+const zBox = z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90), z.number().min(-180).max(180), z.number().min(-90).max(90)]);
+
+export const osintContract = defineContract('osint', {
+  states: query(NoInput).returns<LayerState[]>(),
+  /** A layer's points. A `view` layer needs the box on the screen. */
+  layer: query(z.object({ id: z.enum(LAYER_IDS), box: zBox.optional() })).returns<LayerData>(),
+  now: query(NoInput).returns<NowItem[]>(),
+  tile: query(z.object({ kind: z.enum(TILE_KINDS), z: z.number().int().min(0).max(14), x: z.number().int().min(0), y: z.number().int().min(0) })).returns<Tile | null>(),
+  /** Letters for the map's labels: a font and a range of 256 characters. */
+  glyphs: query(z.object({ font: z.string().regex(/^[A-Za-z ]{3,40}$/), range: z.string().regex(/^\d{1,5}-\d{1,5}$/) })).returns<Tile | null>(),
+  /** The newest picture of a road camera; only from the agencies the layer itself reads. */
+  picture: query(z.object({ url: zHttpUrl })).returns<Tile | null>(),
+  places: query(z.object({ q: z.string().trim().min(2).max(160) })).returns<Place[]>(),
+
+  cases: query(NoInput).returns<CaseRow[]>(),
+  openCase: query(z.object({ id: zId })).returns<CaseFull>(),
+  /** Looks a site, a company number or a name up in the open registers and keeps what was found. */
+  investigate: mutation(z.object({ query: z.string().trim().min(2).max(200) })).returns<CaseFull>(),
+  recheck: mutation(z.object({ id: zId })).returns<CaseFull>(),
+  note: mutation(z.object({ id: zId, note: z.string().max(4000) })).returns<void>(),
+  remove: mutation(z.object({ id: zId })).returns<void>(),
+});

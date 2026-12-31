@@ -14,6 +14,16 @@ The code in this repository is under [LICENSE](LICENSE). What is listed here bel
 | --- | --- | --- |
 | Map by day | [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016) | CC BY 4.0 |
 | Map by night | Black Marble, NASA Earth Observatory | public domain, credited |
+| «Разведка»: streets, buildings, letters, places, cameras, towers, power, bases | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, through [OpenFreeMap](https://openfreemap.org) (OpenMapTiles schema), Nominatim and Overpass | ODbL, credited on the map |
+| «Разведка»: relief | Terrain tiles, Mapzen and others, on AWS Open Data | open data, credited |
+| «Разведка»: rain | [RainViewer](https://www.rainviewer.com/api.html) | free for personal use, credited |
+| «Разведка»: aircraft, the station | [adsb.lol](https://adsb.lol), [wheretheiss.at](https://wheretheiss.at) | ODbL; free API |
+| «Разведка»: road cameras | Transport for London, Caltrans, Fintraffic / digitraffic.fi | open data of the agencies; the picture is shown, not kept |
+| «Разведка»: quakes, disasters, air | USGS, GDACS, NASA EONET, [sensor.community](https://sensor.community) | open data, the source is named on every card |
+| «Разведка»: internet outages, data centres | IODA (Georgia Tech), [PeeringDB](https://www.peeringdb.com) | shown with a link to the source |
+| «Разведка»: undersea cables | [TeleGeography](https://www.submarinecablemap.com) | their own data, for the owner's own use: take the layer out before the program is ever sold |
+| «Разведка»: news events | [GDELT Project](https://www.gdeltproject.org) | free with a credit |
+| Dossiers | KRS, VIES, GLEIF, RDAP, Wayback Machine, Cert Spotter, ipwho.is, public DNS | open registers, the source stands at every fact |
 
 ## Packages
 

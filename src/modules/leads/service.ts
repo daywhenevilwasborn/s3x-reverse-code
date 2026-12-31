@@ -606,6 +606,16 @@ export class LeadsService {
     return this.get(id);
   }
 
+  /** How many leads each town has and how far we got with them (the map of «Разведка» draws a town as one mark). */
+  byCity(): { city: string; total: number; waiting: number; written: number; replied: number }[] {
+    return this.db
+      .prepare(
+        `SELECT city, COUNT(*) AS total, SUM(status IN ('new', 'queued')) AS waiting, SUM(last_contact_at IS NOT NULL) AS written, SUM(status IN ('replied', 'call', 'won')) AS replied
+         FROM leads WHERE city <> '' GROUP BY city ORDER BY total DESC`,
+      )
+      .all() as { city: string; total: number; waiting: number; written: number; replied: number }[];
+  }
+
   screenStats(): ScreenStats {
     const counts: ScreenStats['counts'] = { pending: 0, strong: 0, weak: 0, nosite: 0, gone: 0, error: 0 };
     const rows = this.db
