@@ -51,6 +51,9 @@ export function privateAddress(ip: string): boolean {
   return version === 0 || closed.check(ip, version === 4 ? 'ipv4' : 'ipv6');
 }
 
+/** An address written out as this computer or its home network: a stranger's page in a window of ours has no business there. */
+export const OWN_NETWORK = /^(?:https?|wss?):\/\/(?:localhost\b|127\.|0\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|\[(?:::1|f[cd]|fe80))/i;
+
 export type Resolve = (host: string) => Promise<string[]>;
 
 const systemResolve: Resolve = async (host) => (await lookup(host, { all: true })).map((a) => a.address);

@@ -149,6 +149,8 @@ export class OsintMap {
       this.hooks.hover(hit && 'point' in hit ? hit : null, e.point.x, e.point.y);
     });
     this.map.on('mouseout', () => this.hooks.hover(null, 0, 0));
+    // the map moves under a still pointer: the hint would stand over another place
+    this.map.on('movestart', () => this.hooks.hover(null, 0, 0));
     const ring = document.createElement('span');
     ring.className = 'osint-ring';
     this.ring = new Marker({ element: ring, opacityWhenCovered: '0' });

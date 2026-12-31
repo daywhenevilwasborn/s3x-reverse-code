@@ -8,6 +8,7 @@ import { errorText } from '@renderer/lib/errors';
 import { useLatest } from '@renderer/lib/use-latest';
 import { useQuery } from '@renderer/lib/use-query';
 import { notify } from '@renderer/store/ui';
+import { SiteScreen } from './cams/SiteScreen';
 import { useWalk, type Camera } from './cams/use-walk';
 import { cameraGroup, osintContract, type Place } from './contract';
 import { recognise } from './dossier/recognise';
@@ -62,7 +63,8 @@ export interface Target {
   camera?: Camera;
 }
 
-const layerOf = (c: Camera): LayerId => (c.group === 'web' ? 'webcams' : 'roadcams');
+const layerOf = (c: Camera): LayerId => c.layer ?? (c.group === 'web' ? 'webcams' : 'roadcams');
+const CAMERAS: readonly LayerId[] = ['roadcams', 'webcams', 'cams'];
 const needed = (target: Target | null): LayerId[] => (target?.camera ? [layerOf(target.camera)] : target?.caseId ? ['cases'] : []);
 
 export function MapView({ target, onInvestigate, onCase, onWatch, onLayers }: { target: Target | null; onInvestigate: (query: string) => void; onCase: (id: number) => void; onWatch: (c: Camera) => void; onLayers: (count: number) => void }) {
@@ -172,13 +174,16 @@ export function MapView({ target, onInvestigate, onCase, onWatch, onLayers }: { 
 
   const inView = useMemo(() => (side === 'view' && view && parts && now ? parts.map.inView() : { counts: {}, near: [] }), [side, view, parts, now]);
 
-  const camera = useMemo((): Camera | null => (picked && (picked.layer === 'roadcams' || picked.layer === 'webcams') ? { group: picked.layer === 'webcams' ? 'web' : cameraGroup(picked.point.id), point: picked.point } : null), [picked]);
+  const camera = useMemo((): Camera | null => (picked && CAMERAS.includes(picked.layer) ? { group: picked.layer === 'roadcams' ? cameraGroup(picked.point.id) : 'web', point: picked.point, layer: picked.layer } : null), [picked]);
+  const [wide, setWide] = useState(false);
   const pick = (p: Picked) => {
     if (!on.includes(p.layer)) setOn([...on, p.layer]);
     parts?.choose(p);
     parts?.map.fly(p.point.lon, p.point.lat, Math.max(view?.zoom ?? 0, 5));
   };
   const walk = useWalk(camera, false, (c) => pick({ layer: layerOf(c), point: c.point }));
+  // a webcam without a picture of its own is watched on its owner's page
+  const site = picked?.layer === 'webcams' && picked.point.url && !picked.point.image ? picked.point : null;
   const close = () => parts?.choose(null);
   const toggle = (id: LayerId) => {
     if (picked?.layer === id) close();
@@ -206,7 +211,8 @@ export function MapView({ target, onInvestigate, onCase, onWatch, onLayers }: { 
         {leftOpen && <LayerList on={on} now={now} onToggle={toggle} />}
       </aside>
 
-      <aside className="osint-panel osint-map__right">
+      <aside className={cx('osint-panel osint-map__right', wide && site && 'is-wide')}>
+        {site && <SiteScreen key={site.url} point={site} wide={wide} onWide={() => setWide(!wide)} />}
         {picked ? (
           <PointCard key={`${picked.layer} ${picked.point.id}`} picked={picked} walk={walk} onWatch={() => camera && onWatch(camera)} onClose={close} onCloser={() => parts?.map.fly(picked.point.lon, picked.point.lat, Math.min(17, Math.max((view?.zoom ?? 0) + 3, 8)))} onInvestigate={onInvestigate} onCase={onCase} />
         ) : (

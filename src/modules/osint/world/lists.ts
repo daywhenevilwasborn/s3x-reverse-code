@@ -44,6 +44,11 @@ export function openPicture(raw: string): string {
 
 const hostOf = (raw: string): string => /^https?:\/\/(?:www\.)?([^/:?#]+)/.exec(raw)?.[1] ?? '';
 
+/** the first address: people write two into one line */
+const webcamUrl = (f: readonly string[]): string => f[4]!.split(/;\s*(?=https?:)/)[0]!.trim();
+/** seen here at once, or on its owner's page */
+const webcamKind = (f: readonly string[]): string => (openPicture(webcamUrl(f)) ? 'webcam' : 'webpage');
+
 const camera = (f: readonly string[]): string => (f[4] === 'dome' ? 'dome' : f[4] === 'panning' ? 'panning' : 'fixed');
 
 const SOURCES: Record<string, string> = { solar: 'solar', wind: 'wind', hydro: 'hydro', nuclear: 'nuclear', coal: 'coal', gas: 'gas', oil: 'oil', diesel: 'oil', biomass: 'bio', biogas: 'bio', waste: 'bio', geothermal: 'geothermal', battery: 'battery' };
@@ -97,7 +102,7 @@ export const LISTS: Record<ListId, ListDef> = {
     kind: (f) => (['airfield', 'naval_base', 'range', 'training_area'].includes(f[4]!) ? f[4]! : 'base'),
     point: (f) => point({ ...osmBase(f), title: tail(f, 5), kind: LISTS.bases.kind(f), weight: 0.4 }),
   },
-  webcams: { slot: 5, columns: at(), least: 5000, top: 0, read: osm('webcams'), kind: () => 'webcam', point: (f) => point({ ...osmBase(f), title: tail(f, 5) || hostOf(f[4]!), kind: 'webcam', weight: 0.4, url: f[4]!, image: openPicture(f[4]!) }) },
+  webcams: { slot: 5, columns: at(), least: 5000, top: 0, read: osm('webcams'), kind: webcamKind, point: (f) => point({ ...osmBase(f), title: tail(f, 5) || hostOf(f[4]!), kind: webcamKind(f), weight: 0.4, url: webcamUrl(f), image: openPicture(webcamUrl(f)) }) },
   radars: {
     slot: 10,
     columns: at(),

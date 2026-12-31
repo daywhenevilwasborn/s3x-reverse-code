@@ -226,8 +226,9 @@ describe('osint: the sources', () => {
   it('road cameras: each agency has its own form, and one out of order is left out', () => {
     const spain = '<ns2:payload><fse:device xsi:type="x" id="5"><fse:deviceUrl>https://etraffic.dgt.es/camarasEtraffic/5.jpg</fse:deviceUrl><loc:roadName>A-1</loc:roadName><loc:roadDestination>MADRID</loc:roadDestination><loc:province>Burgos</loc:province><loc:latitude>42.1</loc:latitude><loc:longitude>-3.7</loc:longitude></fse:device></ns2:payload>';
     expect(parseSpain(spain)).toMatchObject([{ id: 'es-5', lat: 42.1, lon: -3.7, title: 'A-1' }]);
-    const zealand = (id: number, offline: boolean) => `<camera><description>Going north</description><id>${id}</id><imageUrl>/camera/${id}.jpg</imageUrl><journey><latitude>1</latitude><longitude>1</longitude></journey><latitude>-36.8</latitude><longitude>174.7</longitude><name>SH1 &amp; Bridge</name><offline>${offline}</offline><underMaintenance>false</underMaintenance></camera>`;
-    expect(parseNewZealand(`<response>${zealand(7, false)}${zealand(8, true)}</response>`)).toMatchObject([{ id: 'nz-7', lat: -36.8, lon: 174.7, title: 'SH1 & Bridge' }]);
+    const zealand = (id: number, offline: boolean) => ({ id, description: 'Going north', imageUrl: `/camera/${id}.jpg`, latitude: -36.8, longitude: 174.7, name: 'SH1 Bridge ', offline, underMaintenance: false, region: { name: 'North' } });
+    expect(parseNewZealand({ response: { camera: [zealand(7, false), zealand(8, true)] } })).toMatchObject([{ id: 'nz-7', lat: -36.8, lon: 174.7, title: 'SH1 Bridge' }]);
+    expect(parseNewZealand('<response/>')).toEqual([]);
     expect(parseHongKong('<image-list><image><key>H1</key><district>Wan Chai</district><description>Road One [H1]</description><latitude>22.2</latitude><longitude>114.1</longitude><url>https://tdcctv.data.one.gov.hk/H1.JPG</url></image></image-list>')).toMatchObject([{ id: 'hk-H1', title: 'Road One' }]);
     expect(parseIceland([{ Myndavel: 'Heath', Vegheiti: 'Ring', Skyring: 'to the east', Slod: 'https://www.vegagerdin.is/vgdata/vefmyndavelar/heath_1.jpg', Breidd: 64, Lengd: -21 }])).toMatchObject([{ id: 'is-heath_1.jpg', lat: 64, lon: -21 }]);
     expect(parseSydney([{ id: 'a', eventType: 'liveCams', geometry: { coordinates: [151, -33] }, properties: { title: 'M1', view: 'north', href: 'https://webcams.transport.nsw.gov.au/livetraffic-webcams/cameras/m1.jpeg' } }, { id: 'b', eventType: 'roadwork' }])).toMatchObject([{ id: 'au-a', title: 'M1' }]);
@@ -309,7 +310,7 @@ describe('osint: live cameras', () => {
     const delaware = { videoCameras: [{ id: 'K1', title: 'Main St', county: 'Kent', lat: 39, lon: -75, enabled: true, status: 'Active', urls: { m3u8s: 'https://video.deldot.gov:443/live/K1.stream/playlist.m3u8' } }, { id: 'K2', title: 'x', lat: 39, lon: -75, enabled: true, status: 'Unavailable', urls: {} }] };
     expect(parseIowa(iowaList).map((p) => !!p.video)).toEqual([true, false, true]);
     expect(parseDelaware(delaware).map((p) => p.id)).toEqual(['dlw-K1']);
-    const osint = boot((url) => (url.includes('arcgis') ? json(iowaList) : url.includes('deldot.gov/json') ? json(delaware) : null));
+    const osint = boot((url) => (url.includes('arcgis') ? json(iowaList) : url.includes('deldot.gov/json') ? json(delaware) : url.includes('/snapshots/') ? new Response(new Uint8Array(9), { headers: { 'content-type': 'image/jpeg' } }) : null));
     const ask = { group: null, live: false, q: '', near: null, from: 0, count: 12 };
     const all = await osint.cameras(ask);
     expect(all.total).toBe(4);

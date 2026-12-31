@@ -9,6 +9,7 @@ import { seedOsintDemo } from './demo';
 import { DossierService } from './dossier/service';
 import { Places } from './places';
 import { LayerService } from './service';
+import { pageOf } from './sites';
 import { MapTiles } from './tiles';
 
 const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }));
@@ -18,6 +19,8 @@ const tiles = perContext((ctx: AppContext) => new MapTiles(ctx));
 export const dossierService = perContext((ctx: AppContext) => new DossierService(ctx, places(ctx)));
 export const layerService = perContext((ctx: AppContext) => new LayerService(ctx, () => dossierService(ctx).list()));
 
+/** Which card asked for its camera's page last: one closed meanwhile must not open a page behind the back of the next. */
+const siteTurn = perContext(() => ({ n: 0 }));
 const cameras = perContext((ctx: AppContext) => new Cameras(ctx, () => layerService(ctx).layer('roadcams'), () => layerService(ctx).webcams()));
 
 export default defineModule({
@@ -39,6 +42,22 @@ export default defineModule({
         picture: ({ url }) => cameras(ctx).picture(url),
         live: ({ url, after }) => cameras(ctx).live(url, after),
         cameras: (ask) => cameras(ctx).page(ask),
+        siteOpen: async ({ url }) => {
+          const { cameraSite } = ctx.platform;
+          const turn = siteTurn(ctx);
+          const mine = (turn.n += 1);
+          if (!cameraSite || !(await cameras(ctx).names(url)) || mine !== turn.n) return null;
+          const page = pageOf(url);
+          return cameraSite.open(page.url, page.referrer);
+        },
+        siteBounds: ({ rect }) => ctx.platform.cameraSite?.bounds(rect),
+        siteNav: ({ action }) => {
+          if (action === 'close') siteTurn(ctx).n += 1;
+          ctx.platform.cameraSite?.nav(action);
+        },
+        siteLost: async ({ url }) => {
+          if (await cameras(ctx).names(url)) await layers.links.look(url);
+        },
         places: ({ q }) => places(ctx).find(q),
         cases: () => dossiers.list(),
         openCase: ({ id }) => dossiers.get(id),

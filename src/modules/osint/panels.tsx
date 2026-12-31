@@ -35,7 +35,10 @@ export function LayerList({ on, now, onToggle }: { on: readonly LayerId[]; now: 
             return (
               <button key={l.id} type="button" className={cx('osint-layer', lit && 'is-on', state?.state === 'error' && lit && 'is-silent')} aria-pressed={lit} title={t.about[l.id]} onClick={() => onToggle(l.id)}>
                 <i style={{ background: l.color }} />
-                <span>{t.layers[l.id]}</span>
+                <span>
+                  {t.layers[l.id]}
+                  {t.seen[l.id] && <small>{t.seen[l.id]}</small>}
+                </span>
                 <b className={cx(state?.state === 'ok' && 'mono')} title={state?.partial ? t.state.partial : undefined}>
                   {side}
                   {lit && state?.state === 'ok' && state.partial ? '+' : ''}
@@ -132,6 +135,21 @@ export function PointCard({ picked, walk, onWatch, onClose, onCloser, onInvestig
           </div>
         </>
       )}
+      {(layer === 'cams' || (layer === 'webcams' && !point.image)) && (
+        <>
+          {layer === 'cams' && <p className="osint-card__place">{t.cams.placeOnly}</p>}
+          <div className="osint-card__walk">
+            {walk.back && (
+              <Button small onClick={walk.back}>
+                ‹ {t.cams.back}
+              </Button>
+            )}
+            <Button small disabled={!walk.next} onClick={() => walk.next?.()}>
+              {walk.looking ? t.cams.looking : `${t.cams.nearest} ›`}
+            </Button>
+          </div>
+        </>
+      )}
       <dl>
         {point.facts.map(([label, value]) => (
           <div key={label}>
@@ -160,7 +178,7 @@ export function PointCard({ picked, walk, onWatch, onClose, onCloser, onInvestig
         </Button>
         {point.url && (
           <Button small onClick={() => open(point.url)}>
-            {layer === 'unrest' ? t.card.article : layer === 'webcams' ? (point.image ? t.cams.site : t.card.watch) : t.card.check} ↗
+            {layer === 'unrest' ? t.card.article : layer === 'webcams' ? (point.image ? t.cams.site : t.cams.inBrowser) : t.card.check} ↗
           </Button>
         )}
         {owner && (

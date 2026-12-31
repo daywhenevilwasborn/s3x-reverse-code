@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ app: {}, session: {}, shell: {}, BrowserWindow: class {}, WebContentsView: class {} }));
 
-const { chromeUserAgent, safeUrl } = await import('./browser');
+const { blank, chromeUserAgent, safeUrl, sameSite } = await import('./browser');
 
 describe('in-app browser', () => {
   it('shows sites a plain Chrome user agent, without the app and Electron parts', () => {
@@ -17,5 +17,21 @@ describe('in-app browser', () => {
     expect(safeUrl('https://brand-site.example/gate')).toBe('https://brand-site.example/gate');
     expect(safeUrl('brand-site.example')).toBe('https://brand-site.example');
     expect(safeUrl('s3x бренд')).toMatch(/^https:\/\/duckduckgo\.com\/\?q=/);
+  });
+
+  it('a black player is told from a dark night', () => {
+    const night = new Uint8Array(4 * 7000).fill(3);
+    expect(blank(night)).toBe(true);
+    night[4 * 7 * 20 + 1] = 40; // one lamp
+    expect(blank(night)).toBe(false);
+  });
+
+  it('a stranger’s page may lead on only within its own site', () => {
+    expect(sameSite('http://player.town.example/cam', 'https://www.town.example/cam/live')).toBe(true);
+    expect(sameSite('https://town.example/cam', 'https://ads.example/win')).toBe(false);
+    expect(sameSite('https://town.example/cam', 'javascript:alert(1)')).toBe(false);
+    expect(sameSite('about:blank', 'https://town.example')).toBe(false);
+    expect(sameSite('https://www.town.co.uk/cam', 'https://player.town.co.uk/1')).toBe(true);
+    expect(sameSite('https://www.town.co.uk/cam', 'https://ads.co.uk/1')).toBe(false);
   });
 });

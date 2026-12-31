@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { NO_PAGE } from '@shared/events';
 import { DeskError } from '@shared/ipc';
 import type { SecretKey } from '@shared/secrets';
 import type { AppContext } from '@main/core/context';
@@ -159,13 +160,13 @@ export default defineModule({
           ctx.platform.presence?.overlayMouse(through);
           return null;
         },
-        browserOpen: ({ url }) => ctx.platform.browser?.open(url) ?? { open: false, url: '', title: '', loading: false, canBack: false, canForward: false },
+        browserOpen: ({ url }) => ctx.platform.browser?.open(url) ?? NO_PAGE,
         browserBounds: ({ rect }) => {
           ctx.platform.browser?.bounds(rect);
           return null;
         },
-        browserNav: ({ action }) => ctx.platform.browser?.nav(action) ?? { open: false, url: '', title: '', loading: false, canBack: false, canForward: false },
-        browserState: () => ctx.platform.browser?.state() ?? { open: false, url: '', title: '', loading: false, canBack: false, canForward: false },
+        browserNav: ({ action }) => ctx.platform.browser?.nav(action) ?? NO_PAGE,
+        browserState: () => ctx.platform.browser?.state() ?? NO_PAGE,
         presenceRelay: ({ msg }) => {
           ctx.platform.presence?.relay(msg);
           return null;

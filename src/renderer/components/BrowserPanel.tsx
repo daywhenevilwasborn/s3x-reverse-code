@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { agentsContract, type BrowserPanelState } from '@modules/agents/contract';
+import { agentsContract } from '@modules/agents/contract';
+import { NO_PAGE, type PageState } from '@shared/events';
 import { api } from '../lib/api';
 import { IS_OVERLAY, onPresenceMsg, post } from '../lib/channel';
 import { cx } from '../lib/cx';
@@ -8,12 +9,12 @@ import { useDeskEvent } from '../lib/events';
 import { useStage } from '../store/stage';
 import '../styles/browser.css';
 import { useChanged } from '../lib/use-changed';
+import { useNativePlace } from '../lib/use-native-place';
 
 const agents = api(agentsContract);
 
-const CLOSED: BrowserPanelState = { open: false, url: '', title: '', loading: false, canBack: false, canForward: false };
 
-export const useBrowser = create<{ state: BrowserPanelState; set: (s: BrowserPanelState) => void }>((set) => ({ state: CLOSED, set: (state) => set({ state }) }));
+export const useBrowser = create<{ state: PageState; set: (s: PageState) => void }>((set) => ({ state: NO_PAGE, set: (state) => set({ state }) }));
 
 /** Opens a page in the browser inside REVERSE (from the floating window: in the main window, brought forward). */
 export async function openBrowser(url: string): Promise<void> {
@@ -42,28 +43,7 @@ export function BrowserPanel() {
   if (useChanged(state.url)) setAddress(state.url);
 
   // keep the native page exactly over the panel (the window and the layout may change at any time)
-  const show = state.open && !stageOpen;
-  useEffect(() => {
-    if (!show) {
-      void agents.browserBounds({ rect: null });
-      return;
-    }
-    let raf = 0;
-    let last = '';
-    const loop = () => {
-      const r = host.current?.getBoundingClientRect();
-      if (r) {
-        const key = `${r.left},${r.top},${r.width},${r.height}`;
-        if (key !== last) {
-          last = key;
-          void agents.browserBounds({ rect: { x: r.left, y: r.top, w: r.width, h: r.height } });
-        }
-      }
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [show]);
+  useNativePlace(host, state.open && !stageOpen, (rect) => void agents.browserBounds({ rect }));
 
   if (!state.open) return null;
   const nav = (action: 'back' | 'forward' | 'reload' | 'close') => void agents.browserNav({ action }).then((s) => useBrowser.getState().set(s));

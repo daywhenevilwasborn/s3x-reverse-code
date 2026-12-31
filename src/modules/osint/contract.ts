@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { defineContract, mutation, NoInput, query } from '@shared/ipc';
+import type { PageState } from '@shared/events';
 import { zHttpUrl, zId } from '@shared/schemas';
 import { LAYER_IDS, type LayerId } from './layers';
 
@@ -144,10 +145,10 @@ export type LivePiece =
     };
 
 /** Whose cameras they are; the words are in `ru.osint.cams.groups`. */
-export const CAMERA_GROUPS = ['london', 'iowa', 'delaware', 'web', 'finland', 'iceland', 'hongkong', 'spain', 'zealand', 'sydney', 'california'] as const;
+export const CAMERA_GROUPS = ['london', 'iowa', 'delaware', 'web', 'lithuania', 'finland', 'tyrol', 'spain', 'iceland', 'toronto', 'washington', 'seattle', 'oregon', 'columbia', 'calgary', 'austin', 'california', 'hongkong', 'zealand', 'sydney'] as const;
 export type CameraGroup = (typeof CAMERA_GROUPS)[number];
 /** the first letters of a road camera's id name its agency; what has none of them is a webcam of the open map */
-const GROUP_OF: Record<string, CameraGroup> = { tfl: 'london', ca: 'california', ia: 'iowa', dlw: 'delaware', fi: 'finland', es: 'spain', is: 'iceland', hk: 'hongkong', nz: 'zealand', au: 'sydney' };
+const GROUP_OF: Record<string, CameraGroup> = { tfl: 'london', ca: 'california', ia: 'iowa', dlw: 'delaware', fi: 'finland', es: 'spain', is: 'iceland', hk: 'hongkong', nz: 'zealand', au: 'sydney', lt: 'lithuania', bz: 'tyrol', tor: 'toronto', wa: 'washington', sea: 'seattle', or: 'oregon', bc: 'columbia', yyc: 'calgary', atx: 'austin' };
 export const cameraGroup = (id: string): CameraGroup => GROUP_OF[/^([a-z]+)-/.exec(id)?.[1] ?? ''] ?? 'web';
 
 /** One page of the wall of cameras. */
@@ -246,6 +247,12 @@ export const osintContract = defineContract('osint', {
   /** The next pieces of a camera's video, after piece number `after` (-1 = the newest); null = it is silent. */
   live: query(z.object({ url: zHttpUrl, after: z.number().int().min(-1) })).returns<LivePiece | null>(),
   cameras: query(zCameraAsk).returns<CameraPage>(),
+  /** Opens the page of a camera's owner on the card; only a page the lists of cameras name. null = there is no window to show it in. */
+  siteOpen: mutation(z.object({ url: zHttpUrl })).returns<PageState | null>(),
+  siteBounds: mutation(z.object({ rect: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).nullable() })).returns<void>(),
+  siteNav: mutation(z.object({ action: z.enum(['back', 'forward', 'reload', 'close', 'whole', 'picture']) })).returns<void>(),
+  /** The page did not open for the owner: it is looked at again, and taken off the map when it is gone. */
+  siteLost: mutation(z.object({ url: zHttpUrl })).returns<void>(),
   places: query(z.object({ q: z.string().trim().min(2).max(160) })).returns<Place[]>(),
 
   cases: query(NoInput).returns<CaseRow[]>(),

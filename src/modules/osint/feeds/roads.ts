@@ -3,10 +3,11 @@ import { readCapped } from '@main/web/body';
 import type { OsintPoint, Tile } from '../contract';
 import { getJson, getText, isoOf, num, point, points, str, together, UA, type FeedDeps, type Found } from './common';
 import { videoAllowed } from './live';
+import { MORE_PICTURES, moreCameras } from './roads-more';
 
 /**
  * Road cameras the agencies themselves publish for drivers: London, Iowa, Delaware, California, Finland, Spain, Iceland,
- * Hong Kong, New Zealand, New South Wales. Pictures change every few minutes, and three of them give video; both are
+ * Hong Kong, New Zealand, New South Wales, and those of `roads-more.ts`. Pictures change every few minutes, and three of them give video; both are
  * fetched only while somebody looks.
  */
 
@@ -95,15 +96,13 @@ export function parseSpain(xml: string): OsintPoint[] {
   );
 }
 
-export function parseNewZealand(xml: string): OsintPoint[] {
+export function parseNewZealand(j: unknown): OsintPoint[] {
+  type Row = { id?: number; name?: string; description?: string; imageUrl?: string; latitude?: number; longitude?: number; offline?: boolean; underMaintenance?: boolean; region?: { name?: string } };
+  const list = (j as { response?: { camera?: Row[] } } | null)?.response?.camera;
   return points(
-    elements(xml, 'camera').map((c) => {
-      const image = inside(c, 'imageUrl');
-      if (!image.startsWith('/camera/') || inside(c, 'offline') === 'true' || inside(c, 'underMaintenance') === 'true') return null;
-      // the camera's own place stands after the journey it belongs to
-      const own = c.slice(c.lastIndexOf('<latitude>'));
-      return point({ id: `nz-${/^\/camera\/(\d+)/.exec(image)?.[1] ?? image}`, lon: inside(own, 'longitude'), lat: inside(own, 'latitude'), title: inside(own, 'name') || inside(c, 'description'), kind: 'road', image: `https://trafficnz.info${image}`, facts: [['direction', inside(c, 'description')], ['operator', 'NZ Transport Agency'], ['country', 'NZ']] });
-    }),
+    (Array.isArray(list) ? list : []).map((c) =>
+      c.offline || c.underMaintenance ? null : point({ id: `nz-${str(c.id)}`, lon: c.longitude, lat: c.latitude, title: str(c.name).trim() || str(c.description), kind: 'road', image: `https://trafficnz.info${str(c.imageUrl)}`, facts: [['direction', str(c.description)], ['operator', 'NZ Transport Agency'], ['city', str(c.region?.name)], ['country', 'NZ']] }),
+    ),
   );
 }
 
@@ -127,14 +126,25 @@ export function parseSydney(j: unknown): OsintPoint[] {
   );
 }
 
-export async function roadCameras(deps: FeedDeps): Promise<Found> {
+/** An agency with no cameras at all has changed the form of its list: that is a silence, and is told as one. */
+function notEmpty(list: OsintPoint[]): OsintPoint[] {
+  if (!list.length) throw new Error('a list of cameras without cameras');
+  return list;
+}
+
+/** whose list a camera is in: an agency's, California's by its districts */
+const listOf = (id: string): string => /^(?:ca-\d+|\w+)/.exec(id)?.[0] ?? '';
+
+/** `before`: the cameras known so far. Of two dozen agencies one is nearly always silent, and its cameras stay as they were. */
+export async function roadCameras(deps: FeedDeps, before: OsintPoint[] = []): Promise<Found> {
   const { items, partial } = await together([
     getJson(deps, 'https://api.tfl.gov.uk/Place/Type/JamCam', 30_000).then(parseLondon),
     getJson(deps, 'https://services.arcgis.com/8lRhdTsQyJpO52F1/arcgis/rest/services/Traffic_Cameras_View/FeatureServer/0/query?where=1%3D1&outFields=FID,Desc_,ImageURL,VideoURL,latitude,longitude&returnGeometry=false&resultRecordCount=2000&f=json', 30_000).then(parseIowa),
     getJson(deps, 'https://tmc.deldot.gov/json/videocamera.json', 30_000).then(parseDelaware),
     getJson(deps, 'https://tie.digitraffic.fi/api/weathercam/v1/stations', 30_000).then(parseFinland),
     getText(deps, 'https://nap.dgt.es/datex2/v3/dgt/DevicePublication/camaras_datex2_v36.xml', 30_000).then(parseSpain),
-    getText(deps, 'https://trafficnz.info/service/traffic/rest/4/cameras/all', 40_000).then(parseNewZealand),
+    // it answers in the form that is asked for: with JSON to us, with XML to a browser
+    getJson(deps, 'https://trafficnz.info/service/traffic/rest/4/cameras/all', 40_000).then(parseNewZealand),
     getText(deps, 'https://static.data.gov.hk/td/traffic-snapshot-images/code/Traffic_Camera_Locations_En.xml', 30_000).then(parseHongKong),
     getJson(deps, 'https://gagnaveita.vegagerdin.is/api/vefmyndavelar2014_1', 30_000).then(parseIceland),
     getJson(deps, 'https://www.livetraffic.com/datajson/all-feeds-web.json', 30_000).then(parseSydney),
@@ -142,10 +152,14 @@ export async function roadCameras(deps: FeedDeps): Promise<Found> {
       const name = String(d).padStart(2, '0');
       return getJson(deps, `https://cwwp2.dot.ca.gov/data/d${d}/cctv/cctvStatusD${name}.json`, 45_000).then((j) => parseCalifornia(j, d));
     }),
-  ]);
-  // what an agency names beside its own known addresses is not opened later, so it is not promised either
-  const sound = items.map(({ video, ...p }): OsintPoint => ({ ...p, image: pictureAllowed(p.image) ? p.image : '', ...(video && videoAllowed(video) ? { video } : {}) }));
-  return { points: sound.filter((p) => p.image || p.video), partial };
+    ...moreCameras(deps),
+  ].map((list) => list.then(notEmpty)));
+  // what an agency names beside its own known addresses is not opened later, so it is not promised either;
+  // the owners of South Tyrol's cameras are many, and their pictures are opened as a webcam's: only as the list names them
+  const sound = items.map(({ video, ...p }): OsintPoint => ({ ...p, image: pictureAllowed(p.image) || p.id.startsWith('bz-') ? p.image : '', ...(video && videoAllowed(video) ? { video } : {}) }));
+  const now = sound.filter((p) => p.image || p.video);
+  const heard = new Set(now.map((p) => listOf(p.id)));
+  return { points: partial ? [...now, ...before.filter((p) => !heard.has(listOf(p.id)))] : now, partial };
 }
 
 /** where each agency keeps its pictures, and nothing beside them */
@@ -159,6 +173,7 @@ const PICTURES: Record<string, RegExp> = {
   'tdcctv.data.one.gov.hk': /^\/\w+\.JPG$/,
   'www.vegagerdin.is': /^\/vgdata\/vefmyndavelar\/[\w-]+\.jpg$/,
   'webcams.transport.nsw.gov.au': /^\/livetraffic-webcams\/cameras\/[\w.-]+\.jpeg$/,
+  ...MORE_PICTURES,
 };
 
 /** Only these addresses may be asked for a picture: the screen names one, and nothing else on the internet opens by it. */
@@ -173,7 +188,11 @@ export function pictureAllowed(raw: string): boolean {
   return PICTURES[url.hostname]?.test(url.pathname) ?? false;
 }
 
-export async function cameraPicture(deps: Pick<AppContext, 'http'>, url: string): Promise<Tile | null> {
+/** A picture older than this is the last one of a camera that was switched off, or a sign saying so: nothing is shown instead. */
+const OLD_MS = 24 * 3_600_000;
+export const staleShot = (at: string | null, now: Date): boolean => at !== null && now.getTime() - Date.parse(at) > OLD_MS;
+
+export async function cameraPicture(deps: Pick<AppContext, 'http' | 'clock'>, url: string): Promise<Tile | null> {
   if (!pictureAllowed(url)) return null;
   try {
     const res = await deps.http(url, { headers: { 'user-agent': UA }, redirect: 'error', signal: AbortSignal.timeout(15_000) });
@@ -181,7 +200,7 @@ export async function cameraPicture(deps: Pick<AppContext, 'http'>, url: string)
     if (!res.ok || !type.startsWith('image/')) return null;
     const { bytes, cut } = await readCapped(res, 4_000_000);
     const at = isoOf(res.headers.get('last-modified'));
-    return cut ? null : { data: Buffer.from(bytes).toString('base64'), type, ...(at ? { at } : {}) };
+    return cut || staleShot(at, deps.clock.now()) ? null : { data: Buffer.from(bytes).toString('base64'), type, ...(at ? { at } : {}) };
   } catch {
     return null;
   }

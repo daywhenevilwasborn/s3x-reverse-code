@@ -12,6 +12,7 @@ import { cables, outages } from './feeds/net';
 import { unrest } from './feeds/news';
 import { roadCameras } from './feeds/roads';
 import { airNear, airWorld, military, ships } from './feeds/sky';
+import { Links } from './links';
 import { askBox, layerDef, LAYERS, type Box, type LayerDef, type LayerId } from './layers';
 import { readStored, writeStored } from './world/files';
 import { isList, WorldLists } from './world/service';
@@ -36,11 +37,13 @@ const NOW_MAX = 16;
 const HOUR = 3_600_000;
 /** An answer that lives this long (seconds) is kept on the disk too, and the old one is shown while the new is asked. */
 const LONG_LIFE = 900;
+/** An answer without one of its sources is asked again after this long (seconds), not after its whole life. */
+const PARTIAL_LIFE = 900;
 /** … but what happened in the world the day before yesterday is not shown even for a moment */
 const NEWS_MS = 24 * HOUR;
 const WHOLE: Box = [-180, -85, 180, 85];
 /** The form of a kept answer. One kept by an older REVERSE lacks what the marks have learned since, so it is read anew. */
-const FORM = 2;
+const FORM = 3;
 
 const wordsOf = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 200);
 /** A silent source is no fault of ours: the screen is told so, and no stack goes to the log. */
@@ -58,6 +61,7 @@ export class LayerService {
   private readonly known = new Map<LayerId, LayerState>();
   private readonly world: WorldLists;
   private readonly sky: SkyFeed;
+  readonly links: Links;
 
   constructor(
     private readonly ctx: AppContext,
@@ -65,6 +69,7 @@ export class LayerService {
   ) {
     this.world = new WorldLists(ctx);
     this.sky = new SkyFeed(ctx);
+    this.links = new Links(ctx);
   }
 
   states(): LayerState[] {
@@ -83,7 +88,7 @@ export class LayerService {
     if (hit && !store.has(key)) store.set(key, hit);
     const now = this.ctx.clock.now().getTime();
     // the dossiers lie in our own base: a new one is on the map at once
-    if (hit && id !== 'cases' && now - hit.at < def.ttl * 1000) return hit.data;
+    if (hit && id !== 'cases' && now - hit.at < (hit.data.partial ? Math.min(def.ttl, PARTIAL_LIFE) : def.ttl) * 1000) return hit.data;
     const wait = `${id} ${key}`;
     const rest = this.failed.get(wait);
     if (rest && now - rest.at < (rest.error instanceof Throttled ? THROTTLED_MS : REST_MS)) {
@@ -128,7 +133,10 @@ export class LayerService {
       const data = id === 'sats' ? await this.sky.view(view) : isList(id) ? await this.world.view(id, view, zoom) : null;
       if (!data) throw new Error(`osint: no list for ${id}`);
       this.known.set(id, { id, count: data.all ?? null, at: data.at, error: null });
-      return data;
+      if (id !== 'webcams' || !data.points.length) return data;
+      const { points: open, waiting } = await this.links.sift(data.points, [(view[0] + view[2]) / 2, (view[1] + view[3]) / 2]);
+      // asked again soon: by then more of them have been looked at
+      return { ...data, points: open, ...(waiting ? { stale: true } : {}) };
     } catch (e) {
       this.fell(id, e);
       throw silent(e);
@@ -189,8 +197,8 @@ export class LayerService {
   }
 
   private async store(def: LayerDef, data: LayerData): Promise<void> {
-    // an answer with a silent part is not worth keeping
-    if (def.ttl < LONG_LIFE || data.partial || data.points.length + data.lines.length === 0) return;
+    // an answer with a silent part is not worth keeping, except the cameras: there the silent agency's are the ones known before
+    if (def.ttl < LONG_LIFE || (data.partial && def.id !== 'roadcams') || data.points.length + data.lines.length === 0) return;
     await writeStored(this.file(def), JSON.stringify({ form: FORM, ...data }), Date.parse(data.at)).catch((e: unknown) => this.ctx.log.warn(`osint: ${def.id} not kept`, e));
   }
 
@@ -212,7 +220,7 @@ export class LayerService {
       case 'station':
         return this.sky.stations();
       case 'roadcams':
-        return roadCameras(ctx);
+        return roadCameras(ctx, this.kept.get('roadcams')?.get('')?.data.points);
       case 'outages':
         return outages(ctx);
       case 'cables':

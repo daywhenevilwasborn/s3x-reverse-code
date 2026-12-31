@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { defineContract, mutation, NoInput, query } from '@shared/ipc';
+import type { PageState } from '@shared/events';
 import { zId } from '@shared/schemas';
 import type { GoalVerdict } from './run/goal-verdict';
 
@@ -217,15 +218,6 @@ export const SESSION_IDS = ['llivel', 'eye'] as const;
 export type SessionId = (typeof SESSION_IDS)[number];
 
 /** One turn of a session as the voice sees it: not found yet, working (tool steps so far), or done with its last words. */
-export interface BrowserPanelState {
-  open: boolean;
-  url: string;
-  title: string;
-  loading: boolean;
-  canBack: boolean;
-  canForward: boolean;
-}
-
 export interface BridgeTurn {
   state: 'missing' | 'working' | 'done';
   steps: number;
@@ -393,10 +385,10 @@ export const agentsContract = defineContract('agents', {
   /** «Посмотри на меня»: saves one camera frame taken by the app's page (only with Settings → camera on, only on request). */
   presenceFrame: mutation(z.object({ dataUrl: z.string().max(6_000_000) })).returns<{ path: string }>(),
   /** The browser inside REVERSE: open a page, place it over the panel, go back/forward/reload/close. */
-  browserOpen: mutation(z.object({ url: z.string().trim().min(1).max(2000) })).returns<BrowserPanelState>(),
+  browserOpen: mutation(z.object({ url: z.string().trim().min(1).max(2000) })).returns<PageState>(),
   browserBounds: mutation(z.object({ rect: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).nullable() })).returns<null>(),
-  browserNav: mutation(z.object({ action: z.enum(['back', 'forward', 'reload', 'close']) })).returns<BrowserPanelState>(),
-  browserState: query(NoInput).returns<BrowserPanelState>(),
+  browserNav: mutation(z.object({ action: z.enum(['back', 'forward', 'reload', 'close']) })).returns<PageState>(),
+  browserState: query(NoInput).returns<PageState>(),
   /** A picture for a report on screen, fetched by the main process (public addresses only, images up to 4 MB) as a data URL. */
   mediaFetch: query(z.object({ url: z.string().trim().url().max(2000) })).returns<{ dataUrl: string }>(),
   /** A voice turn: after the prompt was typed into a session, how its answer stands (read from that session's transcript). */

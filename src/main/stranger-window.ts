@@ -1,9 +1,7 @@
 import { app, BrowserWindow, session } from 'electron';
 import { chromeUserAgent } from './browser';
 import { markWebPage } from './security';
-
-/** this computer and its home network: a stranger's page has no business there */
-const OWN_NETWORK = /^(?:https?|wss?):\/\/(?:localhost\b|127\.|0\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|\[(?:::1|f[cd]|fe80))/i;
+import { OWN_NETWORK } from './web/public-address';
 
 /** Runs before the page's own scripts: the two windows of Windows a page can call up without a click. */
 const QUIET = `(() => {

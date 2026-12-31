@@ -35,7 +35,7 @@ import { createTray, type TrayHandle } from './tray';
 import { createMainWindow, hasInterface, isAppUrl, loadPage, RENDERER_DEV_URL } from './window';
 import { PageHeart } from './page-heart';
 import { PresenceOverlay } from './overlay';
-import { BrowserPanel } from './browser';
+import { BrowserPanel, CAMERA_SITE } from './browser';
 import { loadUiLanguage } from '@renderer/i18n/language';
 import { publicFetch } from './web/public-fetch';
 import type { HttpFetch } from './core/context';
@@ -217,6 +217,12 @@ async function start(): Promise<void> {
     bounds: (rect) => browser.bounds(rect),
     nav: (action) => browser.nav(action),
     state: () => browser.state(),
+  };
+  const cameraSite = new BrowserPanel(() => mainWindow, send, log, CAMERA_SITE);
+  platform.cameraSite = {
+    open: (url, referrer) => cameraSite.open(url, referrer),
+    bounds: (rect) => cameraSite.bounds(rect),
+    nav: (action) => cameraSite.nav(action),
   };
   platform.teamRuntime = () => ({
     shared: opened.shared,

@@ -15,6 +15,7 @@ import type { Logger } from './logger';
 import type { NotificationLog } from './notification-log';
 import type { SecretStore } from './secrets';
 import type { SettingsStore } from './settings-store';
+import type { PageAction, PageState } from '@shared/events';
 import type { AppState } from './state';
 
 export interface FileFilter {
@@ -23,15 +24,6 @@ export interface FileFilter {
 }
 
 /** Electron-specific services, injected so modules stay testable (tests use a stub). */
-export interface BrowserPanelState {
-  open: boolean;
-  url: string;
-  title: string;
-  loading: boolean;
-  canBack: boolean;
-  canForward: boolean;
-}
-
 export interface Platform {
   /** Opens an http(s) URL in the default browser. Rejects anything else. */
   openExternal(url: string): Promise<void>;
@@ -84,10 +76,16 @@ export interface Platform {
   };
   /** The browser panel inside REVERSE (absent in tests). */
   browser?: {
-    open(url: string): BrowserPanelState;
+    open(url: string): PageState;
     bounds(rect: { x: number; y: number; w: number; h: number } | null): void;
-    nav(action: 'back' | 'forward' | 'reload' | 'close'): BrowserPanelState;
-    state(): BrowserPanelState;
+    nav(action: PageAction): PageState;
+    state(): PageState;
+  };
+  /** The page of a webcam's owner on the map's card (absent in tests and in the web demo). */
+  cameraSite?: {
+    open(url: string, referrer?: string): PageState;
+    bounds(rect: { x: number; y: number; w: number; h: number } | null): void;
+    nav(action: PageAction): PageState;
   };
 }
 

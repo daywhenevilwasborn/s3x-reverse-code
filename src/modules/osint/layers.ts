@@ -78,7 +78,7 @@ export const LAYERS: readonly LayerDef[] = [
   def('airports', 'move', '#9db4d6', 30 * DAYS, 'OurAirports', 'https://ourairports.com/data/', field),
   def('sats', 'move', '#aeb9c6', 5, 'CelesTrak', 'https://celestrak.org', field),
   def('station', 'move', '#f4f7fa', 10, 'CelesTrak', 'https://celestrak.org', { on: true }),
-  def('roadcams', 'watch', '#7fb7d9', 6 * 3600, 'TfL · Iowa DOT · DelDOT · Caltrans · Digitraffic · DGT · NZTA · TfNSW · Vegagerðin · data.gov.hk', 'https://tfl.gov.uk/info-for/open-data-users/', { cluster: true, on: true }),
+  def('roadcams', 'watch', '#7fb7d9', 6 * 3600, 'TfL · Iowa DOT · DelDOT · WSDOT · ODOT · DriveBC · Seattle · Austin · Calgary · Toronto · Caltrans · Digitraffic · eismoinfo.lt · Open Data Hub · DGT · NZTA · TfNSW · Vegagerðin · data.gov.hk', 'https://tfl.gov.uk/info-for/open-data-users/', { cluster: true, on: true }),
   def('cams', 'watch', '#d0646b', 7 * DAYS, OSM, OSM_LINK, { ...field, on: true }),
   def('plates', 'watch', '#d8a24a', 7 * DAYS, OSM, OSM_LINK, field),
   def('radars', 'watch', '#a5d66f', 7 * DAYS, `${OSM} · GITD`, OSM_LINK, field),

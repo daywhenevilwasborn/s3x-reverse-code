@@ -23,6 +23,8 @@ export class ElectronPlatform implements Platform {
   linkGuard?: () => import('@shared/link-guard').LinkStatus | null;
   /** set by main/index.ts: the browser panel inside the main window */
   browser?: import('./core/context').Platform['browser'];
+  /** set by main/index.ts: the page of a webcam's owner on the map's card */
+  cameraSite?: import('./core/context').Platform['cameraSite'];
 
   constructor(
     private readonly getWindow: () => BrowserWindow | null,

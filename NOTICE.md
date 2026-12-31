@@ -21,7 +21,7 @@ The code in this repository is under [LICENSE](LICENSE). What is listed here bel
 | «Разведка»: satellites, the stations | [CelesTrak](https://celestrak.org) | free, asked no more than once in eight hours |
 | «Разведка»: airfields | [OurAirports](https://ourairports.com/data/) | public domain |
 | «Разведка»: fires | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov) (LANCE) | open data, credited |
-| «Разведка»: road cameras | Transport for London, Iowa DOT, DelDOT, Caltrans, Fintraffic / digitraffic.fi, DGT (Spain), NZ Transport Agency, Transport for NSW, Vegagerðin (Iceland), data.gov.hk | open data of the agencies; the picture or the video is shown, not kept |
+| «Разведка»: road cameras | Transport for London, Iowa DOT, DelDOT, Caltrans, Fintraffic / digitraffic.fi, DGT (Spain), NZ Transport Agency, Transport for NSW, Vegagerðin (Iceland), data.gov.hk, WSDOT and Oregon DOT, DriveBC, Seattle, Austin, Calgary, Toronto (Open Government Licence – Toronto), eismoinfo.lt (Lithuania), South Tyrol's Open Data Hub (only CC0) | open data of the agencies; the picture or the video is shown, not kept |
 | «Разведка»: speed cameras in Poland | [GITD, dane.gov.pl](https://dane.gov.pl/pl/dataset/4364) | CC0 1.0 |
 | «Разведка»: the ISS without the orbits | [wheretheiss.at](https://wheretheiss.at) | free |
 | «Разведка»: quakes, disasters, air | USGS, GDACS, NASA EONET, [sensor.community](https://sensor.community) | open data, the source is named on every card |
