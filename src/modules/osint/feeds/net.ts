@@ -1,6 +1,6 @@
 import type { OsintLine, OsintPoint } from '../contract';
 import { countryPoint } from '../countries';
-import { getJson, isoOf, num, point, points, str, together, type FeedDeps, type Found } from './common';
+import { getJson, isoOf, num, point, points, str, type FeedDeps, type Found } from './common';
 
 /** The internet as things on the ground: where it fails, the cables on the sea floor, the buildings it lives in. */
 
@@ -72,26 +72,21 @@ export async function cables(deps: FeedDeps): Promise<Found> {
   return { lines, points: landings ?? [], partial: landings === null };
 }
 
-export function parseDatacenters(j: unknown): OsintPoint[] {
-  type Fac = { id?: number; name?: string; org_name?: string; net_count?: number; city?: string; country?: string; latitude?: number | null; longitude?: number | null };
-  return points(
-    ((j as { data?: Fac[] })?.data ?? []).map((f) => {
-      const nets = num(f.net_count) ?? 0;
-      return point({
-        id: `dc-${f.id}`,
-        lon: f.longitude,
-        lat: f.latitude,
-        title: str(f.name),
-        kind: 'datacenter',
-        weight: 0.2 + nets / 500,
-        url: `https://www.peeringdb.com/fac/${f.id}`,
-        facts: [['operator', str(f.org_name)], ['city', [str(f.city), str(f.country)].filter(Boolean).join(', ')], ['networks', nets || '']],
-      });
-    }),
-  );
+export interface Facility {
+  id: number;
+  lat: number;
+  lon: number;
+  networks: number;
+  name: string;
+  org: string;
+  city: string;
 }
 
-export async function datacenters(deps: FeedDeps): Promise<Found> {
-  const { items, partial } = await together([getJson(deps, 'https://www.peeringdb.com/api/fac?fields=id,name,city,country,latitude,longitude,net_count,org_name', 40_000).then(parseDatacenters)]);
-  return { points: items, partial };
+/** The buildings where networks meet, as PeeringDB lists them; one without a place cannot stand on a map. */
+export function parseDatacenters(j: unknown): Facility[] {
+  type Fac = { id?: number; name?: string; org_name?: string; net_count?: number; city?: string; country?: string; latitude?: number | null; longitude?: number | null };
+  return ((j as { data?: Fac[] })?.data ?? []).flatMap((f) => {
+    const [lat, lon] = [num(f.latitude), num(f.longitude)];
+    return f.id && lat !== null && lon !== null ? [{ id: f.id, lat, lon, networks: num(f.net_count) ?? 0, name: str(f.name), org: str(f.org_name), city: [str(f.city), str(f.country)].filter(Boolean).join(', ') }] : [];
+  });
 }

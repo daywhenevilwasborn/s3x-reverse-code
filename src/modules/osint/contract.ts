@@ -27,7 +27,6 @@ export type CardLabel =
   | 'zone'
   | 'height'
   | 'output'
-  | 'energy'
   | 'pm25'
   | 'pm10'
   | 'mentions'
@@ -39,7 +38,11 @@ export type CardLabel =
   | 'replied'
   | 'orbit'
   | 'status'
-  | 'flags';
+  | 'flags'
+  | 'code'
+  | 'heat'
+  | 'sure'
+  | 'lap';
 
 /** One mark on the map. `kind` picks its picture and its words (`ru.osint.kinds`), `weight` 0..1 its size. */
 export interface OsintPoint {
@@ -60,6 +63,8 @@ export interface OsintPoint {
   /** a live picture (a road camera), fetched through `picture` */
   image: string;
   facts: [CardLabel, string][];
+  /** of a `field` layer or a satellite: what `item` finds it by */
+  ref?: number;
 }
 
 export interface OsintLine {
@@ -75,8 +80,26 @@ export interface LayerData {
   at: string;
   points: OsintPoint[];
   lines: OsintLine[];
-  /** the view was wider than the source allows: only its middle was asked, or the answer was cut */
+  /** a part of the source was silent, or the answer was cut */
   partial: boolean;
+  /** the last answer of a source that is being asked again right now */
+  stale?: boolean;
+  /**
+   * A `field` layer seen from afar: `CELL` numbers a mark (longitude, latitude, how many places it stands for, `ref` of
+   * the weightiest, its kind as a place in `kinds`). `points` then holds only the few weightiest.
+   */
+  cells?: number[];
+  kinds?: string[];
+  /** how many places stand in the asked part of the map, and in the whole list */
+  total?: number;
+  all?: number;
+}
+export const CELL = 5;
+
+/** One place asked about: all that is known of it, and the way it goes (a satellite). */
+export interface LayerItem {
+  point: OsintPoint;
+  path: [number, number][][];
 }
 
 /** How a layer stands without asking its source again. */
@@ -159,8 +182,10 @@ const zBox = z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)
 
 export const osintContract = defineContract('osint', {
   states: query(NoInput).returns<LayerState[]>(),
-  /** A layer's points. A `view` layer needs the box on the screen. */
-  layer: query(z.object({ id: z.enum(LAYER_IDS), box: zBox.optional() })).returns<LayerData>(),
+  /** A layer's points. A `field` layer needs the box on the screen and the zoom. */
+  layer: query(z.object({ id: z.enum(LAYER_IDS), box: zBox.optional(), zoom: z.number().min(0).max(24).optional() })).returns<LayerData>(),
+  /** One mark of a `field` layer: `of` = the `at` of the answer it came with. */
+  item: query(z.object({ id: z.enum(LAYER_IDS), ref: z.number().int().min(0), of: z.string().max(40) })).returns<LayerItem | null>(),
   now: query(NoInput).returns<NowItem[]>(),
   tile: query(z.object({ kind: z.enum(TILE_KINDS), z: z.number().int().min(0).max(14), x: z.number().int().min(0), y: z.number().int().min(0) })).returns<Tile | null>(),
   /** Letters for the map's labels: a font and a range of 256 characters. */

@@ -2,8 +2,8 @@
  * The layers of «Разведка»: what each one shows, whose data it is and how it is asked. Both sides read this list: the
  * main process to know when to ask again, the screen to draw the switches and the colours. Words live in `ru.osint`.
  *
- * `world` = one answer for the whole planet, kept until it is old. `view` = asked for the part of the map on the screen,
- * from a zoom where that part is small enough for the source.
+ * `world` = one answer for the whole planet, every point of it drawn. `field` = a list of the whole planet too long for
+ * that (hundreds of thousands): it stays in the main process, and the map asks what of it the view shows, from any height.
  */
 
 export const LAYER_GROUPS = ['move', 'watch', 'net', 'infra', 'earth', 'news', 'own'] as const;
@@ -13,10 +13,13 @@ export const LAYER_IDS = [
   'air',
   'mil',
   'ships',
+  'airports',
+  'sats',
   'station',
   'roadcams',
   'cams',
   'plates',
+  'webcams',
   'outages',
   'cables',
   'datacenters',
@@ -25,6 +28,7 @@ export const LAYER_IDS = [
   'bases',
   'quakes',
   'disasters',
+  'fires',
   'smog',
   'unrest',
   'firms',
@@ -35,11 +39,7 @@ export type LayerId = (typeof LAYER_IDS)[number];
 export interface LayerDef {
   id: LayerId;
   group: LayerGroup;
-  scope: 'world' | 'view';
-  /** the zoom from which a `view` layer is asked */
-  minZoom: number;
-  /** a `view` layer asks for whole cells of this many degrees, so a small move of the map asks nothing new */
-  cell: number;
+  scope: 'world' | 'field';
   /** how long an answer stays fresh, seconds */
   ttl: number;
   color: string;
@@ -56,8 +56,6 @@ const def = (id: LayerId, group: LayerGroup, color: string, ttl: number, source:
   id,
   group,
   scope: 'world',
-  minZoom: 0,
-  cell: 0,
   ttl,
   color,
   cluster: false,
@@ -67,26 +65,32 @@ const def = (id: LayerId, group: LayerGroup, color: string, ttl: number, source:
   ...more,
 });
 
+const DAYS = 86_400;
+const field = { scope: 'field' } as const;
 const OSM = 'OpenStreetMap';
 const OSM_LINK = 'https://www.openstreetmap.org/copyright';
 
 export const LAYERS: readonly LayerDef[] = [
-  def('air', 'move', '#cfd8e3', 12, 'adsb.lol · OpenSky', 'https://adsb.lol'),
+  def('air', 'move', '#cfd8e3', 12, 'adsb.lol · OpenSky', 'https://adsb.lol', { on: true }),
   def('mil', 'move', '#c9a77c', 30, 'adsb.lol', 'https://adsb.lol', { on: true }),
   def('ships', 'move', '#6fb3ad', 30, 'Digitraffic · aisstream.io', 'https://www.digitraffic.fi/en/marine-traffic/'),
-  def('station', 'move', '#f4f7fa', 10, 'wheretheiss.at', 'https://wheretheiss.at', { on: true }),
-  def('roadcams', 'watch', '#7fb7d9', 6 * 3600, 'TfL · Caltrans · Digitraffic', 'https://tfl.gov.uk/info-for/open-data-users/', { cluster: true, on: true }),
-  def('cams', 'watch', '#c2585f', 24 * 3600, OSM, OSM_LINK, { scope: 'view', minZoom: 11, cell: 0.1, cluster: true }),
-  def('plates', 'watch', '#d8a24a', 24 * 3600, OSM, OSM_LINK, { scope: 'view', minZoom: 8, cell: 1, cluster: true }),
+  def('airports', 'move', '#9db4d6', 30 * DAYS, 'OurAirports', 'https://ourairports.com/data/', field),
+  def('sats', 'move', '#aeb9c6', 5, 'CelesTrak', 'https://celestrak.org', field),
+  def('station', 'move', '#f4f7fa', 10, 'CelesTrak', 'https://celestrak.org', { on: true }),
+  def('roadcams', 'watch', '#7fb7d9', 6 * 3600, 'TfL · Caltrans · Digitraffic · DGT · NZTA · TfNSW · Vegagerðin · data.gov.hk', 'https://tfl.gov.uk/info-for/open-data-users/', { cluster: true, on: true }),
+  def('cams', 'watch', '#d0646b', 7 * DAYS, OSM, OSM_LINK, { ...field, on: true }),
+  def('plates', 'watch', '#d8a24a', 7 * DAYS, OSM, OSM_LINK, field),
+  def('webcams', 'watch', '#86c9b4', 7 * DAYS, OSM, OSM_LINK, field),
   def('outages', 'net', '#b79be6', 900, 'IODA, Georgia Tech', 'https://ioda.inetintel.cc.gatech.edu', { on: true }),
-  def('cables', 'net', '#5f8fc2', 7 * 86_400, 'TeleGeography', 'https://www.submarinecablemap.com'),
-  def('datacenters', 'net', '#8fa3b8', 7 * 86_400, 'PeeringDB', 'https://www.peeringdb.com', { cluster: true }),
-  def('masts', 'infra', '#5f9e88', 24 * 3600, OSM, OSM_LINK, { scope: 'view', minZoom: 9, cell: 0.25, cluster: true }),
-  def('power', 'infra', '#e0c36a', 24 * 3600, OSM, OSM_LINK, { scope: 'view', minZoom: 7, cell: 1, cluster: true }),
-  def('bases', 'infra', '#a08c6a', 24 * 3600, OSM, OSM_LINK, { scope: 'view', minZoom: 7, cell: 1, cluster: true }),
+  def('cables', 'net', '#5f8fc2', 7 * DAYS, 'TeleGeography', 'https://www.submarinecablemap.com', { on: true }),
+  def('datacenters', 'net', '#8fa3b8', 7 * DAYS, 'PeeringDB · OpenStreetMap', 'https://www.peeringdb.com', field),
+  def('masts', 'infra', '#5f9e88', 7 * DAYS, OSM, OSM_LINK, field),
+  def('power', 'infra', '#e0c36a', 7 * DAYS, OSM, OSM_LINK, field),
+  def('bases', 'infra', '#a08c6a', 7 * DAYS, OSM, OSM_LINK, field),
   def('quakes', 'earth', '#d9774f', 300, 'USGS', 'https://earthquake.usgs.gov', { on: true }),
   def('disasters', 'earth', '#e05d5d', 1800, 'GDACS · NASA EONET', 'https://www.gdacs.org', { on: true }),
-  def('smog', 'earth', '#9aa86a', 600, 'Sensor.Community', 'https://sensor.community', { scope: 'view', minZoom: 7, cell: 1 }),
+  def('fires', 'earth', '#ef8b4a', 3 * 3600, 'NASA FIRMS', 'https://firms.modaps.eosdis.nasa.gov', { ...field, on: true }),
+  def('smog', 'earth', '#9aa86a', 600, 'Sensor.Community', 'https://sensor.community', field),
   def('unrest', 'news', '#e07fa0', 900, 'GDELT', 'https://www.gdeltproject.org', { cluster: true }),
   def('firms', 'own', '#d9d4f2', 60, 'S3X REVERSE', ''),
   def('cases', 'own', '#ffffff', 5, 'S3X REVERSE', '', { on: true }),

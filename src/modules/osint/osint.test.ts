@@ -6,14 +6,13 @@ import { judge } from './dossier/judge';
 import { tellingPages, wordsOf } from './dossier/page';
 import { recognise, registrable, subjectOf, validNip } from './dossier/recognise';
 import { calm, parseDomain, parseKrs } from './dossier/registers';
-import { parseGdacs, parseSmog } from './feeds/earth';
+import { airKind, parseGdacs, parseSmog } from './feeds/earth';
 import { eventFiles, headline, parseEvents, unzipFirst } from './feeds/news';
-import { degrees, megawatts, osmQuery, parseOsm } from './feeds/overpass';
-import { pictureAllowed } from './feeds/roads';
+import { degrees, megawatts, osmFacts, osmQuery } from './feeds/osm';
+import { parseHongKong, parseIceland, parseNewZealand, parseSpain, parseSydney, pictureAllowed } from './feeds/roads';
 import { airCircle, parseCraft, splitAtDateLine } from './feeds/sky';
 import { parseOutages } from './feeds/net';
 import { askBox, CELLS_MAX, LAYER_IDS, LAYERS, snapBox } from './layers';
-import { LayerService } from './service';
 
 const NIP = '1234563218'; // a made-up number whose control digit is right
 let app: TestApp | null = null;
@@ -173,10 +172,11 @@ describe('osint: the sources', () => {
   it('OpenStreetMap: a camera looks where its tag says; a private owner is not named', () => {
     expect([degrees('NE'), degrees('30;210'), degrees('400'), degrees('')]).toEqual([45, 30, 40, null]);
     expect([megawatts('12 MW'), megawatts('1,5 GW'), megawatts('2.67')]).toEqual([12, 1500, null]);
-    const [one, two] = parseOsm('cams', { elements: [{ type: 'node', id: 1, lat: 1, lon: 2, tags: { 'camera:direction': '45', operator: 'Miasto' } }, { type: 'node', id: 2, lat: 1, lon: 2, tags: { operator: 'Jan', 'operator:type': 'private' } }] });
-    expect(one).toMatchObject({ course: 45, facts: [['operator', 'Miasto']] });
-    expect(two!.facts).toEqual([]);
-    expect(osmQuery('plates', [16, 51, 17, 52])).toContain('(51,16,52,17)');
+    expect([megawatts('3500000 kWh'), megawatts('2.6 MWp')]).toEqual([null, 2.6]);
+    const said = (tags: Record<string, string>) => osmFacts('cams', tags).filter(([, v]) => v);
+    expect(said({ operator: 'Miasto' })).toEqual([['operator', 'Miasto']]);
+    expect(said({ operator: 'Jan', 'operator:type': 'private' })).toEqual([]);
+    expect(osmQuery('plates')).toContain('[out:csv(');
   });
 
   it('disasters that ended long ago are left out; one country is one outage', () => {
@@ -189,7 +189,7 @@ describe('osint: the sources', () => {
 
   it('air sensors: a broken or an indoor one is not shown', () => {
     const reading = (id: number, value: string, indoor = 0) => ({ timestamp: '2026-12-31 11:58:00', location: { id, latitude: '51.1', longitude: '17.0', indoor }, sensordatavalues: [{ value_type: 'P2', value }] });
-    expect(parseSmog([reading(1, '8'), reading(1, '10'), reading(2, '999.9'), reading(3, '5', 1)]).map((p) => p.facts[0]![1])).toEqual(['9 µg/m³']);
+    expect(parseSmog([reading(1, '8'), reading(1, '10'), reading(2, '999.9'), reading(3, '5', 1)]).map((r) => [r.id, r.fine, airKind(r.fine)])).toEqual([[1, 9, 'clean']]);
   });
 
   it('news: the file is unpacked, a headline is read off the address, one article is one mark', () => {
@@ -220,10 +220,21 @@ describe('osint: the sources', () => {
     expect(eventFiles('1 a http://data.gdeltproject.org/gdeltv2/20261231000000.export.CSV.zip', 2)[1]).toContain('/20261230234500.export');
   });
 
+  it('road cameras: each agency has its own form, and one out of order is left out', () => {
+    const spain = '<ns2:payload><fse:device xsi:type="x" id="5"><fse:deviceUrl>https://etraffic.dgt.es/camarasEtraffic/5.jpg</fse:deviceUrl><loc:roadName>A-1</loc:roadName><loc:roadDestination>MADRID</loc:roadDestination><loc:province>Burgos</loc:province><loc:latitude>42.1</loc:latitude><loc:longitude>-3.7</loc:longitude></fse:device></ns2:payload>';
+    expect(parseSpain(spain)).toMatchObject([{ id: 'es-5', lat: 42.1, lon: -3.7, title: 'A-1' }]);
+    const zealand = (id: number, offline: boolean) => `<camera><description>Going north</description><id>${id}</id><imageUrl>/camera/${id}.jpg</imageUrl><journey><latitude>1</latitude><longitude>1</longitude></journey><latitude>-36.8</latitude><longitude>174.7</longitude><name>SH1 &amp; Bridge</name><offline>${offline}</offline><underMaintenance>false</underMaintenance></camera>`;
+    expect(parseNewZealand(`<response>${zealand(7, false)}${zealand(8, true)}</response>`)).toMatchObject([{ id: 'nz-7', lat: -36.8, lon: 174.7, title: 'SH1 & Bridge' }]);
+    expect(parseHongKong('<image-list><image><key>H1</key><district>Wan Chai</district><description>Road One [H1]</description><latitude>22.2</latitude><longitude>114.1</longitude><url>https://tdcctv.data.one.gov.hk/H1.JPG</url></image></image-list>')).toMatchObject([{ id: 'hk-H1', title: 'Road One' }]);
+    expect(parseIceland([{ Myndavel: 'Heath', Vegheiti: 'Ring', Skyring: 'to the east', Slod: 'https://www.vegagerdin.is/vgdata/vefmyndavelar/heath_1.jpg', Breidd: 64, Lengd: -21 }])).toMatchObject([{ id: 'is-heath_1.jpg', lat: 64, lon: -21 }]);
+    expect(parseSydney([{ id: 'a', eventType: 'liveCams', geometry: { coordinates: [151, -33] }, properties: { title: 'M1', view: 'north', href: 'https://webcams.transport.nsw.gov.au/livetraffic-webcams/cameras/m1.jpeg' } }, { id: 'b', eventType: 'roadwork' }])).toMatchObject([{ id: 'au-a', title: 'M1' }]);
+  });
+
   it('a camera picture is asked only from the road agencies', async () => {
     expect(pictureAllowed('https://weathercam.digitraffic.fi/C0150200.jpg')).toBe(true);
     expect(pictureAllowed('https://cwwp2.dot.ca.gov/data/d7/cctv/image/a/a.jpg')).toBe(true);
-    for (const bad of ['http://weathercam.digitraffic.fi/C1.jpg', 'https://weathercam.digitraffic.fi.evil.example/C1.jpg', 'https://127.0.0.1/a.jpg', 'https://u:p@cwwp2.dot.ca.gov/data/d7/cctv/image/a.jpg', 'https://s3-eu-west-1.amazonaws.com/other/a.jpg']) expect(pictureAllowed(bad)).toBe(false);
+    expect(pictureAllowed('https://etraffic.dgt.es/camarasEtraffic/1010.jpg')).toBe(true);
+    for (const bad of ['https://etraffic.dgt.es/other/1010.jpg', 'http://weathercam.digitraffic.fi/C1.jpg', 'https://weathercam.digitraffic.fi.evil.example/C1.jpg', 'https://127.0.0.1/a.jpg', 'https://u:p@cwwp2.dot.ca.gov/data/d7/cctv/image/a.jpg', 'https://s3-eu-west-1.amazonaws.com/other/a.jpg']) expect(pictureAllowed(bad)).toBe(false);
     let asked = 0;
     const osint = boot(() => {
       asked += 1;
@@ -254,35 +265,14 @@ describe('osint: the layers', () => {
 
   it('a source that said «too many» is left alone for half an hour', async () => {
     let asked = 0;
-    const osint = boot((url) => (url.includes('peeringdb') ? ((asked += 1), new Response('', { status: 429 })) : null));
-    await expect(osint.layer({ id: 'datacenters' })).rejects.toThrow();
+    const osint = boot((url) => (url.includes('ioda') ? ((asked += 1), new Response('', { status: 429 })) : null));
+    await expect(osint.layer({ id: 'outages' })).rejects.toThrow();
     app!.clock.advanceMinutes(5);
-    await expect(osint.layer({ id: 'datacenters' })).rejects.toThrow();
+    await expect(osint.layer({ id: 'outages' })).rejects.toThrow();
     expect(asked).toBe(1);
     app!.clock.advanceMinutes(30);
-    await expect(osint.layer({ id: 'datacenters' })).rejects.toThrow();
+    await expect(osint.layer({ id: 'outages' })).rejects.toThrow();
     expect(asked).toBe(2);
-  });
-
-  it('a weekly list outlives a restart, and an old one is still shown when its source refuses', async () => {
-    let asked = 0;
-    let up = true;
-    const osint = boot((url) => (url.includes('peeringdb') ? ((asked += 1), up ? json({ data: [{ id: 7, name: 'DC One', city: 'Town', country: 'PL', latitude: 52, longitude: 21, net_count: 9, org_name: 'Org' }] }) : new Response('', { status: 429 })) : null));
-    await osint.layer({ id: 'datacenters' });
-    const next = () => new LayerService(app!.ctx, () => []).layer('datacenters');
-    expect((await next()).points.map((p) => p.title)).toEqual(['DC One']);
-    expect(asked).toBe(1);
-    up = false;
-    app!.clock.advanceMinutes(8 * 24 * 60);
-    expect((await next()).points).toHaveLength(1);
-    expect(asked).toBe(2);
-  });
-
-  it('a layer of the view asks nothing without a view', async () => {
-    const osint = boot(() => {
-      throw new Error('asked');
-    });
-    expect(await osint.layer({ id: 'cams' })).toMatchObject({ points: [], partial: true });
   });
 
   it('«Сейчас» stands on the sources that answered', async () => {

@@ -31,6 +31,18 @@ export interface CoreExports {
   crypto_load?(data: number, len: number, btc: number): number;
   crypto_sim?(genome: number, from: number, hour: number, costPct: number): number;
   crypto_clear?(): void;
+  /** the world lists of «Разведка» (geo.rs) */
+  geo_begin?(slot: number, lat: number, lon: number, weight: number, watts: number): number;
+  geo_feed?(slot: number, p: number, n: number, len: number, base: number): number;
+  geo_end?(slot: number): number;
+  geo_drop?(slot: number): void;
+  geo_view?(slot: number, west: number, south: number, east: number, north: number, level: number, each: number): number;
+  /** light street tiles (tile.rs): bytes of the answer, or -1 */
+  tile_slim?(p: number, n: number, tileLen: number, specLen: number): number;
+  /** satellites (sky.rs) */
+  sky_load?(p: number, n: number): number;
+  sky_at?(ms: number): number;
+  sky_path?(i: number, from: number, step: number, n: number): number;
 }
 
 const ABI = 1;
@@ -56,6 +68,21 @@ export function put(x: CoreExports, data: Float64Array | number[]): number {
   new Float64Array(x.memory.buffer, p, Math.max(1, data.length)).set(data);
   return p;
 }
+
+/** Copy pieces of bytes, one after another, into a fresh core buffer: its pointer and its size in numbers. */
+export function putBytes(x: CoreExports, ...parts: Uint8Array[]): [p: number, n: number] {
+  const n = Math.max(1, Math.ceil(parts.reduce((sum, b) => sum + b.length, 0) / 8));
+  const p = x.alloc(n);
+  let at = p;
+  for (const b of parts) {
+    new Uint8Array(x.memory.buffer, at, b.length).set(b);
+    at += b.length;
+  }
+  return [p, n];
+}
+
+/** The last call's result as bytes, copied out. */
+export const outBytes = (x: CoreExports, len: number): Uint8Array => new Uint8Array(x.memory.buffer, x.out_ptr(), len).slice();
 
 /** The last call's `n` results, copied out (the core's memory may move on the next call). */
 export function out(x: CoreExports, n: number): number[] {

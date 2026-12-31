@@ -29,7 +29,8 @@ export default defineModule({
     return [
       implement(osintContract, {
         states: () => layers.states(),
-        layer: ({ id, box }) => layers.layer(id, box),
+        layer: ({ id, box, zoom }) => layers.layer(id, box, zoom),
+        item: ({ id, ref, of }) => layers.item(id, ref, of),
         now: () => layers.now(),
         tile: ({ kind, z, x, y }) => tiles(ctx).tile(kind, z, x, y),
         glyphs: ({ font, range }) => tiles(ctx).glyphs(font, range),

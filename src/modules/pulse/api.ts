@@ -4,3 +4,4 @@
  */
 export { applyReviewer, applyTrader, newsRecipe, reviewerRecipe, scoutRecipe, traderRecipe } from './office';
 export { worldLive } from './worldLive';
+export { collectSky } from './world';

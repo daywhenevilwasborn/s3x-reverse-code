@@ -1,12 +1,11 @@
 import type { AppContext } from '@main/core/context';
 import { readCapped } from '@main/web/body';
 import type { OsintPoint, Tile } from '../contract';
-import { UA } from '../tiles';
-import { getJson, isoOf, point, points, str, together, type FeedDeps, type Found } from './common';
+import { getJson, getText, isoOf, num, point, points, str, together, UA, type FeedDeps, type Found } from './common';
 
 /**
- * Road cameras the agencies themselves publish for drivers: London, California, Finland. Their pictures change every
- * few minutes; one is fetched only when its card is open.
+ * Road cameras the agencies themselves publish for drivers: London, California, Finland, Spain, Iceland, Hong Kong, New
+ * Zealand, New South Wales. Their pictures change every few minutes; one is fetched only when its card is open.
  */
 
 /** Sacramento, the Bay, Los Angeles, the Inland Empire, San Diego, Orange County */
@@ -58,17 +57,83 @@ export function parseFinland(j: unknown): OsintPoint[] {
   );
 }
 
+/** The words of an XML element by its name, whatever its prefix; '' when it is not there. */
+const inside = (xml: string, name: string): string =>
+  (new RegExp(`<(?:\\w+:)?${name}(?: [^>]*)?>([^<]*)<`).exec(xml)?.[1] ?? '').trim().replace(/&amp;/g, '&').replace(/&(?:#39|apos);/g, "'").replace(/&quot;/g, '"');
+const elements = (xml: string, name: string): string[] => xml.match(new RegExp(`<(?:\\w+:)?${name}[ >][\\s\\S]*?</(?:\\w+:)?${name}>`, 'g')) ?? [];
+
+/** DATEX II of the Spanish traffic directorate. */
+export function parseSpain(xml: string): OsintPoint[] {
+  return points(
+    elements(xml, 'device').map((d) => {
+      const image = inside(d, 'deviceUrl');
+      const [road, km] = [inside(d, 'roadName'), num(inside(d, 'kilometerPoint'))];
+      if (!image) return null;
+      return point({ id: `es-${/\bid="(\d+)"/.exec(d)?.[1] ?? image}`, lon: inside(d, 'longitude'), lat: inside(d, 'latitude'), title: [road, km === null ? '' : `km ${km}`].filter(Boolean).join(' · '), kind: 'road', image, facts: [['direction', inside(d, 'roadDestination')], ['operator', 'DGT'], ['city', inside(d, 'province')], ['country', 'ES']] });
+    }),
+  );
+}
+
+export function parseNewZealand(xml: string): OsintPoint[] {
+  return points(
+    elements(xml, 'camera').map((c) => {
+      const image = inside(c, 'imageUrl');
+      if (!image.startsWith('/camera/') || inside(c, 'offline') === 'true' || inside(c, 'underMaintenance') === 'true') return null;
+      // the camera's own place stands after the journey it belongs to
+      const own = c.slice(c.lastIndexOf('<latitude>'));
+      return point({ id: `nz-${/^\/camera\/(\d+)/.exec(image)?.[1] ?? image}`, lon: inside(own, 'longitude'), lat: inside(own, 'latitude'), title: inside(own, 'name') || inside(c, 'description'), kind: 'road', image: `https://trafficnz.info${image}`, facts: [['direction', inside(c, 'description')], ['operator', 'NZ Transport Agency'], ['country', 'NZ']] });
+    }),
+  );
+}
+
+export function parseHongKong(xml: string): OsintPoint[] {
+  return points(
+    elements(xml, 'image').map((c) => point({ id: `hk-${inside(c, 'key')}`, lon: inside(c, 'longitude'), lat: inside(c, 'latitude'), title: inside(c, 'description').replace(/ \[\w+\]$/, ''), kind: 'road', image: inside(c, 'url'), facts: [['operator', 'Transport Department'], ['city', [inside(c, 'district'), 'Hong Kong'].filter(Boolean).join(', ')]] })),
+  );
+}
+
+export function parseIceland(j: unknown): OsintPoint[] {
+  type Row = { Maelist_nr?: number; Myndavel?: string; Vegheiti?: string; Skyring?: string; Slod?: string; Breidd?: number; Lengd?: number };
+  return points((Array.isArray(j) ? (j as Row[]) : []).map((c) => point({ id: `is-${str(c.Slod).split('/').at(-1)}`, lon: c.Lengd, lat: c.Breidd, title: `${str(c.Myndavel)} · ${str(c.Vegheiti)}`, kind: 'road', image: str(c.Slod), facts: [['direction', str(c.Skyring)], ['operator', 'Vegagerðin'], ['country', 'IS']] })));
+}
+
+export function parseSydney(j: unknown): OsintPoint[] {
+  type Row = { id?: string; eventType?: string; geometry?: { coordinates?: number[] }; properties?: { title?: string; view?: string; href?: string } };
+  return points(
+    (Array.isArray(j) ? (j as Row[]) : []).map((c) =>
+      c.eventType === 'liveCams' ? point({ id: `au-${str(c.id)}`, lon: c.geometry?.coordinates?.[0], lat: c.geometry?.coordinates?.[1], title: str(c.properties?.title), kind: 'road', image: str(c.properties?.href), facts: [['direction', str(c.properties?.view)], ['operator', 'Transport for NSW'], ['country', 'AU']] }) : null,
+    ),
+  );
+}
+
 export async function roadCameras(deps: FeedDeps): Promise<Found> {
   const { items, partial } = await together([
     getJson(deps, 'https://api.tfl.gov.uk/Place/Type/JamCam', 30_000).then(parseLondon),
     getJson(deps, 'https://tie.digitraffic.fi/api/weathercam/v1/stations', 30_000).then(parseFinland),
+    getText(deps, 'https://nap.dgt.es/datex2/v3/dgt/DevicePublication/camaras_datex2_v36.xml', 30_000).then(parseSpain),
+    getText(deps, 'https://trafficnz.info/service/traffic/rest/4/cameras/all', 40_000).then(parseNewZealand),
+    getText(deps, 'https://static.data.gov.hk/td/traffic-snapshot-images/code/Traffic_Camera_Locations_En.xml', 30_000).then(parseHongKong),
+    getJson(deps, 'https://gagnaveita.vegagerdin.is/api/vefmyndavelar2014_1', 30_000).then(parseIceland),
+    getJson(deps, 'https://www.livetraffic.com/datajson/all-feeds-web.json', 30_000).then(parseSydney),
     ...CALIFORNIA.map((d) => {
       const name = String(d).padStart(2, '0');
       return getJson(deps, `https://cwwp2.dot.ca.gov/data/d${d}/cctv/cctvStatusD${name}.json`, 45_000).then((j) => parseCalifornia(j, d));
     }),
   ]);
-  return { points: items, partial };
+  return { points: items.filter((p) => pictureAllowed(p.image)), partial };
 }
+
+/** where each agency keeps its pictures, and nothing beside them */
+const PICTURES: Record<string, RegExp> = {
+  's3-eu-west-1.amazonaws.com': /^\/jamcams\.tfl\.gov\.uk\/.+\.jpg$/,
+  'cwwp2.dot.ca.gov': /^\/data\/d\d{1,2}\/cctv\/image\/.+\.jpg$/,
+  'weathercam.digitraffic.fi': /^\/C\d+\.jpg$/,
+  'etraffic.dgt.es': /^\/camarasEtraffic\/\d+\.jpg$/,
+  'trafficnz.info': /^\/camera\/\d+\.jpg$/,
+  'tdcctv.data.one.gov.hk': /^\/\w+\.JPG$/,
+  'www.vegagerdin.is': /^\/vgdata\/vefmyndavelar\/[\w-]+\.jpg$/,
+  'webcams.transport.nsw.gov.au': /^\/livetraffic-webcams\/cameras\/[\w.-]+\.jpeg$/,
+};
 
 /** Only these addresses may be asked for a picture: the screen names one, and nothing else on the internet opens by it. */
 export function pictureAllowed(raw: string): boolean {
@@ -79,9 +144,7 @@ export function pictureAllowed(raw: string): boolean {
     return false;
   }
   if (url.protocol !== 'https:' || url.username || url.port) return false;
-  if (url.hostname === 's3-eu-west-1.amazonaws.com') return url.pathname.startsWith('/jamcams.tfl.gov.uk/') && url.pathname.endsWith('.jpg');
-  if (url.hostname === 'cwwp2.dot.ca.gov') return /^\/data\/d\d{1,2}\/cctv\/image\/.+\.jpg$/.test(url.pathname);
-  return url.hostname === 'weathercam.digitraffic.fi' && /^\/C\d+\.jpg$/.test(url.pathname);
+  return PICTURES[url.hostname]?.test(url.pathname) ?? false;
 }
 
 export async function cameraPicture(deps: Pick<AppContext, 'http'>, url: string): Promise<Tile | null> {

@@ -1,5 +1,4 @@
 import type { OsintPoint } from '../contract';
-import type { Box } from '../layers';
 import { getJson, isoOf, num, point, points, str, together, type FeedDeps, type Found } from './common';
 
 const DAY = 86_400_000;
@@ -100,8 +99,18 @@ export async function disasters(deps: FeedDeps): Promise<Found> {
   return { points: items, partial };
 }
 
-/** The last five minutes of the citizens' air sensors, one mark per place. */
-export function parseSmog(j: unknown): OsintPoint[] {
+export interface AirReading {
+  id: number;
+  lat: string;
+  lon: string;
+  /** µg/m³ of PM2.5 and PM10 */
+  fine: number;
+  coarse: number | null;
+  at: string;
+}
+
+/** The last five minutes of the citizens' air sensors, one reading per place. */
+export function parseSmog(j: unknown): AirReading[] {
   type Reading = { timestamp?: string; location?: { id?: number; latitude?: string; longitude?: string; indoor?: number; country?: string }; sensordatavalues?: { value_type?: string; value?: string }[] };
   const places = new Map<number, { r: Reading; fine: number[]; coarse: number[] }>();
   for (const r of Array.isArray(j) ? (j as Reading[]) : []) {
@@ -118,26 +127,8 @@ export function parseSmog(j: unknown): OsintPoint[] {
     places.set(id, p);
   }
   const mean = (a: number[]) => (a.length ? Math.round((a.reduce((x, y) => x + y, 0) / a.length) * 10) / 10 : null);
-  return points(
-    [...places].map(([id, p]) => {
-      const fine = mean(p.fine)!;
-      const coarse = mean(p.coarse);
-      return point({
-        id: `air-${id}`,
-        lon: p.r.location?.longitude,
-        lat: p.r.location?.latitude,
-        title: '',
-        // the steps of the European air quality index for PM2.5
-        kind: fine <= 10 ? 'clean' : fine <= 25 ? 'fair' : fine <= 50 ? 'poor' : 'bad',
-        weight: fine / 75,
-        at: isoOf(`${str(p.r.timestamp).replace(' ', 'T')}Z`),
-        url: `https://maps.sensor.community/#14/${p.r.location?.latitude}/${p.r.location?.longitude}`,
-        facts: [['pm25', `${fine} µg/m³`], ['pm10', coarse === null ? '' : `${coarse} µg/m³`]],
-      });
-    }),
-  );
+  return [...places].map(([id, p]) => ({ id, lat: str(p.r.location?.latitude), lon: str(p.r.location?.longitude), fine: mean(p.fine)!, coarse: mean(p.coarse), at: `${str(p.r.timestamp).replace(' ', 'T')}Z` }));
 }
 
-export const smog = async (deps: FeedDeps, box: Box): Promise<Found> => ({
-  points: parseSmog(await getJson(deps, `https://data.sensor.community/airrohr/v1/filter/box=${box[1]},${box[0]},${box[3]},${box[2]}`)),
-});
+/** the steps of the European air quality index for PM2.5 */
+export const airKind = (fine: number): string => (fine <= 10 ? 'clean' : fine <= 25 ? 'fair' : fine <= 50 ? 'poor' : 'bad');

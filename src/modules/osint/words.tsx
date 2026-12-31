@@ -25,7 +25,7 @@ export function factWord(label: CardLabel, value: string): string {
   if (known) return known;
   const unit = Object.keys(t.units).find((u) => value.endsWith(u) && /\d$/.test(value.slice(0, -u.length)));
   if (unit) return value.slice(0, -unit.length) + t.units[unit]!;
-  return label === 'energy' || label === 'zone' ? value.split(';').map((v) => t.values[v.trim()] ?? v.trim()).join(', ') : value;
+  return label === 'zone' ? value.split(';').map((v) => t.values[v.trim()] ?? v.trim()).join(', ') : value;
 }
 
 /** «240 м», «3,1 км» */

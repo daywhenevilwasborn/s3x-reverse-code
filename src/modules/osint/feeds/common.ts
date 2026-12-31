@@ -1,7 +1,9 @@
 import type { AppContext } from '@main/core/context';
 import { readCapped, readCappedText } from '@main/web/body';
 import type { CardLabel, LayerData, OsintPoint } from '../contract';
-import { UA } from '../tiles';
+
+/** A generic name: the sources need to know that a program asks, not whose it is. */
+export const UA = 'osint-map/0.2 (desktop app)';
 
 export type FeedDeps = Pick<AppContext, 'http' | 'clock' | 'log'>;
 /** What a feed gives back: the service adds the layer and the time. */
@@ -29,8 +31,8 @@ export async function getText(deps: FeedDeps, url: string, ms = 25_000, init: { 
 
 export const getJson = async (deps: FeedDeps, url: string, ms?: number): Promise<unknown> => JSON.parse(await getText(deps, url, ms)) as unknown;
 
-export async function getBytes(deps: FeedDeps, url: string, max: number, ms = 25_000): Promise<Uint8Array> {
-  const res = await deps.http(url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(ms) });
+export async function getBytes(deps: FeedDeps, url: string, max: number, ms = 25_000, init: { method?: string; body?: string } = {}): Promise<Uint8Array> {
+  const res = await deps.http(url, { headers: { 'user-agent': UA, ...(init.body ? { 'content-type': 'application/x-www-form-urlencoded' } : {}) }, signal: AbortSignal.timeout(ms), ...init });
   if (!res.ok) refuse(url, res.status);
   const { bytes, cut } = await readCapped(res, max);
   if (cut) throw new Error(`${new URL(url).hostname}: the file is too big`);

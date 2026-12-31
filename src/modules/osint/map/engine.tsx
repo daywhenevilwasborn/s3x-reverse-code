@@ -1,6 +1,6 @@
-import { addProtocol, Map as LibreMap, Marker, setWorkerUrl, type ExpressionSpecification, type GeoJSONSource, type LayerSpecification, type MapGeoJSONFeature, type MapMouseEvent } from 'maplibre-gl';
+import { addProtocol, Map as LibreMap, Marker, setWorkerCount, setWorkerUrl, type ExpressionSpecification, type GeoJSONSource, type LayerSpecification, type MapGeoJSONFeature, type MapMouseEvent } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
-import type { LayerData, OsintPoint, Tile, TileKind } from '../contract';
+import { CELL, type LayerData, type LayerItem, type OsintPoint, type Tile, type TileKind } from '../contract';
 import { layerDef, LAYERS, type Box, type LayerId } from '../layers';
 import { colorOf, drawIcon, ICON_RATIO, iconName, shapeOf } from './icons';
 import { LAND, lookOf, mapStyle, type Look } from './style';
@@ -11,6 +11,8 @@ import { LAND, lookOf, mapStyle, type Look } from './style';
  * tile and letter comes from the main process through the `osint://` protocol.
  */
 setWorkerUrl(workerUrl);
+// the library takes one by default: with many layers on, the ground would wait in one line behind every list of points
+setWorkerCount(Math.max(2, Math.min(4, Math.floor(navigator.hardwareConcurrency / 3))));
 
 export interface Loader {
   tile: (kind: TileKind, z: number, x: number, y: number) => Promise<Tile | null>;
@@ -19,7 +21,12 @@ export interface Loader {
 let loader: Loader | null = null;
 const NO_TILE = 'no tile';
 
-const bytes = (t: Tile): ArrayBuffer => Uint8Array.from(atob(t.data), (c) => c.charCodeAt(0)).buffer;
+const bytes = (t: Tile): ArrayBuffer => {
+  const text = atob(t.data);
+  const out = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
+  return out.buffer;
+};
 
 addProtocol('osint', async ({ url }) => {
   const tile = /^osint:\/\/tile\/(\w+)\/(\d+)\/(\d+)\/(\d+)$/.exec(url);
@@ -39,6 +46,8 @@ export interface View {
 export interface Picked {
   layer: LayerId;
   point: OsintPoint;
+  /** the `at` of the answer the mark came with: `item` needs it */
+  of?: string;
 }
 /** a mark of the view and how far it stands from its middle */
 export interface Near extends Picked {
@@ -48,6 +57,8 @@ export interface Hooks {
   /** the map came to rest somewhere else */
   view: (v: View) => void;
   pick: (p: Picked | null) => void;
+  /** a single place of a `field` layer was clicked: all the map knows of it is its number */
+  ask: (layer: LayerId, ref: number, of: string) => void;
   hover: (p: Picked | null, x: number, y: number) => void;
 }
 
@@ -59,7 +70,7 @@ const GUESS_S = { air: 1500, mil: 300, ships: 1200 } as Record<LayerId, number>;
 /** marks that lie on the ground and turn with it */
 const FLAT: ReadonlySet<LayerId> = new Set(['air', 'mil', 'ships']);
 /** the zoom from which a mark wears its name; few and important ones always */
-const NAMED: Partial<Record<LayerId, number>> = { station: 0, cases: 0, mil: 4.5, disasters: 3.5, quakes: 5, outages: 2.5, firms: 4, air: 8, ships: 9.5, power: 10, bases: 9, datacenters: 11, masts: 24, cams: 24, plates: 24, smog: 24, unrest: 24, roadcams: 13, cables: 6 };
+const NAMED: Partial<Record<LayerId, number>> = { station: 0, cases: 0, mil: 4.5, disasters: 3.5, quakes: 5, outages: 2.5, firms: 4, air: 8, ships: 9.5, power: 10, bases: 9, datacenters: 9, airports: 7, sats: 24, webcams: 12, fires: 24, masts: 24, cams: 24, plates: 24, smog: 24, unrest: 24, roadcams: 13, cables: 6 };
 const CONE_ZOOM = 14;
 const CONE_M = 34;
 const EARTH_M = 6_371_000;
@@ -80,6 +91,10 @@ const collection = (features: Features['features']): Features => ({ type: 'Featu
 type Expr = ExpressionSpecification;
 const sized = (...stops: (number | unknown[])[]): Expr => ['interpolate', ['linear'], ['zoom'], ...stops] as unknown as Expr;
 const times = (n: number): unknown[] => ['*', n, ['get', 'size']];
+/** how big a mark of many places is: ten times as many make it one step bigger */
+const grown = (first: number, step: number): unknown[] => ['+', first, ['*', step, ['log10', ['get', 'n']]]];
+/** names of the weightiest places of a `field` layer are read from this high */
+const FAR_NAMED: ReadonlySet<LayerId> = new Set(['airports', 'power', 'datacenters']);
 
 export class OsintMap {
   private readonly map: LibreMap;
@@ -91,6 +106,7 @@ export class OsintMap {
   private ready = false;
   private look: Look = 'dark';
   private chosen: Picked | null = null;
+  private path: LayerItem['path'] = [];
 
   constructor(
     box: HTMLElement,
@@ -228,7 +244,7 @@ export class OsintMap {
     this.when(() => {
       if (this.data.has(id)) return;
       for (const l of this.map.getStyle().layers) if (l.id.endsWith(`~${id}`)) this.map.removeLayer(l.id);
-      for (const source of [`points~${id}`, `lines~${id}`]) if (this.map.getSource(source)) this.map.removeSource(source);
+      for (const source of [`points~${id}`, `lines~${id}`, `cells~${id}`]) if (this.map.getSource(source)) this.map.removeSource(source);
       if (id === 'cams' || id === 'plates') this.cones();
     });
   }
@@ -252,10 +268,22 @@ export class OsintMap {
         const image = drawIcon(icon);
         if (image) this.map.addImage(icon, image, { pixelRatio: ICON_RATIO });
       }
-      return { type: 'Feature', properties: { i, color, size: 0.7 + p.weight * 0.9, title: p.title, turn: FLAT.has(id) ? (p.course ?? 0) : 0, ...(icon ? { icon } : {}) }, geometry: { type: 'Point', coordinates: this.place(id, p, now) } };
+      return { type: 'Feature', properties: { i, color, size: 0.7 + p.weight * (id === 'power' || id === 'airports' ? 0.45 : 0.9), title: p.title, turn: FLAT.has(id) ? (p.course ?? 0) : 0, ...(icon ? { icon } : {}) }, geometry: { type: 'Point', coordinates: this.place(id, p, now) } };
     });
     this.source(`points~${id}`)?.setData(collection(features));
+    if (data.cells) this.drawCells(id, data);
     this.source(`lines~${id}`)?.setData(collection(data.lines.map((l, i) => ({ type: 'Feature', properties: { i, color: l.color, title: l.title }, geometry: { type: 'MultiLineString', coordinates: l.parts } }))));
+  }
+
+  /** The marks of a `field` layer from afar: lights whose size says how many places they stand for. */
+  private drawCells(id: LayerId, data: LayerData): void {
+    const cells = data.cells ?? [];
+    const colors = (data.kinds ?? []).map((k) => colorOf(id, k));
+    const features: Features['features'] = [];
+    for (let i = 0; i < cells.length; i += CELL) {
+      features.push({ type: 'Feature', properties: { i: i / CELL, n: cells[i + 2]!, color: colors[cells[i + 4]!] ?? layerDef(id).color }, geometry: { type: 'Point', coordinates: [cells[i]!, cells[i + 1]!] } });
+    }
+    this.source(`cells~${id}`)?.setData(collection(features));
   }
 
   private source(id: string): GeoJSONSource | undefined {
@@ -271,12 +299,19 @@ export class OsintMap {
     const next = LAYERS.slice(order + 1).flatMap((l) => drawn.filter((d) => d.id.endsWith(`~${l.id}`)))[0]?.id;
     const add = (layer: LayerSpecification) => this.map.addLayer(layer, next);
     const points = `points~${id}`;
-    this.map.addSource(points, { type: 'geojson', data: collection([]), ...(def.cluster ? { cluster: true, clusterRadius: 42, clusterMaxZoom: def.scope === 'view' ? 14 : 11 } : {}) });
+    this.map.addSource(points, { type: 'geojson', data: collection([]), ...(def.cluster ? { cluster: true, clusterRadius: 42, clusterMaxZoom: 11 } : {}) });
     this.map.addSource(`lines~${id}`, { type: 'geojson', data: collection([]) });
     const single = ['!', ['has', 'point_count']];
+    if (def.scope === 'field') {
+      this.map.addSource(`cells~${id}`, { type: 'geojson', data: collection([]), buffer: 16, tolerance: 0 });
+      const few = id === 'sats';
+      add({ id: `haze~${id}`, type: 'circle', source: `cells~${id}`, filter: ['>', ['get', 'n'], 30] as unknown as Expr, paint: { 'circle-color': ['get', 'color'], 'circle-radius': sized(1, grown(2, 2.4), 9, grown(4, 4)), 'circle-blur': 1, 'circle-opacity': 0.16 } });
+      add({ id: `field~${id}`, type: 'circle', source: `cells~${id}`, paint: { 'circle-color': ['get', 'color'], 'circle-radius': few ? sized(1, 1.2, 5, 2.4) : sized(1, grown(0.75, 0.5), 6, grown(1.2, 0.8), 11, grown(2.2, 1.4)), 'circle-opacity': few ? 0.8 : (['interpolate', ['linear'], ['log10', ['get', 'n']], 0, 0.55, 2, 0.95] as unknown as Expr), 'circle-blur': 0.15 } });
+    }
     add({ id: `line~${id}`, type: 'line', source: `lines~${id}`, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': sized(1, 0.8, 6, 1.5, 12, 2.5), 'line-opacity': id === 'station' ? 0.35 : 0.6 } });
     add({ id: `glow~${id}`, type: 'circle', source: points, filter: ['all', single, ['>', ['get', 'size'], 0.95]] as unknown as Expr, paint: { 'circle-color': ['get', 'color'], 'circle-radius': sized(1, times(11), 8, times(20)), 'circle-blur': 1, 'circle-opacity': 0.32 } });
     add({ id: `dot~${id}`, type: 'circle', source: points, filter: ['all', single, ['!', ['has', 'icon']]] as unknown as Expr, paint: { 'circle-color': ['get', 'color'], 'circle-opacity': id === 'smog' ? 0.75 : 0.3, 'circle-radius': id === 'smog' ? sized(7, 3, 12, 8) : sized(1, times(4), 8, times(9)), 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': 1.2, 'circle-stroke-opacity': 0.95 } });
+    const crowd = id === 'air' || id === 'ships';
     add({
       id: `mark~${id}`,
       type: 'symbol',
@@ -284,7 +319,8 @@ export class OsintMap {
       filter: ['all', single, ['has', 'icon']] as unknown as Expr,
       layout: {
         'icon-image': ['get', 'icon'],
-        'icon-size': sized(1, times(id === 'cables' ? 0.22 : id === 'air' || id === 'ships' ? 0.42 : 0.62), 7, times(id === 'cables' ? 0.4 : 0.75), 14, times(0.85)),
+        // thousands of them over one country: from afar they are a mist over the map, not a lid on it
+        'icon-size': crowd ? sized(1, times(0.16), 4, times(0.34), 7, times(0.75), 14, times(0.85)) : sized(1, times(id === 'cables' ? 0.22 : 0.62), 7, times(id === 'cables' ? 0.4 : 0.75), 14, times(0.85)),
         'icon-rotate': ['get', 'turn'],
         'icon-rotation-alignment': FLAT.has(id) ? 'map' : 'viewport',
         'icon-pitch-alignment': FLAT.has(id) ? 'map' : 'viewport',
@@ -292,7 +328,7 @@ export class OsintMap {
         'icon-ignore-placement': true,
       },
     });
-    const named = NAMED[id] ?? 24;
+    const named = FAR_NAMED.has(id) ? 2.5 : (NAMED[id] ?? 24);
     if (named < 24) {
       add({
         id: `name~${id}`,
@@ -300,7 +336,7 @@ export class OsintMap {
         source: points,
         minzoom: named,
         filter: single as unknown as Expr,
-        layout: { 'text-field': ['get', 'title'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-anchor': 'top', 'text-offset': [0, 1.1], 'text-max-width': 14, 'text-optional': true },
+        layout: { 'text-field': ['get', 'title'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-anchor': 'top', 'text-offset': [0, 1.1], 'text-max-width': 14, 'text-optional': true, 'symbol-sort-key': ['-', 0, ['get', 'size']] },
         paint: { 'text-color': ['get', 'color'], 'text-halo-color': 'rgba(3,4,6,0.92)', 'text-halo-width': 1.4 },
       });
     }
@@ -339,24 +375,29 @@ export class OsintMap {
 
   // ── choosing ──────────────────────────────────────────────────────────────
 
-  /** The mark under the cursor (the nearest layer above first), or the cluster. */
-  private at(e: MapMouseEvent): Picked | { cluster: MapGeoJSONFeature } | null {
+  /** The mark under the cursor (the nearest layer above first), the cluster, or the light of a `field` layer. */
+  private at(e: MapMouseEvent): Picked | { cluster: MapGeoJSONFeature } | { layer: LayerId; cell: number[]; of: string } | null {
     if (!this.ready) return null;
-    const layers = this.map.getStyle().layers.map((l) => l.id).filter((id) => /^(?:mark|dot|many|line)~/.test(id));
+    const layers = this.map.getStyle().layers.map((l) => l.id).filter((id) => /^(?:mark|dot|many|line|field)~/.test(id));
     if (!layers.length) return null;
     const { x, y } = e.point;
     const hits = this.map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]], { layers });
-    const hit = hits.find((f) => !f.layer.id.startsWith('line~')) ?? hits[0];
+    const hit = hits.find((f) => !/^(?:line|field)~/.test(f.layer.id)) ?? hits.find((f) => f.layer.id.startsWith('field~')) ?? hits[0];
     if (!hit) return null;
     const id = hit.layer.id.split('~')[1] as LayerId;
     if (hit.properties['point_count']) return { cluster: hit };
     const i = Number(hit.properties['i']);
+    const of = this.data.get(id)?.at ?? '';
+    if (hit.layer.id.startsWith('field~')) {
+      const cell = this.data.get(id)?.cells?.slice(i * CELL, (i + 1) * CELL);
+      return cell?.length ? { layer: id, cell, of } : null;
+    }
     if (hit.layer.id.startsWith('line~')) {
       const line = this.data.get(id)?.lines[i];
       return line ? { layer: id, point: { id: line.id, lon: e.lngLat.lng, lat: e.lngLat.lat, title: line.title, kind: id === 'station' ? 'station' : 'cable', weight: 0.4, at: null, course: null, speed: null, url: '', image: '', facts: [] } } : null;
     }
     const point = this.data.get(id)?.points[i];
-    return point ? { layer: id, point } : null;
+    return point ? { layer: id, point, ...(point.ref === undefined ? {} : { of }) } : null;
   }
 
   private async click(e: MapMouseEvent): Promise<void> {
@@ -367,11 +408,19 @@ export class OsintMap {
       this.map.easeTo({ center: [lon, lat], zoom: Math.max(this.map.getZoom() + 1, zoom ?? 0), duration: 600 });
       return;
     }
+    if (hit && 'cell' in hit) {
+      const [lon, lat, n, ref] = hit.cell as [number, number, number, number];
+      if (n > 1) this.map.easeTo({ center: [lon, lat], zoom: this.map.getZoom() + 2.2, duration: 700 });
+      else this.hooks.ask(hit.layer, ref, hit.of);
+      return;
+    }
     this.hooks.pick(hit);
   }
 
-  select(p: Picked | null): void {
+  /** `path` = the way the chosen thing goes, when its source knows it (a satellite). */
+  select(p: Picked | null, path: LayerItem['path'] = []): void {
     this.chosen = p;
+    this.path = path;
     this.when(() => {
       if (this.chosen !== p) return;
       if (p) this.follow();
@@ -391,13 +440,14 @@ export class OsintMap {
     this.ring.setLngLat(at).addTo(this.map);
     const steps = MOVING.has(layer) && fresh.speed && fresh.course !== null ? Array.from({ length: 16 }, (_, i) => ahead(at[0], at[1], fresh.course!, fresh.speed! * i * 60)) : [];
     if (!this.source('ahead')) {
-      if (!steps.length) return;
+      if (!steps.length && !this.path.length) return;
       this.map.addSource('ahead', { type: 'geojson', data: collection([]) });
       this.map.addLayer({ id: 'ahead', type: 'line', source: 'ahead', paint: { 'line-color': '#e8ecf1', 'line-width': 1.2, 'line-opacity': 0.7, 'line-dasharray': [2, 3] } });
     }
     // a line over the 180th meridian would cross the whole map
     const broken = steps.some((p, i) => i > 0 && Math.abs(p[0] - steps[i - 1]![0]) > 180);
-    this.source('ahead')?.setData(collection(steps.length && !broken ? [{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: [steps] } }] : []));
+    const parts = this.path.length ? this.path : steps.length && !broken ? [steps] : [];
+    this.source('ahead')?.setData(collection(parts.length ? [{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: parts } }] : []));
   }
 
   /** What stands in the view: how many of each layer, and the ones nearest to its middle. */
@@ -408,11 +458,16 @@ export class OsintMap {
     const near: { p: Picked; d: number }[] = [];
     const k = Math.cos(v.lat * RAD);
     for (const [id, data] of this.data) {
+      const cells = data.cells ?? [];
+      for (let i = 0; i < cells.length; i += CELL) {
+        const [lon, lat, n] = [cells[i]!, cells[i + 1]!, cells[i + 2]!];
+        if (lon >= v.box[0] && lon <= v.box[2] && lat >= v.box[1] && lat <= v.box[3]) counts[id] = (counts[id] ?? 0) + n;
+      }
       for (const point of data.points) {
         const [lon, lat] = this.place(id, point, now);
         if (lon < v.box[0] || lon > v.box[2] || lat < v.box[1] || lat > v.box[3]) continue;
-        counts[id] = (counts[id] ?? 0) + 1;
-        near.push({ p: { layer: id, point }, d: ((lon - v.lon) * k) ** 2 + (lat - v.lat) ** 2 });
+        if (!cells.length) counts[id] = (counts[id] ?? 0) + 1;
+        near.push({ p: { layer: id, point, ...(point.ref === undefined ? {} : { of: data.at }) }, d: ((lon - v.lon) * k) ** 2 + (lat - v.lat) ** 2 });
       }
     }
     near.sort((a, b) => a.d - b.d);

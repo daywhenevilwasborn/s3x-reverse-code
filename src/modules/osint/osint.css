@@ -67,7 +67,7 @@
 .osint-link { all: unset; cursor: pointer; font-size: var(--font-size-sm); color: var(--muted); border-bottom: 1px solid var(--hair); transition: color 0.2s, border-color 0.2s; }
 .osint-link:hover { color: var(--text); border-color: var(--hair2); }
 
-.osint-card { overflow-y: auto; padding: var(--space-3); animation: osint-in 0.34s var(--ease, ease) both; }
+.osint-card { overflow: hidden auto; padding: var(--space-3); animation: osint-in 0.34s var(--ease, ease) both; }
 .osint-card header { position: relative; padding-right: 28px; }
 .osint-card header > span { display: flex; align-items: center; gap: 7px; font-size: var(--font-size-sm); color: var(--muted); }
 .osint-card header i { width: 8px; height: 8px; border-radius: 50%; }

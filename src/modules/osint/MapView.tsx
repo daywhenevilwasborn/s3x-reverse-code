@@ -30,7 +30,8 @@ interface Kept {
   lat: number;
   zoom: number;
 }
-const KEEP = 'osint.map';
+/** the 2: the world lists came (31.12.2026), and a map left with the few old layers would hide them */
+const KEEP = 'osint.map.2';
 const FIRST: Kept = { on: LAYERS.filter((l) => l.on).map((l) => l.id), look: 'dark', buildings: true, radar: false, lon: 16, lat: 38, zoom: 1.9 };
 
 function recall(): Kept {
@@ -72,13 +73,14 @@ export function MapView({ target, onInvestigate, onCase, onLayers }: { target: T
   const [leftOpen, setLeftOpen] = useState(true);
   const [failed, setFailed] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const [parts, setParts] = useState<{ map: OsintMap; feeder: Feeder } | null>(null);
+  const [parts, setParts] = useState<{ map: OsintMap; feeder: Feeder; choose: (p: Picked | null) => void } | null>(null);
   const first = useLatest({ on, target });
   const news = useQuery(() => osint.now(), [], ['osint']);
   const { reload } = news;
 
   useEffect(() => {
     if (!box.current) return;
+    let gone = false;
     let map: OsintMap;
     try {
       const at = first.current.target ?? start;
@@ -88,10 +90,8 @@ export function MapView({ target, onInvestigate, onCase, onLayers }: { target: T
           feeder.setView(v);
           keep({ lon: v.lon, lat: v.lat, zoom: v.zoom });
         },
-        pick: (p) => {
-          setPicked(p);
-          map.select(p);
-        },
+        pick: (p) => choose(p),
+        ask: (layer, ref, of) => void learn(layer, ref, of),
         hover: (p, x, y) => setTip(p ? { p, x, y } : null),
       });
     } catch {
@@ -99,15 +99,29 @@ export function MapView({ target, onInvestigate, onCase, onLayers }: { target: T
       setFailed(true);
       return;
     }
+    let last = 0;
+    /** A mark of a world list or a satellite: the card opens with what the map has, the rest is asked and comes after. */
+    const learn = async (layer: LayerId, ref: number, of: string) => {
+      const turn = ++last;
+      const item = await osint.item({ id: layer, ref, of }).catch(() => null);
+      if (gone || turn !== last || !item) return;
+      setPicked({ layer, point: item.point, of });
+      map.select({ layer, point: item.point, of }, item.path);
+    };
+    const choose = (p: Picked | null) => {
+      last++;
+      setPicked(p);
+      map.select(p);
+      if (p?.of && p.point.ref !== undefined) void learn(p.layer, p.point.ref, p.of);
+    };
     const feeder = new Feeder(
-      (id, area) => osint.layer({ id, ...(area ? { box: [...area] } : {}) }),
+      (id, area, zoom) => osint.layer({ id, ...(area ? { box: [...area] } : {}), ...(zoom === undefined ? {} : { zoom }) }),
       (data) => map.give(data),
       (id) => map.drop(id),
       setNow,
     );
     feeder.setOn(first.current.on);
-    setParts({ map, feeder });
-    let gone = false;
+    setParts({ map, feeder, choose });
     const from = first.current.target?.caseId;
     if (from) {
       void osint.layer({ id: 'cases' }).then(({ points }) => {
@@ -152,14 +166,10 @@ export function MapView({ target, onInvestigate, onCase, onLayers }: { target: T
 
   const pick = (p: Picked) => {
     if (!on.includes(p.layer)) setOn([...on, p.layer]);
-    setPicked(p);
-    parts?.map.select(p);
+    parts?.choose(p);
     parts?.map.fly(p.point.lon, p.point.lat, Math.max(view?.zoom ?? 0, 5));
   };
-  const close = () => {
-    setPicked(null);
-    parts?.map.select(null);
-  };
+  const close = () => parts?.choose(null);
   const toggle = (id: LayerId) => {
     if (picked?.layer === id) close();
     setOn(on.includes(id) ? on.filter((x) => x !== id) : [...on, id]);
@@ -207,7 +217,7 @@ export function MapView({ target, onInvestigate, onCase, onLayers }: { target: T
 
       <div className="osint-map__foot">
         <small className="osint-map__credit" data-no-translate>
-          © OpenStreetMap · OpenMapTiles · OpenFreeMap · Sentinel-2 cloudless © EOX · NASA Black Marble · Mapzen terrain · RainViewer
+          © OpenStreetMap (ODbL) · OpenMapTiles · OpenFreeMap · Sentinel-2 cloudless © EOX · NASA Black Marble · Mapzen terrain · RainViewer
         </small>
         <div className="osint-map__bar osint-panel">
           <div className="osint-switch" role="group" aria-label={t.look}>

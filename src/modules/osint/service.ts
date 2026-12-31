@@ -1,19 +1,22 @@
+import { join } from 'node:path';
 import { cityPoint } from '@modules/finder/api';
 import { leadsService } from '@modules/leads/api';
-import { worldLive } from '@modules/pulse/api';
+import { collectSky, worldLive } from '@modules/pulse/api';
 import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
-import type { CaseRow, LayerData, LayerState, NowItem, OsintPoint } from './contract';
+import type { CaseRow, LayerData, LayerItem, LayerState, NowItem, OsintPoint } from './contract';
 import { point, points, Throttled, type Found } from './feeds/common';
-import { disasters, quakes, smog } from './feeds/earth';
-import { cables, datacenters, outages } from './feeds/net';
+import { disasters, quakes } from './feeds/earth';
+import { cables, outages } from './feeds/net';
 import { unrest } from './feeds/news';
-import { isOsmLayer, OsmFeed } from './feeds/overpass';
 import { roadCameras } from './feeds/roads';
-import { airNear, airWorld, military, ships, StationFeed } from './feeds/sky';
+import { airNear, airWorld, military, ships } from './feeds/sky';
 import { askBox, layerDef, LAYERS, type Box, type LayerDef, type LayerId } from './layers';
+import { readStored, writeStored } from './world/files';
+import { isList, WorldLists } from './world/service';
+import { SkyFeed } from './world/sky';
 
-/** Views of one layer that stay in memory: going back to a place asks nothing. */
+/** Views of the sky that stay in memory: going back to a place asks nothing. */
 const VIEWS_KEEP = 60;
 /** After a source failed it is left alone for this long, or an open map would knock on it every few seconds. */
 const REST_MS = 45_000;
@@ -30,8 +33,11 @@ const NOW_LAYERS: [LayerId, number][] = [
 ];
 const NOW_MAX = 16;
 const HOUR = 3_600_000;
-/** A list that lives longer than this (seconds) is kept in the base as well: its source gives it only once an hour. */
-const LONG_LIFE = 86_400;
+/** An answer that lives this long (seconds) is kept on the disk too, and the old one is shown while the new is asked. */
+const LONG_LIFE = 900;
+/** … but what happened in the world the day before yesterday is not shown even for a moment */
+const NEWS_MS = 24 * HOUR;
+const WHOLE: Box = [-180, -85, 180, 85];
 
 interface Kept {
   at: number;
@@ -43,15 +49,15 @@ export class LayerService {
   private readonly waiting = new Map<string, Promise<LayerData>>();
   private readonly failed = new Map<string, { at: number; error: Error }>();
   private readonly known = new Map<LayerId, LayerState>();
-  private readonly osm: OsmFeed;
-  private readonly iss: StationFeed;
+  private readonly world: WorldLists;
+  private readonly sky: SkyFeed;
 
   constructor(
     private readonly ctx: AppContext,
     private readonly cases: () => CaseRow[],
   ) {
-    this.osm = new OsmFeed(ctx);
-    this.iss = new StationFeed(ctx);
+    this.world = new WorldLists(ctx);
+    this.sky = new SkyFeed(ctx);
   }
 
   states(): LayerState[] {
@@ -59,14 +65,14 @@ export class LayerService {
   }
 
   /** A layer's points: fresh ones from memory, else from the source; when the source is silent, the last ones it gave. */
-  async layer(id: LayerId, view?: Box): Promise<LayerData> {
+  async layer(id: LayerId, view?: Box, zoom = 0): Promise<LayerData> {
     const def = layerDef(id);
+    if (def.scope === 'field') return this.field(id, view ?? WHOLE, zoom);
     const asked = this.asked(def, view);
-    if (!asked) return { id, at: nowIso(this.ctx.clock), points: [], lines: [], partial: true };
     const key = asked.box?.join(',') ?? '';
     const store = this.kept.get(id) ?? new Map<string, Kept>();
     this.kept.set(id, store);
-    const hit = store.get(key) ?? this.stored(def);
+    const hit = store.get(key) ?? (await this.stored(def));
     if (hit && !store.has(key)) store.set(key, hit);
     const now = this.ctx.clock.now().getTime();
     // the dossiers lie in our own base: a new one is on the map at once
@@ -84,7 +90,7 @@ export class LayerService {
         const data = { id, at: nowIso(this.ctx.clock), points: found.points, lines: found.lines ?? [], partial: (found.partial ?? false) || !asked.whole };
         store.delete(key);
         store.set(key, { at: this.ctx.clock.now().getTime(), data });
-        this.store(def, data);
+        void this.store(def, data);
         while (store.size > VIEWS_KEEP) store.delete(store.keys().next().value!);
         this.failed.delete(wait);
         this.known.set(id, { id, count: data.lines.length || data.points.length, at: data.at, error: null });
@@ -99,7 +105,28 @@ export class LayerService {
       })
       .finally(() => this.waiting.delete(wait));
     this.waiting.set(wait, job);
+    // what was known yesterday is on the map at once; the new answer takes its place when it comes
+    if (hit && def.ttl >= LONG_LIFE) return { ...hit.data, stale: true };
     return job;
+  }
+
+  /** One mark of a `field` layer, with all that is known of it. */
+  item(id: LayerId, ref: number, of: string): Promise<LayerItem | null> {
+    if (id === 'sats') return this.sky.item(ref, of);
+    return isList(id) ? this.world.item(id, ref, of) : Promise.resolve(null);
+  }
+
+  private async field(id: LayerId, view: Box, zoom: number): Promise<LayerData> {
+    try {
+      const data = id === 'sats' ? await this.sky.view(view) : isList(id) ? await this.world.view(id, view, zoom) : null;
+      if (!data) throw new Error(`osint: no list for ${id}`);
+      this.known.set(id, { id, count: data.all ?? null, at: data.at, error: null });
+      return data;
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      this.known.set(id, { ...(this.known.get(id) ?? { id, count: null, at: null }), error: error.slice(0, 200) });
+      throw e;
+    }
   }
 
   /** The biggest of what is happening now, from the layers that watch the whole planet. A silent source is left out. */
@@ -107,7 +134,7 @@ export class LayerService {
     const at = this.ctx.clock.now().getTime();
     const lists = await Promise.all(
       NOW_LAYERS.map(async ([layer, most]) => {
-        const data = await this.layer(layer).catch(() => null);
+        const data = await this.fresh(layer).catch(() => null);
         return (data?.points ?? [])
           .map((p): NowItem => ({ layer, point: p, rank: rankOf(layer, p, at) }))
           .sort((a, b) => b.rank - a.rank)
@@ -117,55 +144,63 @@ export class LayerService {
     return lists.flat().sort((a, b) => b.rank - a.rank).slice(0, NOW_MAX);
   }
 
-  /** The list of a slow layer as it was read last, perhaps before a restart. */
-  private stored(def: LayerDef): Kept | undefined {
-    if (def.ttl <= LONG_LIFE) return undefined;
-    const row = this.ctx.db.prepare('SELECT read_at, data FROM osint_lists WHERE layer = ?').get(def.id) as { read_at: string; data: string } | undefined;
-    if (!row) return undefined;
-    const data = JSON.parse(row.data) as LayerData;
-    this.known.set(def.id, { id: def.id, count: data.lines.length || data.points.length, at: data.at, error: null });
-    return { at: Date.parse(row.read_at), data };
+  /** The layer without yesterday's answer: when the new one is on its way, that one. */
+  private async fresh(id: LayerId): Promise<LayerData> {
+    const data = await this.layer(id);
+    return data.stale ? ((await this.waiting.get(`${id} `)) ?? data) : data;
   }
 
-  private store(def: LayerDef, data: LayerData): void {
-    // an answer with a silent part is not worth a week
-    if (def.ttl <= LONG_LIFE || data.partial || data.points.length + data.lines.length === 0) return;
-    this.ctx.db.prepare('INSERT INTO osint_lists (layer, read_at, data) VALUES (?, ?, ?) ON CONFLICT (layer) DO UPDATE SET read_at = excluded.read_at, data = excluded.data').run(def.id, data.at, JSON.stringify(data));
+  private file(def: LayerDef): string {
+    return join(this.ctx.paths.dataDir, 'osint', `${def.id}.json`);
   }
 
-  /** What is asked for a view: whole cells for a `view` layer, nothing at all when it needs a view and has none. */
-  private asked(def: LayerDef, view?: Box): { box: Box | null; whole: boolean } | null {
+  /** The answer of a slow layer as it was read last, perhaps before a restart. */
+  private async stored(def: LayerDef): Promise<Kept | undefined> {
+    if (def.ttl < LONG_LIFE) return undefined;
+    const file = await readStored(this.file(def));
+    if (!file || (def.ttl < 3600 && this.ctx.clock.now().getTime() - file.at > NEWS_MS)) return undefined;
+    try {
+      const data = JSON.parse(file.bytes.toString('utf8')) as LayerData;
+      this.known.set(def.id, { id: def.id, count: data.lines.length || data.points.length, at: data.at, error: null });
+      return { at: Date.parse(data.at), data };
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async store(def: LayerDef, data: LayerData): Promise<void> {
+    // an answer with a silent part is not worth keeping
+    if (def.ttl < LONG_LIFE || data.partial || data.points.length + data.lines.length === 0) return;
+    await writeStored(this.file(def), JSON.stringify(data), Date.parse(data.at)).catch((e: unknown) => this.ctx.log.warn(`osint: ${def.id} not kept`, e));
+  }
+
+  /** What is asked: for the live sky the middle of the view, for the rest the whole planet. */
+  private asked(def: LayerDef, view?: Box): { box: Box | null; whole: boolean } {
     if (def.id === 'air' && view && view[2] - view[0] <= AIR_VIEW && view[3] - view[1] <= AIR_VIEW) return askBox(view, 1);
-    if (def.scope === 'world') return { box: null, whole: true };
-    return view ? askBox(view, def.cell) : null;
+    return { box: null, whole: true };
   }
 
   private async read(def: LayerDef, box: Box | null): Promise<Found> {
     const { ctx } = this;
-    if (box && isOsmLayer(def.id)) return this.osm.read(def.id, box);
     switch (def.id) {
       case 'air':
-        return box ? airNear(ctx, box) : airWorld(await worldLive(ctx));
+        return box ? airNear(ctx, box) : airWorld(await this.wholeSky());
       case 'ships':
         return ships(await worldLive(ctx));
       case 'mil':
         return military(ctx);
       case 'station':
-        return this.iss.read();
+        return this.sky.stations();
       case 'roadcams':
         return roadCameras(ctx);
       case 'outages':
         return outages(ctx);
       case 'cables':
         return cables(ctx);
-      case 'datacenters':
-        return datacenters(ctx);
       case 'quakes':
         return quakes(ctx);
       case 'disasters':
         return disasters(ctx);
-      case 'smog':
-        return box ? smog(ctx, box) : { points: [] };
       case 'unrest':
         return unrest(ctx);
       case 'firms':
@@ -175,6 +210,14 @@ export class LayerService {
       default:
         return { points: [] };
     }
+  }
+
+  /** Pulse counts the sky every 16 minutes; right after a start it has not yet, and an empty sky would look like a broken one. */
+  private async wholeSky(): ReturnType<typeof worldLive> {
+    const live = await worldLive(this.ctx);
+    if (live.planes.list.length) return live;
+    await collectSky(this.ctx);
+    return worldLive(this.ctx);
   }
 
   /** Our leads by town: the base keeps no addresses, so a town is one mark with its numbers. */

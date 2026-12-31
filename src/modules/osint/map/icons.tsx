@@ -1,7 +1,7 @@
 import { LAYERS, type LayerId } from '../layers';
 
 /** The little pictures of the marks, drawn here: a craft points up (north) and is turned by the map along its course. */
-export const SHAPES = ['plane', 'ship', 'station', 'camera', 'plate', 'mast', 'bolt', 'base', 'server', 'landing', 'outage', 'fire', 'storm', 'water', 'peak', 'dry', 'news', 'case', 'dot'] as const;
+export const SHAPES = ['plane', 'ship', 'station', 'camera', 'plate', 'mast', 'bolt', 'base', 'server', 'landing', 'outage', 'fire', 'storm', 'water', 'peak', 'dry', 'news', 'case', 'field', 'orbiter', 'lens', 'dot'] as const;
 export type Shape = (typeof SHAPES)[number];
 
 const SHAPE_OF: Partial<Record<LayerId, Shape>> = {
@@ -9,6 +9,10 @@ const SHAPE_OF: Partial<Record<LayerId, Shape>> = {
   mil: 'plane',
   ships: 'ship',
   station: 'station',
+  sats: 'orbiter',
+  airports: 'field',
+  webcams: 'lens',
+  fires: 'fire',
   roadcams: 'camera',
   cams: 'camera',
   plates: 'plate',
@@ -27,7 +31,7 @@ const DISASTER: Record<string, Shape> = { fire: 'fire', storm: 'storm', dust: 's
 export const shapeOf = (layer: LayerId, kind: string): Shape | null => (layer === 'disasters' ? (DISASTER[kind] ?? null) : (SHAPE_OF[layer] ?? null));
 
 /** colours that say more than the layer's own */
-const KIND_COLOR: Record<string, string> = { emergency: '#ff5a5f', private: '#d9b36a', ground: '#5d6874', tanker: '#c98a5a', passenger: '#9fc6e6', cargo: '#6fb3ad', fishing: '#8c929c', fire: '#ea7a45', volcano: '#ea7a45', storm: '#9fb4d9', dust: '#c7ab7d', flood: '#5f9ad1', tsunami: '#5f9ad1', drought: '#c9a24f', landslide: '#a78d72', substation: '#a4935c', clean: '#5f9e88', fair: '#b9b06a', poor: '#d9924f', bad: '#d1555b', 'case-bad': '#d1555b', protest: '#d9b36a', attack: '#d1555b', fight: '#e07fa0', massacre: '#d1555b' };
+const KIND_COLOR: Record<string, string> = { solar: '#e8cf6a', wind: '#9fd3e8', hydro: '#5f9ad1', nuclear: '#b6e34f', coal: '#8d8478', gas: '#d9924f', oil: '#b07a56', bio: '#7fae6a', geothermal: '#d9774f', battery: '#b79be6', starlink: '#8fa3b8', network: '#7fb7d9', navigation: '#d9b36a', satellite: '#e8ecf1', heliport: '#6d7c92', strip: '#7f91ad', seaplane: '#6fb3ad', airport: '#dfe8f6', emergency: '#ff5a5f', private: '#d9b36a', ground: '#5d6874', tanker: '#c98a5a', passenger: '#9fc6e6', cargo: '#6fb3ad', fishing: '#8c929c', fire: '#ea7a45', volcano: '#ea7a45', storm: '#9fb4d9', dust: '#c7ab7d', flood: '#5f9ad1', tsunami: '#5f9ad1', drought: '#c9a24f', landslide: '#a78d72', substation: '#a4935c', clean: '#5f9e88', fair: '#b9b06a', poor: '#d9924f', bad: '#d1555b', 'case-bad': '#d1555b', protest: '#d9b36a', attack: '#d1555b', fight: '#e07fa0', massacre: '#d1555b' };
 const LAYER_COLOR = Object.fromEntries(LAYERS.map((l) => [l.id, l.color])) as Record<LayerId, string>;
 export const colorOf = (layer: LayerId, kind: string): string => KIND_COLOR[kind] ?? LAYER_COLOR[layer];
 
@@ -124,6 +128,23 @@ const DRAW: Record<Shape, (g: CanvasRenderingContext2D) => void> = {
     g.lineTo(8, 34);
     g.lineTo(8, 14);
     g.closePath();
+  },
+  field: (g) => {
+    g.beginPath();
+    g.rect(20, 6, 8, 36);
+    g.rect(8, 21, 32, 6);
+  },
+  orbiter: (g) => {
+    g.beginPath();
+    g.rect(19, 17, 10, 14);
+    g.rect(5, 20, 11, 8);
+    g.rect(32, 20, 11, 8);
+  },
+  lens: (g) => {
+    g.beginPath();
+    g.arc(24, 24, 15, 0, Math.PI * 2);
+    g.moveTo(31, 24);
+    g.arc(24, 24, 7, 0, Math.PI * 2, true);
   },
   dot: (g) => {
     g.beginPath();

@@ -47,7 +47,7 @@ export function headline(url: string): string {
   }
   const words = (path.split('/').filter(Boolean).sort((a, b) => b.split('-').length - a.split('-').length)[0] ?? '')
     .replace(/\.\w{2,5}$/, '')
-    .split(/[-_]+/)
+    .split(/[-_.]+/)
     .filter((w) => w && !/^\d{3,}$/.test(w) && !/^[0-9a-f]{8,}$/i.test(w));
   if (words.length < 4) return '';
   const text = words.join(' ');

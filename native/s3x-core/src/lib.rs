@@ -6,9 +6,13 @@
 //! the same arithmetic in the same order, so both give the very same numbers (checked by the parity tests).
 //! The second is the lead value model (`value`): a logistic regression over the leads that answered.
 //! The third is the crypto lab's simulator (`crypto`), a line-by-line port of src/modules/pulse/crypto-sim.ts.
+//! «Разведка» stands on three more: the world lists (`geo`), the light street tiles (`tile`), the satellites (`sky`).
 
 pub mod crypto;
+pub mod geo;
 pub mod pulse;
+pub mod sky;
+pub mod tile;
 pub mod value;
 
 use std::cell::RefCell;

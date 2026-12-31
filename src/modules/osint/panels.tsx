@@ -142,9 +142,9 @@ export function PointCard({ picked, onClose, onCloser, onInvestigate, onCase }: 
       <header>
         <span>
           <i style={{ background: colorOf(layer, point.kind) }} />
-          {kindWord(point.kind)}
+          {point.title ? kindWord(point.kind) : t.layers[layer]}
         </span>
-        <h3>{point.title || t.card.noTitle}</h3>
+        <h3>{point.title || kindWord(point.kind)}</h3>
         <button type="button" className="osint-x" aria-label={ru.common.close} onClick={onClose}>
           ×
         </button>
@@ -178,7 +178,7 @@ export function PointCard({ picked, onClose, onCloser, onInvestigate, onCase }: 
         </Button>
         {point.url && (
           <Button small onClick={() => open(point.url)}>
-            {layer === 'unrest' ? t.card.article : t.card.check} ↗
+            {layer === 'unrest' ? t.card.article : layer === 'webcams' ? t.card.watch : t.card.check} ↗
           </Button>
         )}
         {owner && (
