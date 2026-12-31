@@ -160,6 +160,23 @@ describe('osint world: satellites', () => {
     expect(asked).toBe(1);
   });
 
+  it('without the orbits the ISS is still found by a second source, and the log hears of a silence once', async () => {
+    let second = true;
+    const osint = boot((url) => (url.includes('wheretheiss') && second ? new Response(JSON.stringify({ latitude: 27.2, longitude: 72.4, altitude: 421.4, velocity: 27_576, timestamp: 1_798_718_400 })) : null));
+    const seen = await osint.layer({ id: 'station' });
+    expect(seen).toMatchObject({ partial: true, lines: [], points: [{ title: 'ISS', lat: 27.2, kind: 'station', at: '2026-12-31T12:00:00.000Z' }] });
+    second = false;
+    const said: string[] = [];
+    app!.ctx.log.warn = (m: string) => void said.push(m);
+    app!.ctx.log.error = (m: string) => void said.push(m);
+    for (let i = 0; i < 4; i++) {
+      await expect(osint.layer({ id: 'sats', box: [...WORLD], zoom: 1 })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+      app!.clock.advanceMinutes(1);
+    }
+    expect(said.filter((m) => m.includes('sats'))).toHaveLength(1);
+    expect((await osint.layer({ id: 'station' })).points).toHaveLength(1); // the last place stays
+  });
+
   it('a refusal is taken at its word: two hours of silence', async () => {
     let asked = 0;
     boot((url) => (url.includes('celestrak') ? ((asked += 1), new Response('not updated since', { status: 403 })) : null));

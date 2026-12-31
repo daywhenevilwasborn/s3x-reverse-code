@@ -305,8 +305,10 @@ export class OsintMap {
     if (def.scope === 'field') {
       this.map.addSource(`cells~${id}`, { type: 'geojson', data: collection([]), buffer: 16, tolerance: 0 });
       const few = id === 'sats';
+      // a list with one mark in a town would be lost in the dark if it were drawn as finely as a million masts
+      const rare = id === 'radars' || id === 'webcams';
       add({ id: `haze~${id}`, type: 'circle', source: `cells~${id}`, filter: ['>', ['get', 'n'], 30] as unknown as Expr, paint: { 'circle-color': ['get', 'color'], 'circle-radius': sized(1, grown(2, 2.4), 9, grown(4, 4)), 'circle-blur': 1, 'circle-opacity': 0.16 } });
-      add({ id: `field~${id}`, type: 'circle', source: `cells~${id}`, paint: { 'circle-color': ['get', 'color'], 'circle-radius': few ? sized(1, 1.2, 5, 2.4) : sized(1, grown(0.75, 0.5), 6, grown(1.2, 0.8), 11, grown(2.2, 1.4)), 'circle-opacity': few ? 0.8 : (['interpolate', ['linear'], ['log10', ['get', 'n']], 0, 0.55, 2, 0.95] as unknown as Expr), 'circle-blur': 0.15 } });
+      add({ id: `field~${id}`, type: 'circle', source: `cells~${id}`, paint: { 'circle-color': ['get', 'color'], 'circle-radius': few ? sized(1, 1.2, 5, 2.4) : rare ? sized(1, 0.9, 4, 1.5, 7, 3.2) : sized(1, grown(0.75, 0.5), 6, grown(1.2, 0.8), 11, grown(2.2, 1.4)), 'circle-opacity': few || rare ? 0.8 : (['interpolate', ['linear'], ['log10', ['get', 'n']], 0, 0.55, 2, 0.95] as unknown as Expr), 'circle-blur': 0.15 } });
     }
     add({ id: `line~${id}`, type: 'line', source: `lines~${id}`, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': sized(1, 0.8, 6, 1.5, 12, 2.5), 'line-opacity': id === 'station' ? 0.35 : 0.6 } });
     add({ id: `glow~${id}`, type: 'circle', source: points, filter: ['all', single, ['>', ['get', 'size'], 0.95]] as unknown as Expr, paint: { 'circle-color': ['get', 'color'], 'circle-radius': sized(1, times(11), 8, times(20)), 'circle-blur': 1, 'circle-opacity': 0.32 } });
@@ -356,7 +358,7 @@ export class OsintMap {
 
   /** Where the cameras look, once the streets are close enough to see it. */
   private cones(): void {
-    const features = (['cams', 'plates'] as const).flatMap((id) =>
+    const features = (['cams', 'plates', 'radars'] as const).flatMap((id) =>
       (this.data.get(id)?.points ?? [])
         .filter((p) => p.course !== null)
         .map((p): Features['features'][number] => {

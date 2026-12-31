@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import type { AppContext } from '@main/core/context';
 import { core, noteCompute, put } from '@main/native/core';
 import type { LayerData, LayerItem, OsintPoint } from '../contract';
-import { num, point } from '../feeds/common';
+import { getJson, isoOf, num, point } from '../feeds/common';
 import { csvLine, orbitList } from '../feeds/lists';
 import { splitAtDateLine } from '../feeds/sky';
 import type { Box } from '../layers';
@@ -74,14 +74,30 @@ export class SkyFeed {
   }
 
   /** The two manned stations, with the lap behind and ahead of them. */
-  async stations(): Promise<Pick<LayerData, 'points' | 'lines'>> {
-    const sky = await this.ready();
+  async stations(): Promise<Pick<LayerData, 'points' | 'lines'> & { partial?: boolean }> {
+    let sky: Sky;
+    try {
+      sky = await this.ready();
+    } catch (e) {
+      const iss = await this.secondIss().catch(() => null);
+      if (!iss) throw e;
+      return { points: [iss], lines: [], partial: true };
+    }
     const both = [['25544', 'ISS', '#f4f7fa'], ['48274', 'Tiangong', '#c9b27c']].flatMap(([norad, title, color]) => {
       const i = sky.flyers.findIndex((f) => f.norad === norad);
       const p = i < 0 ? null : this.one(sky, i);
       return p ? [{ p: { ...p, id: norad!, title: title!, weight: 1, url: norad === '25544' ? 'https://spotthestation.nasa.gov' : p.url }, line: { id: `${norad}-path`, title: title!, color: color!, parts: this.path(sky, i) } }] : [];
     });
     return { points: both.map((b) => b.p), lines: both.map((b) => b.line) };
+  }
+
+  /** Without the list of orbits a second open source still knows where the ISS is; the other one and the laps are missing. */
+  private async secondIss(): Promise<OsintPoint | null> {
+    const j = (await getJson(this.ctx, 'https://api.wheretheiss.at/v1/satellites/25544', 8000)) as { latitude?: number; longitude?: number; altitude?: number; velocity?: number; timestamp?: number };
+    const facts: OsintPoint['facts'] = [];
+    if (num(j.altitude)) facts.push(['orbit', `${Math.round(j.altitude!)} km`]);
+    if (num(j.velocity)) facts.push(['speed', `${Math.round(j.velocity!)} km/h`]);
+    return point({ id: '25544', lon: j.longitude, lat: j.latitude, title: 'ISS', kind: 'station', weight: 1, at: isoOf((j.timestamp ?? 0) * 1000), url: 'https://spotthestation.nasa.gov', facts });
   }
 
   private one(sky: Sky, i: number): OsintPoint | null {

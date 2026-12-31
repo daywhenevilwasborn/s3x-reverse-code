@@ -2,14 +2,14 @@ import type { OsintPoint } from '../contract';
 import type { LayerId } from '../layers';
 import { getBytes, getJson, num, str, type FeedDeps, type point } from './common';
 
-/** What people have put on OpenStreetMap, the whole planet at once: cameras, plate readers, masts, power, military grounds, webcams. */
+/** What people have put on OpenStreetMap, the whole planet at once: cameras, plate readers, masts, power, military grounds, webcams, speed cameras. */
 const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 const LIST_BYTES = 80_000_000;
 const LIST_MS = 150_000;
 /** The servers are free and shared: one request at a time, with a pause after it. */
 const PAUSE_MS = 1500;
 
-export type OsmLayer = Extract<LayerId, 'cams' | 'plates' | 'masts' | 'power' | 'bases' | 'webcams' | 'datacenters'>;
+export type OsmLayer = Extract<LayerId, 'cams' | 'plates' | 'masts' | 'power' | 'bases' | 'webcams' | 'datacenters' | 'radars'>;
 
 /** the fields asked for after the four every line begins with (type, number, latitude, longitude), and the objects */
 const LISTS: Record<OsmLayer, { fields: string[]; what: string[] }> = {
@@ -19,6 +19,7 @@ const LISTS: Record<OsmLayer, { fields: string[]; what: string[] }> = {
   power: { fields: ['"plant:output:electricity"', '"plant:source"', 'power', 'voltage', 'name'], what: ['nwr["power"="plant"]', 'nwr["power"="substation"]["voltage"~"^[1-9][0-9]{5}"]'] },
   bases: { fields: ['military', 'name'], what: ['nwr["military"~"^(airfield|base|naval_base|barracks|range|training_area)$"]', 'nwr["landuse"="military"]["name"]'] },
   webcams: { fields: ['"contact:webcam"', 'name'], what: ['nwr["contact:webcam"~"^https?://"]'] },
+  radars: { fields: ['maxspeed', 'direction'], what: ['node["highway"="speed_camera"]'] },
   datacenters: { fields: ['operator', 'name'], what: ['nwr["telecom"="data_center"]'] },
 };
 
@@ -63,6 +64,9 @@ export function degrees(raw: string): number | null {
   const n = COMPASS[first.toUpperCase()] ?? num(first);
   return n === null || n === undefined ? null : ((n % 360) + 360) % 360;
 }
+
+/** «50» is kilometres an hour, «35 mph» says it itself; words («signals») are no limit. */
+export const speedLimit = (raw: string): string => (/^\d{1,3}$/.test(raw) ? `${raw} km/h` : /^\d{1,3} mph$/.test(raw) ? raw : '');
 
 /** «12 MW» or «12000 kW» as megawatts; a number without a unit says nothing (some mean watts, some megawatts). */
 export function megawatts(raw: string): number | null {

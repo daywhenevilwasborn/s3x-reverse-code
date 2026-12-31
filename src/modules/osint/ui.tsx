@@ -9,6 +9,8 @@ import { useQuery } from '@renderer/lib/use-query';
 import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
+import { CameraWall } from './cams/CameraWall';
+import type { Camera } from './cams/use-walk';
 import { osintContract, type CaseFull } from './contract';
 import { DossierView } from './DossierView';
 import type { Target } from './MapView';
@@ -17,9 +19,10 @@ const osint = api(osintContract);
 /** the map library is a megabyte: it is read when the section is opened, not at every start of REVERSE */
 const MapView = lazy(() => import('./MapView').then((m) => ({ default: m.MapView })));
 const t = ru.osint;
-type Tab = 'map' | 'dossier';
+type Tab = 'map' | 'cams' | 'dossier';
 const TABS = [
   { id: 'map', label: t.tabs.map },
+  { id: 'cams', label: t.tabs.cams },
   { id: 'dossier', label: t.tabs.dossier },
 ] as const;
 
@@ -28,11 +31,13 @@ function OsintScreen({ params }: ScreenProps) {
   const [tab, setTab] = useState<Tab>('map');
   const [open, setOpen] = useState<number | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
+  const [camera, setCamera] = useState<Camera | null>(null);
   const [busy, setBusy] = useState(false);
   const [layers, setLayers] = useState(0);
   const cases = useQuery(() => osint.cases(), [], ['osint']);
   if (useArrival(params)) {
     if (params.tab === 'dossier' || params.id) setTab('dossier');
+    else if (params.tab === 'cams') setTab('cams');
     if (params.id) setOpen(params.id);
   }
 
@@ -64,8 +69,21 @@ function OsintScreen({ params }: ScreenProps) {
                   setOpen(id);
                   setTab('dossier');
                 }}
+                onWatch={(c) => {
+                  setCamera(c);
+                  setTab('cams');
+                }}
               />
             </Suspense>
+          ) : tab === 'cams' ? (
+            <CameraWall
+              open={camera}
+              onOpen={setCamera}
+              onMap={(c) => {
+                setTarget({ lon: c.point.lon, lat: c.point.lat, zoom: 14, camera: c });
+                setTab('map');
+              }}
+            />
           ) : (
             <DossierView
               cases={cases.data}
@@ -91,5 +109,8 @@ export default defineUi({
   title: ru.nav.osint,
   sigil: 'diamond',
   Screen: OsintScreen,
-  commands: () => [{ id: 'osint.dossier', title: t.dossier.start, keywords: 'osint nip krs firma досье', run: () => useNav.getState().go('osint', { tab: 'dossier' }) }],
+  commands: () => [
+    { id: 'osint.cams', title: t.cams.open, keywords: 'osint camera video live камера видео', run: () => useNav.getState().go('osint', { tab: 'cams' }) },
+    { id: 'osint.dossier', title: t.dossier.start, keywords: 'osint nip krs firma досье', run: () => useNav.getState().go('osint', { tab: 'dossier' }) },
+  ],
 });

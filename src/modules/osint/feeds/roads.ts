@@ -2,10 +2,12 @@ import type { AppContext } from '@main/core/context';
 import { readCapped } from '@main/web/body';
 import type { OsintPoint, Tile } from '../contract';
 import { getJson, getText, isoOf, num, point, points, str, together, UA, type FeedDeps, type Found } from './common';
+import { videoAllowed } from './live';
 
 /**
- * Road cameras the agencies themselves publish for drivers: London, California, Finland, Spain, Iceland, Hong Kong, New
- * Zealand, New South Wales. Their pictures change every few minutes; one is fetched only when its card is open.
+ * Road cameras the agencies themselves publish for drivers: London, Iowa, Delaware, California, Finland, Spain, Iceland,
+ * Hong Kong, New Zealand, New South Wales. Pictures change every few minutes, and three of them give video; both are
+ * fetched only while somebody looks.
  */
 
 /** Sacramento, the Bay, Los Angeles, the Inland Empire, San Diego, Orange County */
@@ -17,7 +19,7 @@ export function parseLondon(j: unknown): OsintPoint[] {
     list.map((c) => {
       const prop = (key: string) => str(c.additionalProperties?.find((p) => p.key === key)?.value);
       if (prop('available') === 'false') return null;
-      return point({ id: `tfl-${str(c.id)}`, lon: c.lon, lat: c.lat, title: str(c.commonName), kind: 'road', image: prop('imageUrl'), facts: [['direction', prop('view')], ['operator', 'Transport for London'], ['city', 'London']] });
+      return point({ id: `tfl-${str(c.id)}`, lon: c.lon, lat: c.lat, title: str(c.commonName), kind: 'road', image: prop('imageUrl'), video: prop('videoUrl'), facts: [['direction', prop('view')], ['operator', 'Transport for London'], ['city', 'London']] });
     }),
   );
 }
@@ -32,6 +34,25 @@ export function parseCalifornia(j: unknown, district: number): OsintPoint[] {
       if (!image || c?.inService !== 'true') return null;
       return point({ id: `ca-${district}-${str(c.index)}`, lon: at['longitude'], lat: at['latitude'], title: str(at['locationName']), kind: 'road', image, facts: [['direction', str(at['direction'])], ['operator', 'Caltrans'], ['city', str(at['nearbyPlace'])]] });
     }),
+  );
+}
+
+/** Traffic, weather and rest area cameras of Iowa; half of them with a live stream. */
+export function parseIowa(j: unknown): OsintPoint[] {
+  type Row = { attributes?: { FID?: number; Desc_?: string; ImageURL?: string; VideoURL?: string | null; latitude?: number; longitude?: number } };
+  return points(
+    ((j as { features?: Row[] })?.features ?? []).map(({ attributes: c }) =>
+      point({ id: `ia-${str(c?.FID)}`, lon: c?.longitude, lat: c?.latitude, title: str(c?.Desc_), kind: 'road', image: str(c?.ImageURL), video: str(c?.VideoURL), facts: [['operator', 'Iowa DOT'], ['city', 'Iowa, US']] }),
+    ),
+  );
+}
+
+export function parseDelaware(j: unknown): OsintPoint[] {
+  type Row = { id?: string; title?: string; county?: string; lat?: number; lon?: number; enabled?: boolean; status?: string; urls?: { m3u8s?: string } };
+  return points(
+    ((j as { videoCameras?: Row[] })?.videoCameras ?? []).map((c) =>
+      c.enabled && c.status === 'Active' ? point({ id: `dlw-${str(c.id)}`, lon: c.lon, lat: c.lat, title: str(c.title), kind: 'road', video: str(c.urls?.m3u8s), facts: [['operator', 'DelDOT'], ['city', [str(c.county), 'Delaware, US'].filter(Boolean).join(', ')]] }) : null,
+    ),
   );
 }
 
@@ -109,6 +130,8 @@ export function parseSydney(j: unknown): OsintPoint[] {
 export async function roadCameras(deps: FeedDeps): Promise<Found> {
   const { items, partial } = await together([
     getJson(deps, 'https://api.tfl.gov.uk/Place/Type/JamCam', 30_000).then(parseLondon),
+    getJson(deps, 'https://services.arcgis.com/8lRhdTsQyJpO52F1/arcgis/rest/services/Traffic_Cameras_View/FeatureServer/0/query?where=1%3D1&outFields=FID,Desc_,ImageURL,VideoURL,latitude,longitude&returnGeometry=false&resultRecordCount=2000&f=json', 30_000).then(parseIowa),
+    getJson(deps, 'https://tmc.deldot.gov/json/videocamera.json', 30_000).then(parseDelaware),
     getJson(deps, 'https://tie.digitraffic.fi/api/weathercam/v1/stations', 30_000).then(parseFinland),
     getText(deps, 'https://nap.dgt.es/datex2/v3/dgt/DevicePublication/camaras_datex2_v36.xml', 30_000).then(parseSpain),
     getText(deps, 'https://trafficnz.info/service/traffic/rest/4/cameras/all', 40_000).then(parseNewZealand),
@@ -120,12 +143,15 @@ export async function roadCameras(deps: FeedDeps): Promise<Found> {
       return getJson(deps, `https://cwwp2.dot.ca.gov/data/d${d}/cctv/cctvStatusD${name}.json`, 45_000).then((j) => parseCalifornia(j, d));
     }),
   ]);
-  return { points: items.filter((p) => pictureAllowed(p.image)), partial };
+  // what an agency names beside its own known addresses is not opened later, so it is not promised either
+  const sound = items.map(({ video, ...p }): OsintPoint => ({ ...p, image: pictureAllowed(p.image) ? p.image : '', ...(video && videoAllowed(video) ? { video } : {}) }));
+  return { points: sound.filter((p) => p.image || p.video), partial };
 }
 
 /** where each agency keeps its pictures, and nothing beside them */
 const PICTURES: Record<string, RegExp> = {
   's3-eu-west-1.amazonaws.com': /^\/jamcams\.tfl\.gov\.uk\/.+\.jpg$/,
+  'atmsqf.iowadot.gov': /^\/snapshots\/public\/[\w./ %-]+\.jpe?g$/i,
   'cwwp2.dot.ca.gov': /^\/data\/d\d{1,2}\/cctv\/image\/.+\.jpg$/,
   'weathercam.digitraffic.fi': /^\/C\d+\.jpg$/,
   'etraffic.dgt.es': /^\/camarasEtraffic\/\d+\.jpg$/,

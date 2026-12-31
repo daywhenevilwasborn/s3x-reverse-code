@@ -8,10 +8,13 @@ import { recognise, registrable, subjectOf, validNip } from './dossier/recognise
 import { calm, parseDomain, parseKrs } from './dossier/registers';
 import { airKind, parseGdacs, parseSmog } from './feeds/earth';
 import { eventFiles, headline, parseEvents, unzipFirst } from './feeds/news';
-import { degrees, megawatts, osmFacts, osmQuery } from './feeds/osm';
-import { parseHongKong, parseIceland, parseNewZealand, parseSpain, parseSydney, pictureAllowed } from './feeds/roads';
+import { joinRadars, parsePolish } from './feeds/radars';
+import { degrees, megawatts, osmFacts, osmQuery, speedLimit } from './feeds/osm';
+import { parsePlaylist, videoAllowed } from './feeds/live';
+import { parseDelaware, parseHongKong, parseIceland, parseIowa, parseNewZealand, parseSpain, parseSydney, pictureAllowed } from './feeds/roads';
 import { airCircle, parseCraft, splitAtDateLine } from './feeds/sky';
 import { parseOutages } from './feeds/net';
+import { LISTS, openPicture, stretchOf } from './world/lists';
 import { askBox, CELLS_MAX, LAYER_IDS, LAYERS, snapBox } from './layers';
 
 const NIP = '1234563218'; // a made-up number whose control digit is right
@@ -235,14 +238,107 @@ describe('osint: the sources', () => {
     expect(pictureAllowed('https://cwwp2.dot.ca.gov/data/d7/cctv/image/a/a.jpg')).toBe(true);
     expect(pictureAllowed('https://etraffic.dgt.es/camarasEtraffic/1010.jpg')).toBe(true);
     for (const bad of ['https://etraffic.dgt.es/other/1010.jpg', 'http://weathercam.digitraffic.fi/C1.jpg', 'https://weathercam.digitraffic.fi.evil.example/C1.jpg', 'https://127.0.0.1/a.jpg', 'https://u:p@cwwp2.dot.ca.gov/data/d7/cctv/image/a.jpg', 'https://s3-eu-west-1.amazonaws.com/other/a.jpg']) expect(pictureAllowed(bad)).toBe(false);
-    let asked = 0;
-    const osint = boot(() => {
-      asked += 1;
+    const asked: string[] = [];
+    const osint = boot((url) => {
+      asked.push(url);
       return new Response('x', { headers: { 'content-type': 'image/jpeg', 'last-modified': 'Thu, 31 Dec 2026 11:50:00 GMT' } });
     });
+    // no list names it: the lists are read, the address itself is not
     expect(await osint.picture({ url: 'https://evil.example/a.jpg' })).toBeNull();
-    expect(asked).toBe(0);
+    expect(asked.some((u) => u.includes('evil'))).toBe(false);
     expect(await osint.picture({ url: 'https://weathercam.digitraffic.fi/C0150200.jpg' })).toMatchObject({ type: 'image/jpeg', at: '2026-12-31T11:50:00.000Z' });
+  });
+});
+
+describe('osint: live cameras', () => {
+  const HOST = 'https://video.iowadot.gov/hls/town/cam1';
+  const seconds = (n: number, from: number, extra = '') => `#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:${from}\n${extra}${Array.from({ length: n }, (_, i) => `#EXTINF:2.0,\ns${from + i}.mp4`).join('\n')}\n`;
+  const video = (bytes: string) => new Response(bytes, { headers: { 'content-type': 'video/mp4' } });
+
+  it('reads a list of streams and a list of pieces', () => {
+    const outer = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS="avc1.4d0029"\nstream.m3u8?s=1\n';
+    expect(parsePlaylist(outer, `${HOST}/playlist.m3u8`).inner).toEqual({ url: `${HOST}/stream.m3u8?s=1`, coding: 'avc1.4d0029' });
+    const inner = parsePlaylist(seconds(2, 7, '#EXT-X-MAP:URI="init.mp4"\n'), `${HOST}/stream.m3u8`);
+    expect(inner.init).toBe(`${HOST}/init.mp4`);
+    expect(inner.parts).toEqual([{ seq: 7, url: `${HOST}/s7.mp4`, seconds: 2 }, { seq: 8, url: `${HOST}/s8.mp4`, seconds: 2 }]);
+    expect(() => parsePlaylist('<html>', HOST)).toThrow();
+  });
+
+  it('opens nothing but the video of the agencies', () => {
+    for (const good of [`${HOST}/playlist.m3u8`, 'https://video.deldot.gov:443/live/KCAM001.stream/playlist.m3u8', 'https://s3-eu-west-1.amazonaws.com/jamcams.tfl.gov.uk/00001.01.mp4']) expect(videoAllowed(good)).toBe(true);
+    for (const bad of ['http://video.iowadot.gov/hls/town/cam1/playlist.m3u8', 'https://video.iowadot.gov/admin/list.m3u8', 'https://video.iowadot.gov/hls/../secret/x/y.m3u8', 'https://video.iowadot.gov.evil.example/hls/a/b/c.m3u8', 'https://s3-eu-west-1.amazonaws.com/other/1.mp4', 'https://u:p@video.iowadot.gov/hls/town/cam1/playlist.m3u8', 'https://127.0.0.1/hls/a/b/c.m3u8']) expect(videoAllowed(bad)).toBe(false);
+  });
+
+  it('gives a viewer the newest pieces, then only what is new, and starts anew when the camera did', async () => {
+    let list = seconds(6, 10, '#EXT-X-MAP:URI="init.mp4"\n');
+    const asked: string[] = [];
+    const osint = boot((url) => {
+      asked.push(url);
+      if (url.endsWith('playlist.m3u8')) return new Response('#EXTM3U\n#EXT-X-STREAM-INF:CODECS="avc1.4d0029"\nstream.m3u8\n');
+      return url.endsWith('stream.m3u8') ? new Response(list) : video(url.split('/').at(-1)!);
+    });
+    const url = `${HOST}/playlist.m3u8`;
+    const text = (b64: string) => Buffer.from(b64, 'base64').toString();
+    const first = await osint.live({ url, after: -1 });
+    if (first?.kind !== 'stream') throw new Error('no stream');
+    expect([first.type, first.start, text(first.init!), first.parts.map(text), first.next]).toEqual(['video/mp4; codecs="avc1.4d0029"', true, 'init.mp4', ['s13.mp4', 's14.mp4', 's15.mp4'], 15]);
+    list = seconds(6, 11, '#EXT-X-MAP:URI="init.mp4"\n');
+    const second = await osint.live({ url, after: 15 });
+    expect(second).toMatchObject({ start: false, init: null, next: 16, run: first.run });
+    expect(await osint.live({ url, after: 16 })).toMatchObject({ parts: [], next: 16 });
+    // the address of the stream was asked for once
+    expect(asked.filter((u) => u.endsWith('playlist.m3u8'))).toHaveLength(1);
+    list = seconds(3, 0, '#EXT-X-MAP:URI="init.mp4"\n');
+    expect(await osint.live({ url, after: 16 })).toMatchObject({ start: true, next: 2 });
+  });
+
+  it('a list that leads elsewhere is not followed, and a silent camera is null', async () => {
+    const asked: string[] = [];
+    const osint = boot((url) => {
+      asked.push(url);
+      return url.endsWith('playlist.m3u8') ? new Response('#EXTM3U\n#EXTINF:2,\nhttps://evil.example/a.mp4\n') : null;
+    });
+    expect(await osint.live({ url: `${HOST}/playlist.m3u8`, after: -1 })).toBeNull();
+    expect(await osint.live({ url: 'https://evil.example/a.m3u8', after: -1 })).toBeNull();
+    expect(asked.some((u) => u.includes('evil'))).toBe(false);
+  });
+
+  it('the wall mixes the agencies, finds by words and by nearness, and leaves out who is silent', async () => {
+    const iowa = (id: number, live: boolean, lat: number) => ({ attributes: { FID: id, Desc_: `I-${id} bridge`, ImageURL: `https://atmsqf.iowadot.gov/snapshots/Public/${id}.jpg`, VideoURL: live ? `https://video.iowadot.gov/hls/town/cam${id}/playlist.m3u8` : null, latitude: lat, longitude: -93 } });
+    const iowaList = { features: [iowa(1, true, 41), iowa(2, false, 42), iowa(3, true, 43)] };
+    const delaware = { videoCameras: [{ id: 'K1', title: 'Main St', county: 'Kent', lat: 39, lon: -75, enabled: true, status: 'Active', urls: { m3u8s: 'https://video.deldot.gov:443/live/K1.stream/playlist.m3u8' } }, { id: 'K2', title: 'x', lat: 39, lon: -75, enabled: true, status: 'Unavailable', urls: {} }] };
+    expect(parseIowa(iowaList).map((p) => !!p.video)).toEqual([true, false, true]);
+    expect(parseDelaware(delaware).map((p) => p.id)).toEqual(['dlw-K1']);
+    const osint = boot((url) => (url.includes('arcgis') ? json(iowaList) : url.includes('deldot.gov/json') ? json(delaware) : null));
+    const ask = { group: null, live: false, q: '', near: null, from: 0, count: 12 };
+    const all = await osint.cameras(ask);
+    expect(all.total).toBe(4);
+    expect(new Set(all.items.slice(0, 2).map((c) => c.group))).toEqual(new Set(['iowa', 'delaware']));
+    expect(all.groups).toEqual([{ id: 'iowa', count: 3, live: 2 }, { id: 'delaware', count: 1, live: 1 }]);
+    expect((await osint.cameras({ ...ask, q: 'i-2 BRIDGE' })).items.map((c) => c.point.id)).toEqual(['ia-2']);
+    expect((await osint.cameras({ ...ask, near: [-93, 43] })).items.map((c) => c.point.id)).toEqual(['ia-3', 'ia-2', 'ia-1', 'dlw-K1']);
+    expect((await osint.cameras({ ...ask, live: true })).items).toHaveLength(3);
+    expect(await osint.live({ url: 'https://video.deldot.gov:443/live/K1.stream/playlist.m3u8', after: -1 })).toBeNull();
+    expect((await osint.cameras({ ...ask, live: true })).items.map((c) => c.group)).toEqual(['iowa', 'iowa']);
+  });
+
+  it('the official Polish list stands over the marks of people, in either encoding, and takes their speed limits', () => {
+    const head = 'Rodzaj urządzenia;Gmina;Powiat;Województwo;Miejscowość;Ulica i numer posesji;Nr drogi;Km drogi;Hm drogi;Kategoria drogi;kod lokalizacji;Typ urządzenia;Numer seryjny;Długość odcinka kierunek P-T [m];Długość odcinka kierunek T-P[m];Szerokość geograficzna - początek;Długość geograficzna - początek;Szerokość geograficzna - koniec;Długość geograficzna - koniec';
+    const rows = ['punktowe;G;p;W;Dębina;Polna | Leśna ;8;1;2;DK;X.1;T;s1;;;51,5;17,5;;', 'odcinkowy pomiar prędkości;G;p;W;Dębina; ;A9;1;2;DK;X.2;T;s2;2615,8;;51,6;17,6;51,7;17,7', 'odcinkowy pomiar prędkości;G;p;W;Dębina; ;A9;1;2;DK;X.2;T;s3;2615,8;;51,6;17,6;51,7;17,7', 'czerwone światło;G;p;W;Dębina;Rynek;;;;DG;X.3;T;s4;;;;;;'];
+    const file = new TextEncoder().encode([head, ...rows].join('\r\n'));
+    const list = parsePolish(file);
+    expect(list).toMatchObject([{ code: 'X.1', kind: 'radar', lat: 51.5, road: 'DK8', street: 'Polna Leśna', to: null }, { code: 'X.2', kind: 'section', road: 'A9', to: [51.7, 17.7], length: 2615.8 }]);
+    const joined = joinRadars('node|1|51.5005|17.5005|50|\nnode|2|51.52|17.5|70|\nnode|3|10|10|30|\n', list).trim().split('\n');
+    expect(joined.map((l) => l.split('|').slice(0, 5).join('|'))).toEqual(['node|2|51.52|17.5|70', 'node|3|10|10|30', 'pl|X.1|51.5|17.5|50', 'pl|X.2|51.6|17.6|']);
+    expect(LISTS.radars.point(joined[3]!.split('|'))).toMatchObject({ kind: 'section', title: 'Dębina, A9', facts: [['stretch', '2.6 km'], ['city', 'Dębina, A9'], ['operator', 'GITD']] });
+    expect(stretchOf('radars', joined[3]!.split('|'))).toEqual([[[17.6, 51.6], [17.7, 51.7]]]);
+    expect(() => parsePolish(new TextEncoder().encode('a;b\n1;2'))).toThrow();
+  });
+
+  it('a webcam is looked through only when its address is a picture of a named place', () => {
+    expect(openPicture('https://town.example/cam/now.jpg?x=1')).toBe('https://town.example/cam/now.jpg?x=1');
+    for (const bad of ['https://town.example/cam/', 'http://203.0.113.5/now.jpg', 'http://203.0.113.5:8080/now.jpg', 'https://u:p@town.example/now.jpg', 'https://a.example/1.jpg;https://a.example/2.jpg', 'nothing']) expect(openPicture(bad)).toBe('');
+    expect(['50', '35 mph', 'signals', ''].map(speedLimit)).toEqual(['50 km/h', '35 mph', '', '']);
   });
 });
 

@@ -8,7 +8,8 @@ import { errorText } from '@renderer/lib/errors';
 import { useLatest } from '@renderer/lib/use-latest';
 import { useQuery } from '@renderer/lib/use-query';
 import { notify } from '@renderer/store/ui';
-import { osintContract, type Place } from './contract';
+import { useWalk, type Camera } from './cams/use-walk';
+import { cameraGroup, osintContract, type Place } from './contract';
 import { recognise } from './dossier/recognise';
 import { LAYERS, type LayerId } from './layers';
 import { OsintMap, type Picked, type View } from './map/engine';
@@ -56,12 +57,17 @@ export interface Target {
   lat: number;
   zoom: number;
   /** the dossier the map was opened from: its mark is picked at once */
-  caseId: number;
+  caseId?: number;
+  /** … or the camera */
+  camera?: Camera;
 }
 
-export function MapView({ target, onInvestigate, onCase, onLayers }: { target: Target | null; onInvestigate: (query: string) => void; onCase: (id: number) => void; onLayers: (count: number) => void }) {
+const layerOf = (c: Camera): LayerId => (c.group === 'web' ? 'webcams' : 'roadcams');
+const needed = (target: Target | null): LayerId[] => (target?.camera ? [layerOf(target.camera)] : target?.caseId ? ['cases'] : []);
+
+export function MapView({ target, onInvestigate, onCase, onWatch, onLayers }: { target: Target | null; onInvestigate: (query: string) => void; onCase: (id: number) => void; onWatch: (c: Camera) => void; onLayers: (count: number) => void }) {
   const [start] = useState(recall);
-  const [on, setOn] = useState<LayerId[]>(target && !start.on.includes('cases') ? [...start.on, 'cases'] : start.on);
+  const [on, setOn] = useState<LayerId[]>(() => [...new Set([...start.on, ...needed(target)])]);
   const [look, setLook] = useState(start.look);
   const [buildings, setBuildings] = useState(start.buildings);
   const [radar, setRadar] = useState(start.radar);
@@ -122,6 +128,8 @@ export function MapView({ target, onInvestigate, onCase, onLayers }: { target: T
     );
     feeder.setOn(first.current.on);
     setParts({ map, feeder, choose });
+    const seen = first.current.target?.camera;
+    if (seen) choose({ layer: layerOf(seen), point: seen.point });
     const from = first.current.target?.caseId;
     if (from) {
       void osint.layer({ id: 'cases' }).then(({ points }) => {
@@ -164,11 +172,13 @@ export function MapView({ target, onInvestigate, onCase, onLayers }: { target: T
 
   const inView = useMemo(() => (side === 'view' && view && parts && now ? parts.map.inView() : { counts: {}, near: [] }), [side, view, parts, now]);
 
+  const camera = useMemo((): Camera | null => (picked && (picked.layer === 'roadcams' || picked.layer === 'webcams') ? { group: picked.layer === 'webcams' ? 'web' : cameraGroup(picked.point.id), point: picked.point } : null), [picked]);
   const pick = (p: Picked) => {
     if (!on.includes(p.layer)) setOn([...on, p.layer]);
     parts?.choose(p);
     parts?.map.fly(p.point.lon, p.point.lat, Math.max(view?.zoom ?? 0, 5));
   };
+  const walk = useWalk(camera, false, (c) => pick({ layer: layerOf(c), point: c.point }));
   const close = () => parts?.choose(null);
   const toggle = (id: LayerId) => {
     if (picked?.layer === id) close();
@@ -198,7 +208,7 @@ export function MapView({ target, onInvestigate, onCase, onLayers }: { target: T
 
       <aside className="osint-panel osint-map__right">
         {picked ? (
-          <PointCard key={`${picked.layer} ${picked.point.id}`} picked={picked} onClose={close} onCloser={() => parts?.map.fly(picked.point.lon, picked.point.lat, Math.min(17, Math.max((view?.zoom ?? 0) + 3, 8)))} onInvestigate={onInvestigate} onCase={onCase} />
+          <PointCard key={`${picked.layer} ${picked.point.id}`} picked={picked} walk={walk} onWatch={() => camera && onWatch(camera)} onClose={close} onCloser={() => parts?.map.fly(picked.point.lon, picked.point.lat, Math.min(17, Math.max((view?.zoom ?? 0) + 3, 8)))} onInvestigate={onInvestigate} onCase={onCase} />
         ) : (
           <>
             <div className="osint-switch" role="tablist">

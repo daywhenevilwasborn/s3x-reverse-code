@@ -3,7 +3,8 @@ import type { LayerId } from '../layers';
 import { point, num } from '../feeds/common';
 import { airKind } from '../feeds/earth';
 import { airportList, datacenterList, fireList, smogList, type ListDeps } from '../feeds/lists';
-import { degrees, megawatts, osmBase, outputWord, type OsmLayer, type OsmLists } from '../feeds/osm';
+import { radarList } from '../feeds/radars';
+import { degrees, megawatts, osmBase, outputWord, speedLimit, type OsmLayer, type OsmLists } from '../feeds/osm';
 import type { Columns } from './field';
 
 /** The layers that are one list for the whole planet, and how a line of each list reads. */
@@ -27,6 +28,21 @@ const at = (weight = -1): Columns => ({ lat: 2, lon: 3, weight });
 /** the name is the last field, and whatever the separator broke off it */
 const tail = (f: readonly string[], from: number): string => f.slice(from).join(' ').trim();
 const osm = (layer: OsmLayer) => (_: ListDeps, lists: OsmLists) => lists.read(layer);
+
+/**
+ * A webcam whose address is a picture can be looked at here; a page is opened in the browser. An address of bare numbers is
+ * left out: that is somebody's device, not a place that meant to show it.
+ */
+export function openPicture(raw: string): string {
+  try {
+    const url = new URL(raw);
+    return /\.(?:jpe?g|png|webp)$/i.test(url.pathname) && !/^[\d.]+$|^\[/.test(url.hostname) && !url.username && !raw.includes(';') ? url.href : '';
+  } catch {
+    return '';
+  }
+}
+
+const hostOf = (raw: string): string => /^https?:\/\/(?:www\.)?([^/:?#]+)/.exec(raw)?.[1] ?? '';
 
 const camera = (f: readonly string[]): string => (f[4] === 'dome' ? 'dome' : f[4] === 'panning' ? 'panning' : 'fixed');
 
@@ -81,7 +97,23 @@ export const LISTS: Record<ListId, ListDef> = {
     kind: (f) => (['airfield', 'naval_base', 'range', 'training_area'].includes(f[4]!) ? f[4]! : 'base'),
     point: (f) => point({ ...osmBase(f), title: tail(f, 5), kind: LISTS.bases.kind(f), weight: 0.4 }),
   },
-  webcams: { slot: 5, columns: at(), least: 5000, top: 0, read: osm('webcams'), kind: () => 'webcam', point: (f) => point({ ...osmBase(f), title: tail(f, 5), kind: 'webcam', weight: 0.4, url: f[4]! }) },
+  webcams: { slot: 5, columns: at(), least: 5000, top: 0, read: osm('webcams'), kind: () => 'webcam', point: (f) => point({ ...osmBase(f), title: tail(f, 5) || hostOf(f[4]!), kind: 'webcam', weight: 0.4, url: f[4]!, image: openPicture(f[4]!) }) },
+  radars: {
+    slot: 10,
+    columns: at(),
+    least: 30_000,
+    top: 0,
+    read: radarList,
+    kind: (f) => f[6] || 'radar',
+    point: (f) => {
+      const common = { ...osmBase(f), kind: LISTS.radars.kind(f), weight: 0.35, course: degrees(f[5] ?? '') };
+      const limit = speedLimit(f[4] ?? '');
+      if (f[0] !== 'pl') return point({ ...common, title: '', facts: [['limit', limit]] });
+      const [place, street, road] = [f[7] ?? '', f[8] ?? '', f[9] ?? ''];
+      const long = num(f[12]);
+      return point({ ...common, url: 'https://www.canard.gitd.gov.pl/mapa', title: [place, street || road].filter(Boolean).join(', '), facts: [['limit', limit], ['stretch', long ? `${(long / 1000).toFixed(1)} km` : ''], ['city', [place, road].filter(Boolean).join(', ')], ['operator', 'GITD']] });
+    },
+  },
   datacenters: {
     slot: 6,
     columns: at(4),
@@ -125,5 +157,11 @@ export const LISTS: Record<ListId, ListDef> = {
 };
 
 export const isList = (id: LayerId): id is ListId => id in LISTS;
+/** The way a mark of a list covers: a stretch of road where the average speed is measured. */
+export function stretchOf(id: ListId, f: readonly string[]): [number, number][][] {
+  const [lat, lon] = [num(f[10]), num(f[11])];
+  return id === 'radars' && f[0] === 'pl' && lat && lon ? [[[Number(f[3]), Number(f[2])], [lon, lat]]] : [];
+}
+
 /** the layers whose objects have a page of their own on OpenStreetMap */
 export const onOsm = (id: ListId): id is ListId & OsmLayer => !['airports', 'fires', 'smog'].includes(id);

@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { shellContract } from '@shared/contracts/core';
 import { Button } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
@@ -6,17 +5,17 @@ import { uiLocale } from '@renderer/i18n/language';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
 import { errorText } from '@renderer/lib/errors';
-import { formatTime } from '@renderer/lib/format';
 import { useNow } from '@renderer/lib/use-now';
 import { notify } from '@renderer/store/ui';
-import { osintContract, type NowItem } from './contract';
+import { CameraScreen } from './cams/CameraScreen';
+import type { useWalk } from './cams/use-walk';
+import type { NowItem } from './contract';
 import { LAYER_GROUPS, layerDef, LAYERS, type LayerId } from './layers';
 import type { Near, Picked } from './map/engine';
 import type { LayersNow } from './map/feeder';
 import { colorOf } from './map/icons';
 import { ago, coordinates, distance, factWord, kindWord } from './words';
 
-const osint = api(osintContract);
 const shell = api(shellContract);
 const t = ru.osint;
 const number = (n: number): string => n.toLocaleString(uiLocale());
@@ -93,44 +92,12 @@ export function InViewList({ view, onPick }: { view: { counts: Partial<Record<La
   );
 }
 
-const PICTURE_MS = 60_000;
-
-/** The road camera's newest picture, asked again every minute while its card is open. */
-function CameraPicture({ url }: { url: string }) {
-  const [shot, setShot] = useState<{ src: string; at: string | undefined } | null>(null);
-  const [silent, setSilent] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    const ask = () =>
-      osint
-        .picture({ url })
-        .then((p) => {
-          if (!alive) return;
-          setSilent(!p);
-          if (p) setShot({ src: `data:${p.type};base64,${p.data}`, at: p.at });
-        })
-        .catch(() => alive && setSilent(true));
-    void ask();
-    const id = window.setInterval(() => void ask(), PICTURE_MS);
-    return () => {
-      alive = false;
-      window.clearInterval(id);
-    };
-  }, [url]);
-  return (
-    <figure className="osint-card__picture">
-      {shot ? <img src={shot.src} alt={t.card.picture} /> : <p>{silent ? t.card.noPicture : ru.common.loading}</p>}
-      {shot?.at && <figcaption>{t.card.pictureAt(formatTime(shot.at))}</figcaption>}
-    </figure>
-  );
-}
-
-export function PointCard({ picked, onClose, onCloser, onInvestigate, onCase }: { picked: Picked; onClose: () => void; onCloser: () => void; onInvestigate: (query: string) => void; onCase: (id: number) => void }) {
+export function PointCard({ picked, walk, onWatch, onClose, onCloser, onInvestigate, onCase }: { picked: Picked; walk: ReturnType<typeof useWalk>; onWatch: () => void; onClose: () => void; onCloser: () => void; onInvestigate: (query: string) => void; onCase: (id: number) => void }) {
   const now = useNow(15_000);
   const { layer, point } = picked;
   const def = layerDef(layer);
   // the owner of a camera, a mast or a data centre is a firm one may want to look up
-  const owner = ['road', 'case', 'case-bad'].includes(point.kind) ? '' : (point.facts.find(([label]) => label === 'operator')?.[1] ?? '');
+  const owner = layer === 'radars' || ['road', 'case', 'case-bad'].includes(point.kind) ? '' : (point.facts.find(([label]) => label === 'operator')?.[1] ?? '');
   const caseId = layer === 'cases' ? Number(point.id.slice('case-'.length)) : null;
   const copy = () =>
     void shell
@@ -149,7 +116,22 @@ export function PointCard({ picked, onClose, onCloser, onInvestigate, onCase }: 
           ×
         </button>
       </header>
-      {point.image && <CameraPicture url={point.image} />}
+      {(point.image || point.video) && (
+        <>
+          <CameraScreen point={point} className="is-card" />
+          <div className="osint-card__walk">
+            <Button small disabled={!walk.back} onClick={() => walk.back?.()}>
+              ‹ {t.cams.back}
+            </Button>
+            <Button small disabled={!walk.next} onClick={() => walk.next?.()}>
+              {t.cams.next} ›
+            </Button>
+            <Button small onClick={onWatch}>
+              {t.cams.big}
+            </Button>
+          </div>
+        </>
+      )}
       <dl>
         {point.facts.map(([label, value]) => (
           <div key={label}>
@@ -178,7 +160,7 @@ export function PointCard({ picked, onClose, onCloser, onInvestigate, onCase }: 
         </Button>
         {point.url && (
           <Button small onClick={() => open(point.url)}>
-            {layer === 'unrest' ? t.card.article : layer === 'webcams' ? t.card.watch : t.card.check} ↗
+            {layer === 'unrest' ? t.card.article : layer === 'webcams' ? (point.image ? t.cams.site : t.card.watch) : t.card.check} ↗
           </Button>
         )}
         {owner && (

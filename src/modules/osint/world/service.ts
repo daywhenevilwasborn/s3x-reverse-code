@@ -8,7 +8,7 @@ import { osmFacts, OsmLists, osmTags } from '../feeds/osm';
 import { layerDef, type Box } from '../layers';
 import { readStored, writeStored } from './files';
 import { openField, STRIDE, type Field } from './field';
-import { isList, LISTS, onOsm, type ListId } from './lists';
+import { isList, LISTS, onOsm, stretchOf, type ListId } from './lists';
 
 /** the second place of every list in the core */
 const SECOND = 16;
@@ -45,6 +45,8 @@ export class WorldLists {
   private readonly failed = new Map<ListId, { at: number; error: Error }>();
   private readonly used = new Map<ListId, number>();
   private readonly items = new Map<string, OsintPoint>();
+  /** goes out of the memory together with its list */
+  private readonly whole = new WeakMap<Open, { at: string; points: OsintPoint[] }>();
   private readonly osm: OsmLists;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -82,13 +84,30 @@ export class WorldLists {
     return data;
   }
 
+  /** Every place of a list, for a list short enough to be looked through. */
+  async every(id: ListId): Promise<{ at: string; points: OsintPoint[] }> {
+    const list = await this.ready(id);
+    const known = this.whole.get(list);
+    if (known) return known;
+    const { marks } = list.field.view([-180, -90, 180, 90], null);
+    const points: OsintPoint[] = [];
+    for (let i = 3; i < marks.length; i += STRIDE) {
+      const p = this.point(id, list, marks[i]!);
+      if (p) points.push(p);
+    }
+    const whole = { at: new Date(list.at).toISOString(), points };
+    this.whole.set(list, whole);
+    return whole;
+  }
+
   /** One place with everything its source says of it; null when the list has been read anew since the mark was drawn. */
   async item(id: ListId, ref: number, of: string): Promise<LayerItem | null> {
     const list = await this.ready(id);
     if (new Date(list.at).toISOString() !== of || ref >= list.text.length) return null;
     const key = `${id} ${ref} ${of}`;
     const known = this.items.get(key);
-    if (known) return { point: known, path: [] };
+    const path = stretchOf(id, this.line(list, ref));
+    if (known) return { point: known, path };
     const point = this.point(id, list, ref);
     if (!point) return null;
     const tags = onOsm(id) ? await osmTags(this.ctx, point.id) : null;
@@ -99,7 +118,7 @@ export class WorldLists {
     }
     this.items.set(key, point);
     if (this.items.size > 400) this.items.delete(this.items.keys().next().value!);
-    return { point, path: [] };
+    return { point, path };
   }
 
   private line(list: Open, ref: number): string[] {

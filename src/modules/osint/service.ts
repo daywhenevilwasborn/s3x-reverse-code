@@ -4,6 +4,7 @@ import { leadsService } from '@modules/leads/api';
 import { collectSky, worldLive } from '@modules/pulse/api';
 import type { AppContext } from '@main/core/context';
 import { nowIso } from '@main/core/clock';
+import { DeskError } from '@shared/ipc';
 import type { CaseRow, LayerData, LayerItem, LayerState, NowItem, OsintPoint } from './contract';
 import { point, points, Throttled, type Found } from './feeds/common';
 import { disasters, quakes } from './feeds/earth';
@@ -38,6 +39,12 @@ const LONG_LIFE = 900;
 /** … but what happened in the world the day before yesterday is not shown even for a moment */
 const NEWS_MS = 24 * HOUR;
 const WHOLE: Box = [-180, -85, 180, 85];
+/** The form of a kept answer. One kept by an older REVERSE lacks what the marks have learned since, so it is read anew. */
+const FORM = 2;
+
+const wordsOf = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 200);
+/** A silent source is no fault of ours: the screen is told so, and no stack goes to the log. */
+const silent = (e: unknown): DeskError => new DeskError('UNAVAILABLE', wordsOf(e));
 
 interface Kept {
   at: number;
@@ -81,7 +88,7 @@ export class LayerService {
     const rest = this.failed.get(wait);
     if (rest && now - rest.at < (rest.error instanceof Throttled ? THROTTLED_MS : REST_MS)) {
       if (hit) return hit.data;
-      throw rest.error;
+      throw silent(rest.error);
     }
     const busy = this.waiting.get(wait);
     if (busy) return busy;
@@ -99,9 +106,9 @@ export class LayerService {
       .catch((e: unknown) => {
         const error = e instanceof Error ? e : new Error(String(e));
         this.failed.set(wait, { at: this.ctx.clock.now().getTime(), error });
-        this.known.set(id, { ...(this.known.get(id) ?? { id, count: null, at: null }), error: error.message.slice(0, 200) });
+        this.fell(id, error);
         if (hit) return hit.data;
-        throw error;
+        throw silent(error);
       })
       .finally(() => this.waiting.delete(wait));
     this.waiting.set(wait, job);
@@ -123,10 +130,22 @@ export class LayerService {
       this.known.set(id, { id, count: data.all ?? null, at: data.at, error: null });
       return data;
     } catch (e) {
-      const error = e instanceof Error ? e.message : String(e);
-      this.known.set(id, { ...(this.known.get(id) ?? { id, count: null, at: null }), error: error.slice(0, 200) });
-      throw e;
+      this.fell(id, e);
+      throw silent(e);
     }
+  }
+
+  /** An open map asks every few seconds: the log hears of a silence once, until the source speaks or falls silent otherwise. */
+  private fell(id: LayerId, e: unknown): void {
+    const error = wordsOf(e);
+    const before = this.known.get(id);
+    if (before?.error !== error) this.ctx.log.warn(`osint: ${id} is silent: ${error}`);
+    this.known.set(id, { ...(before ?? { id, count: null, at: null }), error });
+  }
+
+  /** Every webcam of the open map, for the wall of cameras. */
+  webcams(): Promise<{ at: string; points: OsintPoint[] }> {
+    return this.world.every('webcams');
   }
 
   /** The biggest of what is happening now, from the layers that watch the whole planet. A silent source is left out. */
@@ -160,7 +179,8 @@ export class LayerService {
     const file = await readStored(this.file(def));
     if (!file || (def.ttl < 3600 && this.ctx.clock.now().getTime() - file.at > NEWS_MS)) return undefined;
     try {
-      const data = JSON.parse(file.bytes.toString('utf8')) as LayerData;
+      const { form, ...data } = JSON.parse(file.bytes.toString('utf8')) as LayerData & { form?: number };
+      if (form !== FORM) return undefined;
       this.known.set(def.id, { id: def.id, count: data.lines.length || data.points.length, at: data.at, error: null });
       return { at: Date.parse(data.at), data };
     } catch {
@@ -171,7 +191,7 @@ export class LayerService {
   private async store(def: LayerDef, data: LayerData): Promise<void> {
     // an answer with a silent part is not worth keeping
     if (def.ttl < LONG_LIFE || data.partial || data.points.length + data.lines.length === 0) return;
-    await writeStored(this.file(def), JSON.stringify(data), Date.parse(data.at)).catch((e: unknown) => this.ctx.log.warn(`osint: ${def.id} not kept`, e));
+    await writeStored(this.file(def), JSON.stringify({ form: FORM, ...data }), Date.parse(data.at)).catch((e: unknown) => this.ctx.log.warn(`osint: ${def.id} not kept`, e));
   }
 
   /** What is asked: for the live sky the middle of the view, for the rest the whole planet. */

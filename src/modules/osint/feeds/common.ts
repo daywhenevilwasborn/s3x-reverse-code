@@ -68,6 +68,7 @@ export function point(p: { id: string; lon: unknown; lat: unknown; title: string
     speed: p.speed ?? null,
     url: /^https?:\/\//.test(p.url ?? '') ? p.url! : '',
     image: p.image ?? '',
+    ...(p.video ? { video: p.video } : {}),
     facts: (p.facts ?? []).flatMap(([label, value]) => (value === null || value === undefined || value === '' ? [] : [[label, String(value).slice(0, 300)] as [CardLabel, string]])),
   };
 }

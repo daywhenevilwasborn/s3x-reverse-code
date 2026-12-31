@@ -42,7 +42,9 @@ export type CardLabel =
   | 'code'
   | 'heat'
   | 'sure'
-  | 'lap';
+  | 'lap'
+  | 'limit'
+  | 'stretch';
 
 /** One mark on the map. `kind` picks its picture and its words (`ru.osint.kinds`), `weight` 0..1 its size. */
 export interface OsintPoint {
@@ -62,6 +64,8 @@ export interface OsintPoint {
   url: string;
   /** a live picture (a road camera), fetched through `picture` */
   image: string;
+  /** live video of a camera, fetched through `live` */
+  video?: string;
   facts: [CardLabel, string][];
   /** of a `field` layer or a satellite: what `item` finds it by */
   ref?: number;
@@ -119,6 +123,41 @@ export interface Tile {
   type: string;
   /** when a camera took it, ISO */
   at?: string;
+}
+
+/** What comes next of a camera's video, in base64: a short fresh clip, or the pieces of a stream that never ends. */
+export type LivePiece =
+  | { kind: 'clip'; type: string; data: string; /** when it was filmed, ISO */ at: string | null }
+  | {
+      kind: 'stream';
+      /** what the browser is told it plays */
+      type: string;
+      /** another word here = the camera was started anew, and the pieces no longer fit the old ones */
+      run: string;
+      start: boolean;
+      init: string | null;
+      parts: string[];
+      /** the number of the last piece: the next asking begins after it */
+      next: number;
+      /** ask again after this long, ms */
+      wait: number;
+    };
+
+/** Whose cameras they are; the words are in `ru.osint.cams.groups`. */
+export const CAMERA_GROUPS = ['london', 'iowa', 'delaware', 'web', 'finland', 'iceland', 'hongkong', 'spain', 'zealand', 'sydney', 'california'] as const;
+export type CameraGroup = (typeof CAMERA_GROUPS)[number];
+/** the first letters of a road camera's id name its agency; what has none of them is a webcam of the open map */
+const GROUP_OF: Record<string, CameraGroup> = { tfl: 'london', ca: 'california', ia: 'iowa', dlw: 'delaware', fi: 'finland', es: 'spain', is: 'iceland', hk: 'hongkong', nz: 'zealand', au: 'sydney' };
+export const cameraGroup = (id: string): CameraGroup => GROUP_OF[/^([a-z]+)-/.exec(id)?.[1] ?? ''] ?? 'web';
+
+/** One page of the wall of cameras. */
+export interface CameraPage {
+  total: number;
+  items: { group: CameraGroup; point: OsintPoint }[];
+  /** every group with cameras in it, whatever was asked */
+  groups: { id: CameraGroup; count: number; live: number }[];
+  /** a list is still being read from its source: ask again in a while */
+  waiting: boolean;
 }
 
 export interface Place {
@@ -180,6 +219,18 @@ export interface CaseFull extends CaseRow {
 
 const zBox = z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90), z.number().min(-180).max(180), z.number().min(-90).max(90)]);
 
+const zCameraAsk = z.object({
+  group: z.enum(CAMERA_GROUPS).nullable(),
+  /** only those with moving video */
+  live: z.boolean(),
+  q: z.string().trim().max(80),
+  /** longitude and latitude: the nearest first */
+  near: z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]).nullable(),
+  from: z.number().int().min(0),
+  count: z.number().int().min(1).max(24),
+});
+export type CameraAsk = z.infer<typeof zCameraAsk>;
+
 export const osintContract = defineContract('osint', {
   states: query(NoInput).returns<LayerState[]>(),
   /** A layer's points. A `field` layer needs the box on the screen and the zoom. */
@@ -190,8 +241,11 @@ export const osintContract = defineContract('osint', {
   tile: query(z.object({ kind: z.enum(TILE_KINDS), z: z.number().int().min(0).max(14), x: z.number().int().min(0), y: z.number().int().min(0) })).returns<Tile | null>(),
   /** Letters for the map's labels: a font and a range of 256 characters. */
   glyphs: query(z.object({ font: z.string().regex(/^[A-Za-z ]{3,40}$/), range: z.string().regex(/^\d{1,5}-\d{1,5}$/) })).returns<Tile | null>(),
-  /** The newest picture of a road camera; only from the agencies the layer itself reads. */
+  /** The newest picture of a camera; only from the addresses the lists of cameras themselves name. */
   picture: query(z.object({ url: zHttpUrl })).returns<Tile | null>(),
+  /** The next pieces of a camera's video, after piece number `after` (-1 = the newest); null = it is silent. */
+  live: query(z.object({ url: zHttpUrl, after: z.number().int().min(-1) })).returns<LivePiece | null>(),
+  cameras: query(zCameraAsk).returns<CameraPage>(),
   places: query(z.object({ q: z.string().trim().min(2).max(160) })).returns<Place[]>(),
 
   cases: query(NoInput).returns<CaseRow[]>(),

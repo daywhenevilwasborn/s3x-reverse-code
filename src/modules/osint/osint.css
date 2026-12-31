@@ -74,9 +74,6 @@
 .osint-card h3 { margin: 3px 0 var(--space-3); font-size: 17px; font-weight: var(--weight-medium); line-height: 1.3; overflow-wrap: anywhere; }
 .osint-x { all: unset; position: absolute; right: 0; top: -2px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; cursor: pointer; color: var(--muted); font-size: 18px; }
 .osint-x:hover { color: var(--text); background: var(--hover); }
-.osint-card__picture { position: relative; display: grid; place-items: center; min-height: 160px; margin: 0 0 var(--space-3); border: var(--border-width) solid var(--hair); border-radius: 6px; overflow: hidden; background: #000; color: var(--dim); font-size: var(--font-size-sm); }
-.osint-card__picture img { display: block; width: 100%; }
-.osint-card__picture figcaption { position: absolute; right: 6px; bottom: 6px; padding: 2px 7px; border-radius: 4px; background: rgba(0, 0, 0, 0.72); color: var(--text); font-size: var(--font-size-xs); }
 .osint-card dl { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2) var(--space-3); margin: 0 0 var(--space-3); }
 .osint-card dt, .osint-fact dt { font-size: var(--font-size-xs); color: var(--dim); }
 .osint-card dd { margin: 0; overflow-wrap: anywhere; }
@@ -93,7 +90,7 @@
 .osint-dossier form { display: grid; gap: var(--space-2); }
 .osint-dossier > aside > .osint-note { padding: var(--space-3) 0; }
 .osint-dossier > aside > .osint-list { padding: 0 0 var(--space-4); }
-.osint-dossier > main { min-height: 0; overflow-y: auto; padding: var(--space-4) var(--space-5) 160px; }
+.osint-dossier > main { min-height: 0; overflow: hidden auto; padding: var(--space-4) var(--space-5) 160px; }
 .osint-row > i.is-good, .osint-flags .is-good::before { background: var(--ok); }
 .osint-row > i.is-warn, .osint-flags .is-warn::before { background: #d8a24a; }
 .osint-row > i.is-bad, .osint-flags .is-bad::before { background: var(--error); }
@@ -117,3 +114,48 @@
 @keyframes osint-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (max-width: 1320px) { .osint-map__right { width: 270px; } .osint-map__left { width: 236px; } .osint-map__foot { left: calc(var(--space-3) * 2 + 236px); } .osint-map__where { display: none; } .osint-dossier { grid-template-columns: 250px minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { .osint-ring::after, .osint-list, .osint-card, .osint-case { animation: none; } }
+
+/* ---- the cameras ---- */
+.osint-cam { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 10; border: var(--border-width) solid var(--hair); border-radius: 8px; overflow: hidden; background: #000; color: var(--dim); font-size: var(--font-size-sm); }
+.osint-cam > img, .osint-cam > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.osint-cam > video { opacity: 0; transition: opacity 0.5s var(--ease, ease); }
+.osint-cam > video.is-on { opacity: 1; }
+.osint-cam > em { font-style: normal; }
+.osint-cam > i { position: absolute; right: 6px; bottom: 6px; padding: 2px 8px; border-radius: 4px; background: rgba(0, 0, 0, 0.72); color: #e8ecf1; font-style: normal; font-size: var(--font-size-xs); }
+.osint-cam > i.is-live::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: #e2575c; vertical-align: 1px; animation: osint-live 1.8s ease-in-out infinite; }
+.osint-cam.is-card { margin: 0 0 var(--space-2); border-radius: 6px; }
+.osint-cam.is-card > img, .osint-cam.is-big > img, .osint-cam.is-card > video, .osint-cam.is-big > video { object-fit: contain; }
+.osint-cam.is-big { aspect-ratio: auto; height: clamp(300px, calc(100vh - 480px), 860px); border-radius: 10px; animation: osint-in 0.34s var(--ease, ease) both; }
+/* the lower right corner is where REVERSE keeps its voice */
+.osint-cam.is-big > i { right: auto; bottom: auto; left: 10px; top: 10px; }
+@keyframes osint-live { 50% { opacity: 0.25; } }
+
+.osint-cams__live { padding: var(--space-3) 0 var(--space-2); }
+.osint-dossier > aside > .osint-layers { padding: 0 0 var(--space-4); }
+.osint-layer.is-plain { grid-template-columns: minmax(0, 1fr) auto; }
+.osint-layer.is-plain.is-on { background: var(--active); }
+
+.osint-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: var(--space-4) var(--space-3); animation: osint-in 0.34s var(--ease, ease) both; }
+.osint-wall.is-strip { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.osint-tile { all: unset; box-sizing: border-box; display: block; min-width: 0; cursor: pointer; }
+.osint-tile > .osint-cam { transition: border-color 0.24s var(--ease, ease), transform 0.3s var(--ease, ease); }
+.osint-tile:hover > .osint-cam { border-color: var(--hair2); transform: translateY(-2px); }
+.osint-tile:focus-visible > .osint-cam { box-shadow: var(--focus-ring); }
+.osint-tile > b, .osint-tile > small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.osint-tile > b { margin-top: 7px; font-weight: var(--weight-normal); color: var(--text); }
+.osint-tile > small { font-size: var(--font-size-xs); color: var(--dim); }
+.osint-pager { display: flex; align-items: center; justify-content: center; gap: var(--space-4); padding: var(--space-5) 0 0; font-size: var(--font-size-sm); color: var(--muted); }
+
+.osint-viewer > header { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-3); }
+.osint-viewer h2 { margin: 0 0 4px; font-size: 22px; font-weight: var(--weight-normal); line-height: 1.2; overflow-wrap: anywhere; }
+.osint-viewer > header > div:first-child > span { font-size: var(--font-size-sm); color: var(--muted); }
+.osint-viewer h4 { margin: var(--space-4) 0 var(--space-2); font-size: var(--font-size-sm); font-weight: var(--weight-normal); color: var(--dim); }
+.osint-viewer__screen { position: relative; }
+.osint-step { all: unset; position: absolute; top: 50%; display: grid; place-items: center; width: 44px; height: 64px; margin-top: -32px; border-radius: 8px; background: rgba(0, 0, 0, 0.5); color: #e8ecf1; font-size: 30px; cursor: pointer; opacity: 0.75; transition: opacity 0.2s, background 0.2s; }
+.osint-step:hover { opacity: 1; background: rgba(0, 0, 0, 0.75); }
+.osint-step:focus-visible { box-shadow: var(--focus-ring); }
+.osint-step:disabled { opacity: 0; pointer-events: none; }
+.osint-step.is-back { left: 12px; }
+.osint-step.is-next { right: 12px; }
+.osint-card__walk { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
+@media (prefers-reduced-motion: reduce) { .osint-wall, .osint-cam.is-big, .osint-cam > i.is-live::before { animation: none; } }
