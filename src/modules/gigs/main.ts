@@ -12,6 +12,7 @@ import { hasTable } from '@main/db/util';
 import { bidsService } from '@modules/bids/api';
 import { DeskError } from '@shared/ipc';
 import { gigsContract, JudgedOrderSchema, type GigStatus, type JudgedOrder } from './contract';
+import { seedGigsDemo } from './demo';
 import { draftOffer } from './offer';
 import { intentToAltar } from './intent';
 import { GigsService } from './service';
@@ -222,6 +223,8 @@ export default defineModule({
     for (const t of timers) clearInterval(t);
     timers.clear();
   },
+
+  seedDemo: (ctx) => seedGigsDemo(ctx),
 });
 
 // the label of the dashboard counter lives in ru.dashboard.counters['gigs.fresh']

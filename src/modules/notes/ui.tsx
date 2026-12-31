@@ -33,7 +33,7 @@ const plainPreview = (md: string): string =>
 
 /** Renders an FTS snippet, turning \u0002…\u0003 markers into highlights. */
 function Snippet({ text }: { text: string }) {
-  if (!text.includes(MARK_OPEN)) return <span className="snippet">{plainPreview(text)}</span>;
+  if (!text.includes(MARK_OPEN)) return <span className="snippet" data-no-translate>{plainPreview(text)}</span>;
   const parts: ReactNode[] = [];
   let rest = text;
   let key = 0;
@@ -52,7 +52,7 @@ function Snippet({ text }: { text: string }) {
     );
     rest = close < 0 ? '' : rest.slice(close + 1);
   }
-  return <span className="snippet">{parts}</span>;
+  return <span className="snippet" data-no-translate>{parts}</span>;
 }
 
 interface NoteForm {
@@ -203,7 +203,7 @@ function DeskNotes({ params }: ScreenProps) {
                     {n.private && <Badge tone="warn">{ru.notes.privateBadge}</Badge>}
                   </span>
                   <Snippet text={n.snippet} />
-                  {n.tags.length > 0 && <span className="dim mono" style={{ fontSize: 'var(--font-size-sm)' }}>{n.tags.map((t) => `#${t}`).join(' ')}</span>}
+                  {n.tags.length > 0 && <span className="dim mono" data-no-translate style={{ fontSize: 'var(--font-size-sm)' }}>{n.tags.map((t) => `#${t}`).join(' ')}</span>}
                 </li>
               ))}
             </ul>

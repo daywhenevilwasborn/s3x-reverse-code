@@ -6,7 +6,8 @@
 //   clipped   a short label (button, tab, chip, menu item) cut off without an ellipsis meant for it;
 //   picture   a live control or glass that lost its mark while its old picture shows again (pressing the microphone
 //             showed the old lit photo);
-//   errors    page errors and console errors.
+//   errors    page errors and console errors;
+//   blank     an empty screen: nothing to find fault with is not the same as clean.
 // With `--lang en` (or pl) the interface is switched to that language first, in the look the pictures are taken in
 // (chrome-thin), every tab of every section is opened too, and one more thing is checked:
 //   russian   a text on the screen that is still Russian (no translation in i18n/en-dict.json or pl-dict.json).
@@ -55,6 +56,9 @@ function inspectSite() {
 /** runs in the page: the findings on the screen as it is now */
 function inspect() {
   const out = [];
+  // a page that went white has nothing wrong on it either: twelve blank pictures once passed as «чисто»
+  const main = document.querySelector('main') || document.body;
+  if ((main.innerText || '').trim().length < 3 && !main.querySelector('canvas, img, video')) out.push(['blank', 'на экране ничего нет']);
   const name = (el) => {
     const t = (el.getAttribute('aria-label') || el.title || el.textContent || el.placeholder || '').trim().replace(/\s+/g, ' ');
     return `${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0]}${t ? ` «${t.slice(0, 40)}»` : ''}`;

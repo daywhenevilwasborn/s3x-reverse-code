@@ -3,6 +3,7 @@ import type { Resolve } from '@main/web/public-address';
 import { webSearch } from '@main/web/search';
 import type { CaseFact } from '../contract';
 import type { FeedDeps } from '../feeds/common';
+import { akin } from '../firm/clues';
 import type { Places } from '../places';
 import { readSite } from './page';
 import { registrable, type Asked } from './recognise';
@@ -123,13 +124,13 @@ export async function collect(deps: CollectDeps, asked: Asked): Promise<Collecte
   if (asked.kind !== 'site' && name) {
     // «firma» keeps the search on businesses: people are not what this section looks for
     const hits = await ask('search', () => webSearch(deps.http.http, deps.http.clock, `${name} firma`, 'pl', 6));
-    facts.push(...(hits ?? []).map((h) => ({ key: 'web.hit', value: h.title.slice(0, 200), source: hostName(h.url), url: h.url, ...(bearsName(hostName(h.url), name) ? { look: hostName(h.url) } : {}) })));
+    facts.push(...(hits ?? []).map((h) => ({ key: 'web.hit', value: h.title.slice(0, 200), source: hostName(h.url), url: h.url, ...(akin(hostName(h.url), name) ? { look: hostName(h.url) } : {}) })));
   }
 
   facts.push(...deps.own([asked.kind === 'site' ? registrable(asked.host).root : '', name].filter((w) => w.length > 3)));
   const place = address ? await ask('map', () => deps.places.locate(address, country)) : null;
   return {
-    title: name || value('site.title') || (asked.kind === 'site' ? asked.host : asked.kind === 'name' ? asked.name : 'krs' in asked ? `KRS ${asked.krs}` : `${asked.vat.country}${asked.vat.number}`),
+    title: name || (DULL_TITLE.test(value('site.title').trim()) ? '' : value('site.title')) || (asked.kind === 'site' ? asked.host : asked.kind === 'name' ? asked.name : 'krs' in asked ? `KRS ${asked.krs}` : `${asked.vat.country}${asked.vat.number}`),
     facts,
     silent: [...silent],
     lon: place?.lon ?? null,
@@ -137,12 +138,8 @@ export async function collect(deps: CollectDeps, asked: Asked): Promise<Collecte
   };
 }
 
-/** «stolarnia.example» for «Stolarnia sp. z o.o.»: the firm's own site, not a catalogue that writes about it. */
-function bearsName(host: string, name: string): boolean {
-  const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/ł/g, 'l').replace(/[^a-z0-9]/g, '');
-  const label = plain(registrable(host).root.split('.')[0] ?? '');
-  return label.length > 3 && plain(name).includes(label);
-}
+/** Titles that name no firm: the address says more. */
+const DULL_TITLE = /^(?:home ?page|home|strona (?:g[łl][óo]wna|startowa)|start(?:seite)?|index|welcome|witamy|untitled|главная)$/i;
 
 function hostName(url: string): string {
   try {

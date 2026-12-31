@@ -145,7 +145,7 @@ function WorksScreen() {
         <div className="chips">
           {WORK_TYPES.map((k) => (
             <Chip key={k} active={kind === k} onClick={() => setKind((v) => (v === k ? null : k))}>
-              {`${z.kinds[k] ?? k} ${all.filter((w) => w.kind === k).length}`}
+              {z.kinds[k] ?? k} {all.filter((w) => w.kind === k).length}
             </Chip>
           ))}
         </div>

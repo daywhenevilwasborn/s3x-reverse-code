@@ -137,6 +137,12 @@ export class GigsService {
     return this.dressed([toGig(row)])[0]!;
   }
 
+  /** Those of these listings that are still kept, in no order. */
+  many(ids: readonly number[]): Gig[] {
+    if (ids.length === 0) return [];
+    return (this.db.prepare(`SELECT * FROM gigs WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as GigRow[]).map(toGig);
+  }
+
   setStatus(id: number, status: GigStatus): Gig {
     this.get(id);
     this.db.prepare('UPDATE gigs SET status = ? WHERE id = ?').run(status, id);

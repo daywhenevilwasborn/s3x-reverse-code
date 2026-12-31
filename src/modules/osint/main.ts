@@ -7,6 +7,7 @@ import { Cameras } from './cameras';
 import { osintContract } from './contract';
 import { seedOsintDemo } from './demo';
 import { DossierService } from './dossier/service';
+import { FirmService } from './firm/service';
 import { Places } from './places';
 import { LayerService } from './service';
 import { pageOf } from './sites';
@@ -17,6 +18,7 @@ const migrations = migrationsFromFiles(import.meta.glob<string>('./migrations/*.
 const places = perContext((ctx: AppContext) => new Places(ctx));
 const tiles = perContext((ctx: AppContext) => new MapTiles(ctx));
 export const dossierService = perContext((ctx: AppContext) => new DossierService(ctx, places(ctx)));
+const firms = perContext((ctx: AppContext) => new FirmService(ctx, dossierService(ctx)));
 export const layerService = perContext((ctx: AppContext) => new LayerService(ctx, () => dossierService(ctx).list()));
 
 /** Which card asked for its camera's page last: one closed meanwhile must not open a page behind the back of the next. */
@@ -68,6 +70,17 @@ export default defineModule({
         },
         recheck: async ({ id }) => {
           const found = await dossiers.recheck(id);
+          changed();
+          return found;
+        },
+        firms: ({ gigIds }) => firms(ctx).marks(gigIds),
+        askFirm: async (ask) => {
+          const answer = await firms(ctx).ask(ask);
+          if (answer.found) changed();
+          return answer;
+        },
+        pickFirm: async ({ query, ...origin }) => {
+          const found = await firms(ctx).pick(query, origin);
           changed();
           return found;
         },

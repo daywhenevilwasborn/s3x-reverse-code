@@ -214,9 +214,54 @@ export interface CaseRow {
 
 export interface CaseFull extends CaseRow {
   facts: CaseFact[];
+  /** the orders and vacancies it was made for, the newest first */
+  ads: { url: string; title: string }[];
   /** sources that did not answer: not known is not the same as nothing there */
   silent: string[];
 }
+
+/** Where a clue to a firm was found: a number, a site or a mail address in the ad, a register of firms, the search, an address that is the name itself. */
+export type FirmWhy = 'number' | 'site' | 'mail' | 'register' | 'web' | 'address';
+
+/** One of the firms an ad may belong to. */
+export interface FirmChoice {
+  query: string;
+  title: string;
+  why: FirmWhy;
+  /** where the owner can look before he says yes; '' = there is nothing to open */
+  url: string;
+}
+
+export interface FirmAnswer {
+  /** the dossier, when it was clear whose the ad is */
+  found: CaseRow | null;
+  title: string;
+  firm: string;
+  /** the ad's own address; '' = there was none */
+  url: string;
+  choices: FirmChoice[];
+  /** the board lets only a browser in: the owner puts the words of the ad in himself */
+  closed: boolean;
+  /** the search did not answer: few or no choices do not mean there are none */
+  silent: boolean;
+}
+
+/** An order with a firm to check; `case` = what was found out already. */
+export interface FirmMark {
+  gigId: number;
+  case: CaseRow | null;
+}
+
+const zFirmAsk = z
+  .object({
+    gigId: zId.optional(),
+    /** a link to an ad, its words, a site, a number or a name */
+    text: z.string().trim().min(2).max(20_000).optional(),
+    /** the ad the words were copied from by hand */
+    url: zHttpUrl.optional(),
+  })
+  .refine((a) => a.gigId !== undefined || a.text !== undefined);
+export type FirmAsk = z.infer<typeof zFirmAsk>;
 
 const zBox = z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90), z.number().min(-180).max(180), z.number().min(-90).max(90)]);
 
@@ -260,6 +305,12 @@ export const osintContract = defineContract('osint', {
   /** Looks a site, a company number or a name up in the open registers and keeps what was found. */
   investigate: mutation(z.object({ query: z.string().trim().min(2).max(200) })).returns<CaseFull>(),
   recheck: mutation(z.object({ id: zId })).returns<CaseFull>(),
+  /** The orders of a list whose firm can be checked, and what is known of it. */
+  firms: query(z.object({ gigIds: z.array(zId).max(500) })).returns<FirmMark[]>(),
+  /** Finds out whose an order or an ad is, and makes the dossier when that is clear. */
+  askFirm: mutation(zFirmAsk).returns<FirmAnswer>(),
+  /** The owner chose one of the firms: the dossier is made and kept with the ad. */
+  pickFirm: mutation(z.object({ query: z.string().trim().min(2).max(200), gigId: zId.optional(), url: zHttpUrl.optional(), title: z.string().max(300).optional() })).returns<CaseRow>(),
   note: mutation(z.object({ id: zId, note: z.string().max(4000) })).returns<void>(),
   remove: mutation(z.object({ id: zId })).returns<void>(),
 });

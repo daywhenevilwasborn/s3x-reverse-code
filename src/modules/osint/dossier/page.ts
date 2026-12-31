@@ -48,6 +48,15 @@ const SOCIAL = /https?:\/\/(?:www\.)?(?:facebook|instagram|linkedin|youtube|tikt
 const uniq = (list: Iterable<string>, max: number): string[] => [...new Set(list)].slice(0, max);
 const found = (re: RegExp, text: string): string[] => [...text.matchAll(re)].map((m) => m[1]!);
 
+/** The numbers of the registers a text names. */
+export function numbersIn(text: string): Pick<SiteWords, 'nip' | 'krs' | 'vat'> {
+  return {
+    nip: uniq(found(/\bNIP\b[\s:.#№]{0,4}(?:PL)?\s?(\d{3}[\s-]?\d{2,3}[\s-]?\d{2}[\s-]?\d{2,3})\b/gi, text).map((n) => n.replace(/\D/g, '')).filter(validNip), 3),
+    krs: uniq(found(/\bKRS\b[^\d]{0,20}(\d{10})\b/gi, text), 3),
+    vat: uniq(found(/\b((?:DE|AT|CZ|SK|LT|LV|EE|NL|FR|IT|ES|BE)\s?[0-9A-Z]{2}\s?\d{3}\s?\d{3}(?:\s?[0-9B]{1,4})?)\b/g, text).map((v) => v.replace(/\s/g, '')), 3),
+  };
+}
+
 /** Reads one page's code; pure, so the tests give it made-up pages. */
 export function wordsOf(html: string, host: string): Omit<SiteWords, 'url'> {
   const text = stripTags(html.replace(/<(script|style|noscript)\b[\s\S]*?<\/\1\s*>/gi, ' '));
@@ -55,9 +64,7 @@ export function wordsOf(html: string, host: string): Omit<SiteWords, 'url'> {
   const mails = (html.match(/[\w.+-]{1,40}@[a-z0-9-]{1,40}(?:\.[a-z0-9-]{1,30}){1,3}/gi) ?? []).map((m) => m.toLowerCase());
   return {
     title: stripTags(/<title[^>]*>([\s\S]{0,400}?)<\/title>/i.exec(html)?.[1] ?? '').slice(0, 200),
-    nip: uniq(found(/\bNIP\b[\s:.#№]{0,4}(?:PL)?\s?(\d{3}[\s-]?\d{2,3}[\s-]?\d{2}[\s-]?\d{2,3})\b/gi, text).map((n) => n.replace(/\D/g, '')).filter(validNip), 3),
-    krs: uniq(found(/\bKRS\b[^\d]{0,20}(\d{10})\b/gi, text), 3),
-    vat: uniq(found(/\b((?:DE|AT|CZ|SK|LT|LV|EE|NL|FR|IT|ES|BE)\s?[0-9A-Z]{2}\s?\d{3}\s?\d{3}(?:\s?[0-9B]{1,4})?)\b/g, text).map((v) => v.replace(/\s/g, '')), 3),
+    ...numbersIn(text),
     // an address on someone else's domain is a web designer's or a map's more often than the firm's
     mails: uniq(mails.filter((m) => m.endsWith(`@${own}`) && !/\.(?:png|jpe?g|webp|gif|svg)$/.test(m)), 5),
     social: uniq((html.match(SOCIAL) ?? []).map((s) => s.replace(/\/+$/, '')), 6),

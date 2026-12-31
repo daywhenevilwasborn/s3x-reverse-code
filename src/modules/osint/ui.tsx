@@ -11,8 +11,9 @@ import { useNav } from '@renderer/store/nav';
 import { notify } from '@renderer/store/ui';
 import { CameraWall } from './cams/CameraWall';
 import type { Camera } from './cams/use-walk';
-import { osintContract, type CaseFull } from './contract';
+import { osintContract, type FirmAnswer } from './contract';
 import { DossierView } from './DossierView';
+import { FirmModal } from './firm/FirmCheck';
 import type { Target } from './MapView';
 
 const osint = api(osintContract);
@@ -33,6 +34,7 @@ function OsintScreen({ params }: ScreenProps) {
   const [target, setTarget] = useState<Target | null>(null);
   const [camera, setCamera] = useState<Camera | null>(null);
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState<FirmAnswer | null>(null);
   const [layers, setLayers] = useState(0);
   const cases = useQuery(() => osint.cases(), [], ['osint']);
   if (useArrival(params)) {
@@ -41,11 +43,13 @@ function OsintScreen({ params }: ScreenProps) {
     if (params.id) setOpen(params.id);
   }
 
-  const look = async (job: () => Promise<CaseFull>) => {
+  /** `null` = it was not clear which firm is meant, and the window asks */
+  const look = async (job: () => Promise<{ id: number } | null>) => {
     setTab('dossier');
     setBusy(true);
     try {
-      setOpen((await job()).id);
+      const found = await job();
+      if (found) setOpen(found.id);
     } catch (e) {
       notify(errorText(e), 'warn');
     } finally {
@@ -53,6 +57,12 @@ function OsintScreen({ params }: ScreenProps) {
     }
   };
   const investigate = (query: string) => void look(() => osint.investigate({ query }));
+  const ask = (text: string) =>
+    void look(async () => {
+      const answer = await osint.askFirm({ text });
+      if (!answer.found) setAsking(answer);
+      return answer.found;
+    });
 
   return (
     <div className="screen">
@@ -90,6 +100,7 @@ function OsintScreen({ params }: ScreenProps) {
               open={open}
               onOpen={setOpen}
               busy={busy}
+              onAsk={ask}
               onInvestigate={investigate}
               onAgain={(id) => void look(() => osint.recheck({ id }))}
               onMap={(at) => {
@@ -100,6 +111,16 @@ function OsintScreen({ params }: ScreenProps) {
           )}
         </div>
       </div>
+      {asking && (
+        <FirmModal
+          first={asking}
+          onFound={(found) => {
+            setAsking(null);
+            setOpen(found.id);
+          }}
+          onClose={() => setAsking(null)}
+        />
+      )}
     </div>
   );
 }

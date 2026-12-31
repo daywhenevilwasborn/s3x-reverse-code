@@ -3,6 +3,9 @@ import type { AppContext } from '@main/core/context';
 import type { CaseFact } from './contract';
 import { judge } from './dossier/judge';
 
+/** The demo order (gigs/demo.ts) whose firm was checked already. */
+const CHECKED = { url: 'https://orders.example.com/2', title: 'Sklep internetowy dla stolarni', site: 'stolarnia-debina.example' };
+
 /** Three made-up firms: a sound one, a week-old shop, and one the register knows to be in trouble. */
 export function seedOsintDemo(ctx: AppContext): void {
   const now = ctx.clock.now().getTime();
@@ -45,6 +48,8 @@ export function seedOsintDemo(ctx: AppContext): void {
   for (const [kind, subject, title, lon, lat, facts, silent] of rows) {
     const at = nowIso(ctx.clock);
     const info = insert.run(kind, subject, title, lon, lat, JSON.stringify(facts), JSON.stringify(judge(facts, silent, ctx.clock.now())), JSON.stringify(silent), at, at);
-    if (info.changes > 0) ctx.demo.track('osint_cases', Number(info.lastInsertRowid));
+    if (info.changes === 0) continue;
+    ctx.demo.track('osint_cases', Number(info.lastInsertRowid));
+    if (subject === CHECKED.site) ctx.db.prepare('INSERT OR IGNORE INTO osint_checks (url, title, case_id, checked_at) VALUES (?, ?, ?, ?)').run(CHECKED.url, CHECKED.title, Number(info.lastInsertRowid), at);
   }
 }

@@ -29,6 +29,7 @@ interface Row {
 }
 
 const LIST_MAX = 500;
+const ADS_MAX = 20;
 
 const toRow = (r: Row): CaseRow => ({
   id: r.id,
@@ -42,7 +43,7 @@ const toRow = (r: Row): CaseRow => ({
   createdAt: r.created_at,
   checkedAt: r.checked_at,
 });
-const toFull = (r: Row): CaseFull => ({ ...toRow(r), facts: JSON.parse(r.facts) as CaseFact[], silent: JSON.parse(r.silent) as string[] });
+const toFull = (r: Row, ads: CaseFull['ads']): CaseFull => ({ ...toRow(r), facts: JSON.parse(r.facts) as CaseFact[], ads, silent: JSON.parse(r.silent) as string[] });
 
 export class DossierService {
   private readonly busy = new Map<string, Promise<CaseFull>>();
@@ -60,11 +61,12 @@ export class DossierService {
   get(id: number): CaseFull {
     const row = this.ctx.db.prepare('SELECT * FROM osint_cases WHERE id = ?').get(id) as Row | undefined;
     if (!row) throw new DeskError('NOT_FOUND', `osint case ${id}`);
-    return toFull(row);
+    return toFull(row, this.ctx.db.prepare('SELECT url, title FROM osint_checks WHERE case_id = ? ORDER BY checked_at DESC, url LIMIT ?').all(id, ADS_MAX) as CaseFull['ads']);
   }
 
-  investigate(query: string): Promise<CaseFull> {
-    return this.look(recognise(query));
+  /** `ad` = the address of the order or the vacancy it is made for. */
+  investigate(query: string, ad = ''): Promise<CaseFull> {
+    return this.look(recognise(query), ad);
   }
 
   recheck(id: number): Promise<CaseFull> {
@@ -81,18 +83,18 @@ export class DossierService {
   }
 
   /** Two askings of one subject at the same time wait for one answer. */
-  private look(asked: Asked): Promise<CaseFull> {
+  private look(asked: Asked, ad = ''): Promise<CaseFull> {
     const { kind, subject } = subjectOf(asked);
     const key = `${kind} ${subject}`;
     const running = this.busy.get(key);
     if (running) return running;
-    const job = this.write(asked, kind, subject).finally(() => this.busy.delete(key));
+    const job = this.write(asked, kind, subject, ad).finally(() => this.busy.delete(key));
     this.busy.set(key, job);
     return job;
   }
 
-  private async write(asked: Asked, kind: CaseKind, subject: string): Promise<CaseFull> {
-    const found = await collect({ http: this.ctx, places: this.places, own: this.own, ...(this.resolve ? { resolve: this.resolve } : {}), ...(this.ctx.platform.lookAtSite ? { sight: (url, look) => this.ctx.platform.lookAtSite!(url, look) } : {}) }, asked);
+  private async write(asked: Asked, kind: CaseKind, subject: string, ad: string): Promise<CaseFull> {
+    const found = await collect({ http: this.ctx, places: this.places, own: (words) => this.own(words, ad), ...(this.resolve ? { resolve: this.resolve } : {}), ...(this.ctx.platform.lookAtSite ? { sight: (url, look) => this.ctx.platform.lookAtSite!(url, look) } : {}) }, asked);
     const flags = judge(found.facts, found.silent, this.ctx.clock.now());
     const now = nowIso(this.ctx.clock);
     this.ctx.db
@@ -105,16 +107,17 @@ export class DossierService {
     return this.get(id);
   }
 
-  /** Whether we have met this firm: among the leads, the orders and the offers. */
-  private readonly own: OwnLook = (words) => {
+  /** Whether we have met this firm: among the leads, the orders and the offers. The ad a dossier is made for is no earlier meeting. */
+  private own(words: Parameters<OwnLook>[0], ad: string): CaseFact[] {
     const out = new Map<string, CaseFact>();
+    const asked = this.ctx.db.prepare('SELECT 1 FROM osint_checks WHERE url = ?');
     const add = (key: string, id: number, value: string) => out.set(`${key}${id}`, { key, value: value.slice(0, 300), source: 'S3X REVERSE', url: '' });
     for (const word of words) {
       for (const l of leadsService(this.ctx).list(LeadQuerySchema.parse({ q: word, limit: 3 })).items) add('own.lead', l.id, [l.name, l.city].filter(Boolean).join(' · '));
-      for (const g of gigsService(this.ctx).list(GigQuerySchema.parse({ q: word, status: 'all', everything: true, maxAgeDays: 365, limit: 3 }))) add('own.gig', g.id, g.title);
+      for (const g of gigsService(this.ctx).list(GigQuerySchema.parse({ q: word, status: 'all', everything: true, maxAgeDays: 365, limit: 3 }))) if (g.url !== ad && !asked.get(g.url)) add('own.gig', g.id, g.title);
       const low = word.toLowerCase();
       for (const b of bidsService(this.ctx).list().filter((x) => `${x.title} ${x.client} ${x.url}`.toLowerCase().includes(low)).slice(0, 3)) add('own.bid', b.id, [b.title, b.client].filter(Boolean).join(' · '));
     }
     return [...out.values()];
-  };
+  }
 }

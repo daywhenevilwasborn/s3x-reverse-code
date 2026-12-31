@@ -8,6 +8,7 @@ import { errorText } from '@renderer/lib/errors';
 import { useQuery } from '@renderer/lib/use-query';
 import { defineUi, type ScreenProps } from '@renderer/module-types';
 import { notify } from '@renderer/store/ui';
+import { FirmButton, FirmLine, FirmModal, useFirmCheck } from '@modules/osint/ui-api';
 import { gigsContract, GIG_STATUSES, NO_REDDIT_KEY, type Gig, type GigStatus } from './contract';
 
 const gigs = api(gigsContract);
@@ -122,9 +123,10 @@ function VerdictLine({ gig }: { gig: Gig }) {
   );
 }
 
-function GigRow({ gig, label, onStatus, onOffer, onRefuse }: { gig: Gig; label: string; onStatus: (status: GigStatus) => void; onOffer: () => void; onRefuse: () => void }) {
+function GigRow({ gig, label, firm, onStatus, onOffer, onRefuse }: { gig: Gig; label: string; firm: ReturnType<typeof useFirmCheck>; onStatus: (status: GigStatus) => void; onOffer: () => void; onRefuse: () => void }) {
   const z = ru.gigs;
   // an order that suits us and waits for his word shows only that choice, not the general buttons
+  const mark = firm.markOf(gig.id);
   const asks = gig.verdict?.fit === true && !gig.verdict.answer && !gig.bid && gig.status !== 'applied';
   return (
     <div className={cx('gig', gig.status === 'skip' && 'dim')} style={{ padding: '10px 0', borderBottom: '1px solid var(--hair-color, #222)' }}>
@@ -133,6 +135,7 @@ function GigRow({ gig, label, onStatus, onOffer, onRefuse }: { gig: Gig; label: 
           <div className="row row--wrap" style={{ gap: 8 }}>
             <b>{gig.title}</b>
             {gig.company && <span className="dim">· {gig.company}</span>}
+            {mark && !mark.case && <FirmButton busy={firm.busy === gig.id} disabled={firm.busy !== null} onClick={() => firm.check(gig)} />}
           </div>
           <div className="row row--wrap" style={{ gap: 8 }}>
             <Badge tone={gig.kind === 'job' ? 'default' : 'accent'}>{z.kinds[gig.kind]}</Badge>
@@ -151,6 +154,7 @@ function GigRow({ gig, label, onStatus, onOffer, onRefuse }: { gig: Gig; label: 
               </span>
             )}
           </div>
+          {mark?.case && <FirmLine found={mark.case} />}
           <VerdictLine gig={gig} />
           {gig.summary && (
             <div className="dim" style={{ fontSize: 12, maxWidth: 820 }}>
@@ -159,7 +163,8 @@ function GigRow({ gig, label, onStatus, onOffer, onRefuse }: { gig: Gig; label: 
             </div>
           )}
         </div>
-        <div className="row row--wrap" style={{ gap: 6, alignItems: 'flex-start' }}>
+        {/* room for the points of the last button: without it the whole screen gets a sideways scrollbar */}
+        <div className="row row--wrap" style={{ gap: 6, alignItems: 'flex-start', paddingRight: 16 }}>
           <Button small onClick={() => attempt(() => shell.openExternal({ url: gig.url }))}>
             {z.open}
           </Button>
@@ -215,6 +220,7 @@ function GigsScreen({ params }: ScreenProps) {
   const [offerFor, setOfferFor] = useState<Gig | null>(null);
   const [refusing, setRefusing] = useState<Gig | null>(null);
   const [judged, setJudged] = useState(params.tab === 'judged');
+  const [byLink, setByLink] = useState(false);
   const verdicts = useQuery(() => gigs.verdicts(), [], ['gigs', 'bids']);
   const sources = useQuery(() => gigs.sources(), [], ['gigs']);
   const list = useQuery(
@@ -222,6 +228,7 @@ function GigsScreen({ params }: ScreenProps) {
     [status, judged, source, q, everything, days, sort],
     ['gigs', 'bids'],
   );
+  const firm = useFirmCheck((list.data ?? []).map((g) => g.id));
   const labels = new Map((sources.data ?? []).map((s) => [s.id, s.label]));
   // a Reddit board without the app key is waiting for the owner, not broken: it gets its own line with where the key goes
   const needKey = (sources.data ?? []).filter((s) => s.lastError === NO_REDDIT_KEY);
@@ -245,9 +252,14 @@ function GigsScreen({ params }: ScreenProps) {
         title={z.title}
         meta={list.data ? `${list.data.length}` : ''}
         actions={
-          <Button busy={busy} onClick={() => void refresh()}>
-            {z.refresh}
-          </Button>
+          <>
+            <Button variant="ghost" onClick={() => setByLink(true)}>
+              {ru.osint.firm.byLink}
+            </Button>
+            <Button busy={busy} onClick={() => void refresh()}>
+              {z.refresh}
+            </Button>
+          </>
         }
       />
       <div className="screen__toolbar" style={{ flexWrap: 'wrap', gap: 8 }}>
@@ -283,9 +295,11 @@ function GigsScreen({ params }: ScreenProps) {
         {list.data && list.data.length === 0 ? (
           <Empty>{judged ? z.verdict.empty : z.empty}</Empty>
         ) : (
-          (list.data ?? []).map((g) => <GigRow key={g.id} gig={g} label={labels.get(g.source) ?? g.source} onStatus={(next) => attempt(() => gigs.setStatus({ id: g.id, status: next }))} onOffer={() => setOfferFor(g)} onRefuse={() => setRefusing(g)} />)
+          (list.data ?? []).map((g) => <GigRow key={g.id} gig={g} label={labels.get(g.source) ?? g.source} firm={firm} onStatus={(next) => attempt(() => gigs.setStatus({ id: g.id, status: next }))} onOffer={() => setOfferFor(g)} onRefuse={() => setRefusing(g)} />)
         )}
       </div>
+      {firm.window}
+      {byLink && <FirmModal onClose={() => setByLink(false)} />}
       {refusing && <RefuseModal gig={refusing} onClose={() => setRefusing(null)} />}
       {offerFor && <OfferModal gig={offerFor} onClose={() => setOfferFor(null)} />}
     </div>

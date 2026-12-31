@@ -163,6 +163,8 @@ export const restEngine = (engine: Engine, ms = 30 * 60_000): void => {
   restUntil[engine] = Date.now() + ms;
 };
 export const engineResting = (engine: Engine): boolean => Date.now() < restUntil[engine];
+/** Some engine refused lately: an empty answer now does not mean that nothing exists. */
+export const searchRests = (): boolean => (Object.keys(restUntil) as Engine[]).some(engineResting);
 const REFUSED = /captcha|HTTP 202|HTTP 429|HTTP 403|anomaly/i;
 
 async function searchBing(http: HttpFetch, query: string, lang: 'en' | 'pl' | 'ru', limit: number): Promise<SearchHit[]> {

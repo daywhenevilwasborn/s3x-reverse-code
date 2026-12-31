@@ -10,7 +10,7 @@ import { useChanged } from '@renderer/lib/use-changed';
 import { useNow } from '@renderer/lib/use-now';
 import { useQuery } from '@renderer/lib/use-query';
 import { notify } from '@renderer/store/ui';
-import { osintContract, type CaseFact, type CaseRow } from './contract';
+import { osintContract, type CaseFact, type CaseFull, type CaseRow } from './contract';
 import type { Target } from './MapView';
 import { ago } from './words';
 
@@ -61,6 +61,21 @@ function Note({ id, saved }: { id: number; saved: string }) {
   return <Textarea rows={3} value={text} placeholder={t.notePlaceholder} aria-label={t.note} onChange={(e) => setText(e.target.value)} onBlur={save} />;
 }
 
+/** The orders and ads this dossier was made for. */
+function Ads({ ads }: { ads: CaseFull['ads'] }) {
+  if (ads.length === 0) return null;
+  return (
+    <p className="osint-note">
+      {t.madeFor}{' '}
+      {ads.map((ad) => (
+        <button key={ad.url} type="button" className="osint-link" onClick={() => void shell.openExternal({ url: ad.url }).catch((e: unknown) => notify(errorText(e), 'warn'))}>
+          <span data-no-translate>{ad.title}</span> ↗
+        </button>
+      ))}
+    </p>
+  );
+}
+
 function Case({ id, busy, onLook, onAgain, onMap, onRemoved }: { id: number; busy: boolean; onLook: (query: string) => void; onAgain: (id: number) => void; onMap: (at: Target) => void; onRemoved: () => void }) {
   const now = useNow(60_000);
   const q = useQuery(() => osint.openCase({ id }), [id], ['osint']);
@@ -98,6 +113,7 @@ function Case({ id, busy, onLook, onAgain, onMap, onRemoved }: { id: number; bus
           {t.silent} {c.silent.map((s) => t.sources[s] ?? s).join(', ')}
         </p>
       )}
+      <Ads ads={c.ads} />
       <Note id={id} saved={c.note} />
       <div className="osint-case__facts">
         {SECTIONS.map(([key, re]) => {
@@ -120,12 +136,12 @@ function Case({ id, busy, onLook, onAgain, onMap, onRemoved }: { id: number; bus
 
 const worst = (c: CaseRow) => c.flags[0]?.tone ?? 'info';
 
-export function DossierView({ cases, open, onOpen, busy, onInvestigate, onAgain, onMap }: { cases: CaseRow[] | undefined; open: number | null; onOpen: (id: number | null) => void; busy: boolean; onInvestigate: (query: string) => void; onAgain: (id: number) => void; onMap: (at: Target) => void }) {
+export function DossierView({ cases, open, onOpen, busy, onAsk, onInvestigate, onAgain, onMap }: { cases: CaseRow[] | undefined; open: number | null; onOpen: (id: number | null) => void; busy: boolean; onAsk: (text: string) => void; onInvestigate: (query: string) => void; onAgain: (id: number) => void; onMap: (at: Target) => void }) {
   const [query, setQuery] = useState('');
   const now = useNow(60_000);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (query.trim().length >= 2 && !busy) onInvestigate(query.trim());
+    if (query.trim().length >= 2 && !busy) onAsk(query.trim());
   };
   return (
     <div className="osint-dossier">
