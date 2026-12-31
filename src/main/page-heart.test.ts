@@ -23,10 +23,17 @@ describe('the window always has something in it', () => {
   it('loads a page that never answers again, then makes the window anew, and stops there', async () => {
     const { it: h, done } = heart(never);
     h.start();
-    await vi.advanceTimersByTimeAsync(25_000);
+    await vi.advanceTimersByTimeAsync(33_000);
     expect(done).toEqual(['load']);
     await vi.advanceTimersByTimeAsync(300_000);
     expect(done).toEqual(['load', 'replace']);
+  });
+
+  it('waits for a page that is only busy: the first start after an update is silent for five seconds', async () => {
+    const { it: h, done } = heart(() => new Promise((answer) => setTimeout(() => answer(true), 5_400)));
+    h.start();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(done).toEqual([]);
   });
 
   it('is content once the second load has helped', async () => {

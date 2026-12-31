@@ -5,6 +5,11 @@ const FIRST_LOOK = 20_000;
 /** After the owner has asked for the window they are waiting. */
 const SOON = 1_500;
 const AGAIN = 12_000;
+/**
+ * A page may be busy and not stuck: on the first start after an update the graphics card prepares the opening scene anew
+ * and the page says nothing for 5.3 s (measured 31.12.2026; with 4 s here a living window was loaded again).
+ */
+const PATIENCE = 12_000;
 
 export interface PageHeartParts {
   /** Whether the page has drawn its interface. May never answer: a page that is stuck does not. */
@@ -61,7 +66,7 @@ export class PageHeart {
   private async beats(): Promise<boolean> {
     let late: ReturnType<typeof setTimeout> | undefined;
     const silence = new Promise<boolean>((done) => {
-      late = setTimeout(() => done(false), this.parts.patience ?? 4_000);
+      late = setTimeout(() => done(false), this.parts.patience ?? PATIENCE);
     });
     try {
       return await Promise.race([this.parts.look().catch(() => false), silence]);
