@@ -111,8 +111,20 @@ function openWindow(show: boolean): BrowserWindow {
   win.on('hide', refreshTray);
   win.on('maximize', sendState);
   win.on('unmaximize', sendState);
+  /** seconds of a processor the page and the graphics card had taken when last asked */
+  let worked = { spent: 0, at: 0 };
   const beat = new PageHeart({
     look: () => hasInterface(win),
+    // a tenth of a core and more since it was last asked: a stuck page takes next to nothing
+    working: () => {
+      if (win.isDestroyed()) return false;
+      const page = win.webContents.getOSProcessId();
+      const spent = app.getAppMetrics().reduce((s, m) => s + (m.pid === page || m.type === 'GPU' ? (m.cpu.cumulativeCPUUsage ?? 0) : 0), 0);
+      const now = Date.now();
+      const busy = spent - worked.spent > (now - worked.at) / 10_000;
+      worked = { spent, at: now };
+      return busy;
+    },
     load: () => loadPage(win),
     replace: () => {
       if (quitting || win.isDestroyed()) return;

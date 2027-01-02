@@ -10,11 +10,8 @@ const AGAIN = 12_000;
  * and the page says nothing for 5.3 s (measured 31.12.2026; with 4 s here a living window was loaded again).
  */
 const PATIENCE = 12_000;
-/**
- * The patience is spent in so many turns of our own clock. When REVERSE itself is busy, the page's answer waits at the
- * door while the time runs out; a clock in turns stands still then, and the answer is heard first (01.01.2027).
- */
-const TURNS = 12;
+/** A silent page that is at work gets so many patiences more: a minute in all. One that is stuck does nothing. */
+const MORE = 4;
 
 export interface PageHeartParts {
   /** Whether the page has drawn its interface. May never answer: a page that is stuck does not. */
@@ -23,8 +20,10 @@ export interface PageHeartParts {
   load: () => void;
   /** Puts a new window in the place of this one. */
   replace: () => void;
-  log: Pick<Logger, 'warn' | 'error'>;
+  log: Pick<Logger, 'info' | 'warn' | 'error'>;
   patience?: number;
+  /** Whether the page's process or the graphics card's has been at work since this was last asked. */
+  working?: () => boolean;
 }
 
 /**
@@ -36,6 +35,7 @@ export class PageHeart {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private tried = 0;
   private round = 0;
+  private why = '';
 
   constructor(private readonly parts: PageHeartParts) {}
 
@@ -69,17 +69,22 @@ export class PageHeart {
   }
 
   private async beats(): Promise<boolean> {
-    let late: ReturnType<typeof setTimeout> | undefined;
-    const silence = new Promise<boolean>((done) => {
-      const turn = (left: number): void => {
-        late = setTimeout(() => (left > 1 ? turn(left - 1) : done(false)), (this.parts.patience ?? PATIENCE) / TURNS);
-      };
-      turn(TURNS);
-    });
-    try {
-      return await Promise.race([this.parts.look().catch(() => false), silence]);
-    } finally {
+    const answer = this.parts.look().catch(() => false);
+    const patience = this.parts.patience ?? PATIENCE;
+    this.parts.working?.();
+    for (let more = MORE; ; more--) {
+      let late: ReturnType<typeof setTimeout> | undefined;
+      const silence = new Promise<null>((done) => (late = setTimeout(() => done(null), patience)));
+      const heard = await Promise.race([answer, silence]);
       clearTimeout(late);
+      if (heard !== null) {
+        this.why = 'it has drawn nothing';
+        return heard;
+      }
+      const busy = this.parts.working?.() ?? false;
+      this.why = busy ? 'it was busy and silent for a minute' : 'it is silent and does nothing';
+      if (!busy || more === 0) return false;
+      this.parts.log.info('the window is busy: waiting for its page');
     }
   }
 
@@ -90,7 +95,7 @@ export class PageHeart {
     }
     this.tried++;
     if (this.tried === 1) {
-      this.parts.log.warn('the window is empty: its page is loaded again');
+      this.parts.log.warn(`the window is empty (${this.why}): its page is loaded again`);
       this.parts.load();
       this.lookIn(AGAIN);
     } else {

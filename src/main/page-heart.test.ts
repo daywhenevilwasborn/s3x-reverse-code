@@ -3,9 +3,9 @@ import { PageHeart } from './page-heart';
 
 const never = () => new Promise<boolean>(() => undefined);
 
-function heart(look: () => Promise<boolean>) {
+function heart(look: () => Promise<boolean>, working?: () => boolean) {
   const done: string[] = [];
-  const it = new PageHeart({ look, load: () => done.push('load'), replace: () => done.push('replace'), log: { warn: () => undefined, error: () => undefined } });
+  const it = new PageHeart({ look, working, load: () => done.push('load'), replace: () => done.push('replace'), log: { info: () => undefined, warn: () => undefined, error: () => undefined } });
   return { it, done };
 }
 
@@ -56,6 +56,20 @@ describe('the window always has something in it', () => {
       await vi.advanceTimersByTimeAsync(1_000);
     }
     expect(done).toEqual(['load', 'replace']);
+  });
+
+  it('a page that is silent but at work is waited for, a minute and no longer', async () => {
+    const slow = heart(() => new Promise((done) => setTimeout(() => done(true), 40_000)), () => true);
+    slow.it.start();
+    await vi.advanceTimersByTimeAsync(200_000);
+    expect(slow.done).toEqual([]);
+
+    const stuck = heart(never, () => true);
+    stuck.it.start();
+    await vi.advanceTimersByTimeAsync(79_000);
+    expect(stuck.done).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(stuck.done).toEqual(['load']);
   });
 
   it('says nothing about a window that is gone', async () => {
