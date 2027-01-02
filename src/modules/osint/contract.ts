@@ -304,7 +304,7 @@ export const osintContract = defineContract('osint', {
   openCase: query(z.object({ id: zId })).returns<CaseFull>(),
   /** Looks a site, a company number or a name up in the open registers and keeps what was found. */
   investigate: mutation(z.object({ query: z.string().trim().min(2).max(200) })).returns<CaseFull>(),
-  /** The public and working trail of a person: a nick, a link to a profile, or a name. Never an address, a phone or a mail. */
+  /** The public and working trail of a person: a nick, a link to a profile, or a name. A mail or a phone only as the person opened it. */
   person: mutation(z.object({ query: z.string().trim().min(2).max(200) })).returns<CaseFull>(),
   recheck: mutation(z.object({ id: zId })).returns<CaseFull>(),
   /** The orders of a list whose firm can be checked, and what is known of it. */
