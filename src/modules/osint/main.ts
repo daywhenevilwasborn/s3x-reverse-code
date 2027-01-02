@@ -68,6 +68,11 @@ export default defineModule({
           changed();
           return found;
         },
+        person: async ({ query }) => {
+          const found = await dossiers.person(query);
+          changed();
+          return found;
+        },
         recheck: async ({ id }) => {
           const found = await dossiers.recheck(id);
           changed();

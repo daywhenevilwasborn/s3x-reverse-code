@@ -56,3 +56,13 @@ export function judge(facts: readonly CaseFact[], silent: readonly string[], now
   if (value('own.lead') || value('own.gig') || value('own.bid')) add('known', 'info');
   return flags.sort((a, b) => ORDER[a.tone] - ORDER[b.tone]);
 }
+
+/** A person is not graded: the flags only say how far the trail can be trusted to be one and the same person's. */
+export function judgePerson(subject: string, facts: readonly CaseFact[]): CaseFlag[] {
+  const count = (key: string) => facts.filter((f) => f.key === key).length;
+  const flag = (key: string, tone: Tone, arg: string | number = ''): CaseFlag => ({ key, tone, arg: String(arg) });
+  if (facts.length === 0) return [flag('personNone', 'info')];
+  if (!subject.startsWith('@')) return [flag('namesakes', 'warn')];
+  const linked = count('person.linked');
+  return [...(count('person.profile') > 0 ? [flag('sameNick', 'warn', count('person.profile'))] : []), ...(linked ? [flag('linked', 'good', linked)] : [])];
+}

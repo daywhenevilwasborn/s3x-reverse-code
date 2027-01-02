@@ -9,8 +9,9 @@ import type { Resolve } from '@main/web/public-address';
 import { DeskError } from '@shared/ipc';
 import type { CaseFact, CaseFlag, CaseFull, CaseKind, CaseRow } from '../contract';
 import type { Places } from '../places';
-import { collect, type OwnLook } from './collect';
-import { judge } from './judge';
+import { collect, type Collected, type OwnLook } from './collect';
+import { judge, judgePerson } from './judge';
+import { collectPerson, personSubject, recognisePerson } from './person';
 import { recognise, subjectOf, type Asked } from './recognise';
 
 interface Row {
@@ -69,8 +70,15 @@ export class DossierService {
     return this.look(recognise(query), ad);
   }
 
+  /** Our own base is not searched here: a person's dossier holds only what is open to everybody. */
+  async person(query: string): Promise<CaseFull> {
+    const asked = recognisePerson(query);
+    return this.once('person', personSubject(asked), async () => ({ ...(await collectPerson(this.ctx, asked)), lon: null, lat: null }));
+  }
+
   recheck(id: number): Promise<CaseFull> {
-    return this.look(recognise(this.get(id).query));
+    const { kind, query } = this.get(id);
+    return kind === 'person' ? this.person(query) : this.look(recognise(query));
   }
 
   note(id: number, note: string): void {
@@ -82,20 +90,26 @@ export class DossierService {
     this.ctx.db.prepare('DELETE FROM osint_cases WHERE id = ?').run(id);
   }
 
-  /** Two askings of one subject at the same time wait for one answer. */
   private look(asked: Asked, ad = ''): Promise<CaseFull> {
     const { kind, subject } = subjectOf(asked);
+    return this.once(kind, subject, () =>
+      collect({ http: this.ctx, places: this.places, own: (words) => this.own(words, ad), ...(this.resolve ? { resolve: this.resolve } : {}), ...(this.ctx.platform.lookAtSite ? { sight: (url, look) => this.ctx.platform.lookAtSite!(url, look) } : {}) }, asked),
+    );
+  }
+
+  /** Two askings of one subject at the same time wait for one answer. */
+  private once(kind: CaseKind, subject: string, find: () => Promise<Collected>): Promise<CaseFull> {
     const key = `${kind} ${subject}`;
     const running = this.busy.get(key);
     if (running) return running;
-    const job = this.write(asked, kind, subject, ad).finally(() => this.busy.delete(key));
+    const job = this.write(kind, subject, find).finally(() => this.busy.delete(key));
     this.busy.set(key, job);
     return job;
   }
 
-  private async write(asked: Asked, kind: CaseKind, subject: string, ad: string): Promise<CaseFull> {
-    const found = await collect({ http: this.ctx, places: this.places, own: (words) => this.own(words, ad), ...(this.resolve ? { resolve: this.resolve } : {}), ...(this.ctx.platform.lookAtSite ? { sight: (url, look) => this.ctx.platform.lookAtSite!(url, look) } : {}) }, asked);
-    const flags = judge(found.facts, found.silent, this.ctx.clock.now());
+  private async write(kind: CaseKind, subject: string, find: () => Promise<Collected>): Promise<CaseFull> {
+    const found = await find();
+    const flags = kind === 'person' ? judgePerson(subject, found.facts) : judge(found.facts, found.silent, this.ctx.clock.now());
     const now = nowIso(this.ctx.clock);
     this.ctx.db
       .prepare(

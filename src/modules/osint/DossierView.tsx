@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { shellContract } from '@shared/contracts/core';
-import { Button, ConfirmButton, Empty, Input, Textarea } from '@renderer/components/ui';
+import { Button, ConfirmButton, Empty, Input, Tabs, Textarea } from '@renderer/components/ui';
 import { ru } from '@renderer/i18n/ru';
 import { api } from '@renderer/lib/api';
 import { cx } from '@renderer/lib/cx';
@@ -20,6 +20,7 @@ const t = ru.osint.dossier;
 
 /** the facts stand in sections by the start of their key */
 const SECTIONS: [string, RegExp][] = [
+  ['person', /^person\./],
   ['company', /^(?:company|vat|name)\./],
   ['site', /^site\./],
   ['domain', /^(?:domain|archive|cert)\./],
@@ -52,13 +53,13 @@ function Fact({ fact, onLook }: { fact: CaseFact; onLook: (query: string) => voi
   );
 }
 
-function Note({ id, saved }: { id: number; saved: string }) {
+function Note({ id, saved, person }: { id: number; saved: string; person: boolean }) {
   const [text, setText] = useState(saved);
   if (useChanged(saved)) setText(saved);
   const save = () => {
     if (text !== saved) void osint.note({ id, note: text }).catch((e: unknown) => notify(errorText(e), 'warn'));
   };
-  return <Textarea rows={3} value={text} placeholder={t.notePlaceholder} aria-label={t.note} onChange={(e) => setText(e.target.value)} onBlur={save} />;
+  return <Textarea rows={3} value={text} placeholder={person ? t.person.notePlaceholder : t.notePlaceholder} aria-label={t.note} onChange={(e) => setText(e.target.value)} onBlur={save} />;
 }
 
 /** The orders and ads this dossier was made for. */
@@ -114,7 +115,7 @@ function Case({ id, busy, onLook, onAgain, onMap, onRemoved }: { id: number; bus
         </p>
       )}
       <Ads ads={c.ads} />
-      <Note id={id} saved={c.note} />
+      <Note id={id} saved={c.note} person={c.kind === 'person'} />
       <div className="osint-case__facts">
         {SECTIONS.map(([key, re]) => {
           const facts = c.facts.filter((f) => re.test(f.key));
@@ -134,25 +135,32 @@ function Case({ id, busy, onLook, onAgain, onMap, onRemoved }: { id: number; bus
   );
 }
 
+const WHO = [
+  { id: 'firm', label: t.person.firm },
+  { id: 'person', label: t.person.tab },
+] as const;
 const worst = (c: CaseRow) => c.flags[0]?.tone ?? 'info';
 
-export function DossierView({ cases, open, onOpen, busy, onAsk, onInvestigate, onAgain, onMap }: { cases: CaseRow[] | undefined; open: number | null; onOpen: (id: number | null) => void; busy: boolean; onAsk: (text: string) => void; onInvestigate: (query: string) => void; onAgain: (id: number) => void; onMap: (at: Target) => void }) {
+export function DossierView({ cases, open, onOpen, busy, onAsk, onPerson, onInvestigate, onAgain, onMap }: { cases: CaseRow[] | undefined; open: number | null; onOpen: (id: number | null) => void; busy: boolean; onAsk: (text: string) => void; onPerson: (query: string) => void; onInvestigate: (query: string) => void; onAgain: (id: number) => void; onMap: (at: Target) => void }) {
   const [query, setQuery] = useState('');
+  const [who, setWho] = useState<'firm' | 'person'>('firm');
+  const person = who === 'person';
   const now = useNow(60_000);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (query.trim().length >= 2 && !busy) onAsk(query.trim());
+    if (query.trim().length >= 2 && !busy) (person ? onPerson : onAsk)(query.trim());
   };
   return (
     <div className="osint-dossier">
       <aside>
+        <Tabs tabs={WHO} value={who} onChange={setWho} />
         <form onSubmit={submit}>
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t.placeholder} />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={person ? t.person.placeholder : t.placeholder} />
           <Button variant="primary" type="submit" busy={busy} disabled={query.trim().length < 2}>
             {t.start}
           </Button>
         </form>
-        <p className="osint-note">{busy ? t.working : t.about}</p>
+        <p className="osint-note">{busy ? t.working : person ? t.person.about : t.about}</p>
         <div className="osint-list">
           {cases?.length === 0 && <p className="osint-note">{t.empty}</p>}
           {cases?.map((c) => (
@@ -168,7 +176,7 @@ export function DossierView({ cases, open, onOpen, busy, onAsk, onInvestigate, o
           ))}
         </div>
       </aside>
-      <main>{open === null ? <Empty>{t.pick}</Empty> : <Case id={open} busy={busy} onLook={onInvestigate} onAgain={onAgain} onMap={onMap} onRemoved={() => onOpen(null)} />}</main>
+      <main>{open === null ? <Empty>{t.pick}</Empty> : <Case id={open} busy={busy} onLook={(q) => (q.startsWith('@') ? onPerson : onInvestigate)(q)} onAgain={onAgain} onMap={onMap} onRemoved={() => onOpen(null)} />}</main>
     </div>
   );
 }

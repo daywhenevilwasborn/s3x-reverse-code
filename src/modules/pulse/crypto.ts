@@ -26,6 +26,48 @@ import { dayZ, marked, simulate, judgeC, twinMean } from './crypto-sim';
  */
 
 const TRIED_KEY = 'pulse.crypto.tried';
+const WAITS = 'прошла историю, ждёт места среди учебных';
+
+/** The places of the learners: how many are free, and whether one more of this side and kind may have one. */
+class Places {
+  private readonly taken = new Map<string, number>();
+  private all = 0;
+
+  fits(g: CGenome): boolean {
+    const sh = CRYPTO.shadow;
+    return this.all < sh.max && this.of(g.side) < sh.sideMax && this.of(kinOf(g)) < sh.kinMax;
+  }
+  take(g: CGenome): void {
+    this.all += 1;
+    for (const key of [g.side, kinOf(g)]) this.taken.set(key, this.of(key) + 1);
+  }
+  private of(key: string): number {
+    return this.taken.get(key) ?? 0;
+  }
+}
+const kinOf = (g: CGenome): string => `${g.fam} ${g.side} ${g.a} ${g.b}`;
+
+/**
+ * Seats the learners: the admitted first, then those with the most forward trades. One over the limits goes back to
+ * wait, and its forward record begins anew when its turn comes. The fall of BTC had filled the places with shorts.
+ */
+export function seat(db: Db, at: string): Places {
+  const places = new Places();
+  const rows = db.prepare("SELECT id, genome, status FROM pulse_crypto_lab WHERE status IN ('admitted', 'shadow') ORDER BY status = 'shadow', fwd_n DESC, score DESC").all() as { id: string; genome: string; status: string }[];
+  const back = db.prepare("UPDATE pulse_crypto_lab SET status = 'tried', shadow_at = NULL, fwd_n = 0, fwd_mean = NULL, fwd_z = NULL, fwd_sum = NULL, fwd_twin = NULL, why = ?, judged_at = ? WHERE id = ?");
+  const forget = db.prepare('DELETE FROM pulse_crypto_trades WHERE strategy = ?');
+  db.transaction(() => {
+    for (const r of rows) {
+      const g = JSON.parse(r.genome) as CGenome;
+      if (r.status === 'admitted' || places.fits(g)) places.take(g);
+      else {
+        back.run(WAITS, at, r.id);
+        forget.run(r.id);
+      }
+    }
+  })();
+  return places;
+}
 const count = (db: Db, st: string) => (db.prepare('SELECT COUNT(*) AS n FROM pulse_crypto_lab WHERE status = ?').get(st) as { n: number }).n;
 
 /** One step of the search: new strategies (random, or a change of a good one) judged on the history. */
@@ -37,14 +79,17 @@ export async function cryptoLabStep(ctx: AppContext, rnd: () => number = Math.ra
   const all = (await warmSeries(db)).filter((x) => x.t[x.t.length - 1]! >= nowMs - 4 * CRYPTO.hour);
   if (all.length < READY_PAIRS) return { tried: 0, shadow: 0 };
   const at = nowIso(ctx.clock);
-  const best = db.prepare('SELECT genome FROM pulse_crypto_lab WHERE score IS NOT NULL ORDER BY score DESC LIMIT 40').all() as { genome: string }[];
+  // parents from both sides of the market, else a long fall of BTC breeds nothing but shorts
+  const bestOf = db.prepare("SELECT genome FROM pulse_crypto_lab WHERE score IS NOT NULL AND json_extract(genome, '$.side') = ? ORDER BY score DESC LIMIT 20");
+  const best = [...bestOf.all('long'), ...bestOf.all('short')] as { genome: string }[];
   const known = db.prepare('SELECT 1 FROM pulse_crypto_lab WHERE id = ?');
   const ins = db.prepare(
     'INSERT INTO pulse_crypto_lab (id, name, genome, status, is_n, is_mean, is_z, oos_n, oos_mean, oos_z, oos_twin, score, shadow_at, created_at, judged_at, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   let tried = 0,
     shadow = 0;
-  let free = CRYPTO.shadow.max - count(db, 'shadow') - count(db, 'admitted');
+  const places = seat(db, at);
+  seatWaiting(); // those that passed before go first
   // the budget counts the search's own time only: between strategies the rest of REVERSE gets a turn every ~30 ms
   // (the search held REVERSE for 0.8–1.4 s every two minutes — the window and the jobs stood)
   const air = new Breather();
@@ -57,15 +102,15 @@ export async function cryptoLabStep(ctx: AppContext, rnd: () => number = Math.ra
     if (known.get(id)) continue;
     const j = judgeC(g, all);
     tried++;
-    const toShadow = j.passes && free > 0;
+    const toShadow = j.passes && places.fits(g);
     if (toShadow) {
-      free--;
+      places.take(g);
       shadow++;
     }
     const why = toShadow
       ? `история: ${j.is.n} сделок, ${j.is.mean}% в среднем (${j.is.z} ст. ош.); на новых 30 %: ${j.oos.n}, ${j.oos.mean}% (${j.oos.z}), рынок в те же часы ${j.oosTwin ?? '—'}%; в плюсе ${j.folds} из 4 четвертей и на ${Math.round(j.breadth * 100)}% монет — учебные сделки вперёд`
       : j.passes
-        ? 'прошла историю, ждёт места среди учебных'
+        ? WAITS
         : '';
     ins.run(id, cName(g), JSON.stringify(g), toShadow ? 'shadow' : 'tried', j.is.n, j.is.mean, j.is.z, j.oos.n, j.oos.mean, j.oos.z, j.oosTwin, j.score, toShadow ? nowMs : null, at, at, why);
   }
@@ -73,14 +118,19 @@ export async function cryptoLabStep(ctx: AppContext, rnd: () => number = Math.ra
   // forget the weakest tried ones; the strong stay as parents
   const n = count(db, 'tried');
   if (n > CRYPTO.keepTried) db.prepare("DELETE FROM pulse_crypto_lab WHERE id IN (SELECT id FROM pulse_crypto_lab WHERE status = 'tried' ORDER BY score ASC LIMIT ?)").run(n - CRYPTO.keepTried);
-  // a passing one that waited gets a free place
-  if (free > 0) {
-    const waiting = db.prepare("SELECT id FROM pulse_crypto_lab WHERE status = 'tried' AND why = 'прошла историю, ждёт места среди учебных' ORDER BY score DESC LIMIT ?").all(free) as { id: string }[];
-    for (const w of waiting)
-      db.prepare("UPDATE pulse_crypto_lab SET status = 'shadow', shadow_at = ?, why = 'прошла историю — учебные сделки вперёд', judged_at = ? WHERE id = ?").run(nowMs, at, w.id);
-    shadow += waiting.length;
-  }
   return { tried, shadow };
+
+  function seatWaiting(): void {
+    const waiting = db.prepare("SELECT id, genome FROM pulse_crypto_lab WHERE status = 'tried' AND why = ? ORDER BY score DESC").all(WAITS) as { id: string; genome: string }[];
+    const sit = db.prepare("UPDATE pulse_crypto_lab SET status = 'shadow', shadow_at = ?, why = 'прошла историю — учебные сделки вперёд', judged_at = ? WHERE id = ?");
+    for (const w of waiting) {
+      const g = JSON.parse(w.genome) as CGenome;
+      if (!places.fits(g)) continue;
+      places.take(g);
+      sit.run(nowMs, at, w.id);
+      shadow++;
+    }
+  }
 }
 
 /**

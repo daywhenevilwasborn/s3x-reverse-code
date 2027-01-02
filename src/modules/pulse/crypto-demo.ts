@@ -17,6 +17,8 @@ export const CDEMO = {
   /** of the account's realized equity per position, at 1× (no leverage) */
   share: 0.1,
   maxOpen: 10,
+  /** so many positions one way at full size; the next on that side take half, because the coins move together (02.01) */
+  oneWayFull: 3,
   /** Binance USDT-M taker fee, % of the notional each way */
   feePct: 0.05,
   /** the fill's distance from the price of the moment, % each way */
@@ -185,6 +187,8 @@ export async function cryptoDemoStep(ctx: AppContext): Promise<{ opened: string[
       'INSERT INTO pulse_crypto_paper (strategy, name, pair, side, hour_t, opened_at, entry, ref, qty, size_usd, stop0, target, trail, peak, hold_until, marked_at, last, funded_to, fee_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     );
     const realized = realizedOf(db);
+    const sides = db.prepare("SELECT COALESCE(SUM(CASE side WHEN 'long' THEN 1 ELSE -1 END), 0) AS net FROM pulse_crypto_paper WHERE status = 'open'").get() as { net: number };
+    let net = sides.net;
     let used = (db.prepare("SELECT COALESCE(SUM(size_usd), 0) AS s FROM pulse_crypto_paper WHERE status = 'open'").get() as { s: number }).s;
     for (const a of admitted) {
       if (held.size >= CDEMO.maxOpen) break;
@@ -192,7 +196,8 @@ export async function cryptoDemoStep(ctx: AppContext): Promise<{ opened: string[
       for (const sig of signalsNow(g, all)) {
         if (held.size >= CDEMO.maxOpen) break;
         if (held.has(sig.pair) || now - sig.hourT > CDEMO.freshMin * MIN || seen.get(a.id, sig.pair, sig.hourT)) continue;
-        const size = Math.min(realized * CDEMO.share, realized - used);
+        const way = g.side === 'long' ? 1 : -1;
+        const size = Math.min(realized * CDEMO.share * (net * way >= CDEMO.oneWayFull ? 0.5 : 1), realized - used);
         if (size < CDEMO.minUsd) break;
         try {
           const j = (await get(`${FAPI}/ticker/price?symbol=${futOf(sig.pair)}`)) as { price?: string };
@@ -207,6 +212,7 @@ export async function cryptoDemoStep(ctx: AppContext): Promise<{ opened: string[
           put.run(a.id, a.name, sig.pair, g.side, sig.hourT, now, entry, price, qty, size, stop0, target, g.trail, price, sig.hourT + g.hold * CRYPTO.hour, now, price, now, size * (CDEMO.feePct / 100));
           held.add(sig.pair);
           used += size;
+          net += way;
           out.opened.push(`${g.side === 'long' ? 'лонг' : 'шорт'} ${sig.pair.replace('USDT', '')} на $${size.toFixed(0)} по ${price} — ${a.name}`);
         } catch (e) {
           failed.push(`${sig.pair}: ${(e as Error).message}`);
@@ -278,6 +284,8 @@ export interface CryptoDemoBoard {
   maxDrawdownPct: number;
   /** most of the open positions stand on one side: the coins move together, so it is nearly one bet */
   oneWay: { side: 'long' | 'short'; n: number; of: number } | null;
+  /** what BTC did while the account traded (to the last close when nothing is open), %: a result means little without it */
+  btcPct: number | null;
   admitted: number;
   rules: { share: number; maxOpen: number; feePct: number; slipPct: number };
   open: CryptoDemoPosition[];
@@ -314,6 +322,16 @@ const posOf = (p: PosRow): CryptoDemoPosition => {
   };
 };
 
+function btcSince(db: Db): number | null {
+  const first = (db.prepare('SELECT MIN(opened_at) AS t FROM pulse_crypto_paper').get() as { t: number | null }).t;
+  if (first === null || !hasTable(db, 'pulse_bars')) return null;
+  const close = db.prepare("SELECT c FROM pulse_bars WHERE pair = 'BTCUSDT' AND t <= ? ORDER BY t DESC LIMIT 1");
+  const then = close.get(first - CRYPTO.hour) as { c: number } | undefined;
+  const { open, last } = db.prepare("SELECT SUM(status = 'open') AS open, MAX(closed_at) AS last FROM pulse_crypto_paper").get() as { open: number; last: number | null };
+  const now = close.get(open || last === null ? Number.MAX_SAFE_INTEGER : last - CRYPTO.hour) as { c: number } | undefined;
+  return then && now ? Math.round((now.c / then.c - 1) * 1000) / 10 : null;
+}
+
 export function cryptoDemoBoard(db: Db): CryptoDemoBoard {
   const empty: CryptoDemoBoard = {
     startUsd: CDEMO.startUsd,
@@ -327,6 +345,7 @@ export function cryptoDemoBoard(db: Db): CryptoDemoBoard {
     fundingUsd: 0,
     maxDrawdownPct: 0,
     oneWay: null,
+    btcPct: null,
     admitted: 0,
     rules: { share: CDEMO.share, maxOpen: CDEMO.maxOpen, feePct: CDEMO.feePct, slipPct: CDEMO.slipPct },
     open: [],
@@ -375,6 +394,7 @@ export function cryptoDemoBoard(db: Db): CryptoDemoBoard {
     fundingUsd: [...closed, ...open].reduce((a, p) => a + p.fundingUsd, 0),
     maxDrawdownPct: Math.round(dd * 10) / 10,
     oneWay: open.length >= 3 && most / open.length >= 0.8 ? { side: longs === most ? 'long' : 'short', n: most, of: open.length } : null,
+    btcPct: btcSince(db),
     admitted: (db.prepare("SELECT COUNT(*) AS n FROM pulse_crypto_lab WHERE status = 'admitted'").get() as { n: number }).n,
     open,
     closed: closed.slice(-40).reverse(),

@@ -69,6 +69,10 @@ export const CRYPTO = {
     minIsZ: 1.5,
     minOosZ: 1.0,
     max: 60,
+    /** of them on one side: 02.01 57 of 60 learners were shorts, and no long could begin to learn */
+    sideMax: 36,
+    /** near copies (the same family, side and averages): 28 of the 60 were one idea with other exits */
+    kinMax: 6,
     minFolds: 3,
     minBreadth: 0.45,
   },

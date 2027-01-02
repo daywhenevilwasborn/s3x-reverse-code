@@ -101,6 +101,7 @@ function OsintScreen({ params }: ScreenProps) {
               onOpen={setOpen}
               busy={busy}
               onAsk={ask}
+              onPerson={(query) => void look(() => osint.person({ query }))}
               onInvestigate={investigate}
               onAgain={(id) => void look(() => osint.recheck({ id }))}
               onMap={(at) => {

@@ -49,7 +49,13 @@ export const SCORE_BUCKETS: { label: string; lo: number; hi: number }[] = [
 
 /** Change in % from the snapshot nearest the check to the one nearest `horizonMin` later (within a quarter of it). */
 export function edgeReport(db: Db, horizonMin: number): EdgeReport {
-  const tokens = db.prepare('SELECT id, score, checklist, checked_at FROM pulse_tokens WHERE checklist IS NOT NULL AND checked_at IS NOT NULL').all() as { id: number; score: number | null; checklist: string; checked_at: string }[];
+  // only the coins with a price at two moments: of 67 thousand checked ones 1 500 have it, and asking for each took a second
+  const tokens = db
+    .prepare(
+      `SELECT id, score, checklist, checked_at FROM pulse_tokens WHERE checklist IS NOT NULL AND checked_at IS NOT NULL
+         AND id IN (SELECT token_id FROM pulse_snapshots WHERE price_usd IS NOT NULL GROUP BY token_id HAVING COUNT(*) > 1)`,
+    )
+    .all() as { id: number; score: number | null; checklist: string; checked_at: string }[];
   const snap = db.prepare('SELECT at, price_usd FROM pulse_snapshots WHERE token_id = ? AND price_usd IS NOT NULL ORDER BY at');
   const rows: { score: number | null; rules: RuleResult[]; change: number }[] = [];
   const slack = horizonMin * 0.25 * 60_000;

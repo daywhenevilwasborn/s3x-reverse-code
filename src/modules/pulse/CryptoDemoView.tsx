@@ -62,6 +62,11 @@ export function CryptoDemoView() {
         <span>
           {t.dd} <b>{b.maxDrawdownPct}%</b>
         </span>
+        {b.btcPct !== null && (
+          <span title={t.btcHint}>
+            {t.btc} <b>{pct(b.btcPct)}</b>
+          </span>
+        )}
         <span className="pulse__dim">{t.rules(b.rules.share * 100, b.rules.maxOpen, b.rules.feePct, b.rules.slipPct)}</span>
       </div>
 

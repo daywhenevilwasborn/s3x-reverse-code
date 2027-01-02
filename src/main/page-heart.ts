@@ -10,6 +10,11 @@ const AGAIN = 12_000;
  * and the page says nothing for 5.3 s (measured 31.12.2026; with 4 s here a living window was loaded again).
  */
 const PATIENCE = 12_000;
+/**
+ * The patience is spent in so many turns of our own clock. When REVERSE itself is busy, the page's answer waits at the
+ * door while the time runs out; a clock in turns stands still then, and the answer is heard first (01.01.2027).
+ */
+const TURNS = 12;
 
 export interface PageHeartParts {
   /** Whether the page has drawn its interface. May never answer: a page that is stuck does not. */
@@ -66,7 +71,10 @@ export class PageHeart {
   private async beats(): Promise<boolean> {
     let late: ReturnType<typeof setTimeout> | undefined;
     const silence = new Promise<boolean>((done) => {
-      late = setTimeout(() => done(false), this.parts.patience ?? PATIENCE);
+      const turn = (left: number): void => {
+        late = setTimeout(() => (left > 1 ? turn(left - 1) : done(false)), (this.parts.patience ?? PATIENCE) / TURNS);
+      };
+      turn(TURNS);
     });
     try {
       return await Promise.race([this.parts.look().catch(() => false), silence]);
